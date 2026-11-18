@@ -1,0 +1,253 @@
+#pragma kernel Predict
+#pragma kernel ClearGrid
+#pragma kernel FillGrid
+#pragma kernel CalculateLambda
+#pragma kernel CalculateCorrection
+#pragma kernel ApplyCorrection
+#pragma kernel CalculateVelocity
+#pragma kernel ApplyViscosity
+
+RWStructuredBuffer<float4> _Positions;
+RWStructuredBuffer<float4> _Predicted;
+RWStructuredBuffer<float4> _Velocities;
+RWStructuredBuffer<float4> _Scratch;
+RWStructuredBuffer<float> _Lambdas;
+RWStructuredBuffer<int> _CellHeads;
+RWStructuredBuffer<int> _Next;
+
+int _ParticleCount;
+int _CellCount;
+int3 _GridSize;
+float3 _DomainMin;
+float3 _DomainMax;
+float _Spacing;
+float _Radius;
+float _Support;
+float _InverseRestDensity;
+float _Step;
+float _Gravity;
+float _Viscosity;
+float _StampRadius;
+float _StampHeight;
+int _StampActive;
+
+static const float PI = 3.14159265359;
+
+int3 CellOf(float3 position)
+{
+    return clamp((int3)floor((position - _DomainMin) / _Support), 0, _GridSize - 1);
+}
+
+int Flatten(int3 cell)
+{
+    return cell.x + _GridSize.x * (cell.y + _GridSize.y * cell.z);
+}
+
+float Weight(float distanceSquared)
+{
+    float h2 = _Support * _Support;
+    float q = max(0.0, 1.0 - distanceSquared / h2);
+    float normalization = 315.0 / (64.0 * PI * h2 * _Support);
+    return normalization * q * q * q;
+}
+
+float3 Gradient(float3 offset, float distanceSquared)
+{
+    float distance = sqrt(distanceSquared);
+    float q = max(0.0, 1.0 - distance / _Support);
+    float normalization = -45.0 / (PI * pow(_Support, 4));
+    return normalization * q * q * offset / max(distance, 0.0001);
+}
+
+float3 ProjectToContainer(float3 position)
+{
+    position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    float limit = _StampRadius + _Radius;
+    if (_StampActive && dot(position.xz, position.xz) < limit * limit)
+    {
+        position.y = min(position.y, _StampHeight - _Radius);
+    }
+    return position;
+}
+
+[numthreads(64, 1, 1)]
+void Predict(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+    {
+        return;
+    }
+
+    float3 velocity = _Velocities[id].xyz;
+    velocity.y -= _Gravity * _Step;
+    _Predicted[id] = float4(ProjectToContainer(_Positions[id].xyz + _Step * velocity), 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void ClearGrid(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_CellCount)
+    {
+        _CellHeads[id] = -1;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void FillGrid(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+    {
+        return;
+    }
+
+    int previousHead;
+    int cell = Flatten(CellOf(_Predicted[id].xyz));
+    InterlockedExchange(_CellHeads[cell], (int)id, previousHead);
+    _Next[id] = previousHead;
+}
+
+[numthreads(64, 1, 1)]
+void CalculateLambda(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+    {
+        return;
+    }
+
+    float3 position = _Predicted[id].xyz;
+    float density = Weight(0.0);
+    float3 ownGradient = 0.0;
+    float gradientSquares = 0.0;
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float3 offset = position - _Predicted[neighbor].xyz;
+            float d2 = dot(offset, offset);
+            if (neighbor != (int)id && d2 < _Support * _Support)
+            {
+                density += Weight(d2);
+                float3 gradient = Gradient(offset, d2) * _InverseRestDensity;
+                ownGradient += gradient;
+                gradientSquares += dot(gradient, gradient);
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+
+    float compression = max(0.0, density * _InverseRestDensity - 1.0);
+    _Lambdas[id] = -compression / (gradientSquares + dot(ownGradient, ownGradient) + 0.015);
+}
+
+[numthreads(64, 1, 1)]
+void CalculateCorrection(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+    {
+        return;
+    }
+
+    float3 position = _Predicted[id].xyz;
+    float3 correction = 0.0;
+    float referenceWeight = Weight(0.09 * _Support * _Support);
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float3 offset = position - _Predicted[neighbor].xyz;
+            float d2 = dot(offset, offset);
+            if (neighbor != (int)id && d2 < _Support * _Support)
+            {
+                float weightRatio = Weight(d2) / referenceWeight;
+                float repulsion = -0.006 * _Spacing * _Spacing * pow(weightRatio, 4);
+                //A short-range attraction keeps the wax pooled after landing.
+                float cohesion = 0.75 * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
+                float pressure = _Lambdas[id] + _Lambdas[neighbor] + repulsion + cohesion;
+                correction += pressure * Gradient(offset, d2) * _InverseRestDensity;
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+
+    correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
+    _Scratch[id] = float4(correction, 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void ApplyCorrection(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_ParticleCount)
+    {
+        float3 corrected = ProjectToContainer(_Predicted[id].xyz + _Scratch[id].xyz);
+        _Predicted[id] = float4(corrected, 0.0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void CalculateVelocity(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_ParticleCount)
+    {
+        _Scratch[id] = float4((_Predicted[id].xyz - _Positions[id].xyz) / _Step, 0.0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void ApplyViscosity(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+    {
+        return;
+    }
+
+    float3 position = _Predicted[id].xyz;
+    float3 velocity = _Scratch[id].xyz;
+    float3 exchange = 0.0;
+    float weightSum = Weight(0.0);
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float3 offset = position - _Predicted[neighbor].xyz;
+            float d2 = dot(offset, offset);
+            if (neighbor != (int)id && d2 < _Support * _Support)
+            {
+                float weight = Weight(d2);
+                exchange += weight * (_Scratch[neighbor].xyz - velocity);
+                weightSum += weight;
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+
+    velocity = (velocity + _Viscosity * exchange / weightSum) * float3(0.78, 0.92, 0.78);
+    if (position.y < _DomainMin.y + _Radius + 0.001)
+    {
+        velocity.y = max(0.0, velocity.y);
+        velocity.xz *= 0.68;
+    }
+
+    _Velocities[id] = float4(velocity, 0.0);
+    _Positions[id] = float4(position, 0.0);
+}
