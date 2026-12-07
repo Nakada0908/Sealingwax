@@ -113,7 +113,14 @@ InitTestScene*.unity*
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
 
+#ignore追加
 
-#追加
+/[Aa]ssets/TextMesh Pro/
+/[Aa]ssets/TextMesh Pro.meta
+
 /AGENTS.md
 /.codex/
+
+#外部素材
+/[Aa]ssets/Sozai/
+/[Aa]ssets/Sozai.meta
