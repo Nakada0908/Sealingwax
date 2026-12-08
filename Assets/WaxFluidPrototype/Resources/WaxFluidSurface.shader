@@ -137,12 +137,14 @@ Shader "Sealingwax/Prototype Surface"
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
                 if (center.r <= 0.0)
                     return 0.0;
-                float2 sum = 0.0;
-                float2 weights = 0.0;
+                // At tap zero both filters already have the center value and unit weight.
+                float2 sum = center;
+                float2 weights = 1.0;
                 float rimWeight = 0.0;
                 [unroll]
                 for (int tap = -4; tap <= 4; tap++)
                 {
+                    if (tap == 0) continue;
                     float2 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
                         input.uv + tap * _WaxBlurStep.xy, 0).rg;
                     float spatialWeight = exp(-0.125 * tap * tap);

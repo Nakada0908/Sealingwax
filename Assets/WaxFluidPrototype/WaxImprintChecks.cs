@@ -1,0 +1,140 @@
+using System;
+using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+#endif
+
+namespace Sealingwax.Prototype
+{
+    internal readonly struct WaxImprintProfile
+    {
+        internal const int SectionCount = 5;
+        private const float MinimumRelief = 0.5f;
+
+        internal readonly int RaisedSections;
+        internal readonly float MeanHeight;
+        internal readonly float MeanWidth;
+        internal bool Detected => RaisedSections >= 3;
+
+        private WaxImprintProfile(int raisedSections, float meanHeight, float meanWidth)
+        {
+            RaisedSections = raisedSections;
+            MeanHeight = meanHeight;
+            MeanWidth = meanWidth;
+        }
+
+        internal string Summary => $"{(Detected ? "凸部あり" : "凸部を確認できず")} "
+            + $"（{RaisedSections}/{SectionCount}断面、高さ {MeanHeight:F2} mm／幅 {MeanWidth:F2} mm）";
+
+        internal static WaxImprintProfile Read(WaxFluidSimulation fluid, float offset, float tilt)
+        {
+            var positions = new Vector4[fluid.Count];
+            fluid.Positions.GetData(positions, 0, 0, positions.Length);
+            return Measure(positions, fluid.GrooveWidth, offset, tilt);
+        }
+
+        private static WaxImprintProfile Measure(Vector4[] positions, float width, float offset, float tilt)
+        {
+            // Walk five transverse strips in the center of the stamp. Compare top
+            // particle centers against the higher of the two adjacent shoulders.
+            int grooveBins = Mathf.Max(1, Mathf.CeilToInt(width / WaxFluidSimulation.Spacing));
+            int bins = grooveBins + 4;
+            float binWidth = width / grooveBins;
+            float left = -width * 0.5f - 2f * binWidth;
+            const float stripWidth = 2.5f;
+            const float firstZ = -SectionCount * stripWidth * 0.5f;
+            float slope = Mathf.Tan(tilt);
+            var tops = new float[SectionCount * bins];
+            Array.Fill(tops, float.NegativeInfinity);
+
+            foreach (Vector4 position in positions)
+            {
+                float x = position.x - offset;
+                int bin = Mathf.FloorToInt((x - left) / binWidth);
+                int section = Mathf.FloorToInt((position.z - firstZ) / stripWidth);
+                if ((uint)bin >= (uint)bins || (uint)section >= (uint)SectionCount) continue;
+                int index = section * bins + bin;
+                tops[index] = Mathf.Max(tops[index], position.y - slope * x);
+            }
+
+            int raisedSections = 0;
+            float heightTotal = 0f, widthTotal = 0f;
+            for (int section = 0; section < SectionCount; section++)
+            {
+                int index = section * bins;
+                float leftShoulder = Mathf.Max(tops[index], tops[index + 1]);
+                float rightShoulder = Mathf.Max(tops[index + bins - 2], tops[index + bins - 1]);
+                if (float.IsNegativeInfinity(leftShoulder) || float.IsNegativeInfinity(rightShoulder)) continue;
+                float shoulder = Mathf.Max(leftShoulder, rightShoulder);
+
+                int run = 0, longestRun = 0;
+                float height = 0f;
+                for (int bin = 2; bin < 2 + grooveBins; bin++)
+                {
+                    float relief = tops[index + bin] - shoulder;
+                    height = Mathf.Max(height, relief);
+                    run = relief >= MinimumRelief ? run + 1 : 0;
+                    longestRun = Mathf.Max(longestRun, run);
+                }
+                float raisedWidth = longestRun * binWidth;
+                // Count a ridge only if at least half the designed width rises
+                // above both shoulders. A stray high particle cannot pass a 3 mm groove.
+                if (longestRun * 2 < grooveBins) continue;
+                raisedSections++;
+                heightTotal += height;
+                widthTotal += raisedWidth;
+            }
+
+            return raisedSections == 0 ? default
+                : new WaxImprintProfile(raisedSections, heightTotal / raisedSections, widthTotal / raisedSections);
+        }
+    }
+
+#if UNITY_EDITOR
+    public static class WaxImprintChecks
+    {
+        [MenuItem("シーリングワックス/検証/解像度：押印後の凹凸")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            fluid.ResetTrappedAirTrial(false);
+            Require(!WaxImprintProfile.Read(fluid, 0f, 0f).Detected, "押す前の平らな蝋を凸部として検出しました。");
+
+            const float pressedHeight = WaxFluidDemo.AirTrialEndHeight;
+            const float travelPerStep = WaxFluidDemo.AirTrialPressSpeed * WaxFluidSimulation.StepSeconds;
+            float height = WaxFluidDemo.AirTrialStartHeight;
+            while (height > pressedHeight)
+            {
+                height = Mathf.MoveTowards(height, pressedHeight, travelPerStep);
+                fluid.Step(true, height, 0f);
+            }
+            // Match the 05-3 cooling limit and readback cadence.
+            for (int interval = 0; interval < 80 && !fluid.CanReleaseHead; interval++)
+            {
+                for (int step = 0; step < 60; step++) fluid.Step(true, pressedHeight, 0f);
+                fluid.ReadThermalSummary();
+            }
+            Require(fluid.CanReleaseHead, "押印した蝋が40秒以内に固まりません。");
+
+            const float raisedHeight = 28f;
+            while (height < raisedHeight)
+            {
+                height = Mathf.MoveTowards(height, raisedHeight, travelPerStep);
+                fluid.Step(height < raisedHeight, height, 0f, releasing: true);
+            }
+
+            var profile = WaxImprintProfile.Read(fluid, 0f, 0f);
+            Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m
+                && fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits,
+                "押印・離型で質量または色の総量が変わりました。");
+            Require(profile.Detected, $"押印・固化・離型後の断面：{profile.Summary}");
+            Debug.Log($"解像度の検証に合格しました。幅3 mmの溝で{profile.Summary}。見え方は近接表示で確認してください。");
+        }
+    }
+#endif
+}

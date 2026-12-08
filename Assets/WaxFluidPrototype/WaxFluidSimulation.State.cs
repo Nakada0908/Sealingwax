@@ -82,15 +82,16 @@ namespace Sealingwax.Prototype
             ResetBubbles();
         }
 
-        // 05-2 の単色試験。仮の4層円盤、1.5g。初期状態として保存し R で同じ配置に戻す。
+        // 05-2 の単色試験。元の円盤の厚さを目安に6層、1.5g。R で同じ配置に戻す。
         internal void ResetSolidificationTrial()
         {
             pouredInitialBubbles = null;
-            const int layers = 4;
-            int perLayer = WaxBeadMelting.MaximumParticles / layers;
+            const int layers = 6;
+            int perLayer = (WaxBeadMelting.MaximumParticles + layers - 1) / layers;
             var candidates = new System.Collections.Generic.List<Vector3>();
-            for (int z = -12; z <= 12; z++)
-            for (int x = -12; x <= 12; x++) candidates.Add(new Vector3(x, 0f, z));
+            int extent = Mathf.CeilToInt(Mathf.Sqrt(perLayer / Mathf.PI));
+            for (int z = -extent; z <= extent; z++)
+            for (int x = -extent; x <= extent; x++) candidates.Add(new Vector3(x, 0f, z));
             candidates.Sort((a, b) =>
             {
                 int radius = a.sqrMagnitude.CompareTo(b.sqrMagnitude);
@@ -242,30 +243,42 @@ namespace Sealingwax.Prototype
 
         private void CreateInitialState(bool lowAmount = false)
         {
-            var positions = new System.Collections.Generic.List<Vector4>();
-            var random = new System.Random(165);
-            // 仮置きの蝋量: 粒子間隔・物性は共通にし、初期液滴の横幅で量を変える。
-            int horizontalRadius = lowAmount ? 4 : 7;
-            for (int y = -8; y <= 8; y++)
+            // Keep the previous drop proportions and choose the exact mass on the finer grid.
+            int count = lowAmount ? 1710 : WaxBeadMelting.MaximumParticles;
+            float horizontalRadius = (lowAmount ? 4 : 7) * PreviousSpacing;
+            const float verticalRadius = 8f * PreviousSpacing;
+            int horizontalExtent = Mathf.CeilToInt(horizontalRadius / Spacing) + 1;
+            int verticalExtent = Mathf.CeilToInt(verticalRadius / Spacing) + 1;
+            var candidates = new System.Collections.Generic.List<(Vector3 position, float distance)>();
+            for (int y = -verticalExtent; y <= verticalExtent; y++)
+            for (int z = -horizontalExtent; z <= horizontalExtent; z++)
+            for (int x = -horizontalExtent; x <= horizontalExtent; x++)
             {
-                for (int z = -horizontalRadius; z <= horizontalRadius; z++)
-                {
-                    for (int x = -horizontalRadius; x <= horizontalRadius; x++)
-                    {
-                        if ((x * x + z * z) / (float)(horizontalRadius * horizontalRadius) + y * y / 64f > 1f)
-                        {
-                            continue;
-                        }
-
-                        float dx = ((float)random.NextDouble() - 0.5f) * 0.14f;
-                        float dz = ((float)random.NextDouble() - 0.5f) * 0.14f;
-                        positions.Add(new Vector4(x * Spacing + dx, 15f + y * Spacing, z * Spacing + dz, 0f));
-                    }
-                }
+                var position = new Vector3(x, y, z) * Spacing;
+                float distance = (position.x * position.x + position.z * position.z) / (horizontalRadius * horizontalRadius)
+                    + position.y * position.y / (verticalRadius * verticalRadius);
+                candidates.Add((position, distance));
             }
-
-            initialPositions = positions.ToArray();
-            initialVelocities = new Vector4[initialPositions.Length];
+            // Break ties deterministically so a reset always creates the same trial.
+            candidates.Sort((a, b) =>
+            {
+                int distance = a.distance.CompareTo(b.distance);
+                if (distance != 0) return distance;
+                int y = a.position.y.CompareTo(b.position.y);
+                if (y != 0) return y;
+                int z = a.position.z.CompareTo(b.position.z);
+                return z != 0 ? z : a.position.x.CompareTo(b.position.x);
+            });
+            var random = new System.Random(165);
+            initialPositions = new Vector4[count];
+            initialVelocities = new Vector4[count];
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 position = candidates[i].position;
+                float dx = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * Spacing;
+                float dz = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * Spacing;
+                initialPositions[i] = new Vector4(position.x + dx, 15f + position.y, position.z + dz, 0f);
+            }
         }
     }
 }

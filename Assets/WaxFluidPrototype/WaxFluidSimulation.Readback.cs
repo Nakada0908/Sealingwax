@@ -1,3 +1,4 @@
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -6,6 +7,10 @@ namespace Sealingwax.Prototype
     // Asynchronous display samples and synchronous verification reads; preserve snapshot/version handling.
     internal sealed partial class WaxFluidSimulation
     {
+        private static readonly ProfilerMarker ThermalReadbackWait = new("Wax fluid: sync readback (temperature)");
+        private static readonly ProfilerMarker PourReadbackWait = new("Wax fluid: sync readback (poured count)");
+        private static readonly ProfilerMarker ColorReadbackWait = new("Wax fluid: sync readback (color totals)");
+
         // Like color totals, sample the active prefix without synchronizing the running GPU each frame.
         internal void UpdateThermalSummary()
         {
@@ -44,7 +49,10 @@ namespace Sealingwax.Prototype
 
         internal void ReadThermalSummary()
         {
-            if (Count > 0) ThermalState.GetData(thermalReadback, 0, 0, Count);
+            if (Count > 0)
+            {
+                using (ThermalReadbackWait.Auto()) ThermalState.GetData(thermalReadback, 0, 0, Count);
+            }
             SummarizeThermalState(Count);
         }
 
@@ -114,7 +122,7 @@ namespace Sealingwax.Prototype
 
         internal int ReadPouredCount()
         {
-            pourCount.GetData(countReadback);
+            using (PourReadbackWait.Auto()) pourCount.GetData(countReadback);
             PouredCount = countReadback[0];
             return PouredCount;
         }
@@ -157,7 +165,7 @@ namespace Sealingwax.Prototype
                 colorReadbackCount = Count;
                 colorReadbackExpected = ExpectedRedUnits;
                 colorReadbackVersion = stateVersion;
-                colorReadbackRequest = AsyncGPUReadback.Request(RedUnits);
+                colorReadbackRequest = AsyncGPUReadback.Request(RedUnits, colorReadbackCount * sizeof(int), 0);
                 colorReadbackPending = true;
             }
             else
@@ -171,7 +179,7 @@ namespace Sealingwax.Prototype
             long sum = 0;
             if (Count > 0)
             {
-                RedUnits.GetData(colorReadback, 0, 0, Count);
+                using (ColorReadbackWait.Auto()) RedUnits.GetData(colorReadback, 0, 0, Count);
                 for (int i = 0; i < Count; i++)
                 {
                     sum += colorReadback[i];

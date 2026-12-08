@@ -1,4 +1,5 @@
 using System;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -8,12 +9,13 @@ namespace Sealingwax.Prototype
     internal sealed partial class WaxFluidSimulation : IDisposable
     {
         internal const float StepSeconds = 1f / 120f;
-        internal const float Spacing = 1.12f;
-        internal const float ParticleRadius = 0.53f;
+        internal const float PreviousSpacing = 1.12f;
+        internal const float Spacing = 0.75f;
+        internal const float ParticleRadius = Spacing * (0.53f / PreviousSpacing);
         internal const float StampRadius = 12.5f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
-        // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで (1.12 / 2 mm)。
+        // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。
         internal const float HeadAdhesionRange = Spacing;
         internal const float HeadAdhesionTravel = GrooveDepth;
         // 仮置き: 03-1 の浅いスプーン。内面 y = 底 + 曲率 * (x² + z²)、単位 mm。
@@ -27,6 +29,9 @@ namespace Sealingwax.Prototype
         private const float PourReadbackInterval = 0.2f;
         private const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
+        private static readonly ProfilerMarker StepMarker = new("Wax fluid: fixed step");
+        private static readonly ProfilerMarker DensityMarker = new("Wax fluid: density and boundaries");
+        private static readonly ProfilerMarker FinishMarker = new("Wax fluid: velocity, bubbles and color");
         internal const int Iterations = 3;
 
         private static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
@@ -79,7 +84,8 @@ namespace Sealingwax.Prototype
         private float previousStampHeight;
         private float headReleaseTravel;
         private int particleGroups;
-        private int gridGroups;
+        private int previousGridCount;
+        private int previousGridGroups;
         private int predict;
         private int clearGrid;
         private int fillGrid;
@@ -89,9 +95,8 @@ namespace Sealingwax.Prototype
         private int calculateVelocity;
         private int applyViscosity;
         private int moveSpoon;
-        private int prepareColorExchange;
         private int exchangeColors;
-        private int applyColorExchange;
+        private int commitParticles;
 
         internal ComputeBuffer Positions { get; private set; }
         internal ComputeBuffer RedUnits { get; private set; }
@@ -197,9 +202,10 @@ namespace Sealingwax.Prototype
             {
                 return; // A zero-group dispatch is invalid on some graphics APIs.
             }
+            using var stepScope = StepMarker.Auto();
             solver.SetInt("_StampActive", active ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
-            solver.SetFloat("_StampTilt", stampTiltRadians);
+            solver.SetFloat("_StampSlope", Mathf.Tan(stampTiltRadians));
             solver.SetFloat("_StampOffset", stampOffset);
             solver.SetFloat("_HeadLift", lift);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
@@ -209,27 +215,39 @@ namespace Sealingwax.Prototype
             solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
-            for (int i = 0; i < Iterations; i++)
+            using (DensityMarker.Auto())
             {
-                RebuildGrid();
-                solver.Dispatch(calculateLambda, particleGroups, 1, 1);
-                solver.Dispatch(calculateCorrection, particleGroups, 1, 1);
-                solver.Dispatch(applyCorrection, particleGroups, 1, 1);
+                for (int i = 0; i < Iterations; i++)
+                {
+                    RebuildGrid();
+                    solver.Dispatch(calculateLambda, particleGroups, 1, 1);
+                    solver.Dispatch(calculateCorrection, particleGroups, 1, 1);
+                    solver.Dispatch(applyCorrection, particleGroups, 1, 1);
+                }
             }
 
+            using var finishScope = FinishMarker.Auto();
+            // Integer conservation guarantees a batch at either color extreme is uniform.
+            bool exchangeEnabled = ExpectedRedUnits > 0 && ExpectedRedUnits < (long)Count * WaxParticleColor.Units;
+            solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
-            solver.Dispatch(prepareColorExchange, particleGroups, 1, 1);
-            solver.Dispatch(exchangeColors, particleGroups, 1, 1);
-            solver.Dispatch(applyColorExchange, particleGroups, 1, 1);
+            if (exchangeEnabled) solver.Dispatch(exchangeColors, particleGroups, 1, 1);
+            solver.Dispatch(commitParticles, particleGroups, 1, 1);
         }
 
         private void RebuildGrid()
         {
-            solver.Dispatch(clearGrid, gridGroups, 1, 1);
+            if (previousGridCount > 0)
+            {
+                solver.SetInt("_PreviousGridCount", previousGridCount);
+                solver.Dispatch(clearGrid, previousGridGroups, 1, 1);
+            }
             solver.Dispatch(fillGrid, particleGroups, 1, 1);
+            previousGridCount = Count;
+            previousGridGroups = particleGroups;
         }
     }
 }

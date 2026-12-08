@@ -100,7 +100,7 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetMelting();
             var solid = new Vector4(0f, WaxFluidSimulation.ParticleRadius, 0f, 1f);
-            var liquid = new Vector4(0f, WaxFluidSimulation.ParticleRadius + 0.8f, 0f, 1f);
+            var liquid = new Vector4(0f, WaxFluidSimulation.ParticleRadius + 0.75f * WaxFluidSimulation.Spacing, 0f, 1f);
             Require(fluid.TryAppendParticles(new[] { solid }, 1, new[] { WaxParticleColor.Units }, 25f)
                 && fluid.TryAppendParticles(new[] { liquid }, 1, new[] { 0 }, 80f)
                 && fluid.CapturePouredWax(), "固液接触の検証を準備できません。");
@@ -126,7 +126,7 @@ namespace Sealingwax.Prototype
             float y = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * x * x
                 + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
                     * WaxFluidSimulation.SpoonCurvature * x * x);
-            var initial = new[] { new Vector4(x, y, 0f, 0f), new Vector4(-6f, 0.53f, 0f, 1f) };
+            var initial = new[] { new Vector4(x, y, 0f, 0f), new Vector4(-6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
             Require(fluid.TryAppendParticles(initial, 2, null, 25f), "スプーン内の固化蝋を準備できません。");
             fluid.SetStirrer(true, new Vector3(x, y, 0f), Vector3.forward * 24f);
             Steps(fluid, 120);
@@ -149,9 +149,9 @@ namespace Sealingwax.Prototype
         private static void CheckWaitingBeforePress(WaxFluidSimulation fluid)
         {
             var points = new List<Vector4>();
-            for (int y = 0; y < 4; y++)
-            for (int z = -3; z <= 3; z++)
-            for (int x = -3; x <= 3; x++)
+            for (int y = 0; y < 6; y++)
+            for (int z = -5; z <= 5; z++)
+            for (int x = -5; x <= 5; x++)
                 points.Add(new Vector4(x * WaxFluidSimulation.Spacing, WaxFluidSimulation.ParticleRadius
                     + y * WaxFluidSimulation.Spacing, z * WaxFluidSimulation.Spacing, 1f));
             var initial = points.ToArray();

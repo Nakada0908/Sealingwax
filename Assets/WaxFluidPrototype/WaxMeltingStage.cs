@@ -148,9 +148,10 @@ namespace Sealingwax.Prototype
         private static Vector3[] CreateParticleOffsets()
         {
             var candidates = new List<Vector3>();
-            for (int y = -4; y <= 4; y++)
-            for (int z = -4; z <= 4; z++)
-            for (int x = -4; x <= 4; x++)
+            int radius = Mathf.CeilToInt(Mathf.Pow(WaxBeadMelting.ParticlesPerBead * 3f / (4f * Mathf.PI), 1f / 3f));
+            for (int y = -radius; y <= radius; y++)
+            for (int z = -radius; z <= radius; z++)
+            for (int x = -radius; x <= radius; x++)
             {
                 candidates.Add(new Vector3(x, y, z) * WaxFluidSimulation.Spacing);
             }

@@ -8,10 +8,8 @@ namespace Sealingwax.Prototype
         internal void Initialize(ComputeShader source)
         {
             solver = UnityEngine.Object.Instantiate(source);
-            CreateInitialState();
             // 仮: 従来の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
-            int backgroundCapacity = BackgroundLayers * (2 * BackgroundGridRadius + 1) * (2 * BackgroundGridRadius + 1);
-            Capacity = initialPositions.Length + backgroundCapacity;
+            Capacity = WaxBeadMelting.MaximumParticles + BackgroundParticles;
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new int[Capacity];
             thermalReadback = new Vector4[Capacity];
@@ -20,7 +18,7 @@ namespace Sealingwax.Prototype
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
             int cellCount = gridSize.x * gridSize.y * gridSize.z;
-            gridGroups = (cellCount + ThreadsPerGroup - 1) / ThreadsPerGroup;
+            previousGridCount = previousGridGroups = 0;
 
             // Preserve the sufficient-amount capacity; low-amount and melting modes use an active prefix.
             Positions = new ComputeBuffer(Capacity, sizeof(float) * 4);
@@ -28,8 +26,13 @@ namespace Sealingwax.Prototype
             velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
             scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
             lambdas = new ComputeBuffer(Capacity, sizeof(float));
-            cellHeads = new ComputeBuffer(cellCount, sizeof(int));
-            next = new ComputeBuffer(Capacity, sizeof(int));
+            // Each grid has a second list containing only solid particles in the same cell.
+            int solidFlagIndex = cellCount * 2;
+            cellHeads = new ComputeBuffer(solidFlagIndex + 1, sizeof(int));
+            var emptyHeads = new int[solidFlagIndex + 1];
+            System.Array.Fill(emptyHeads, -1, 0, solidFlagIndex);
+            cellHeads.SetData(emptyHeads);
+            next = new ComputeBuffer(Capacity * 2, sizeof(int));
             pourCount = new ComputeBuffer(1, sizeof(int));
             RedUnits = new ComputeBuffer(Capacity, sizeof(int));
             colorDelta = new ComputeBuffer(Capacity, sizeof(int));
@@ -38,13 +41,18 @@ namespace Sealingwax.Prototype
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
 
             solver.SetInt("_CellCount", cellCount);
+            solver.SetInt("_ParticleCapacity", Capacity);
             solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
             solver.SetVector("_DomainMin", DomainMin);
             solver.SetVector("_DomainMax", DomainMax);
             solver.SetFloat("_Spacing", Spacing);
             solver.SetFloat("_Radius", ParticleRadius);
             solver.SetFloat("_Support", Support);
-            solver.SetFloat("_InverseRestDensity", 1f / RestDensity());
+            solver.SetFloat("_InverseSupport", 1f / Support);
+            solver.SetFloat("_InverseSupportSquared", 1f / (Support * Support));
+            float restDensity = RestDensity();
+            solver.SetFloat("_GradientNormalization", -45f * 64f / (315f * Support * restDensity));
+            solver.SetFloat("_InverseRestDensity", 1f / restDensity);
             solver.SetFloat("_Step", StepSeconds);
             solver.SetFloat("_Gravity", 180f);
             solver.SetFloat("_AmbientTemperature", WaxThermalModel.AmbientTemperature);
@@ -54,8 +62,8 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_AirExchange", WaxThermalModel.AirExchange);
             solver.SetFloat("_SpoonExchange", WaxThermalModel.SpoonExchange);
             solver.SetFloat("_HeadExchange", WaxThermalModel.HeadExchange);
-            // 仮の接触判定幅 (mm)。粒子の表面から1粒子間隔以内を接触層として扱う。
-            solver.SetFloat("_ThermalContactRange", Spacing);
+            // 05-1 の接触判定幅 (mm) は解像度変更前の物理距離を維持する。
+            solver.SetFloat("_ThermalContactRange", PreviousSpacing);
             solver.SetFloat("_ViscosityReferenceTemperature", WaxThermalModel.ReferenceTemperature);
             solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale);
             solver.SetFloat("_MinimumViscosity", WaxThermalModel.MinimumViscosity);
@@ -81,20 +89,21 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ColorDiffusion", 0.02f);
             solver.SetFloat("_ColorStirring", 12f);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_ThermalState", ThermalState));
-            clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
-            fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
+            clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
+            fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
             applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
-            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState), ("_PourCount", pourCount));
+            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState), ("_PourCount", pourCount), ("_ColorDelta", colorDelta));
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
-            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_Viscosity", viscosity), ("_ThermalState", ThermalState));
+            applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
+                ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),
+                ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
-            prepareColorExchange = Bind("PrepareColorExchange", ("_Predicted", predicted), ("_CellHeads", cellHeads),
-                ("_Next", next), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights), ("_ThermalState", ThermalState));
-            applyColorExchange = Bind("ApplyColorExchange", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta));
+            commitParticles = Bind("CommitParticles", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta),
+                ("_Positions", Positions), ("_Predicted", predicted));
             InitializeBubbles();
             Reset();
         }
@@ -102,6 +111,11 @@ namespace Sealingwax.Prototype
         public void Dispose()
         {
             DisposeBubbles();
+            if (airReadbackPending)
+            {
+                if (!airReadback.done) airReadback.WaitForCompletion();
+                airReadbackPending = false;
+            }
             if (thermalReadbackPending)
             {
                 if (!thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();
@@ -162,7 +176,6 @@ namespace Sealingwax.Prototype
 
         private static float RestDensity()
         {
-            float coefficient = 315f / (64f * Mathf.PI * Support * Support * Support);
             float density = 0f;
             for (int z = -2; z <= 2; z++)
             {
@@ -171,7 +184,7 @@ namespace Sealingwax.Prototype
                     for (int x = -2; x <= 2; x++)
                     {
                         float weight = Mathf.Max(0f, 1f - (x * x + y * y + z * z) * Spacing * Spacing / (Support * Support));
-                        density += coefficient * weight * weight * weight;
+                        density += weight * weight * weight;
                     }
                 }
             }

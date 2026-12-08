@@ -77,9 +77,9 @@ namespace Sealingwax.Prototype
             Require(liquidParticles == beforeStop && model.SolidGrams == solidBeforeStop, "生成失敗時に固形分が消えました。");
             accept = true;
             steps(1800);
-            Require(liquidParticles == 1500 && model.SolidGrams == 0m, "全量が液体になりませんでした。");
+            Require(liquidParticles == WaxBeadMelting.MaximumParticles && model.SolidGrams == 0m, "全量が液体になりませんでした。");
             steps(600);
-            Require(liquidParticles == 1500, "完了後に液体が増えました。");
+            Require(liquidParticles == WaxBeadMelting.MaximumParticles, "完了後に液体が増えました。");
 
             // Reset from a completed batch and then from a partially melted batch.
             for (int trial = 0; trial < 2; trial++)
