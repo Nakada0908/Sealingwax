@@ -83,7 +83,7 @@ namespace Sealingwax.Prototype
             }
             catch (Exception error)
             {
-                startupError = error.Message;
+                startupError = "流体試作デモを開始できませんでした。\n詳細はコンソールを確認してください。";
                 Debug.LogException(error, this);
                 ReleaseResources();
             }
@@ -151,83 +151,83 @@ namespace Sealingwax.Prototype
             else if (fluid != null)
             {
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
-                GUILayout.Label("Wax fluid 02-3 measurement", statusStyle);
-                GUILayout.Label($"Wax: {(lowAmount ? "Low" : "Sufficient")} | Groove {fluid.GrooveWidth:F1} x {WaxFluidSimulation.GrooveDepth:F1} mm | Min gap preset {LoweredStampHeights[gapIndex]:F1} mm (provisional)");
-                GUILayout.Label($"{fluid.Count:N0} particles | {simulatedTime:F1} s | Gap center {stampHeight:F2} / plane edge {CurrentHeadPlaneMinimumGap:F2} mm");
-                GUILayout.Label($"Tilt {stampTiltDegrees:F0} deg   |   Press speed {PressSpeeds[pressSpeedIndex]:F0} mm/s");
-                GUILayout.Label($"Spacing {WaxFluidSimulation.Spacing:F2} mm | Collision radius {WaxFluidSimulation.ParticleRadius:F2} mm | {(surfaceMode ? "Surface" : "Spheres")}");
+                GUILayout.Label("蝋の流体試作 02-3 計測", statusStyle);
+                GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | 溝 幅{fluid.GrooveWidth:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm | 最小隙間設定 {LoweredStampHeights[gapIndex]:F1}mm（仮）");
+                GUILayout.Label($"{fluid.Count:N0} 粒子 | 経過 {simulatedTime:F1}秒 | 隙間 中央 {stampHeight:F2}／平面端 {CurrentHeadPlaneMinimumGap:F2}mm");
+                GUILayout.Label($"傾き {stampTiltDegrees:F0}°   |   押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s");
+                GUILayout.Label($"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm | {(surfaceMode ? "表面表示" : "粒子表示")}");
                 var timing = frameWindow.Summarize();
-                GUILayout.Label($"Frame interval ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity}): median {timing.median:F2} / p95 {timing.p95:F2} ms");
-                GUILayout.Label($"{demoCamera.pixelWidth} x {demoCamera.pixelHeight} | Render scale {RenderScale:F2} | 60 fps budget - p95: {(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")} ms (includes waits)");
+                GUILayout.Label($"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms");
+                GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2} | 60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）");
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("1  Sufficient wax"))
+                if (GUILayout.Button("1 蝋：十分"))
                 {
                     SelectAmount(false);
                 }
-                if (GUILayout.Button("2  Low wax"))
+                if (GUILayout.Button("2 蝋：少量"))
                 {
                     SelectAmount(true);
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(pressed ? "Space  Raise" : "Space  Press"))
+                if (GUILayout.Button("Space 押す／上げる"))
                 {
                     TogglePress();
                 }
-                if (GUILayout.Button("R  Reset"))
+                if (GUILayout.Button("R リセット"))
                 {
                     ResetTrial();
                 }
-                if (GUILayout.Button(paused ? "P  Resume" : "P  Pause"))
+                if (GUILayout.Button(paused ? "P 再開" : "P 一時停止"))
                 {
                     TogglePause();
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(topView ? "V  Angled view" : "V  Top view"))
+                if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点"))
                 {
                     ToggleCamera();
                 }
-                if (GUILayout.Button(showHead ? "H  Hide head" : "H  Show head"))
+                if (GUILayout.Button(showHead ? "H ヘッドを隠す" : "H ヘッドを表示"))
                 {
                     ToggleHead();
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("G  Groove width"))
+                if (GUILayout.Button("G 溝幅"))
                 {
                     CycleGrooveWidth();
                 }
-                if (GUILayout.Button("B  Minimum gap"))
+                if (GUILayout.Button("B 隙間"))
                 {
                     CycleGap();
                 }
-                if (GUILayout.Button(surfaceMode ? "F  Spheres" : "F  Surface"))
+                if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示"))
                 {
                     ToggleDisplayMode();
                 }
                 GUILayout.EndHorizontal();
-                if (GUILayout.Button("M  Dump measurement summary"))
+                if (GUILayout.Button("M 計測結果を出す"))
                 {
                     DumpMeasurement("manual");
                     ResetMeasurements();
                 }
-                GUILayout.Label("Full press: auto pause + hide head. R: replay selected settings.");
-                GUILayout.Label("Changing test/view settings clears the 300-frame window.");
+                GUILayout.Label("押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。");
+                GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。");
                 if (surfaceRenderer.Error != null)
                 {
                     GUILayout.Label(surfaceRenderer.Error);
                 }
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Q  Tilt -"))
+                if (GUILayout.Button("Q 傾き－"))
                 {
                     AdjustStampTilt(-StampTiltStepDegrees);
                 }
-                if (GUILayout.Button("E  Tilt +"))
+                if (GUILayout.Button("E 傾き＋"))
                 {
                     AdjustStampTilt(StampTiltStepDegrees);
                 }
-                if (GUILayout.Button("S  Speed"))
+                if (GUILayout.Button("S 速さ"))
                 {
                     CyclePressSpeed();
                 }
