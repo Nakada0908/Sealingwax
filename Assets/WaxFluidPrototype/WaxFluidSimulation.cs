@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
@@ -15,6 +16,11 @@ namespace Sealingwax.Prototype
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 3f;
         internal const float SpoonCurvature = 0.025f;
+        // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
+        internal const float StirrerRadius = 3.5f;
+        internal const float StirrerLength = 12f;
+        private const float StirrerDrag = 80f;
+        private const float PourReadbackInterval = 0.2f;
         private const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
         internal const int Iterations = 3;
@@ -29,6 +35,16 @@ namespace Sealingwax.Prototype
         private ComputeBuffer lambdas;
         private ComputeBuffer cellHeads;
         private ComputeBuffer next;
+        private ComputeBuffer pourCount;
+        private readonly int[] countReadback = new int[1];
+        private Vector4[] zeroVelocities;
+        private Vector4[] pouredInitialPositions;
+        private Vector4[] pouredInitialVelocities;
+        private AsyncGPUReadbackRequest pourReadback;
+        private bool pourReadbackPending;
+        private int stateVersion;
+        private int pourReadbackVersion;
+        private float nextPourReadbackTime;
         private Vector4[] initialPositions;
         private Vector4[] initialVelocities;
         private bool spoonActive;
@@ -42,12 +58,17 @@ namespace Sealingwax.Prototype
         private int applyCorrection;
         private int calculateVelocity;
         private int applyViscosity;
+        private int moveSpoon;
 
         internal ComputeBuffer Positions { get; private set; }
         // Only the active prefix is simulated and rendered. Capacity never changes after Initialize.
         internal int Count { get; private set; }
         internal int Capacity { get; private set; }
         internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
+        internal int PouredCount { get; private set; }
+        internal bool HasPouredInitialState => pouredInitialPositions != null;
+        internal Matrix4x4 SpoonToWorld { get; private set; } = Matrix4x4.identity;
+        internal Quaternion SpoonRotation { get; private set; } = Quaternion.identity;
 
         internal void SetGrooveWidth(float width)
         {
@@ -60,6 +81,7 @@ namespace Sealingwax.Prototype
             solver = UnityEngine.Object.Instantiate(source);
             CreateInitialState();
             Capacity = initialPositions.Length;
+            zeroVelocities = new Vector4[Capacity];
 
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
@@ -74,6 +96,7 @@ namespace Sealingwax.Prototype
             lambdas = new ComputeBuffer(Capacity, sizeof(float));
             cellHeads = new ComputeBuffer(cellCount, sizeof(int));
             next = new ComputeBuffer(Capacity, sizeof(int));
+            pourCount = new ComputeBuffer(1, sizeof(int));
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
@@ -92,6 +115,9 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_SpoonRadius", SpoonRadius);
             solver.SetFloat("_SpoonBaseHeight", SpoonBaseHeight);
             solver.SetFloat("_SpoonCurvature", SpoonCurvature);
+            solver.SetFloat("_StirrerRadius", StirrerRadius);
+            solver.SetFloat("_StirrerLength", StirrerLength);
+            solver.SetFloat("_StirrerDrag", StirrerDrag);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
@@ -99,18 +125,35 @@ namespace Sealingwax.Prototype
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch));
             applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch));
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch));
-            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next));
+            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_PourCount", pourCount));
+            moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             Reset();
         }
 
-        internal void Reset(bool lowAmount = false)
+        internal void Reset(bool lowAmount = false, bool usePresetAmount = false)
         {
-            CreateInitialState(lowAmount);
+            if (usePresetAmount)
+            {
+                pouredInitialPositions = null;
+                pouredInitialVelocities = null;
+            }
             spoonActive = false;
             solver.SetInt("_SpoonActive", 0);
-            SetActiveCount(initialPositions.Length);
-            Positions.SetData(initialPositions);
-            velocities.SetData(initialVelocities);
+            solver.SetInt("_StirrerActive", 0);
+            ResetPourCount();
+            if (HasPouredInitialState)
+            {
+                SetActiveCount(pouredInitialPositions.Length);
+                Positions.SetData(pouredInitialPositions);
+                velocities.SetData(pouredInitialVelocities);
+            }
+            else
+            {
+                CreateInitialState(lowAmount);
+                SetActiveCount(initialPositions.Length);
+                Positions.SetData(initialPositions);
+                velocities.SetData(initialVelocities);
+            }
         }
 
         internal void ResetMelting()
@@ -121,20 +164,142 @@ namespace Sealingwax.Prototype
             }
             spoonActive = true;
             solver.SetInt("_SpoonActive", 1);
+            solver.SetInt("_StirrerActive", 0);
+            pouredInitialPositions = null;
+            pouredInitialVelocities = null;
             SetActiveCount(0);
+            ResetPourCount();
+            SetSpoonPose(0f, 0f);
+        }
+
+        internal void SetSpoonPose(float tiltDegrees, float offset)
+        {
+            Matrix4x4 previous = SpoonToWorld;
+            SpoonRotation = Quaternion.Euler(0f, 0f, tiltDegrees);
+            // 仮: 傾けると持ち上げて横へ寄せ、低い縁を床より上・スタンプ付近に保つ。
+            float lift = SpoonRadius * Mathf.Sin(tiltDegrees * Mathf.Deg2Rad);
+            Vector3 pivot = new(offset + lift, SpoonBaseHeight + lift, 0f);
+            SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
+                * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);
+            solver.SetMatrix("_SpoonToWorld", SpoonToWorld);
+            solver.SetMatrix("_WorldToSpoon", SpoonToWorld.inverse);
+            solver.SetInt("_PourEnabled", tiltDegrees > 0f ? 1 : 0);
+            if (spoonActive && Count > 0)
+            {
+                // Carry only the contained liquid with the moving spoon; poured wax stays in world space.
+                solver.SetMatrix("_SpoonMotion", SpoonToWorld * previous.inverse);
+                solver.Dispatch(moveSpoon, particleGroups, 1, 1);
+            }
+            solver.SetInt("_StirrerActive", 0); // Refreshed with the rod's new pose before the next step.
+        }
+
+        internal void SetStirrer(bool active, Vector3 localPosition, Vector3 localVelocity)
+        {
+            solver.SetInt("_StirrerActive", active && spoonActive ? 1 : 0);
+            solver.SetVector("_StirrerPosition", SpoonToWorld.MultiplyPoint3x4(localPosition));
+            solver.SetVector("_StirrerVelocity", SpoonToWorld.MultiplyVector(localVelocity));
+            solver.SetVector("_StirrerAxis", SpoonRotation * Vector3.up);
+        }
+
+        // Poll a single GPU counter without stalling the running trial. The displayed split can lag briefly;
+        // both portions always use the same count, so their sum remains exactly the active liquid mass.
+        internal void UpdatePouredCount()
+        {
+            if (pourReadbackPending)
+            {
+                if (!pourReadback.done)
+                {
+                    return;
+                }
+                if (pourReadbackVersion == stateVersion)
+                {
+                    if (pourReadback.hasError)
+                    {
+                        ReadPouredCount();
+                    }
+                    else
+                    {
+                        PouredCount = Mathf.Clamp(Mathf.Max(PouredCount, pourReadback.GetData<int>()[0]), 0, Count);
+                    }
+                }
+                pourReadbackPending = false;
+            }
+            if (!spoonActive || Time.unscaledTime < nextPourReadbackTime)
+            {
+                return;
+            }
+            nextPourReadbackTime = Time.unscaledTime + PourReadbackInterval;
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                pourReadback = AsyncGPUReadback.Request(pourCount);
+                pourReadbackVersion = stateVersion;
+                pourReadbackPending = true;
+            }
+            else
+            {
+                ReadPouredCount();
+            }
+        }
+
+        internal int ReadPouredCount()
+        {
+            pourCount.GetData(countReadback);
+            PouredCount = countReadback[0];
+            return PouredCount;
+        }
+
+        internal bool CapturePouredWax()
+        {
+            if (!spoonActive || Count == 0)
+            {
+                return false;
+            }
+            // A one-time readback on mode change preserves the actual pool, including falling droplets.
+            var positions = new Vector4[Count];
+            var speeds = new Vector4[Count];
+            Positions.GetData(positions, 0, 0, Count);
+            velocities.GetData(speeds, 0, 0, Count);
+            int poured = 0;
+            for (int i = 0; i < Count; i++)
+            {
+                if (positions[i].w < 0.5f)
+                {
+                    continue;
+                }
+                positions[poured] = positions[i];
+                speeds[poured++] = speeds[i];
+            }
+            if (poured == 0)
+            {
+                return false;
+            }
+            Array.Resize(ref positions, poured);
+            Array.Resize(ref speeds, poured);
+            pouredInitialPositions = positions;
+            pouredInitialVelocities = speeds;
+            return true;
+        }
+
+        private void ResetPourCount()
+        {
+            stateVersion++;
+            PouredCount = 0;
+            countReadback[0] = 0;
+            pourCount.SetData(countReadback);
+            nextPourReadbackTime = 0f;
         }
 
         internal bool TryAppendParticles(Vector4[] positions, int count)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
-                || count > initialVelocities.Length)
+                || count > zeroVelocities.Length)
             {
                 return false;
             }
 
             // Write only the new tail: moving liquid is never read back or overwritten.
             Positions.SetData(positions, 0, Count, count);
-            velocities.SetData(initialVelocities, 0, Count, count);
+            velocities.SetData(zeroVelocities, 0, Count, count);
             SetActiveCount(Count + count);
             return true;
         }
@@ -172,6 +337,14 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            if (pourReadbackPending)
+            {
+                if (!pourReadback.done)
+                {
+                    pourReadback.WaitForCompletion();
+                }
+                pourReadbackPending = false;
+            }
             Positions?.Release();
             predicted?.Release();
             velocities?.Release();
@@ -179,6 +352,7 @@ namespace Sealingwax.Prototype
             lambdas?.Release();
             cellHeads?.Release();
             next?.Release();
+            pourCount?.Release();
 
             if (solver != null)
             {
