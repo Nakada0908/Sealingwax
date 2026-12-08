@@ -9,6 +9,8 @@ namespace Sealingwax.Prototype
         internal const float Spacing = 1.12f;
         internal const float ParticleRadius = 0.53f;
         internal const float StampRadius = 12.5f;
+        internal const float GrooveWidth = 3f;
+        internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
         private const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
         private const int Iterations = 3;
@@ -47,9 +49,9 @@ namespace Sealingwax.Prototype
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
             int cellCount = gridSize.x * gridSize.y * gridSize.z;
-            particleGroups = (Count + ThreadsPerGroup - 1) / ThreadsPerGroup;
             gridGroups = (cellCount + ThreadsPerGroup - 1) / ThreadsPerGroup;
 
+            // Allocate for the sufficient-amount preset; the low preset uses only its active prefix.
             Positions = new ComputeBuffer(Count, sizeof(float) * 4);
             predicted = new ComputeBuffer(Count, sizeof(float) * 4);
             velocities = new ComputeBuffer(Count, sizeof(float) * 4);
@@ -58,7 +60,6 @@ namespace Sealingwax.Prototype
             cellHeads = new ComputeBuffer(cellCount, sizeof(int));
             next = new ComputeBuffer(Count, sizeof(int));
 
-            solver.SetInt("_ParticleCount", Count);
             solver.SetInt("_CellCount", cellCount);
             solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
             solver.SetVector("_DomainMin", DomainMin);
@@ -71,6 +72,8 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_Gravity", 180f);
             solver.SetFloat("_Viscosity", 0.42f);
             solver.SetFloat("_StampRadius", StampRadius);
+            solver.SetFloat("_GrooveWidth", GrooveWidth);
+            solver.SetFloat("_GrooveDepth", GrooveDepth);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
@@ -82,8 +85,11 @@ namespace Sealingwax.Prototype
             Reset();
         }
 
-        internal void Reset()
+        internal void Reset(bool lowAmount = false)
         {
+            CreateInitialState(lowAmount);
+            particleGroups = (Count + ThreadsPerGroup - 1) / ThreadsPerGroup;
+            solver.SetInt("_ParticleCount", Count);
             Positions.SetData(initialPositions);
             velocities.SetData(initialVelocities);
         }
@@ -146,17 +152,19 @@ namespace Sealingwax.Prototype
             solver.Dispatch(fillGrid, particleGroups, 1, 1);
         }
 
-        private void CreateInitialState()
+        private void CreateInitialState(bool lowAmount = false)
         {
             var positions = new System.Collections.Generic.List<Vector4>();
             var random = new System.Random(165);
+            // 仮置きの蝋量: 粒子間隔・物性は共通にし、初期液滴の横幅で量を変える。
+            int horizontalRadius = lowAmount ? 4 : 7;
             for (int y = -8; y <= 8; y++)
             {
-                for (int z = -5; z <= 5; z++)
+                for (int z = -horizontalRadius; z <= horizontalRadius; z++)
                 {
-                    for (int x = -5; x <= 5; x++)
+                    for (int x = -horizontalRadius; x <= horizontalRadius; x++)
                     {
-                        if ((x * x + z * z) / 25f + y * y / 64f > 1f)
+                        if ((x * x + z * z) / (float)(horizontalRadius * horizontalRadius) + y * y / 64f > 1f)
                         {
                             continue;
                         }

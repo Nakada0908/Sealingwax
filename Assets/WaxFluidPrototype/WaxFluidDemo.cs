@@ -34,6 +34,7 @@ namespace Sealingwax.Prototype
         private bool paused;
         private bool showHead = true;
         private bool topView;
+        private bool lowAmount;
         private string startupError;
         private GUIStyle statusStyle;
 
@@ -93,7 +94,7 @@ namespace Sealingwax.Prototype
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16, 16, 390, 147), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16, 16, 420, 205), GUI.skin.box);
             if (startupError != null)
             {
                 GUILayout.Label(startupError);
@@ -102,7 +103,18 @@ namespace Sealingwax.Prototype
             {
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
                 GUILayout.Label("Wax fluid prototype", statusStyle);
+                GUILayout.Label($"Wax: {(lowAmount ? "Low" : "Sufficient")}   |   Groove {WaxFluidSimulation.GrooveWidth:F1} x {WaxFluidSimulation.GrooveDepth:F1} mm (top guide)");
                 GUILayout.Label($"{fluid.Count:N0} particles   |   {simulatedTime:F1} s   |   gap {stampHeight:F1} mm");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("1  Sufficient wax"))
+                {
+                    SelectAmount(false);
+                }
+                if (GUILayout.Button("2  Low wax"))
+                {
+                    SelectAmount(true);
+                }
+                GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button(pressed ? "Space  Raise" : "Space  Press"))
                 {
@@ -167,11 +179,25 @@ namespace Sealingwax.Prototype
             {
                 showHead = !showHead;
             }
+            if (keyboard.digit1Key.wasPressedThisFrame)
+            {
+                SelectAmount(false);
+            }
+            if (keyboard.digit2Key.wasPressedThisFrame)
+            {
+                SelectAmount(true);
+            }
+        }
+
+        private void SelectAmount(bool useLowAmount)
+        {
+            lowAmount = useLowAmount;
+            ResetTrial();
         }
 
         private void ResetTrial()
         {
-            fluid.Reset();
+            fluid.Reset(lowAmount);
             accumulator = 0f;
             simulatedTime = 0f;
             stampHeight = RaisedStampHeight;
@@ -205,9 +231,17 @@ namespace Sealingwax.Prototype
             tray.transform.localPosition = new Vector3(0f, -1f, 0f);
             tray.transform.localScale = new Vector3(62f, 2f, 62f);
 
-            stamp = CreateProp("Flat Stamp (25 mm)", PrimitiveType.Cylinder, stampMaterial);
+            stamp = CreateProp("Grooved Stamp (25 mm; top guide)", PrimitiveType.Cylinder, stampMaterial);
             stamp.transform.localPosition = Vector3.up * (stampHeight + StampThickness * 0.5f);
             stamp.transform.localScale = new Vector3(2f * WaxFluidSimulation.StampRadius, StampThickness * 0.5f, 2f * WaxFluidSimulation.StampRadius);
+
+            // Mark the groove on top so it is visible from both cameras; collision uses the recessed underside.
+            float halfWidth = WaxFluidSimulation.GrooveWidth * 0.5f;
+            float guideLength = 2f * Mathf.Sqrt(WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius - halfWidth * halfWidth);
+            GameObject grooveGuide = CreateProp("Groove position (z axis)", PrimitiveType.Cube, trayMaterial);
+            grooveGuide.transform.localPosition = Vector3.up * (stampHeight + StampThickness + 0.03f);
+            grooveGuide.transform.localScale = new Vector3(WaxFluidSimulation.GrooveWidth, 0.06f, guideLength);
+            grooveGuide.transform.SetParent(stamp.transform, true);
         }
 
         private Material MakeLitMaterial(Color color, float smoothness, float metallic)
