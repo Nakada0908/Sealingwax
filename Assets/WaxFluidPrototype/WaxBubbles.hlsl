@@ -107,11 +107,11 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
         int neighbor = _CellHeads[Flatten(int3(x, y, z))];
         while (neighbor >= 0)
         {
-            float4 point = _Predicted[neighbor];
+            float4 neighborWax = _Predicted[neighbor];
             // スプーン内外で別の液滴へ飛び移らない。
-            if ((point.w >= 0.5) == (wax.w >= 0.5))
+            if ((neighborWax.w >= 0.5) == (wax.w >= 0.5))
             {
-                float3 offset = point.xyz - position;
+                float3 offset = neighborWax.xyz - position;
                 float d2 = dot(offset, offset);
                 if (d2 < nearestD2 || (d2 == nearestD2 && neighbor < nearest))
                 {
