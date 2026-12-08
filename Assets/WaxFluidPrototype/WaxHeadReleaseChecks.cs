@@ -15,6 +15,7 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using (var fluid = new WaxFluidSimulation())
             {
+                fluid.Initialize(shader);
                 // 仮の試験条件。GUIと同じ3段階の上昇速度、既存の傾き・位置ずらしを使う。
                 foreach (float speed in new[] { 5f, 22f, 50f })
                 {
