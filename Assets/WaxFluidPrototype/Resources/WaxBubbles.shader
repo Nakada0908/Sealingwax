@@ -21,6 +21,7 @@ Shader "Sealingwax/Prototype Bubble Inspection"
             StructuredBuffer<WaxBubble> _Bubbles;
             int _SelectedBubble;
             int _FrozenBubblesOnly;
+            int _WaxCloseView;
 
             struct Varyings
             {
@@ -39,8 +40,10 @@ Shader "Sealingwax/Prototype Bubble Inspection"
                 bool visible = bubble.state.x == 1.0 || bubble.state.x == 2.0;
                 if (_FrozenBubblesOnly && (bubble.state.x != 2.0 || bubble.state.y < 0.5)) visible = false;
                 bool selected = (int)instanceID == _SelectedBubble;
-                // 仮: 小さい泡の識別用に最小半径2画素。GUIの直径表示は実際のmmを使う。
-                float radius = max(bubble.positionRadius.w, 4.0 * unity_OrthoParams.y / _ScreenParams.y);
+                // 仮: 全体表示では小さい泡の識別用に最小半径2画素。近接では記録した球の投影径を使う。
+                float radius = bubble.positionRadius.w;
+                if (!_WaxCloseView)
+                    radius = max(radius, 4.0 * unity_OrthoParams.y / _ScreenParams.y);
                 float2 uv = corners[vertexID];
                 float3 world = bubble.positionRadius.xyz
                     + (UNITY_MATRIX_V[0].xyz * uv.x + UNITY_MATRIX_V[1].xyz * uv.y) * radius;
@@ -49,16 +52,18 @@ Shader "Sealingwax/Prototype Bubble Inspection"
                 output.uv = uv;
                 output.color = bubble.state.x == 2.0 ? float4(1.0, 0.55, 0.1, 0.95) : float4(0.2, 0.85, 1.0, 0.85);
                 if (selected) output.color = float4(1.0, 1.0, 0.75, 1.0);
-                if (!visible) output.color.a = 0.0;
+                if (!visible) output.positionCS = float4(2.0, 2.0, 2.0, 1.0);
                 return output;
             }
 
             half4 Fragment(Varyings input) : SV_Target
             {
-                float distance = length(input.uv);
-                clip(1.0 - distance);
+                float radial = length(input.uv);
                 // 外周と薄い内側で内部気泡を透視する。表面の穴や空気圧を作る表示ではない。
-                float alpha = lerp(0.15, 1.0, smoothstep(0.65, 0.85, distance));
+                float alpha = lerp(0.15, 1.0, smoothstep(0.65, 0.85, radial));
+                if (_WaxCloseView)
+                    alpha *= 1.0 - smoothstep(1.0 - min(fwidth(radial), 0.2), 1.0, radial);
+                clip(1.0 - radial);
                 return half4(input.color.rgb, input.color.a * alpha);
             }
             ENDHLSL

@@ -16,6 +16,10 @@ namespace Sealingwax.Prototype
 
         internal bool Enabled { get; set; }
         internal int ParticleCount { get; set; }
+        // 仮: 近接確認で調整する初期値。描画パスにだけ渡す。
+        internal float Gloss { get; set; } = 0.85f;
+        internal float Rim { get; set; } = 0.8f;
+        internal float Relief { get; set; } = 1f;
         internal string Error { get; }
 
         internal WaxFluidSurfaceRenderer(Camera camera, ComputeBuffer positions, ComputeBuffer redUnits)
@@ -51,6 +55,7 @@ namespace Sealingwax.Prototype
             if (Enabled && renderingCamera == camera && ParticleCount > 0)
             {
                 pass.ParticleCount = ParticleCount;
+                pass.SetFinish(Gloss, Rim, Relief);
                 renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
             }
         }
@@ -69,6 +74,9 @@ namespace Sealingwax.Prototype
             private static readonly int BlurSigma = Shader.PropertyToID("_WaxBlurSigma");
             private static readonly int ColorBlurStep = Shader.PropertyToID("_WaxColorBlurStep");
             private static readonly int ColorBlurSigma = Shader.PropertyToID("_WaxColorBlurSigma");
+            private static readonly int GlossStrength = Shader.PropertyToID("_WaxGloss");
+            private static readonly int RimStrength = Shader.PropertyToID("_WaxRim");
+            private static readonly int ReliefStrength = Shader.PropertyToID("_WaxRelief");
             private readonly Material material;
             private readonly MaterialPropertyBlock depthProperties = new();
             private readonly MaterialPropertyBlock horizontalProperties = new();
@@ -91,6 +99,14 @@ namespace Sealingwax.Prototype
             {
                 depthProperties.SetBuffer("_WaxPositions", positions);
                 depthProperties.SetBuffer("_WaxRedUnits", redUnits);
+            }
+
+            internal void SetFinish(float gloss, float rim, float relief)
+            {
+                horizontalProperties.SetFloat(RimStrength, rim);
+                verticalProperties.SetFloat(RimStrength, rim);
+                compositeProperties.SetFloat(GlossStrength, gloss);
+                compositeProperties.SetFloat(ReliefStrength, relief);
             }
 
             private sealed class DepthData
