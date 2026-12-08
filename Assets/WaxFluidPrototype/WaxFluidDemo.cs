@@ -64,10 +64,16 @@ namespace Sealingwax.Prototype
         private float stampTiltDegrees;
         private float stampOffset;
         private int pressSpeedIndex = 1;
+        private int releaseSpeedIndex = 1; // 仮: 上げる速さも既存の 5 / 22 / 50 mm/s を使う。
         private int grooveWidthIndex;
         private int gapIndex;
         private float simulatedTime;
         private bool pressed;
+        private bool releasing;
+        private float pressBeganAt = -1f;
+        private float fullPressAt = -1f;
+        private float pressInitialTemperature;
+        private string lastReleaseRecord;
         private bool paused;
         private bool showHead = true;
         private bool topView;
@@ -188,9 +194,9 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            float controlPanelHeight = meltingMode ? 920f : 860f;
+            float controlPanelHeight = meltingMode ? 920f : 960f;
             const float measurementPanelWidth = 500f;
-            float measurementPanelHeight = meltingMode ? 970f : 850f;
+            float measurementPanelHeight = meltingMode ? 970f : 1120f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
@@ -249,10 +255,7 @@ namespace Sealingwax.Prototype
                         GUILayout.Label("十分／少量を選ぶと従来の試験に戻ります。");
                     }
                     GUILayout.Space(4f);
-                    if (GUILayout.Button("Space 押す／上げる"))
-                    {
-                        TogglePress();
-                    }
+                    DrawHeadReleaseControls();
                     GUILayout.Label($"経過 {simulatedTime:F1}秒");
                     GUILayout.Space(4f);
                     GUILayout.BeginHorizontal();
@@ -357,6 +360,7 @@ namespace Sealingwax.Prototype
                 DrawColorTotals(wrappedLabelStyle);
                 GUILayout.Space(4f);
                 DrawThermalStatus(wrappedLabelStyle);
+                if (!meltingMode) DrawHeadReleaseStatus(wrappedLabelStyle);
                 GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
@@ -365,7 +369,7 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.Label(meltingMode
                     ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
-                    : "押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。", wrappedLabelStyle);
+                    : "押し切ると自動停止・ヘッド非表示。冷やすボタンで待ち、上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
                 if (!meltingMode)
                 {
                     GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
@@ -383,13 +387,18 @@ namespace Sealingwax.Prototype
         private void DrawCloseViewControls()
         {
             const float width = 640f;
-            const float height = 210f;
+            const float height = 410f;
             float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
             GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
             GUILayout.Label("近接確認：筋と押し跡。注ぐ・押す設定は全体表示に戻して操作できます。");
             GUILayout.Label($"蝋の平均温度（仮）{fluid.Temperature:F1}℃／固化 {fluid.SolidFraction:P1}／平均粘度（仮）{fluid.AverageViscosity:F3}");
+            if (!meltingMode)
+            {
+                DrawHeadReleaseControls();
+                DrawHeadReleaseStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
+            }
             DrawReheatButtons();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示")) ToggleDisplayMode();
@@ -422,11 +431,14 @@ namespace Sealingwax.Prototype
             float minimumStampHeight = LoweredStampHeights[gapIndex] + Mathf.Abs(Mathf.Tan(stampTiltRadians))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
-            stampHeight = Mathf.MoveTowards(stampHeight, destination, PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds);
+            float speed = pressed ? PressSpeeds[pressSpeedIndex] : PressSpeeds[releaseSpeedIndex];
+            stampHeight = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
-            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset);
+            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset, releasing);
             simulatedTime += WaxFluidSimulation.StepSeconds;
+            if (releasing && stampHeight >= RaisedStampHeight) releasing = false;
+            if (pressed && fullPressAt < 0f && stampHeight <= minimumStampHeight) fullPressAt = simulatedTime;
             if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
             {
                 // Log the preceding running frames, then freeze the exact endpoint, before another step.
@@ -446,7 +458,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            if (!closeView && !meltingMode && keyboard.spaceKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.spaceKey.wasPressedThisFrame)
             {
                 TogglePress();
             }
@@ -555,9 +567,81 @@ namespace Sealingwax.Prototype
 
         private void TogglePress()
         {
-            pressed = !pressed;
-            captureAtFullPress = pressed;
+            if (pressed)
+            {
+                // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
+                fluid.ReadThermalSummary();
+                string wait = fullPressAt >= 0f ? $"押し切り後 {simulatedTime - fullPressAt:F3}秒" : "押し途中";
+                lastReleaseRecord = $"{wait}／押し始めから {simulatedTime - pressBeganAt:F3}秒\n"
+                    + $"固化 {fluid.SolidFraction:P1}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
+                    + $"{HeadReleaseSettings}";
+                Debug.Log($"[05-3 離型開始の記録]\n{lastReleaseRecord}", this);
+                pressed = false;
+                releasing = true;
+                captureAtFullPress = false;
+            }
+            else
+            {
+                fluid.ReadThermalSummary();
+                pressInitialTemperature = fluid.Temperature;
+                pressBeganAt = simulatedTime;
+                fullPressAt = -1f;
+                pressed = true;
+                releasing = false;
+                captureAtFullPress = true;
+            }
+            paused = false;
+            accumulator = 0f;
+            showHead = true;
             ResetMeasurements();
+        }
+
+        private string ReleaseReadiness => fluid.CanReleaseHead ? "離型の目安：形と色を保持" : "離型の目安：液体が残り、崩れる可能性あり";
+
+        private string HeadReleaseSettings => $"{(fluid.Kind == WaxKind.Runny ? "サラサラな蝋" : "粘り強い蝋")}／"
+            + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
+            + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
+            + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F0}mm／傾き {stampTiltDegrees:F0}度／"
+            + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
+
+        private void DrawHeadReleaseControls()
+        {
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(pressed ? "Space ヘッドを上げる" : "Space ヘッドを押す")) TogglePress();
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && pressed && fullPressAt >= 0f;
+            if (GUILayout.Button("下げたまま冷やす"))
+            {
+                paused = false;
+                accumulator = 0f;
+                showHead = true;
+                ResetMeasurements();
+            }
+            GUI.enabled = enabled;
+            GUILayout.EndHorizontal();
+            if (GUILayout.Button($"上げる速さ {PressSpeeds[releaseSpeedIndex]:F0}mm/s（仮・切替）"))
+            {
+                releaseSpeedIndex = (releaseSpeedIndex + 1) % PressSpeeds.Length;
+                ResetMeasurements();
+            }
+        }
+
+        private void DrawHeadReleaseStatus(GUIStyle wrappedLabelStyle, bool compact = false)
+        {
+            GUILayout.Label("05-3 ヘッドを外す（仮）");
+            GUILayout.Label(pressBeganAt < 0f ? "まだ押していません。"
+                : pressed ? $"押し始めから {simulatedTime - pressBeganAt:F2}秒／"
+                    + (fullPressAt < 0f ? "押し途中" : $"押し切り後の待ち時間 {simulatedTime - fullPressAt:F2}秒")
+                : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
+            GUILayout.Label(ReleaseReadiness, wrappedLabelStyle);
+            if (!compact)
+            {
+                GUILayout.Label("目安は全粒子の固化。操作は制限しません。秒数は一時停止を除く計算時間です。", wrappedLabelStyle);
+                GUILayout.Label("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
+                GUILayout.Label("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
+                GUILayout.Label(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);
+                GUILayout.Label("設定を選んでリセット→押す→待つ→上げる。記録はコンソールにも残ります。", wrappedLabelStyle);
+            }
         }
 
         private void TogglePause()
@@ -879,6 +963,9 @@ namespace Sealingwax.Prototype
             simulatedTime = 0f;
             stampHeight = RaisedStampHeight;
             pressed = false;
+            releasing = false;
+            pressBeganAt = -1f;
+            fullPressAt = -1f;
             paused = false;
             showHead = true;
             captureAtFullPress = false;
