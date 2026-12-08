@@ -56,6 +56,19 @@ namespace Sealingwax.Prototype
             Require(!fluid.TryDetachMountedPart(), "背景が液体のまま離型できました。");
 
             float height = raised;
+            Vector4[] beforePress = Positions(fluid);
+            AdvanceHead(fluid, ref height, raised - WaxFluidDemo.DoublePressSpeed * WaxFluidSimulation.StepSeconds,
+                WaxFluidDemo.DoublePressSpeed);
+            Vector4[] afterFirstStep = Positions(fluid);
+            CheckPartPose(cut, afterFirstStep, height - firstHeight);
+            // 最初のステップではヘッド・パーツと離れている。注いだ蝋の急な横移動を検出する。
+            float maxInitialTravel = spacing * 0.25f;
+            for (int i = cut.PartCount; i < afterFirstStep.Length; i++)
+            {
+                Vector4 displacement = afterFirstStep[i] - beforePress[i];
+                Require(displacement.x * displacement.x + displacement.z * displacement.z
+                    <= maxInitialTravel * maxInitialTravel, "背景色の蝋が最初のステップで急に横へ動きました。");
+            }
             AdvanceHead(fluid, ref height, (raised + secondHeight) * 0.5f, WaxFluidDemo.DoublePressSpeed);
             CheckPartPose(cut, Positions(fluid), height - firstHeight);
             AdvanceHead(fluid, ref height, secondHeight, WaxFluidDemo.DoublePressSpeed);

@@ -320,6 +320,8 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     float3 position = _Predicted[id].xyz;
     float3 correction = 0.0;
     float referenceWeight = Weight(0.09 * _Support * _Support);
+    // The broad three-layer backing contracts abruptly with the usual pooling attraction.
+    float cohesionStrength = _MountedPartCount > 0 ? 0.075 : 0.75;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -337,8 +339,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             {
                 float weightRatio = Weight(d2) / referenceWeight;
                 float repulsion = -0.006 * _Spacing * _Spacing * pow(weightRatio, 4);
-                //A short-range attraction keeps the wax pooled after landing.
-                float cohesion = 0.75 * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
+                float cohesion = cohesionStrength * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
                 float pressure = _Lambdas[id] + _Lambdas[neighbor] + repulsion + cohesion;
                 correction += pressure * Gradient(offset, d2) * _InverseRestDensity;
             }
@@ -456,6 +457,8 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
 
     if (_ThermalState[id].z > 0.5)
     {
+        // Commit the head's rigid shift after the bubble pass has seen both positions.
+        if (id < (uint)_MountedPartCount) _Positions[id] = _Predicted[id];
         _Velocities[id] = 0.0;
         return;
     }
