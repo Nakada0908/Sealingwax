@@ -2,6 +2,7 @@
 using System;
 using UnityEditor;
 using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
@@ -166,11 +167,6 @@ namespace Sealingwax.Prototype
             var thermal = new Vector4[1];
             fluid.ThermalState.GetData(thermal, 0, 0, 1);
             return thermal[0].x;
-        }
-
-        private static void Require(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
         }
     }
 }

@@ -2,6 +2,7 @@
 using System;
 using UnityEditor;
 using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
@@ -116,13 +117,13 @@ namespace Sealingwax.Prototype
             simulation.ResetMelting();
             Require(simulation.TryAppendParticles(nearRod, 1), "液体を生成できません。");
             simulation.Step(false, 28f, 0f);
-            float withoutStirring = ReadPositions(simulation)[0].z;
+            float withoutStirring = Positions(simulation)[0].z;
             simulation.ResetMelting();
             Require(simulation.TryAppendParticles(nearRod, 1), "液体を再生成できません。");
             Vector3 rod = new(nearRod[0].x, nearRod[0].y, nearRod[0].z);
             simulation.SetStirrer(true, rod, Vector3.forward * 24f);
             simulation.Step(false, 28f, 0f);
-            Require(ReadPositions(simulation)[0].z > withoutStirring + 0.01f, "棒の近くの液体が引きずられません。");
+            Require(Positions(simulation)[0].z > withoutStirring + 0.01f, "棒の近くの液体が引きずられません。");
             Require(simulation.ReadPouredCount() == 0 && !simulation.CapturePouredWax(), "水平なスプーンから流出しました。");
 
             simulation.ResetMelting();
@@ -135,33 +136,33 @@ namespace Sealingwax.Prototype
                 simulation.Step(false, 28f, 0f);
             }
             Require(simulation.ReadPouredCount() == 1 && simulation.Count == 2, "残った分と注いだ分を分離できません。");
-            Vector4[] beforeMove = ReadPositions(simulation);
+            Vector4[] beforeMove = Positions(simulation);
             simulation.SetSpoonPose(0f, 4f);
-            Vector4[] afterMove = ReadPositions(simulation);
+            Vector4[] afterMove = Positions(simulation);
             Require(beforeMove[0] == afterMove[0], "スプーンを動かすと注いだ蝋も移動しています。");
             Require(beforeMove[1] != afterMove[1], "スプーン内の液体がスプーンに追従しません。");
             for (int step = 0; step < 360; step++)
             {
                 simulation.Step(false, 28f, 0f);
             }
-            Vector4[] settled = ReadPositions(simulation);
+            Vector4[] settled = Positions(simulation);
             Require(simulation.ReadPouredCount() == 1, "水平に戻しても注ぐ量が増えています。");
             Require(settled[0].y >= WaxFluidSimulation.ParticleRadius - 0.001f
                 && settled[0].y < WaxFluidSimulation.ParticleRadius + 0.1f, "注いだ液体が床に留まりません。");
             Require(settled[0].w == 1f && settled[1].w == 0f, "液体の分類と計測が一致しません。");
             Require(simulation.CapturePouredWax(), "注いだ蝋を保存できません。");
             simulation.Reset();
-            Require(simulation.HasPouredInitialState && simulation.Count == 1 && ReadPositions(simulation)[0] == settled[0],
+            Require(simulation.HasPouredInitialState && simulation.Count == 1 && Positions(simulation)[0] == settled[0],
                 "押印への切替で床の液体の位置・量が変わりました。");
             for (int step = 0; step < 60; step++)
             {
                 simulation.Step(true, 2.3f, 0f);
             }
-            Require(simulation.Count == 1 && ReadPositions(simulation)[0].y >= WaxFluidSimulation.ParticleRadius - 0.001f,
+            Require(simulation.Count == 1 && Positions(simulation)[0].y >= WaxFluidSimulation.ParticleRadius - 0.001f,
                 "引き継いだ液体を押すと粒子が消失・床抜けしています。");
             simulation.SetGrooveWidth(1f);
             simulation.Reset();
-            Require(simulation.Count == 1 && ReadPositions(simulation)[0] == settled[0], "溝変更後に注いだ初期配置を再現できません。");
+            Require(simulation.Count == 1 && Positions(simulation)[0] == settled[0], "溝変更後に注いだ初期配置を再現できません。");
             simulation.Reset(true, true);
             Require(!simulation.HasPouredInitialState && simulation.Count == low, "従来の少量配置に戻せません。");
             simulation.Reset(false, true);
@@ -180,21 +181,6 @@ namespace Sealingwax.Prototype
                 + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
                     * WaxFluidSimulation.SpoonCurvature * x * x);
             return new Vector4(x, y, 0f, 0f);
-        }
-
-        private static Vector4[] ReadPositions(WaxFluidSimulation simulation)
-        {
-            var positions = new Vector4[simulation.Count];
-            simulation.Positions.GetData(positions, 0, 0, simulation.Count);
-            return positions;
-        }
-
-        private static void Require(bool condition, string message)
-        {
-            if (!condition)
-            {
-                throw new InvalidOperationException(message);
-            }
         }
     }
 }

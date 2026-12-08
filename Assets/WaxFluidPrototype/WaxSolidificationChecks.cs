@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
@@ -264,35 +265,11 @@ namespace Sealingwax.Prototype
             for (int step = 0; step < count; step++) fluid.Step(stamp, height, 0f);
         }
 
-        private static Vector4[] Positions(WaxFluidSimulation fluid)
-        {
-            var data = new Vector4[fluid.Count];
-            fluid.Positions.GetData(data, 0, 0, data.Length);
-            return data;
-        }
-
         private static Vector4[] Thermal(WaxFluidSimulation fluid)
         {
             var data = new Vector4[fluid.Count];
             fluid.ThermalState.GetData(data, 0, 0, data.Length);
             return data;
-        }
-
-        private static void SameAll(Vector4[] expected, Vector4[] actual, string message)
-        {
-            Require(expected.Length == actual.Length, message);
-            for (int i = 0; i < expected.Length; i++) Same(expected[i], actual[i], message);
-        }
-
-        private static void Same(Vector4 expected, Vector4 actual, string message)
-        {
-            // Vector4.operator== の近似比較に頼らず、固定粒子は全成分が完全に同じことを要求する。
-            Require(expected.Equals(actual), message);
-        }
-
-        private static void Require(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
         }
     }
 }

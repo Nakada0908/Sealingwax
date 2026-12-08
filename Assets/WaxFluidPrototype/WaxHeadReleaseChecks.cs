@@ -1,7 +1,7 @@
 #if UNITY_EDITOR
-using System;
 using UnityEditor;
 using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
@@ -259,13 +259,6 @@ namespace Sealingwax.Prototype
                     && point.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "離型後に非数または床抜けがあります。");
         }
 
-        private static Vector4[] Positions(WaxFluidSimulation fluid)
-        {
-            var data = new Vector4[fluid.Count];
-            fluid.Positions.GetData(data, 0, 0, data.Length);
-            return data;
-        }
-
         private static int[] Colors(WaxFluidSimulation fluid)
         {
             var data = new int[fluid.Count];
@@ -273,24 +266,11 @@ namespace Sealingwax.Prototype
             return data;
         }
 
-        private static void SameAll(Vector4[] expected, Vector4[] actual, string message)
-        {
-            Require(expected.Length == actual.Length, message);
-            for (int i = 0; i < expected.Length; i++) Same(expected[i], actual[i], message);
-        }
-
-        private static void Same(Vector4 expected, Vector4 actual, string message) => Require(expected.Equals(actual), message);
-
         private static void SameColors(int[] expected, int[] actual)
         {
             Require(expected.Length == actual.Length, "離型前後で色の粒子数が変わりました。");
             for (int i = 0; i < expected.Length; i++)
                 Require(expected[i] == actual[i], "固化した粒子の配合が離型で変わりました。");
-        }
-
-        private static void Require(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
         }
     }
 }
