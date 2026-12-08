@@ -3,12 +3,25 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
     // Like 03-2, run the real GPU kernels without editing a scene or prefab.
     public static class WaxParticleColorChecks
     {
+        [MenuItem("シーリングワックス/検証/04-2 マーブル表面")]
+        public static void RunMarbleSurface()
+        {
+            Run(); // 03-1・03-2・04-1の質量と色の総量も再確認する。
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            CheckStampOffset(fluid);
+            CheckSurfaceFilter();
+            Debug.Log("04-2 マーブル表面の検証に合格しました。左右の押す位置・正負の傾き・溝位置と色の保存、表面の細い筋・均一色・形状の平滑化・空画素を確認済み。実際に注いで押した筋と押し跡はF・V・Xキーまたは画面のボタンで確認してください。");
+        }
+
         [MenuItem("シーリングワックス/検証/04-1 色の総量保存")]
         public static void Run()
         {
@@ -81,6 +94,118 @@ namespace Sealingwax.Prototype
             Require(Math.Abs(mixed[0] - mixed[1]) < WaxParticleColor.Units * 0.1f,
                 "同じ配合で混ぜ続けても均一に近づきません。");
             Require(mixed[2] == WaxParticleColor.Units, "離れた粒子の色が交換されました。");
+        }
+
+        private static void CheckStampOffset(WaxFluidSimulation fluid)
+        {
+            // 離れた4粒で、左右の外縁と中心の溝がヘッドと一緒に動くことを確認。
+            var initial = new[]
+            {
+                new Vector4(-15f, 8f, 0f, 1f), new Vector4(-6f, 8f, 0f, 1f),
+                new Vector4(6f, 8f, 0f, 1f), new Vector4(15f, 8f, 0f, 1f)
+            };
+            var colors = new[] { WaxParticleColor.Units, 0, WaxParticleColor.Units, 0 };
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(initial, initial.Length, colors) && fluid.CapturePouredWax(),
+                "押す位置の検証用粒子を引き継げません。");
+            var positions = new Vector4[initial.Length];
+            foreach (float offset in new[] { -6f, 0f, 6f })
+            foreach (float degrees in new[] { -10f, 0f, 10f })
+            {
+                fluid.Reset();
+                float tilt = degrees * Mathf.Deg2Rad;
+                float height = 2.3f + Mathf.Abs(Mathf.Tan(tilt))
+                    * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+                fluid.Step(true, height, tilt, offset);
+                fluid.Positions.GetData(positions);
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    float localX = initial[i].x - offset;
+                    if (Mathf.Abs(localX) >= WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius)
+                    {
+                        Require(positions[i].y > 7.9f, "ヘッドの外側の粒子まで押されています。");
+                        continue;
+                    }
+                    float expected = height + Mathf.Tan(tilt) * localX - WaxFluidSimulation.ParticleRadius
+                        + (Mathf.Abs(localX) < fluid.GrooveWidth * 0.5f ? WaxFluidSimulation.GrooveDepth : 0f);
+                    Require(Mathf.Abs(positions[i].y - expected) < 0.0001f,
+                        "押す位置・傾き・溝の衝突位置が一致しません。");
+                }
+                Require(fluid.Count == initial.Length, "押す位置の変更で質量が変わりました。");
+                CheckTotals(fluid, 2L * WaxParticleColor.Units, "押す位置と傾きを変えた後");
+            }
+        }
+
+        private static void CheckSurfaceFilter()
+        {
+            Shader shader = Resources.Load<Shader>("WaxFluidSurface");
+            Require(shader != null && shader.isSupported && !ShaderUtil.ShaderHasError(shader),
+                "表面シェーダーを利用できません。");
+            const int size = 64;
+            var source = new Texture2D(size, size, TextureFormat.RGFloat, false, true)
+                { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            var horizontal = new RenderTexture(size, size, 0, RenderTextureFormat.RGFloat, RenderTextureReadWrite.Linear)
+                { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            var smoothed = new RenderTexture(horizontal.descriptor)
+                { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            var readback = new Texture2D(size, size, TextureFormat.RGFloat, false, true);
+            var material = new Material(shader);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                Require(horizontal.Create() && smoothed.Create(), "表面検証用の浮動小数点画像を生成できません。");
+                var pixels = new Vector2[size * size];
+                for (int y = 4; y < size - 4; y++)
+                for (int x = 4; x < size - 4; x++)
+                {
+                    // 2画素幅の筋、均一に混ぜた領域、小さな深度の突起。
+                    float red = x >= 44 && x < 56 ? 0.4f : (x / 2 % 2 == 0 ? 0.8f : 0.2f);
+                    float depth = x >= 31 && x <= 32 && y >= 31 && y <= 32 ? 10.2f : 10f;
+                    pixels[y * size + x] = new Vector2(depth, red);
+                }
+                source.SetPixelData(pixels, 0);
+                source.Apply(false, false);
+                using (var commands = new CommandBuffer())
+                {
+                    DrawFilter(commands, material, source, horizontal, new Vector4(3f / size, 0f, 0f, 0f));
+                    DrawFilter(commands, material, horizontal, smoothed, new Vector4(0f, 3f / size, 0f, 0f));
+                    Graphics.ExecuteCommandBuffer(commands);
+                }
+                RenderTexture.active = smoothed;
+                readback.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+                readback.Apply(false, false);
+                Color redPixel = readback.GetPixel(32, 32);
+                Require(redPixel.g > 0.75f && readback.GetPixel(34, 32).g < 0.25f,
+                    "表面のぼかしで細い赤・金の筋が消えています。");
+                Require(redPixel.r > 10f && redPixel.r < 10.2f, "筋を残す設定で形状の平滑化が失われています。");
+                Require(Mathf.Abs(readback.GetPixel(48, 32).g - 0.4f) < 0.00001f,
+                    "均一に混ざった色が表面表示で変わっています。");
+                Require(readback.GetPixel(0, 32).r == 0f && readback.GetPixel(0, 32).g == 0f,
+                    "空画素に深度または色がにじんでいます。");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                UnityEngine.Object.DestroyImmediate(source);
+                UnityEngine.Object.DestroyImmediate(horizontal);
+                UnityEngine.Object.DestroyImmediate(smoothed);
+                UnityEngine.Object.DestroyImmediate(readback);
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        private static void DrawFilter(CommandBuffer commands, Material material, Texture source,
+            RenderTexture destination, Vector4 step)
+        {
+            var properties = new MaterialPropertyBlock();
+            properties.SetTexture("_WaxDepthTexture", source);
+            properties.SetVector("_WaxBlurStep", step);
+            properties.SetFloat("_WaxBlurSigma", WaxFluidSimulation.Spacing * 0.5f);
+            // 表面描画と同じ仮設定で、形状と色のフィルター範囲を分ける。
+            properties.SetVector("_WaxColorBlurStep", step * 0.25f);
+            properties.SetFloat("_WaxColorBlurSigma", 0.12f);
+            commands.SetRenderTarget(destination);
+            commands.DrawProcedural(Matrix4x4.identity, material, 1, MeshTopology.Triangles, 3, 1, properties);
         }
 
         private static void CheckBatch(WaxFluidSimulation fluid)

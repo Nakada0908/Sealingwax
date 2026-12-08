@@ -40,6 +40,7 @@ float _GrooveWidth;
 float _GrooveDepth;
 float _StampHeight;
 float _StampTilt; // Radians around the z axis.
+float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
 int _SpoonActive;
 float _SpoonRadius;
@@ -120,11 +121,12 @@ float4 ProjectToContainer(float4 particle)
         position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
     }
     float limit = _StampRadius + _Radius;
-    if (_StampActive && dot(position.xz, position.xz) < limit * limit)
+    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    if (_StampActive && dot(stampXZ, stampXZ) < limit * limit)
     {
-        bool inGroove = abs(position.x) < _GrooveWidth * 0.5
-            && dot(position.xz, position.xz) < _StampRadius * _StampRadius;
-        float ceiling = _StampHeight + tan(_StampTilt) * position.x - _Radius
+        bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5
+            && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
+        float ceiling = _StampHeight + tan(_StampTilt) * stampXZ.x - _Radius
             + (inGroove ? _GrooveDepth : 0.0);
         position.y = min(position.y, ceiling);
     }

@@ -19,6 +19,10 @@ namespace Sealingwax.Prototype
         private const float SpoonTiltStepDegrees = 15f;
         private const float MaxPourOffset = 6f;
         private const float PourOffsetStep = 2f;
+        // 仮: ヘッド中心を左右にずらす範囲・刻み (mm)、近接確認の表示範囲。
+        private const float MaxStampOffset = 6f;
+        private const float StampOffsetStep = 2f;
+        private const float CloseViewSize = 20f;
         // 仮: 混ぜる速さは普通・速いの2段階 (rad/s)。
         private static readonly float[] StirringSpeeds = { 1.5f, 3f };
 
@@ -58,6 +62,7 @@ namespace Sealingwax.Prototype
         private float accumulator;
         private float stampHeight = RaisedStampHeight;
         private float stampTiltDegrees;
+        private float stampOffset;
         private int pressSpeedIndex = 1;
         private int grooveWidthIndex;
         private int gapIndex;
@@ -66,6 +71,7 @@ namespace Sealingwax.Prototype
         private bool paused;
         private bool showHead = true;
         private bool topView;
+        private bool closeView;
         private bool lowAmount;
         private bool surfaceMode;
         private bool captureAtFullPress;
@@ -139,7 +145,8 @@ namespace Sealingwax.Prototype
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
-            stamp.transform.localPosition = Vector3.up * stampHeight + stampRotation * (Vector3.up * (StampThickness * 0.5f));
+            stamp.transform.localPosition = new Vector3(stampOffset, stampHeight, 0f)
+                + stampRotation * (Vector3.up * (StampThickness * 0.5f));
             UpdateTrialPresentation();
             if (!surfaceMode)
             {
@@ -172,10 +179,15 @@ namespace Sealingwax.Prototype
 
         private void OnGUI()
         {
+            if (closeView && startupError == null && fluid != null)
+            {
+                DrawCloseViewControls();
+                return;
+            }
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            float controlPanelHeight = meltingMode ? 620f : 520f;
+            float controlPanelHeight = meltingMode ? 650f : 570f;
             const float measurementPanelWidth = 500f;
             float measurementPanelHeight = meltingMode ? 640f : 520f;
             const float valueLabelWidth = 210f;
@@ -250,6 +262,17 @@ namespace Sealingwax.Prototype
                     }
                     GUILayout.EndHorizontal();
                     GUILayout.BeginHorizontal();
+                    GUILayout.Label($"押す位置 {stampOffset:F0}mm（仮）", GUILayout.Width(valueLabelWidth));
+                    if (GUILayout.Button("A 左へ"))
+                    {
+                        AdjustStampOffset(-StampOffsetStep);
+                    }
+                    if (GUILayout.Button("D 右へ"))
+                    {
+                        AdjustStampOffset(StampOffsetStep);
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
                     GUILayout.Label($"押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s", GUILayout.Width(valueLabelWidth));
                     if (GUILayout.Button("S 速さ"))
                     {
@@ -280,6 +303,10 @@ namespace Sealingwax.Prototype
                     ToggleDisplayMode();
                 }
                 GUILayout.EndHorizontal();
+                if (GUILayout.Button("X 近接確認（筋と押し跡）"))
+                {
+                    ToggleCloseView();
+                }
                 GUILayout.Label($"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm");
                 GUILayout.Space(4f);
                 GUILayout.BeginHorizontal();
@@ -346,6 +373,30 @@ namespace Sealingwax.Prototype
             GUI.matrix = previousGuiMatrix;
         }
 
+        private void DrawCloseViewControls()
+        {
+            const float width = 640f;
+            const float height = 120f;
+            float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
+            Matrix4x4 previousGuiMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
+            GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
+            GUILayout.Label("近接確認：筋と押し跡。注ぐ・押す設定は全体表示に戻して操作できます。");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示")) ToggleDisplayMode();
+            if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
+            if (GUILayout.Button("X 全体表示に戻る")) ToggleCloseView();
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(paused ? "P 再開" : "P 一時停止")) TogglePause();
+            if (GUILayout.Button("R リセット")) ResetTrial();
+            if (!meltingMode && GUILayout.Button(showHead ? "H ヘッドを隠す" : "H ヘッドを表示")) ToggleHead();
+            GUILayout.EndHorizontal();
+            if (surfaceRenderer.Error != null) GUILayout.Label(surfaceRenderer.Error);
+            GUILayout.EndArea();
+            GUI.matrix = previousGuiMatrix;
+        }
+
         private void Advance()
         {
             if (meltingMode)
@@ -364,7 +415,7 @@ namespace Sealingwax.Prototype
             stampHeight = Mathf.MoveTowards(stampHeight, destination, PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
-            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians);
+            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset);
             simulatedTime += WaxFluidSimulation.StepSeconds;
             if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
             {
@@ -385,7 +436,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            if (!meltingMode && keyboard.spaceKey.wasPressedThisFrame)
+            if (!closeView && !meltingMode && keyboard.spaceKey.wasPressedThisFrame)
             {
                 TogglePress();
             }
@@ -401,9 +452,22 @@ namespace Sealingwax.Prototype
             {
                 ToggleCamera();
             }
+            if (keyboard.xKey.wasPressedThisFrame)
+            {
+                ToggleCloseView();
+            }
             if (!meltingMode && keyboard.hKey.wasPressedThisFrame)
             {
                 ToggleHead();
+            }
+            if (keyboard.fKey.wasPressedThisFrame)
+            {
+                ToggleDisplayMode();
+            }
+            // 近接確認では画面にある確認用ボタンと同じ操作だけを受け付ける。
+            if (closeView)
+            {
+                return;
             }
             if (!meltingMode && keyboard.digit1Key.wasPressedThisFrame)
             {
@@ -420,6 +484,14 @@ namespace Sealingwax.Prototype
             if (!meltingMode && keyboard.eKey.wasPressedThisFrame)
             {
                 AdjustStampTilt(StampTiltStepDegrees);
+            }
+            if (!meltingMode && keyboard.aKey.wasPressedThisFrame)
+            {
+                AdjustStampOffset(-StampOffsetStep);
+            }
+            if (!meltingMode && keyboard.dKey.wasPressedThisFrame)
+            {
+                AdjustStampOffset(StampOffsetStep);
             }
             if (!meltingMode && keyboard.sKey.wasPressedThisFrame)
             {
@@ -463,10 +535,6 @@ namespace Sealingwax.Prototype
                 {
                     AdjustSpoon(0f, PourOffsetStep);
                 }
-            }
-            if (keyboard.fKey.wasPressedThisFrame)
-            {
-                ToggleDisplayMode();
             }
             if (keyboard.mKey.wasPressedThisFrame)
             {
@@ -528,6 +596,13 @@ namespace Sealingwax.Prototype
         private void CyclePressSpeed()
         {
             pressSpeedIndex = (pressSpeedIndex + 1) % PressSpeeds.Length;
+            ResetMeasurements();
+        }
+
+        private void AdjustStampOffset(float change)
+        {
+            stampOffset = Mathf.Clamp(stampOffset + change, -MaxStampOffset, MaxStampOffset);
+            if (closeView) PositionCamera();
             ResetMeasurements();
         }
 
@@ -678,7 +753,7 @@ namespace Sealingwax.Prototype
 
         private void ResetTrial(bool usePresetAmount = false)
         {
-            // Preserve stamp tilt and press speed so the same initial state can be replayed.
+            // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             beadMelting.Reset();
             stirring = false;
             stirringSpeedIndex = 0;
@@ -700,6 +775,7 @@ namespace Sealingwax.Prototype
             paused = false;
             showHead = true;
             captureAtFullPress = false;
+            PositionCamera();
             UpdateTrialPresentation();
             ResetMeasurements();
         }
@@ -777,16 +853,25 @@ namespace Sealingwax.Prototype
 
         private void PositionCamera()
         {
+            demoCamera.orthographicSize = closeView ? CloseViewSize : 32f;
+            Vector3 focus = closeView ? new Vector3(meltingMode ? pourOffset : stampOffset, 0f, 0f) : Vector3.zero;
             Transform view = demoCamera.transform;
             if (topView)
             {
-                view.SetPositionAndRotation(new Vector3(0f, 100f, 0f), Quaternion.Euler(90f, 0f, 0f));
+                view.SetPositionAndRotation(focus + new Vector3(0f, 100f, 0f), Quaternion.Euler(90f, 0f, 0f));
             }
             else
             {
-                view.position = new Vector3(58f, 52f, -72f);
-                view.LookAt(new Vector3(0f, 5f, 0f));
+                view.position = focus + new Vector3(58f, 52f, -72f);
+                view.LookAt(focus + new Vector3(0f, 5f, 0f));
             }
+        }
+
+        private void ToggleCloseView()
+        {
+            closeView = !closeView;
+            PositionCamera();
+            ResetMeasurements();
         }
 
         private void CreateParticleGeometry()
@@ -897,7 +982,7 @@ namespace Sealingwax.Prototype
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
-                + FormattableString.Invariant($"mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
+                + FormattableString.Invariant($"mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. Solver decision pending human PC review.", this);
