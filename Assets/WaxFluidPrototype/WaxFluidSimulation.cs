@@ -94,10 +94,11 @@ namespace Sealingwax.Prototype
             velocities.SetData(initialVelocities);
         }
 
-        internal void Step(bool stampActive, float stampHeight)
+        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians)
         {
             solver.SetInt("_StampActive", stampActive ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
+            solver.SetFloat("_StampTilt", stampTiltRadians);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             for (int i = 0; i < Iterations; i++)
