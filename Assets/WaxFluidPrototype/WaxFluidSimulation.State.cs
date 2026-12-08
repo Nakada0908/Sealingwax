@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
             if (usePresetAmount)
             {
                 IsSolidificationTrial = false;
+                IsTrappedAirTrial = false;
                 pouredInitialPositions = null;
                 pouredInitialVelocities = null;
                 pouredInitialColors = null;
@@ -56,6 +57,7 @@ namespace Sealingwax.Prototype
             }
             SetReheating(0);
             IsSolidificationTrial = false;
+            IsTrappedAirTrial = false;
             spoonActive = true;
             solver.SetInt("_SpoonActive", 1);
             solver.SetInt("_StirrerActive", 0);
@@ -101,6 +103,7 @@ namespace Sealingwax.Prototype
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
             IsSolidificationTrial = true;
+            IsTrappedAirTrial = false;
             Reset();
         }
 
@@ -165,12 +168,14 @@ namespace Sealingwax.Prototype
             pouredInitialColors = colors;
             pouredInitialThermalState = thermal;
             IsSolidificationTrial = false;
+            IsTrappedAirTrial = false;
             return true;
         }
 
         private void ResetPourCount()
         {
             stateVersion++;
+            TrappedAir.Reset();
             previousStampActive = false;
             wasReleasing = false;
             headReleaseTravel = 0f;

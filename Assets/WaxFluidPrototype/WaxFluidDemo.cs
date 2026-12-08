@@ -32,6 +32,12 @@ namespace Sealingwax.Prototype
         // 仮置きの 1.1 mm はその幾何学的下限ぎりぎりで、表現可能な厚みを保証しない。
         private static readonly float[] LoweredStampHeights = { 2.3f, 1.5f, 1.1f };
 
+        // 仮: 06-1は既存の2.3 mmの隙間から1粒子間隔だけ押す制御試験。
+        internal const float AirTrialEndHeight = 2.3f;
+        internal const float AirTrialStartHeight = AirTrialEndHeight + WaxFluidSimulation.Spacing;
+        internal const float AirTrialPressSpeed = 22f; // 既存の普通の速さ (mm/s)。
+        private const float AirMeasurementInterval = 0.2f; // 仮: 計測専用の同期読み戻し間隔 (計算秒)。
+
         [SerializeField] private ComputeShader fluidShader = null;
         [SerializeField] private Shader particleShader = null;
         [SerializeField] private Shader litShader = null;
@@ -72,6 +78,11 @@ namespace Sealingwax.Prototype
         private float fullPressAt = -1f;
         private float pressInitialTemperature;
         private string lastReleaseRecord;
+        private float nextAirMeasurementTime;
+        private string lastOpenAirRecord;
+        private string lastClosedAirRecord;
+        private Vector2 controlsScroll;
+        private Vector2 measurementsScroll;
         private bool paused;
         private bool showHead = true;
         private bool topView;
@@ -147,6 +158,7 @@ namespace Sealingwax.Prototype
             }
             fluid.UpdateColorTotals();
             fluid.UpdateThermalSummary();
+            UpdateTrappedAirMeasurements();
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
@@ -201,6 +213,7 @@ namespace Sealingwax.Prototype
             {
                 // Log the preceding running frames, then freeze the exact endpoint, before another step.
                 DumpMeasurement("press-complete; preceding running frames");
+                RecordTrappedAirTrial();
                 captureAtFullPress = false;
                 paused = true;
                 showHead = false;

@@ -126,6 +126,7 @@ namespace Sealingwax.Prototype
         {
             GrooveWidth = width;
             solver.SetFloat("_GrooveWidth", GrooveWidth);
+            TrappedAir.Reset();
         }
 
         internal void SetWaxKind(WaxKind kind)
