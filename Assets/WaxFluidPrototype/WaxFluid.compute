@@ -31,6 +31,7 @@ float _StampRadius;
 float _GrooveWidth;
 float _GrooveDepth;
 float _StampHeight;
+float _StampTilt; // Radians around the z axis.
 int _StampActive;
 
 static const float PI = 3.14159265359;
@@ -69,7 +70,8 @@ float3 ProjectToContainer(float3 position)
     {
         bool inGroove = abs(position.x) < _GrooveWidth * 0.5
             && dot(position.xz, position.xz) < _StampRadius * _StampRadius;
-        float ceiling = _StampHeight + (inGroove ? _GrooveDepth : 0.0) - _Radius;
+        float ceiling = _StampHeight + tan(_StampTilt) * position.x - _Radius
+            + (inGroove ? _GrooveDepth : 0.0);
         position.y = min(position.y, ceiling);
     }
     return position;

@@ -10,8 +10,12 @@ namespace Sealingwax.Prototype
         private const float RaisedStampHeight = 28f;
         private const float LoweredStampHeight = 2.3f;
         private const float StampThickness = 3f;
-        private const float PressSpeed = 22f;
+        private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
+        private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。
         private const int MaxStepsPerFrame = 8;
+
+        // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
+        private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
 
         [SerializeField] private ComputeShader fluidShader = null;
         [SerializeField] private Shader particleShader = null;
@@ -29,6 +33,8 @@ namespace Sealingwax.Prototype
         private int indexCount;
         private float accumulator;
         private float stampHeight = RaisedStampHeight;
+        private float stampTiltDegrees;
+        private int pressSpeedIndex = 1;
         private float simulatedTime;
         private bool pressed;
         private bool paused;
@@ -82,7 +88,10 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            stamp.transform.localPosition = Vector3.up * (stampHeight + StampThickness * 0.5f);
+            Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
+            stamp.transform.localRotation = stampRotation;
+            // Rotate around the centre of the underside to match the shader's plane.
+            stamp.transform.localPosition = Vector3.up * stampHeight + stampRotation * (Vector3.up * (StampThickness * 0.5f));
             stamp.SetActive(showHead);
             DrawParticles();
         }
@@ -94,7 +103,7 @@ namespace Sealingwax.Prototype
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16, 16, 420, 205), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16, 16, 420, 260), GUI.skin.box);
             if (startupError != null)
             {
                 GUILayout.Label(startupError);
@@ -104,7 +113,8 @@ namespace Sealingwax.Prototype
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
                 GUILayout.Label("Wax fluid prototype", statusStyle);
                 GUILayout.Label($"Wax: {(lowAmount ? "Low" : "Sufficient")}   |   Groove {WaxFluidSimulation.GrooveWidth:F1} x {WaxFluidSimulation.GrooveDepth:F1} mm (top guide)");
-                GUILayout.Label($"{fluid.Count:N0} particles   |   {simulatedTime:F1} s   |   gap {stampHeight:F1} mm");
+                GUILayout.Label($"{fluid.Count:N0} particles   |   {simulatedTime:F1} s   |   center gap {stampHeight:F1} mm");
+                GUILayout.Label($"Tilt {stampTiltDegrees:F0} deg   |   Press speed {PressSpeeds[pressSpeedIndex]:F0} mm/s");
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("1  Sufficient wax"))
                 {
@@ -139,15 +149,35 @@ namespace Sealingwax.Prototype
                     showHead = !showHead;
                 }
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Q  Tilt -"))
+                {
+                    AdjustStampTilt(-StampTiltStepDegrees);
+                }
+                if (GUILayout.Button("E  Tilt +"))
+                {
+                    AdjustStampTilt(StampTiltStepDegrees);
+                }
+                if (GUILayout.Button("S  Speed"))
+                {
+                    CyclePressSpeed();
+                }
+                GUILayout.EndHorizontal();
             }
             GUILayout.EndArea();
         }
 
         private void Advance()
         {
-            float destination = pressed ? LoweredStampHeight : RaisedStampHeight;
-            stampHeight = Mathf.MoveTowards(stampHeight, destination, PressSpeed * WaxFluidSimulation.StepSeconds);
-            fluid.Step(stampHeight < RaisedStampHeight, stampHeight);
+            float stampTiltRadians = stampTiltDegrees * Mathf.Deg2Rad;
+            // Keep the low edge's gap at the existing press limit, including the collision radius.
+            float minimumStampHeight = LoweredStampHeight + Mathf.Abs(Mathf.Tan(stampTiltRadians))
+                * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+            float destination = pressed ? minimumStampHeight : RaisedStampHeight;
+            stampHeight = Mathf.MoveTowards(stampHeight, destination, PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds);
+            // A tilt change while pressed must not push the underside through the floor.
+            stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
+            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians);
             simulatedTime += WaxFluidSimulation.StepSeconds;
         }
 
@@ -187,6 +217,28 @@ namespace Sealingwax.Prototype
             {
                 SelectAmount(true);
             }
+            if (keyboard.qKey.wasPressedThisFrame)
+            {
+                AdjustStampTilt(-StampTiltStepDegrees);
+            }
+            if (keyboard.eKey.wasPressedThisFrame)
+            {
+                AdjustStampTilt(StampTiltStepDegrees);
+            }
+            if (keyboard.sKey.wasPressedThisFrame)
+            {
+                CyclePressSpeed();
+            }
+        }
+
+        private void AdjustStampTilt(float changeDegrees)
+        {
+            stampTiltDegrees = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
+        }
+
+        private void CyclePressSpeed()
+        {
+            pressSpeedIndex = (pressSpeedIndex + 1) % PressSpeeds.Length;
         }
 
         private void SelectAmount(bool useLowAmount)
@@ -197,6 +249,7 @@ namespace Sealingwax.Prototype
 
         private void ResetTrial()
         {
+            // Preserve tilt and speed so the same initial state can be replayed with selected settings.
             fluid.Reset(lowAmount);
             accumulator = 0f;
             simulatedTime = 0f;
