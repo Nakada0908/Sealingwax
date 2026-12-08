@@ -11,6 +11,10 @@ namespace Sealingwax.Prototype
         internal const float StampRadius = 12.5f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
+        // 仮置き: 03-1 の浅いスプーン。内面 y = 底 + 曲率 * (x² + z²)、単位 mm。
+        internal const float SpoonRadius = 18f;
+        internal const float SpoonBaseHeight = 3f;
+        internal const float SpoonCurvature = 0.025f;
         private const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
         internal const int Iterations = 3;
@@ -27,6 +31,7 @@ namespace Sealingwax.Prototype
         private ComputeBuffer next;
         private Vector4[] initialPositions;
         private Vector4[] initialVelocities;
+        private bool spoonActive;
         private int particleGroups;
         private int gridGroups;
         private int predict;
@@ -39,7 +44,9 @@ namespace Sealingwax.Prototype
         private int applyViscosity;
 
         internal ComputeBuffer Positions { get; private set; }
-        internal int Count => initialPositions.Length;
+        // Only the active prefix is simulated and rendered. Capacity never changes after Initialize.
+        internal int Count { get; private set; }
+        internal int Capacity { get; private set; }
         internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
 
         internal void SetGrooveWidth(float width)
@@ -52,20 +59,21 @@ namespace Sealingwax.Prototype
         {
             solver = UnityEngine.Object.Instantiate(source);
             CreateInitialState();
+            Capacity = initialPositions.Length;
 
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
             int cellCount = gridSize.x * gridSize.y * gridSize.z;
             gridGroups = (cellCount + ThreadsPerGroup - 1) / ThreadsPerGroup;
 
-            // Allocate for the sufficient-amount preset; the low preset uses only its active prefix.
-            Positions = new ComputeBuffer(Count, sizeof(float) * 4);
-            predicted = new ComputeBuffer(Count, sizeof(float) * 4);
-            velocities = new ComputeBuffer(Count, sizeof(float) * 4);
-            scratch = new ComputeBuffer(Count, sizeof(float) * 4);
-            lambdas = new ComputeBuffer(Count, sizeof(float));
+            // Preserve the sufficient-amount capacity; low-amount and melting modes use an active prefix.
+            Positions = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            predicted = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            lambdas = new ComputeBuffer(Capacity, sizeof(float));
             cellHeads = new ComputeBuffer(cellCount, sizeof(int));
-            next = new ComputeBuffer(Count, sizeof(int));
+            next = new ComputeBuffer(Capacity, sizeof(int));
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
@@ -81,6 +89,9 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StampRadius", StampRadius);
             solver.SetFloat("_GrooveWidth", GrooveWidth);
             solver.SetFloat("_GrooveDepth", GrooveDepth);
+            solver.SetFloat("_SpoonRadius", SpoonRadius);
+            solver.SetFloat("_SpoonBaseHeight", SpoonBaseHeight);
+            solver.SetFloat("_SpoonCurvature", SpoonCurvature);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
@@ -95,15 +106,53 @@ namespace Sealingwax.Prototype
         internal void Reset(bool lowAmount = false)
         {
             CreateInitialState(lowAmount);
-            particleGroups = (Count + ThreadsPerGroup - 1) / ThreadsPerGroup;
-            solver.SetInt("_ParticleCount", Count);
+            spoonActive = false;
+            solver.SetInt("_SpoonActive", 0);
+            SetActiveCount(initialPositions.Length);
             Positions.SetData(initialPositions);
             velocities.SetData(initialVelocities);
         }
 
+        internal void ResetMelting()
+        {
+            if (WaxBeadMelting.MaximumParticles > Capacity)
+            {
+                throw new InvalidOperationException("The melting batch exceeds the fixed fluid capacity.");
+            }
+            spoonActive = true;
+            solver.SetInt("_SpoonActive", 1);
+            SetActiveCount(0);
+        }
+
+        internal bool TryAppendParticles(Vector4[] positions, int count)
+        {
+            if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
+                || count > initialVelocities.Length)
+            {
+                return false;
+            }
+
+            // Write only the new tail: moving liquid is never read back or overwritten.
+            Positions.SetData(positions, 0, Count, count);
+            velocities.SetData(initialVelocities, 0, Count, count);
+            SetActiveCount(Count + count);
+            return true;
+        }
+
+        private void SetActiveCount(int count)
+        {
+            Count = count;
+            particleGroups = (count + ThreadsPerGroup - 1) / ThreadsPerGroup;
+            solver.SetInt("_ParticleCount", count);
+        }
+
         internal void Step(bool stampActive, float stampHeight, float stampTiltRadians)
         {
-            solver.SetInt("_StampActive", stampActive ? 1 : 0);
+            if (Count == 0)
+            {
+                return; // A zero-group dispatch is invalid on some graphics APIs.
+            }
+            solver.SetInt("_StampActive", stampActive && !spoonActive ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
             solver.SetFloat("_StampTilt", stampTiltRadians);
             solver.Dispatch(predict, particleGroups, 1, 1);
@@ -185,7 +234,7 @@ namespace Sealingwax.Prototype
             }
 
             initialPositions = positions.ToArray();
-            initialVelocities = new Vector4[Count];
+            initialVelocities = new Vector4[initialPositions.Length];
         }
 
         private static float RestDensity()

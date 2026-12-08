@@ -29,6 +29,10 @@ namespace Sealingwax.Prototype
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
+        private WaxMeltingStage meltingStage;
+        private readonly WaxBeadMelting beadMelting = new();
+        private Func<int, int, int, bool> emitMeltedParticles;
+        private bool meltingMode;
         private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
         private Material trayMaterial;
@@ -77,6 +81,8 @@ namespace Sealingwax.Prototype
                 fluid = new WaxFluidSimulation();
                 fluid.Initialize(fluidShader);
                 CreateStage();
+                meltingStage = new WaxMeltingStage(transform, litShader, fluid);
+                emitMeltedParticles = meltingStage.Emit;
                 CreateParticleGeometry();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions);
                 ResetMeasurements();
@@ -118,13 +124,20 @@ namespace Sealingwax.Prototype
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
             stamp.transform.localPosition = Vector3.up * stampHeight + stampRotation * (Vector3.up * (StampThickness * 0.5f));
-            stamp.SetActive(showHead);
-            surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
-            surfaceRenderer.ParticleCount = fluid.Count;
+            UpdateTrialPresentation();
             if (!surfaceMode)
             {
                 DrawParticles();
             }
+        }
+
+        private void UpdateTrialPresentation()
+        {
+            stamp.SetActive(!meltingMode && showHead);
+            meltingStage.Update(meltingMode, beadMelting);
+            surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
+            // Count is the active prefix, including zero before the first bead starts melting.
+            surfaceRenderer.ParticleCount = fluid.Count;
         }
 
         private void OnDestroy()
@@ -146,9 +159,9 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            const float controlPanelHeight = 440f;
+            const float controlPanelHeight = 500f;
             const float measurementPanelWidth = 500f;
-            const float measurementPanelHeight = 300f;
+            const float measurementPanelHeight = 340f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
@@ -166,57 +179,74 @@ namespace Sealingwax.Prototype
             {
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
                 GUILayout.Label("操作", statusStyle);
-                GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("1 蝋：十分"))
+                if (GUILayout.Button(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
                 {
-                    SelectAmount(false);
+                    SelectTrialMode(false);
                 }
-                if (GUILayout.Button("2 蝋：少量"))
+                if (GUILayout.Button(meltingMode ? "溶かす試験（選択中）" : "溶かす試験に切替"))
                 {
-                    SelectAmount(true);
+                    SelectTrialMode(true);
                 }
                 GUILayout.EndHorizontal();
-                GUILayout.Space(4f);
-                if (GUILayout.Button("Space 押す／上げる"))
+                if (meltingMode)
                 {
-                    TogglePress();
+                    DrawMeltingControls();
                 }
-                GUILayout.Label($"経過 {simulatedTime:F1}秒");
-                GUILayout.Space(4f);
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"傾き {stampTiltDegrees:F0}°", GUILayout.Width(valueLabelWidth));
-                if (GUILayout.Button("Q 傾き－"))
+                else
                 {
-                    AdjustStampTilt(-StampTiltStepDegrees);
+                    GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("1 蝋：十分"))
+                    {
+                        SelectAmount(false);
+                    }
+                    if (GUILayout.Button("2 蝋：少量"))
+                    {
+                        SelectAmount(true);
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(4f);
+                    if (GUILayout.Button("Space 押す／上げる"))
+                    {
+                        TogglePress();
+                    }
+                    GUILayout.Label($"経過 {simulatedTime:F1}秒");
+                    GUILayout.Space(4f);
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"傾き {stampTiltDegrees:F0}°", GUILayout.Width(valueLabelWidth));
+                    if (GUILayout.Button("Q 傾き－"))
+                    {
+                        AdjustStampTilt(-StampTiltStepDegrees);
+                    }
+                    if (GUILayout.Button("E 傾き＋"))
+                    {
+                        AdjustStampTilt(StampTiltStepDegrees);
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s", GUILayout.Width(valueLabelWidth));
+                    if (GUILayout.Button("S 速さ"))
+                    {
+                        CyclePressSpeed();
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"溝 幅{fluid.GrooveWidth:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm", GUILayout.Width(valueLabelWidth));
+                    if (GUILayout.Button("G 溝幅"))
+                    {
+                        CycleGrooveWidth();
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"最小隙間設定 {LoweredStampHeights[gapIndex]:F1}mm（仮）", GUILayout.Width(valueLabelWidth));
+                    if (GUILayout.Button("B 隙間"))
+                    {
+                        CycleGap();
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Label($"隙間 中央 {stampHeight:F2}／平面端 {CurrentHeadPlaneMinimumGap:F2}mm");
                 }
-                if (GUILayout.Button("E 傾き＋"))
-                {
-                    AdjustStampTilt(StampTiltStepDegrees);
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s", GUILayout.Width(valueLabelWidth));
-                if (GUILayout.Button("S 速さ"))
-                {
-                    CyclePressSpeed();
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"溝 幅{fluid.GrooveWidth:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm", GUILayout.Width(valueLabelWidth));
-                if (GUILayout.Button("G 溝幅"))
-                {
-                    CycleGrooveWidth();
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"最小隙間設定 {LoweredStampHeights[gapIndex]:F1}mm（仮）", GUILayout.Width(valueLabelWidth));
-                if (GUILayout.Button("B 隙間"))
-                {
-                    CycleGap();
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.Label($"隙間 中央 {stampHeight:F2}／平面端 {CurrentHeadPlaneMinimumGap:F2}mm");
                 GUILayout.Space(4f);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(surfaceMode ? "表面表示" : "粒子表示", GUILayout.Width(valueLabelWidth));
@@ -242,7 +272,7 @@ namespace Sealingwax.Prototype
                 {
                     ToggleCamera();
                 }
-                if (GUILayout.Button(showHead ? "H ヘッドを隠す" : "H ヘッドを表示"))
+                if (!meltingMode && GUILayout.Button(showHead ? "H ヘッドを隠す" : "H ヘッドを表示"))
                 {
                     ToggleHead();
                 }
@@ -254,19 +284,31 @@ namespace Sealingwax.Prototype
             {
                 float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
-                GUILayout.Label("蝋の流体試作 02-3 計測", statusStyle);
-                var timing = frameWindow.Summarize();
-                GUILayout.Label($"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms", wrappedLabelStyle);
-                GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2}", wrappedLabelStyle);
-                GUILayout.Label($"60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）", wrappedLabelStyle);
+                if (meltingMode)
+                {
+                    DrawMeltingMass(wrappedLabelStyle);
+                }
+                else
+                {
+                    GUILayout.Label("蝋の流体試作 02-3 計測", statusStyle);
+                    var timing = frameWindow.Summarize();
+                    GUILayout.Label($"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms", wrappedLabelStyle);
+                    GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2}", wrappedLabelStyle);
+                    GUILayout.Label($"60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）", wrappedLabelStyle);
+                }
                 GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
                     DumpMeasurement("manual");
                     ResetMeasurements();
                 }
-                GUILayout.Label("押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。", wrappedLabelStyle);
-                GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
+                GUILayout.Label(meltingMode
+                    ? "R：空のスプーンに戻す。モード切替でも投入量・加熱・液体をリセットします。"
+                    : "押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。", wrappedLabelStyle);
+                if (!meltingMode)
+                {
+                    GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
+                }
                 if (surfaceRenderer.Error != null)
                 {
                     GUILayout.Label(surfaceRenderer.Error, wrappedLabelStyle);
@@ -279,6 +321,13 @@ namespace Sealingwax.Prototype
 
         private void Advance()
         {
+            if (meltingMode)
+            {
+                beadMelting.Step(WaxFluidSimulation.StepSeconds, emitMeltedParticles);
+                fluid.Step(false, RaisedStampHeight, 0f);
+                simulatedTime += WaxFluidSimulation.StepSeconds;
+                return;
+            }
             float stampTiltRadians = stampTiltDegrees * Mathf.Deg2Rad;
             // Keep the low edge's gap at the existing press limit, including the collision radius.
             float minimumStampHeight = LoweredStampHeights[gapIndex] + Mathf.Abs(Mathf.Tan(stampTiltRadians))
@@ -308,7 +357,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            if (keyboard.spaceKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.spaceKey.wasPressedThisFrame)
             {
                 TogglePress();
             }
@@ -324,35 +373,35 @@ namespace Sealingwax.Prototype
             {
                 ToggleCamera();
             }
-            if (keyboard.hKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.hKey.wasPressedThisFrame)
             {
                 ToggleHead();
             }
-            if (keyboard.digit1Key.wasPressedThisFrame)
+            if (!meltingMode && keyboard.digit1Key.wasPressedThisFrame)
             {
                 SelectAmount(false);
             }
-            if (keyboard.digit2Key.wasPressedThisFrame)
+            if (!meltingMode && keyboard.digit2Key.wasPressedThisFrame)
             {
                 SelectAmount(true);
             }
-            if (keyboard.qKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.qKey.wasPressedThisFrame)
             {
                 AdjustStampTilt(-StampTiltStepDegrees);
             }
-            if (keyboard.eKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.eKey.wasPressedThisFrame)
             {
                 AdjustStampTilt(StampTiltStepDegrees);
             }
-            if (keyboard.sKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.sKey.wasPressedThisFrame)
             {
                 CyclePressSpeed();
             }
-            if (keyboard.gKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.gKey.wasPressedThisFrame)
             {
                 CycleGrooveWidth();
             }
-            if (keyboard.bKey.wasPressedThisFrame)
+            if (!meltingMode && keyboard.bKey.wasPressedThisFrame)
             {
                 CycleGap();
             }
@@ -429,10 +478,67 @@ namespace Sealingwax.Prototype
             ResetTrial();
         }
 
+        private void SelectTrialMode(bool useMelting)
+        {
+            if (meltingMode == useMelting)
+            {
+                return;
+            }
+            meltingMode = useMelting;
+            ResetTrial();
+        }
+
+        private void DrawMeltingControls()
+        {
+            GUILayout.Label("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && !beadMelting.HasBatch;
+            if (GUILayout.Button("ビーズを入れる（5粒）") && beadMelting.AddBatch())
+            {
+                UpdateTrialPresentation();
+                ResetMeasurements();
+            }
+            GUI.enabled = previousEnabled && beadMelting.HasBatch;
+            if (GUILayout.Button(beadMelting.Heating ? "加熱を止める" : "加熱する"))
+            {
+                beadMelting.Heating = !beadMelting.Heating;
+                ResetMeasurements();
+            }
+            GUI.enabled = previousEnabled;
+            GUILayout.Label("投入は1回分まで。入れ直すときはリセット。");
+            GUILayout.Label($"経過 {simulatedTime:F1}秒{(paused ? "（一時停止中）" : "")}");
+            GUILayout.Space(4f);
+        }
+
+        private void DrawMeltingMass(GUIStyle wrappedLabelStyle)
+        {
+            decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
+            decimal solid = beadMelting.SolidGrams;
+            decimal total = solid + liquid;
+            decimal difference = total - beadMelting.InputGrams;
+            GUILayout.Label("蝋の流体試作 03-1 質量確認", statusStyle);
+            GUILayout.Label($"投入量：{beadMelting.InputGrams:F3} g");
+            GUILayout.Label($"固形分：{solid:F3} g");
+            GUILayout.Label($"液体分：{liquid:F3} g（有効 {fluid.Count:N0} 粒子）");
+            GUILayout.Label($"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）");
+            GUILayout.Label($"投入量との差：{difference:F3} g");
+            GUILayout.Label($"温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
+            GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
+            GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
+        }
+
         private void ResetTrial()
         {
             // Preserve tilt and speed so the same initial state can be replayed with selected settings.
-            fluid.Reset(lowAmount);
+            beadMelting.Reset();
+            if (meltingMode)
+            {
+                fluid.ResetMelting();
+            }
+            else
+            {
+                fluid.Reset(lowAmount);
+            }
             accumulator = 0f;
             simulatedTime = 0f;
             stampHeight = RaisedStampHeight;
@@ -440,6 +546,7 @@ namespace Sealingwax.Prototype
             paused = false;
             showHead = true;
             captureAtFullPress = false;
+            UpdateTrialPresentation();
             ResetMeasurements();
         }
 
@@ -551,6 +658,10 @@ namespace Sealingwax.Prototype
 
         private void DrawParticles()
         {
+            if (fluid.Count == 0)
+            {
+                return;
+            }
             var parameters = new RenderParams(waxMaterial)
             {
                 camera = demoCamera,
@@ -564,6 +675,8 @@ namespace Sealingwax.Prototype
 
         private void ReleaseResources()
         {
+            meltingStage?.Dispose();
+            meltingStage = null;
             surfaceRenderer?.Dispose();
             surfaceRenderer = null;
             fluid?.Dispose();
@@ -605,6 +718,14 @@ namespace Sealingwax.Prototype
 
         private void DumpMeasurement(string reason)
         {
+            if (meltingMode)
+            {
+                decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
+                Debug.Log($"[WaxFluid 03-1] {reason}\n"
+                    + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
+                    + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
+                return;
+            }
             var timing = frameWindow.Summarize();
             float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);

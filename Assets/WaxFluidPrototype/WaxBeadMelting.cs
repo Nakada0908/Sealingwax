@@ -1,0 +1,101 @@
+using System;
+
+namespace Sealingwax.Prototype
+{
+    // CPU phase state. Integer portions prevent fractional particles or accumulated mass drift.
+    internal sealed class WaxBeadMelting
+    {
+        internal const int BeadsPerBatch = 5;
+        // 仮置きの解像度: 1シールを既存の1,637粒容量内に収め、1粒子 = 0.001g にする。
+        internal const int ParticlesPerBead = 300;
+        internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
+        internal const decimal GramsPerBead = 0.3m; // 実測値。
+        internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
+
+        // 仮の温度 (℃)、加熱・冷却速度 (℃/秒)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
+        internal const float AmbientTemperature = 25f;
+        internal const float MeltingTemperature = 60f;
+        internal const float HeaterTemperature = 100f;
+        private const float HeatingRate = 12f;
+        private const float CoolingRate = 8f;
+        private const float MeltParticlesPerSecond = 30f;
+
+        private readonly int[] remaining = new int[BeadsPerBatch];
+        private readonly float[] meltCredit = new float[BeadsPerBatch];
+
+        internal bool HasBatch { get; private set; }
+        internal bool Heating { get; set; }
+        internal float Temperature { get; private set; } = AmbientTemperature;
+        internal decimal InputGrams => HasBatch ? BeadsPerBatch * GramsPerBead : 0m;
+        internal decimal SolidGrams
+        {
+            get
+            {
+                int portions = 0;
+                foreach (int amount in remaining)
+                {
+                    portions += amount;
+                }
+                return portions * GramsPerParticle;
+            }
+        }
+
+        internal int RemainingParticles(int bead) => remaining[bead];
+
+        internal bool AddBatch()
+        {
+            if (HasBatch)
+            {
+                return false;
+            }
+            HasBatch = true;
+            for (int bead = 0; bead < BeadsPerBatch; bead++)
+            {
+                remaining[bead] = ParticlesPerBead;
+            }
+            return true;
+        }
+
+        internal void Reset()
+        {
+            HasBatch = false;
+            Heating = false;
+            Temperature = AmbientTemperature;
+            Array.Clear(remaining, 0, remaining.Length);
+            Array.Clear(meltCredit, 0, meltCredit.Length);
+        }
+
+        // emit(bead, first portion, count) commits particles to the actual solver before solid is removed.
+        internal void Step(float seconds, Func<int, int, int, bool> emit)
+        {
+            if (seconds <= 0f)
+            {
+                return;
+            }
+            Temperature = Heating
+                ? Math.Min(HeaterTemperature, Temperature + HeatingRate * seconds)
+                : Math.Max(AmbientTemperature, Temperature - CoolingRate * seconds);
+            // 仮: 加熱を止めると融解も止める。液体の再凝固は後続タスクで扱う。
+            if (!HasBatch || !Heating || Temperature < MeltingTemperature)
+            {
+                return;
+            }
+
+            for (int bead = 0; bead < BeadsPerBatch; bead++)
+            {
+                if (remaining[bead] == 0)
+                {
+                    continue;
+                }
+                meltCredit[bead] = Math.Min(remaining[bead], meltCredit[bead] + MeltParticlesPerSecond * seconds);
+                int count = (int)meltCredit[bead];
+                if (count == 0 || !emit(bead, ParticlesPerBead - remaining[bead], count))
+                {
+                    continue;
+                }
+                remaining[bead] -= count;
+                meltCredit[bead] -= count;
+            }
+        }
+    }
+}
