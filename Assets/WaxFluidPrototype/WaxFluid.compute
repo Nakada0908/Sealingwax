@@ -28,6 +28,8 @@ float _Step;
 float _Gravity;
 float _Viscosity;
 float _StampRadius;
+float _GrooveWidth;
+float _GrooveDepth;
 float _StampHeight;
 int _StampActive;
 
@@ -65,7 +67,10 @@ float3 ProjectToContainer(float3 position)
     float limit = _StampRadius + _Radius;
     if (_StampActive && dot(position.xz, position.xz) < limit * limit)
     {
-        position.y = min(position.y, _StampHeight - _Radius);
+        bool inGroove = abs(position.x) < _GrooveWidth * 0.5
+            && dot(position.xz, position.xz) < _StampRadius * _StampRadius;
+        float ceiling = _StampHeight + (inGroove ? _GrooveDepth : 0.0) - _Radius;
+        position.y = min(position.y, ceiling);
     }
     return position;
 }
