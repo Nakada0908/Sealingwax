@@ -93,11 +93,13 @@ namespace Sealingwax.Prototype
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights), ("_ThermalState", ThermalState));
             applyColorExchange = Bind("ApplyColorExchange", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta));
+            InitializeBubbles();
             Reset();
         }
 
         public void Dispose()
         {
+            DisposeBubbles();
             if (thermalReadbackPending)
             {
                 if (!thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();

@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
                 pouredInitialVelocities = null;
                 pouredInitialColors = null;
                 pouredInitialThermalState = null;
+                pouredInitialBubbles = null;
             }
             spoonActive = false;
             solver.SetInt("_SpoonActive", 0);
@@ -47,6 +48,7 @@ namespace Sealingwax.Prototype
             }
             SummarizeThermalState(Count);
             nextThermalReadbackTime = 0f;
+            ResetBubbles(HasPouredInitialState ? pouredInitialBubbles : null);
         }
 
         internal void ResetMelting()
@@ -65,6 +67,7 @@ namespace Sealingwax.Prototype
             pouredInitialVelocities = null;
             pouredInitialColors = null;
             pouredInitialThermalState = null;
+            pouredInitialBubbles = null;
             SetActiveCount(0);
             ExpectedRedUnits = 0;
             ColorErrorUnits = 0;
@@ -74,11 +77,13 @@ namespace Sealingwax.Prototype
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             SummarizeThermalState(0);
             nextThermalReadbackTime = 0f;
+            ResetBubbles();
         }
 
         // 05-2 の単色試験。仮の4層円盤、1.5g。初期状態として保存し R で同じ配置に戻す。
         internal void ResetSolidificationTrial()
         {
+            pouredInitialBubbles = null;
             const int layers = 4;
             int perLayer = WaxBeadMelting.MaximumParticles / layers;
             var candidates = new System.Collections.Generic.List<Vector3>();
@@ -144,6 +149,8 @@ namespace Sealingwax.Prototype
             RedUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             int poured = 0;
+            var oldToNew = new int[Count];
+            Array.Fill(oldToNew, -1);
             for (int i = 0; i < Count; i++)
             {
                 if (positions[i].w < 0.5f)
@@ -151,6 +158,7 @@ namespace Sealingwax.Prototype
                     continue;
                 }
                 positions[poured] = positions[i];
+                oldToNew[i] = poured;
                 speeds[poured] = speeds[i];
                 colors[poured] = colors[i];
                 thermal[poured++] = thermal[i];
@@ -159,6 +167,7 @@ namespace Sealingwax.Prototype
             {
                 return false;
             }
+            CapturePouredBubbles(oldToNew);
             Array.Resize(ref positions, poured);
             Array.Resize(ref speeds, poured);
             Array.Resize(ref colors, poured);

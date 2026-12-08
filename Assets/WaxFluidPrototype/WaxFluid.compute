@@ -13,6 +13,8 @@
 #pragma kernel PrepareColorExchange
 #pragma kernel ExchangeColors
 #pragma kernel ApplyColorExchange
+#pragma kernel UpdateBubbles
+#pragma kernel MoveSpoonBubbles
 
 // -----------------------------------------------------------------------------
 // Shared GPU buffers and solver parameters (bound in WaxFluidSimulation.Resources).
@@ -592,3 +594,5 @@ void ApplyColorExchange(uint id : SV_DispatchThreadID)
     if (id < (uint)_ParticleCount)
         _RedUnits[id] += _ColorDelta[id];
 }
+
+#include "WaxBubbles.hlsl"

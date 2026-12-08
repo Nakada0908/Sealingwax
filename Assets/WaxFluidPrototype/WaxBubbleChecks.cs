@@ -1,0 +1,372 @@
+#if UNITY_EDITOR
+using System;
+using UnityEditor;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    public static class WaxBubbleChecks
+    {
+        [MenuItem("シーリングワックス/検証/06-2 注ぐ前からある気泡")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            var display = Resources.Load<Shader>("WaxBubbles");
+            Require(shader != null && display != null && display.isSupported && !ShaderUtil.ShaderHasError(display),
+                "気泡の検証に必要なシェーダーを使用できません。");
+            using (var fluid = new WaxFluidSimulation())
+            {
+                fluid.Initialize(shader);
+                CheckEmission(fluid);
+                CheckAdvectionAndEscape(fluid);
+                CheckPartialPour(fluid);
+                CheckFrozenAndRemelt(fluid);
+                CheckFullBatch(fluid);
+                fluid.Reset(true, true);
+                Require(fluid.BornBubbleCount == 0, "従来の押印配置に気泡が残っています。");
+                fluid.ResetSolidificationTrial();
+                Require(fluid.BornBubbleCount == 0, "05-2の単色試験に前回の気泡が残っています。");
+                fluid.ResetTrappedAirTrial(true);
+                Require(fluid.BornBubbleCount == 0, "06-1の比較試験に前回の気泡が残っています。");
+            }
+            // 06-1の既存の充填差の合格値は留保中なので変更せず、そのメニューも独立して残す。
+            WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証（03-2・04-2を含む）。
+            Debug.Log("06-2 注ぐ前からある気泡のGPU検証に合格しました。確率発生・速さと乱数の差、静止・固化時の発生停止、流れと浮上・追従先の変更、表面脱出、ヘッドによる脱出抑制、部分注ぎと番号の引き継ぎ、固化した印影での位置・直径の保持、再融解、1.5gと赤0.6g・金0.9gの保存、リセットおよび03-1～05-3を確認済み。透視描画・GUIと負荷はPCのUnityで確認してください。");
+        }
+
+        private static void CheckEmission(WaxFluidSimulation fluid)
+        {
+            // 仮: 小配置でも抽選を十分観測するため、この試験だけ撹拌頻度を18/秒にする。
+            fluid.SetBubbleEmissionRates(18f, 0f);
+            var first = EmitControlled(fluid, 6202, 12f);
+            var repeat = EmitControlled(fluid, 6202, 12f);
+            int slow = Born(first);
+            Require(slow > 0 && slow < WaxFluidSimulation.BubbleCapacity, "確率発生を確認できません。");
+            for (int i = 0; i < first.Length; i++)
+            {
+                Same(first[i].PositionRadius, repeat[i].PositionRadius, "同じ乱数と操作で気泡を再現できません。");
+                Same(first[i].State, repeat[i].State, "同じ乱数で気泡の発生記録が変わりました。");
+            }
+            int slowTotal = 0;
+            int fastTotal = 0;
+            bool seedDifference = false;
+            for (int seed = 6202; seed < 6210; seed++)
+            {
+                var gentle = EmitControlled(fluid, seed, 12f);
+                var fast = EmitControlled(fluid, seed, 24f);
+                slowTotal += Born(gentle);
+                fastTotal += Born(fast);
+                for (int i = 0; i < gentle.Length; i++)
+                    seedDifference |= !gentle[i].PositionRadius.Equals(first[i].PositionRadius);
+            }
+            Require(fastTotal > slowTotal && seedDifference, "混ぜる速さまたは乱数を変えても発生結果が変わりません。");
+            Require(Born(EmitControlled(fluid, 6202, 0f)) == 0, "動かさない棒から気泡が発生しました。");
+            Prepare(fluid, new[] { SpoonPoint(8f) }, 25f);
+            fluid.SetStirrer(true, SpoonPoint(8f), Vector3.forward * 24f);
+            Steps(fluid, 120);
+            fluid.ReadBubbles();
+            Require(fluid.BornBubbleCount == 0, "固化した蝋に気泡が発生しました。");
+
+            // 実際に縁を越える瞬間の抽選。仮の高い率で小配置の偶然の未発生を避ける。
+            fluid.SetBubbleEmissionRates(0f, 100f);
+            Prepare(fluid, new[] { SpoonPoint(-WaxFluidSimulation.SpoonRadius + WaxFluidSimulation.ParticleRadius + 0.01f) });
+            Steps(fluid, 30);
+            fluid.ReadBubbles();
+            Require(fluid.BornBubbleCount == 0, "注ぐ前の水平なスプーンで気泡が発生しました。");
+            fluid.SetSpoonPose(75f, 0f);
+            Steps(fluid, 30);
+            fluid.ReadBubbles();
+            Require(fluid.BornBubbleCount > 0 && fluid.PouredBubbleCount == fluid.BornBubbleCount,
+                "縁を越えた時に注ぎ由来の気泡を追跡できません。");
+            foreach (WaxBubble bubble in fluid.BubbleSamples)
+                if (bubble.Phase != 0) Require(bubble.State.w == 2f, "注ぎ由来の発生源が記録されません。");
+            int born = fluid.BornBubbleCount;
+            fluid.SetBubbleEmissionRates(0f, 0f);
+            Steps(fluid, 60);
+            fluid.ReadBubbles();
+            Require(fluid.BornBubbleCount == born, "発生率0で泡が増減しました。");
+
+            // 上限後も既存番号を上書きしない。脱出済みの記録も保存する。
+            var full = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+            for (int i = 0; i < full.Length; i++) full[i] = new WaxBubble { State = new Vector4(3f, 1f, 0f, 2f) };
+            fluid.Bubbles.SetData(full);
+            Steps(fluid, 30);
+            fluid.ReadBubbles();
+            Require(fluid.BornBubbleCount == full.Length && fluid.EscapedBubbleCount == full.Length,
+                "記録上限を超えて既存の泡を上書きしました。");
+            fluid.SetBubbleEmissionRates(WaxFluidSimulation.BubbleStirringRate, WaxFluidSimulation.BubblePouringRate);
+            fluid.SetBubbleSeed(6202);
+        }
+
+        private static WaxBubble[] EmitControlled(WaxFluidSimulation fluid, int seed, float speed)
+        {
+            Vector4 point = SpoonPoint(8f);
+            Prepare(fluid, new[] { point });
+            fluid.SetBubbleSeed(seed);
+            for (int step = 0; step < 120; step++)
+            {
+                // 同じ接触位置と液体温度を保ち、発生率への速さの寄与だけを比較する。
+                fluid.Positions.SetData(new[] { point });
+                fluid.ThermalState.SetData(new[] { new Vector4(80f, 0f, 0f, 0f) });
+                fluid.SetStirrer(true, point, Vector3.forward * speed);
+                fluid.Step(false, 28f, 0f);
+            }
+            fluid.ReadBubbles();
+            foreach (WaxBubble bubble in fluid.BubbleSamples)
+                if (bubble.Phase != 0) Require(bubble.State.w == 1f, "撹拌由来の発生源が記録されません。");
+            return (WaxBubble[])fluid.BubbleSamples.Clone();
+        }
+
+        private static void CheckAdvectionAndEscape(WaxFluidSimulation fluid)
+        {
+            var points = new[] { new Vector4(6f, 8f, 0f, 1f), new Vector4(6f, 9.12f, 0f, 1f) };
+            Prepare(fluid, points);
+            Seed(fluid, 17, 0, new Vector3(0f, 0.7f, 0f), 0.3f);
+            fluid.Step(false, 28f, 0f);
+            fluid.ReadBubbles();
+            WaxBubble moved = fluid.BubbleSamples[17];
+            Vector4 advected = Positions(fluid)[0];
+            Require(moved.Host == 1 && moved.PositionRadius.y > advected.y + 0.7f
+                && moved.PositionRadius.y < advected.y + 0.71f
+                && moved.PositionRadius.x == advected.x && moved.PositionRadius.z == advected.z,
+                "気泡が蝋の変位に追従して浮上し、連続した位置で上の蝋粒子に追従先を移せません。"); // 仮の浮上上限0.01mm/ステップ。
+            CheckTotals(fluid, 2, WaxParticleColor.Units);
+
+            Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) });
+            Seed(fluid, 17, 0, Vector3.up * 0.4f, 0.3f);
+            Steps(fluid, 120);
+            fluid.ReadBubbles();
+            Require(fluid.EscapedBubbleCount == 1 && fluid.BubbleSamples[17].Phase == 3,
+                "液体表面に出た気泡が抜けません。");
+            Vector4 escaped = fluid.BubbleSamples[17].PositionRadius;
+            Steps(fluid, 120);
+            fluid.ReadBubbles();
+            Same(escaped, fluid.BubbleSamples[17].PositionRadius, "抜けた気泡の記録位置・大きさが変わりました。");
+            CheckTotals(fluid, 1, WaxParticleColor.Units);
+
+            var contact = new[] { new Vector4(6f, 2.3f - WaxFluidSimulation.ParticleRadius, 0f, 1f) };
+            Prepare(fluid, contact);
+            Seed(fluid, 17, 0, Vector3.up * 0.23f, 0.3f);
+            for (int step = 0; step < 120; step++)
+            {
+                fluid.Positions.SetData(contact);
+                fluid.ThermalState.SetData(new[] { new Vector4(80f, 1f, 0f, 0f) });
+                fluid.Step(true, 2.3f, 0f);
+            }
+            fluid.ReadBubbles();
+            Require(fluid.BubbleSamples[17].Phase == 1 && fluid.BubbleSamples[17].PositionRadius.y + 0.3f <= 2.301f,
+                "ヘッドを通り抜けて気泡が外気に抜けました。");
+        }
+
+        private static void CheckPartialPour(WaxFluidSimulation fluid)
+        {
+            // スプーン内の粒子0を除去すると、注いだ粒子1は粒子0へ詰め直される。
+            var points = new[] { SpoonPoint(0f), SpoonPoint(-WaxFluidSimulation.SpoonRadius + WaxFluidSimulation.ParticleRadius + 0.01f) };
+            Prepare(fluid, points);
+            Seed(fluid, 42, 1, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius);
+            Seed(fluid, 43, 0, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius, false);
+            Vector4 before = Snapshot(fluid)[42].PositionRadius;
+            fluid.SetSpoonPose(75f, 0f);
+            WaxBubble transformed = Snapshot(fluid)[42];
+            Vector3 expected = fluid.SpoonToWorld.MultiplyPoint3x4(before);
+            Require(Vector3.Distance(expected, transformed.PositionRadius) < 0.001f,
+                "スプーンの剛体移動に気泡が追従しません。");
+            Steps(fluid, 30);
+            WaxBubble poured = Snapshot(fluid)[42];
+            Require(fluid.ReadPouredCount() == 1 && poured.Poured && poured.Phase == 1,
+                "スプーンから注いだ後に同じ気泡を追跡できません。");
+            Vector4 pouredPosition = poured.PositionRadius;
+            fluid.SetSpoonPose(0f, 4f);
+            Same(pouredPosition, Snapshot(fluid)[42].PositionRadius, "スプーンを動かすと注いだ気泡も移動しました。");
+            Require(fluid.CapturePouredWax(), "部分注ぎの保存に失敗しました。");
+            fluid.Reset();
+            WaxBubble captured = Snapshot(fluid)[42];
+            Same(pouredPosition, captured.PositionRadius, "押印への切替で気泡の位置または大きさが変わりました。");
+            Require(captured.Host == 0 && captured.Poured && fluid.BubbleSamples[43].Phase == 0,
+                "気泡の追従先の詰め直し、またはスプーン内の気泡の除外に失敗しました。");
+            CheckTotals(fluid, 1, 0);
+            Steps(fluid, 120, true);
+            fluid.Reset();
+            Same(pouredPosition, Snapshot(fluid)[42].PositionRadius, "再実行で気泡を同じ初期状態に戻せません。");
+            fluid.ResetMelting();
+            Require(fluid.BornBubbleCount == 0, "空のスプーンに前回の気泡が残っています。");
+        }
+
+        private static void CheckFrozenAndRemelt(WaxFluidSimulation fluid)
+        {
+            Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, 25f);
+            Seed(fluid, 12, 0, Vector3.up * 0.1f, 0.3f);
+            fluid.Step(true, 2.3f, 0f);
+            WaxBubble frozen = Snapshot(fluid)[12];
+            Require(frozen.Phase == 2 && fluid.FrozenPouredBubbleCount == 1, "冷えた印影に気泡が残りません。");
+            fluid.Step(true, 3f, 0f, 0f, true);
+            Steps(fluid, 240);
+            WaxBubble retained = Snapshot(fluid)[12];
+            Same(frozen.PositionRadius, retained.PositionRadius, "固化残留した気泡の位置・直径が離型後に変わりました。");
+            fluid.SetReheating(1);
+            Steps(fluid, 240);
+            WaxBubble remelted = Snapshot(fluid)[12];
+            Require(remelted.Phase != 2 && remelted.PositionRadius.w == frozen.PositionRadius.w,
+                "温め直しても気泡が動かないか、大きさが変わりました。");
+            CheckTotals(fluid, 1, WaxParticleColor.Units);
+        }
+
+        private static void CheckFullBatch(WaxFluidSimulation fluid)
+        {
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "ビーズ検証用シェーダーが見つかりません。");
+            var parent = new GameObject("06-2 気泡検証用") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                fluid.ResetMelting();
+                fluid.SetSpoonTemperature(80f);
+                using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+                for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                    Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, 80f), "1.5gの液体を生成できません。");
+                for (int step = 0; step < 480; step++)
+                {
+                    stage.StepStirrer(true, 3f);
+                    fluid.Step(false, 28f, 0f);
+                }
+                CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
+                fluid.SetSpoonPose(75f, 0f);
+                Steps(fluid, 900);
+                CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
+                WaxBubble[] before = Snapshot(fluid);
+                Require(fluid.PouredBubbleCount > 0 && fluid.BornBubbleCount < WaxFluidSimulation.BubbleCapacity,
+                    "既定の発生率で注ぎ後の気泡を追跡できないか、記録上限に達しました。");
+                Vector4[] points = Positions(fluid);
+                int[] colors = Colors(fluid);
+                long pouredRed = 0;
+                int pouredCount = 0;
+                for (int i = 0; i < points.Length; i++)
+                    if (points[i].w >= 0.5f) { pouredCount++; pouredRed += colors[i]; }
+                decimal remaining = (fluid.Count - pouredCount) * WaxBeadMelting.GramsPerParticle;
+                long remainingRed = WaxParticleColor.BatchRedUnits - pouredRed;
+                Require(fluid.CapturePouredWax(), "気泡付きの注いだ蝋を保存できません。");
+                fluid.Reset();
+                WaxBubble[] captured = Snapshot(fluid);
+                for (int i = 0; i < before.Length; i++)
+                    if (before[i].Poured && before[i].Phase != 0)
+                        Same(before[i].PositionRadius, captured[i].PositionRadius, "同じ番号の気泡が押印への切替で変わりました。");
+                Require(fluid.Count == pouredCount && remaining + fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
+                    "スプーン残量と注いだ量の合計が1.5gではありません。");
+                CheckTotals(fluid, pouredCount, pouredRed);
+                float height = 28f;
+                while (height > 2.3f)
+                {
+                    height = Mathf.MoveTowards(height, 2.3f, 22f * WaxFluidSimulation.StepSeconds);
+                    fluid.Step(true, height, 0f);
+                }
+                // 仮の検証上限40計算秒。既存の熱交換だけで自然に固まるまで待つ。
+                for (int sample = 0; sample < 80; sample++)
+                {
+                    Steps(fluid, 60, true);
+                    fluid.ReadThermalSummary();
+                    if (fluid.CanReleaseHead) break;
+                }
+                WaxBubble[] cold = Snapshot(fluid);
+                Require(fluid.CanReleaseHead && fluid.FrozenPouredBubbleCount > 0,
+                    "注いだ蝋を押して自然冷却しても印影に気泡が残りません。");
+                Vector4[] coldPositions = Positions(fluid);
+                int[] coldColors = Colors(fluid);
+                fluid.Step(true, 3f, 0f, 0f, true);
+                Steps(fluid, 120);
+                WaxBubble[] released = Snapshot(fluid);
+                for (int i = 0; i < cold.Length; i++)
+                    if (cold[i].Phase == 2) Same(cold[i].PositionRadius, released[i].PositionRadius,
+                        "固まった印影の気泡が離型後に移動または変形しました。");
+                SameAll(coldPositions, Positions(fluid), "気泡のある印影が固化後に変形しました。");
+                int[] releasedColors = Colors(fluid);
+                for (int i = 0; i < coldColors.Length; i++) Require(coldColors[i] == releasedColors[i], "離型後に色配置が変わりました。");
+                CheckTotals(fluid, pouredCount, pouredRed);
+                Require(remainingRed + fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits
+                    && WaxParticleColor.Grams(WaxParticleColor.BatchRedUnits) == 0.6m
+                    && WaxParticleColor.Grams((long)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units - WaxParticleColor.BatchRedUnits) == 0.9m,
+                    "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(parent); }
+        }
+
+        private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, float temperature = 80f)
+        {
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetSpoonTemperature(80f);
+            var colors = new int[points.Length];
+            for (int i = 0; i < colors.Length; i++) colors[i] = i % 2 == 0 ? WaxParticleColor.Units : 0;
+            Require(fluid.TryAppendParticles(points, points.Length, colors, temperature), "気泡の制御配置を作れません。");
+            if (points[0].w >= 0.5f)
+            {
+                Require(fluid.CapturePouredWax(), "制御配置を押印へ引き継げません。");
+                fluid.Reset();
+            }
+        }
+
+        private static void Seed(WaxFluidSimulation fluid, int slot, int host, Vector3 offset, float radius, bool clear = true)
+        {
+            var data = clear ? new WaxBubble[WaxFluidSimulation.BubbleCapacity] : Snapshot(fluid);
+            Vector4 point = Positions(fluid)[host];
+            Vector3 position = (Vector3)point + offset;
+            data[slot] = new WaxBubble {
+                PositionRadius = new Vector4(position.x, position.y, position.z, radius),
+                OffsetHost = new Vector4(offset.x, offset.y, offset.z, host),
+                State = new Vector4(1f, point.w, 0f, 1f)
+            };
+            fluid.Bubbles.SetData(data);
+        }
+
+        private static void CheckTotals(WaxFluidSimulation fluid, int count, long red)
+        {
+            Require(fluid.Count == count && fluid.ReadColorTotals() == red && fluid.ColorErrorUnits == 0,
+                "気泡の発生・移動・脱出・固化で質量または色の総量が変わりました。");
+            foreach (int color in Colors(fluid))
+                Require(color >= 0 && color <= WaxParticleColor.Units, "気泡の試験で色成分が範囲外です。");
+            foreach (Vector4 p in Positions(fluid))
+                Require(!float.IsNaN(p.sqrMagnitude) && !float.IsInfinity(p.sqrMagnitude)
+                    && p.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "気泡の試験で非数または床抜けがあります。");
+            foreach (WaxBubble b in Snapshot(fluid))
+                if (b.Phase != 0)
+                    Require(!float.IsNaN(b.PositionRadius.sqrMagnitude) && !float.IsInfinity(b.PositionRadius.sqrMagnitude)
+                        && b.PositionRadius.w >= WaxFluidSimulation.BubbleMinimumRadius && b.PositionRadius.w <= WaxFluidSimulation.BubbleMaximumRadius,
+                        "気泡の位置・大きさが不正です。");
+        }
+
+        private static int Born(WaxBubble[] bubbles)
+        {
+            int count = 0;
+            foreach (WaxBubble bubble in bubbles) if (bubble.Phase != 0) count++;
+            return count;
+        }
+
+        private static WaxBubble[] Snapshot(WaxFluidSimulation fluid)
+        {
+            fluid.ReadBubbles();
+            return (WaxBubble[])fluid.BubbleSamples.Clone();
+        }
+
+        private static int[] Colors(WaxFluidSimulation fluid)
+        {
+            var colors = new int[fluid.Count];
+            fluid.RedUnits.GetData(colors);
+            return colors;
+        }
+
+        private static void Steps(WaxFluidSimulation fluid, int count, bool stamp = false)
+        {
+            for (int step = 0; step < count; step++) fluid.Step(stamp, 2.3f, 0f);
+        }
+
+        private static Vector4 SpoonPoint(float x)
+        {
+            float y = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * x * x
+                + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
+                    * WaxFluidSimulation.SpoonCurvature * x * x);
+            return new Vector4(x, y, 0f, 0f);
+        }
+    }
+}
+#endif
