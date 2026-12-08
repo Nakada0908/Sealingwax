@@ -95,7 +95,7 @@ namespace Sealingwax.Prototype
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
                 emitMeltedParticles = meltingStage.Emit;
                 CreateParticleGeometry();
-                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions);
+                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions, fluid.RedUnits);
                 ResetMeasurements();
             }
             catch (Exception error)
@@ -135,6 +135,7 @@ namespace Sealingwax.Prototype
             {
                 fluid.UpdatePouredCount();
             }
+            fluid.UpdateColorTotals();
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
@@ -174,13 +175,13 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            float controlPanelHeight = meltingMode ? 600f : 500f;
+            float controlPanelHeight = meltingMode ? 620f : 520f;
             const float measurementPanelWidth = 500f;
-            float measurementPanelHeight = meltingMode ? 450f : 340f;
+            float measurementPanelHeight = meltingMode ? 640f : 520f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
-                Screen.height / (controlPanelHeight + margin * 2f));
+                Screen.height / (Mathf.Max(controlPanelHeight, measurementPanelHeight) + margin * 2f));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
             var wrappedLabelStyle = new GUIStyle(GUI.skin.label) { wordWrap = true };
@@ -213,6 +214,9 @@ namespace Sealingwax.Prototype
                     GUILayout.Label(fluid.HasPouredInitialState
                         ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
                         : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
+                    GUILayout.Label(fluid.HasPouredInitialState
+                        ? "赤と金：注いだときの色を引き継ぎ"
+                        : "初期色：赤と金を左右に分離（同じ物性）");
                     GUILayout.BeginHorizontal();
                     if (GUILayout.Button("1 蝋：十分"))
                     {
@@ -317,6 +321,8 @@ namespace Sealingwax.Prototype
                     GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2}", wrappedLabelStyle);
                     GUILayout.Label($"60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）", wrappedLabelStyle);
                 }
+                GUILayout.Space(4f);
+                DrawColorTotals(wrappedLabelStyle);
                 GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
@@ -569,6 +575,7 @@ namespace Sealingwax.Prototype
         private void DrawMeltingControls()
         {
             GUILayout.Label("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
+            GUILayout.Label("初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
             bool previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
             if (GUILayout.Button("ビーズを入れる（5粒）") && beadMelting.AddBatch())
@@ -596,6 +603,7 @@ namespace Sealingwax.Prototype
                 CycleStirringSpeed();
             }
             GUILayout.EndHorizontal();
+            GUILayout.Label("混ぜる時間で色の筋から均一へ（交換速度は仮）。");
             GUILayout.Label($"スプーンの傾き（仮）：{spoonTiltDegrees:F0}°");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Q 傾き－"))
@@ -645,6 +653,27 @@ namespace Sealingwax.Prototype
             GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
             GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
             GUILayout.Label("固形分＋スプーン内液体＋注いだ量＝投入量。内訳の計測は約0.2秒ごと。", wrappedLabelStyle);
+        }
+
+        private void DrawColorTotals(GUIStyle wrappedLabelStyle)
+        {
+            long expectedRed = meltingMode
+                ? (beadMelting.HasBatch ? WaxParticleColor.BatchRedUnits : 0L)
+                : fluid.ExpectedRedUnits;
+            long totalUnits = (long)(meltingMode
+                ? (beadMelting.HasBatch ? WaxBeadMelting.MaximumParticles : 0)
+                : fluid.Count) * WaxParticleColor.Units;
+            decimal red = WaxParticleColor.Grams(expectedRed);
+            decimal gold = WaxParticleColor.Grams(totalUnits - expectedRed);
+            decimal error = WaxParticleColor.Grams(fluid.ColorErrorUnits);
+            // Include the un-emitted solid color in melting mode. A readback is compared with
+            // its own input snapshot, so newly emitted particles cannot produce a false error.
+            GUILayout.Label("04-1 色の総量（固形分＋液体分）", statusStyle);
+            GUILayout.Label($"赤：{red + error:F6} g（基準 {red:F6} g）");
+            GUILayout.Label($"金：{gold - error:F6} g（基準 {gold:F6} g）");
+            GUILayout.Label($"基準との差：赤 {error:F6}／金 {-error:F6} g");
+            GUILayout.Label($"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}");
+            GUILayout.Label("色は約0.2秒ごとに計測。液体分はスプーン内と注いだ分の両方を含みます。", wrappedLabelStyle);
         }
 
         private void ResetTrial(bool usePresetAmount = false)
@@ -777,6 +806,10 @@ namespace Sealingwax.Prototype
             waxMaterial = new Material(particleShader) { enableInstancing = true };
             particleProperties = new MaterialPropertyBlock();
             particleProperties.SetBuffer("_WaxPositions", fluid.Positions);
+            particleProperties.SetBuffer("_WaxRedUnits", fluid.RedUnits);
+            particleProperties.SetColor("_WaxRed", WaxParticleColor.Red);
+            particleProperties.SetColor("_WaxGold", WaxParticleColor.Gold);
+            particleProperties.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
             particleProperties.SetBuffer("_SphereVertices", sphereVertices);
             particleProperties.SetFloat("_VisualRadius", VisualRadius);
         }

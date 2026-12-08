@@ -36,10 +36,20 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cellHeads;
         private ComputeBuffer next;
         private ComputeBuffer pourCount;
+        private ComputeBuffer colorDelta;
+        private ComputeBuffer colorWeights;
+        private int[] colorReadback;
+        private AsyncGPUReadbackRequest colorReadbackRequest;
+        private bool colorReadbackPending;
+        private int colorReadbackVersion;
+        private int colorReadbackCount;
+        private long colorReadbackExpected;
+        private float nextColorReadbackTime;
         private readonly int[] countReadback = new int[1];
         private Vector4[] zeroVelocities;
         private Vector4[] pouredInitialPositions;
         private Vector4[] pouredInitialVelocities;
+        private int[] pouredInitialColors;
         private AsyncGPUReadbackRequest pourReadback;
         private bool pourReadbackPending;
         private int stateVersion;
@@ -59,8 +69,15 @@ namespace Sealingwax.Prototype
         private int calculateVelocity;
         private int applyViscosity;
         private int moveSpoon;
+        private int prepareColorExchange;
+        private int exchangeColors;
+        private int applyColorExchange;
 
         internal ComputeBuffer Positions { get; private set; }
+        internal ComputeBuffer RedUnits { get; private set; }
+        internal long ExpectedRedUnits { get; private set; }
+        // Difference between the sampled GPU sum and the input sum at the same instant.
+        internal long ColorErrorUnits { get; private set; }
         // Only the active prefix is simulated and rendered. Capacity never changes after Initialize.
         internal int Count { get; private set; }
         internal int Capacity { get; private set; }
@@ -82,6 +99,7 @@ namespace Sealingwax.Prototype
             CreateInitialState();
             Capacity = initialPositions.Length;
             zeroVelocities = new Vector4[Capacity];
+            colorReadback = new int[Capacity];
 
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
@@ -97,6 +115,9 @@ namespace Sealingwax.Prototype
             cellHeads = new ComputeBuffer(cellCount, sizeof(int));
             next = new ComputeBuffer(Capacity, sizeof(int));
             pourCount = new ComputeBuffer(1, sizeof(int));
+            RedUnits = new ComputeBuffer(Capacity, sizeof(int));
+            colorDelta = new ComputeBuffer(Capacity, sizeof(int));
+            colorWeights = new ComputeBuffer(Capacity, sizeof(float));
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
@@ -118,6 +139,9 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StirrerRadius", StirrerRadius);
             solver.SetFloat("_StirrerLength", StirrerLength);
             solver.SetFloat("_StirrerDrag", StirrerDrag);
+            // 仮: 静止時は筋を残す弱い拡散 (/秒)、動く棒の近くでの追加交換速度 (/秒)。
+            solver.SetFloat("_ColorDiffusion", 0.02f);
+            solver.SetFloat("_ColorStirring", 12f);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
@@ -127,6 +151,11 @@ namespace Sealingwax.Prototype
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch));
             applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_PourCount", pourCount));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
+            prepareColorExchange = Bind("PrepareColorExchange", ("_Predicted", predicted), ("_CellHeads", cellHeads),
+                ("_Next", next), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
+            exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
+                ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
+            applyColorExchange = Bind("ApplyColorExchange", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta));
             Reset();
         }
 
@@ -136,6 +165,7 @@ namespace Sealingwax.Prototype
             {
                 pouredInitialPositions = null;
                 pouredInitialVelocities = null;
+                pouredInitialColors = null;
             }
             spoonActive = false;
             solver.SetInt("_SpoonActive", 0);
@@ -146,6 +176,7 @@ namespace Sealingwax.Prototype
                 SetActiveCount(pouredInitialPositions.Length);
                 Positions.SetData(pouredInitialPositions);
                 velocities.SetData(pouredInitialVelocities);
+                SetInitialColors(pouredInitialColors);
             }
             else
             {
@@ -153,6 +184,12 @@ namespace Sealingwax.Prototype
                 SetActiveCount(initialPositions.Length);
                 Positions.SetData(initialPositions);
                 velocities.SetData(initialVelocities);
+                var colors = new int[Count];
+                for (int i = 0; i < Count; i++)
+                {
+                    colors[i] = initialPositions[i].x < 0f ? WaxParticleColor.Units : 0;
+                }
+                SetInitialColors(colors);
             }
         }
 
@@ -167,7 +204,11 @@ namespace Sealingwax.Prototype
             solver.SetInt("_StirrerActive", 0);
             pouredInitialPositions = null;
             pouredInitialVelocities = null;
+            pouredInitialColors = null;
             SetActiveCount(0);
+            ExpectedRedUnits = 0;
+            ColorErrorUnits = 0;
+            nextColorReadbackTime = 0f;
             ResetPourCount();
             SetSpoonPose(0f, 0f);
         }
@@ -248,6 +289,80 @@ namespace Sealingwax.Prototype
             return PouredCount;
         }
 
+        internal void UpdateColorTotals()
+        {
+            if (colorReadbackPending)
+            {
+                if (!colorReadbackRequest.done)
+                {
+                    return;
+                }
+                if (colorReadbackVersion == stateVersion)
+                {
+                    if (colorReadbackRequest.hasError)
+                    {
+                        ReadColorTotals();
+                    }
+                    else
+                    {
+                        var colors = colorReadbackRequest.GetData<int>();
+                        long sum = 0;
+                        for (int i = 0; i < colorReadbackCount; i++)
+                        {
+                            sum += colors[i];
+                        }
+                        ColorErrorUnits = sum - colorReadbackExpected;
+                    }
+                }
+                colorReadbackPending = false;
+            }
+            if (Count == 0 || Time.unscaledTime < nextColorReadbackTime)
+            {
+                return;
+            }
+            // 仮: 色の総量の計測間隔 (秒)。非同期の結果と同時点の投入量を比較する。
+            nextColorReadbackTime = Time.unscaledTime + 0.2f;
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                colorReadbackCount = Count;
+                colorReadbackExpected = ExpectedRedUnits;
+                colorReadbackVersion = stateVersion;
+                colorReadbackRequest = AsyncGPUReadback.Request(RedUnits);
+                colorReadbackPending = true;
+            }
+            else
+            {
+                ReadColorTotals();
+            }
+        }
+
+        internal long ReadColorTotals()
+        {
+            long sum = 0;
+            if (Count > 0)
+            {
+                RedUnits.GetData(colorReadback, 0, 0, Count);
+                for (int i = 0; i < Count; i++)
+                {
+                    sum += colorReadback[i];
+                }
+            }
+            ColorErrorUnits = sum - ExpectedRedUnits;
+            return sum;
+        }
+
+        private void SetInitialColors(int[] colors)
+        {
+            RedUnits.SetData(colors);
+            ExpectedRedUnits = 0;
+            foreach (int color in colors)
+            {
+                ExpectedRedUnits += color;
+            }
+            ColorErrorUnits = 0;
+            nextColorReadbackTime = 0f;
+        }
+
         internal bool CapturePouredWax()
         {
             if (!spoonActive || Count == 0)
@@ -257,8 +372,10 @@ namespace Sealingwax.Prototype
             // A one-time readback on mode change preserves the actual pool, including falling droplets.
             var positions = new Vector4[Count];
             var speeds = new Vector4[Count];
+            var colors = new int[Count];
             Positions.GetData(positions, 0, 0, Count);
             velocities.GetData(speeds, 0, 0, Count);
+            RedUnits.GetData(colors, 0, 0, Count);
             int poured = 0;
             for (int i = 0; i < Count; i++)
             {
@@ -267,7 +384,8 @@ namespace Sealingwax.Prototype
                     continue;
                 }
                 positions[poured] = positions[i];
-                speeds[poured++] = speeds[i];
+                speeds[poured] = speeds[i];
+                colors[poured++] = colors[i];
             }
             if (poured == 0)
             {
@@ -275,8 +393,10 @@ namespace Sealingwax.Prototype
             }
             Array.Resize(ref positions, poured);
             Array.Resize(ref speeds, poured);
+            Array.Resize(ref colors, poured);
             pouredInitialPositions = positions;
             pouredInitialVelocities = speeds;
+            pouredInitialColors = colors;
             return true;
         }
 
@@ -289,17 +409,35 @@ namespace Sealingwax.Prototype
             nextPourReadbackTime = 0f;
         }
 
-        internal bool TryAppendParticles(Vector4[] positions, int count)
+        internal bool TryAppendParticles(Vector4[] positions, int count, int[] colors = null)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
                 || count > zeroVelocities.Length)
             {
                 return false;
             }
+            if (colors != null && count > colors.Length)
+            {
+                return false;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                int color = colors != null ? colors[i] : (positions[i].x < 0f ? WaxParticleColor.Units : 0);
+                if (color < 0 || color > WaxParticleColor.Units)
+                {
+                    return false;
+                }
+                colorReadback[i] = color;
+            }
 
             // Write only the new tail: moving liquid is never read back or overwritten.
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
+            RedUnits.SetData(colorReadback, 0, Count, count);
+            for (int i = 0; i < count; i++)
+            {
+                ExpectedRedUnits += colorReadback[i];
+            }
             SetActiveCount(Count + count);
             return true;
         }
@@ -333,10 +471,21 @@ namespace Sealingwax.Prototype
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
+            solver.Dispatch(prepareColorExchange, particleGroups, 1, 1);
+            solver.Dispatch(exchangeColors, particleGroups, 1, 1);
+            solver.Dispatch(applyColorExchange, particleGroups, 1, 1);
         }
 
         public void Dispose()
         {
+            if (colorReadbackPending)
+            {
+                if (!colorReadbackRequest.done)
+                {
+                    colorReadbackRequest.WaitForCompletion();
+                }
+                colorReadbackPending = false;
+            }
             if (pourReadbackPending)
             {
                 if (!pourReadback.done)
@@ -353,6 +502,9 @@ namespace Sealingwax.Prototype
             cellHeads?.Release();
             next?.Release();
             pourCount?.Release();
+            RedUnits?.Release();
+            colorDelta?.Release();
+            colorWeights?.Release();
 
             if (solver != null)
             {
