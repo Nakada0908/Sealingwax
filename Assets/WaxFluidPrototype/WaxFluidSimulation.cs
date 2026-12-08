@@ -203,6 +203,9 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StampOffset", stampOffset);
             solver.SetFloat("_HeadLift", lift);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
+            solver.SetInt("_MountedPartCount", MountedPartCount);
+            solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
+            mountedHeight = stampHeight;
             solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 

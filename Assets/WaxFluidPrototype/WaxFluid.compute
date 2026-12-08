@@ -72,6 +72,8 @@ float _StampHeight;
 float _StampTilt; // Radians around the z axis.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+int _MountedPartCount;
+float _MountedPartShift;
 float _HeadLift;
 float _HeadAdhesionLift;
 float _HeadAdhesionRange;
@@ -188,7 +190,9 @@ void Predict(uint id : SV_DispatchThreadID)
     {
         // 固化部は重力・棒・ヘッドの投影で動かさない。スプーンの剛体移動だけは MoveSpoon が扱う。
         // 位置指定のヘッドへの反力・破断は未対応。ヘッドと重なっても固定形状を優先する。
-        _Predicted[id] = _Positions[id];
+        float4 fixedWax = _Positions[id];
+        if (id < (uint)_MountedPartCount) fixedWax.y += _MountedPartShift;
+        _Predicted[id] = fixedWax;
         return;
     }
     float3 velocity = _Velocities[id].xyz;
@@ -434,7 +438,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float target = weightedTemperature / rate;
     float temperature = target + (_ThermalState[id].x - target) * exp(-rate * _Step);
     float solid = _ThermalState[id].z;
-    if (temperature <= _SolidificationTemperature) solid = 1.0;
+    if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;
     _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, 0.0);
     // 仮の無次元粘度。相は別成分で管理し、粒子の量・色を変更しない。

@@ -7,6 +7,14 @@ namespace Sealingwax.Prototype
     {
         private void TogglePress()
         {
+            if (DoublePressActive)
+            {
+                if (pressed)
+                {
+                    if (fullPressAt < 0f || !fluid.TryDetachMountedPart()) return;
+                }
+                else if (fluid.MountedPartCount == 0 || fluid.BackgroundCount == 0) return;
+            }
             if (pressed)
             {
                 // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
@@ -19,6 +27,8 @@ namespace Sealingwax.Prototype
                 if (fullPressAt >= 0f)
                 {
                     cutImprintOffset = stampOffset;
+                    cutImprintHeight = stampHeight;
+                    cutImprintTilt = stampTiltDegrees;
                     if (fluid.ClosedGrooveEnds) MeasureTrappedAirNow();
                 }
                 pressed = false;
@@ -35,7 +45,7 @@ namespace Sealingwax.Prototype
                 fullPressAt = -1f;
                 pressed = true;
                 releasing = false;
-                captureAtFullPress = true;
+                captureAtFullPress = !DoublePressActive;
             }
             paused = false;
             accumulator = 0f;
@@ -45,6 +55,7 @@ namespace Sealingwax.Prototype
 
         private void TogglePause()
         {
+            if (DoublePressActive && !pressed && !releasing) return;
             paused = !paused;
             ResetMeasurements();
         }
@@ -82,6 +93,7 @@ namespace Sealingwax.Prototype
 
         private void AdjustStampTilt(float changeDegrees)
         {
+            if (DoublePressActive) return;
             stampTiltDegrees = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
             ResetMeasurements();
         }
@@ -94,6 +106,7 @@ namespace Sealingwax.Prototype
 
         private void AdjustStampOffset(float change)
         {
+            if (DoublePressActive) return;
             stampOffset = Mathf.Clamp(stampOffset + change, -MaxStampOffset, MaxStampOffset);
             if (closeView) PositionCamera();
             ResetMeasurements();
@@ -142,6 +155,7 @@ namespace Sealingwax.Prototype
 
         private void StartReheating(int side)
         {
+            if (DoublePressActive) return;
             fluid.SetReheating(side);
             paused = false;
             accumulator = 0f;
@@ -166,6 +180,7 @@ namespace Sealingwax.Prototype
             ClearCutResult();
             cutMissingCells = System.Array.Empty<Vector3>();
             cutImprintOffset = null;
+            cutImprintHeight = null;
             beadMelting.Reset();
             stirring = false;
             stirringSpeedIndex = 0;

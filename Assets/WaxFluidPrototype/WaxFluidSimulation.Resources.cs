@@ -9,7 +9,9 @@ namespace Sealingwax.Prototype
         {
             solver = UnityEngine.Object.Instantiate(source);
             CreateInitialState();
-            Capacity = initialPositions.Length;
+            // 仮: 従来の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
+            int backgroundCapacity = BackgroundLayers * (2 * BackgroundGridRadius + 1) * (2 * BackgroundGridRadius + 1);
+            Capacity = initialPositions.Length + backgroundCapacity;
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new int[Capacity];
             thermalReadback = new Vector4[Capacity];

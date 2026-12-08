@@ -83,10 +83,10 @@ namespace Sealingwax.Prototype
         {
             long expectedRed = meltingMode
                 ? (beadMelting.HasBatch ? WaxParticleColor.BatchRedUnits : 0L)
-                : fluid.ExpectedRedUnits;
+                : fluid.ExpectedRedUnits + fluid.OffcutRedUnits;
             long totalUnits = (long)(meltingMode
                 ? (beadMelting.HasBatch ? WaxBeadMelting.MaximumParticles : 0)
-                : fluid.Count) * WaxParticleColor.Units;
+                : fluid.Count + fluid.OffcutCount) * WaxParticleColor.Units;
             decimal red = WaxParticleColor.Grams(expectedRed);
             decimal gold = WaxParticleColor.Grams(totalUnits - expectedRed);
             decimal error = WaxParticleColor.Grams(fluid.ColorErrorUnits);
@@ -97,7 +97,9 @@ namespace Sealingwax.Prototype
             GUILayout.Label($"金：{gold - error:F6} g（基準 {gold:F6} g）");
             GUILayout.Label($"基準との差：赤 {error:F6}／金 {-error:F6} g");
             GUILayout.Label($"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}");
-            GUILayout.Label("色は約0.2秒ごとに計測。液体分はスプーン内と注いだ分の両方を含みます。", wrappedLabelStyle);
+            GUILayout.Label(DoublePressActive
+                ? "色の総量には、切り出し時に取り分けた端材も含みます。"
+                : "色は約0.2秒ごとに計測。液体分はスプーン内と注いだ分の両方を含みます。", wrappedLabelStyle);
         }
 
         private float RenderScale => GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline
