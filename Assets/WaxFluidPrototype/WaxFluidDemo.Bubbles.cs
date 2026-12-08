@@ -25,6 +25,7 @@ namespace Sealingwax.Prototype
             if (count == 0) return;
             bubbleProperties.SetInt("_SelectedBubble", ShowingCutBuffers ? -1 : selectedBubble);
             bubbleProperties.SetInt("_FrozenBubblesOnly", frozenBubblesOnly ? 1 : 0);
+            bubbleProperties.SetInt("_WaxCloseView", closeView ? 1 : 0);
             var parameters = new RenderParams(bubbleMaterial)
             {
                 camera = demoCamera,
@@ -95,7 +96,7 @@ namespace Sealingwax.Prototype
             else GUILayout.Label(frozenBubblesOnly ? "注いだ蝋に固化残留した気泡はまだありません。" : "気泡はまだ発生していません。", wrappedStyle);
             if (bubbleDisplayError != null) GUILayout.Label(bubbleDisplayError, wrappedStyle);
             if (compact) return;
-            GUILayout.Label("内部を透視：青＝移動、橙＝固化残留、白＝選択中。最小半径2画素。表面・粒子表示で共通。", wrappedStyle);
+            GUILayout.Label("内部を透視：青＝移動、橙＝固化残留、白＝選択中。全体表示は最小半径2画素、近接表示は記録した半径。表面・粒子表示で共通。", wrappedStyle);
             GUILayout.Label("泡は蝋と一緒に移動し、液体中で浮上します。表面で抜けるか、固化して同じ位置に残ります。温め直すと再び動きます。", wrappedStyle);
             GUILayout.Label($"発生記録 {fluid.BornBubbleCount}／{WaxFluidSimulation.BubbleCapacity}件、乱数 {fluid.BubbleSeed}。上限後は新規発生を停止、抜けた泡の番号もリセットまで保持。", wrappedStyle);
             if (GUILayout.Button("乱数を替えて最初から（溶かす試験）"))

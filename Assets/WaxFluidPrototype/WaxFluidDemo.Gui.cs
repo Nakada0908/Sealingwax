@@ -248,6 +248,18 @@ namespace Sealingwax.Prototype
             if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
             if (GUILayout.Button("X 全体表示に戻る")) ToggleCloseView();
             GUILayout.EndHorizontal();
+            if (surfaceMode && surfaceRenderer.Error == null)
+            {
+                GUILayout.BeginHorizontal();
+                // 仮の調整範囲。表面表示のみに適用する。
+                GUILayout.Label("艶");
+                surfaceRenderer.Gloss = GUILayout.HorizontalSlider(surfaceRenderer.Gloss, 0f, 1f);
+                GUILayout.Label("縁の丸み");
+                surfaceRenderer.Rim = GUILayout.HorizontalSlider(surfaceRenderer.Rim, 0f, 1f);
+                GUILayout.Label("刻印の陰影");
+                surfaceRenderer.Relief = GUILayout.HorizontalSlider(surfaceRenderer.Relief, 0f, 1f);
+                GUILayout.EndHorizontal();
+            }
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(paused ? "P 再開" : "P 一時停止")) TogglePause();
             if (GUILayout.Button("R リセット")) ResetTrial();
