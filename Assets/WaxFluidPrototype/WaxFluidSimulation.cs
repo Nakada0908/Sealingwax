@@ -168,6 +168,7 @@ namespace Sealingwax.Prototype
                 // 固化部も含め、スプーン内の蝋だけを剛体移動。注いだ蝋は世界座標に残す。
                 solver.SetMatrix("_SpoonMotion", SpoonToWorld * previous.inverse);
                 solver.Dispatch(moveSpoon, particleGroups, 1, 1);
+                solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
             }
             solver.SetInt("_StirrerActive", 0); // Refreshed with the rod's new pose before the next step.
         }
@@ -215,6 +216,7 @@ namespace Sealingwax.Prototype
 
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
+            StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
             solver.Dispatch(prepareColorExchange, particleGroups, 1, 1);
             solver.Dispatch(exchangeColors, particleGroups, 1, 1);

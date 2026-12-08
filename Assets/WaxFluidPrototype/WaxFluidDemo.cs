@@ -56,6 +56,12 @@ namespace Sealingwax.Prototype
         private Material waxMaterial;
         private Material trayMaterial;
         private Material stampMaterial;
+        private Material bubbleMaterial;
+        private MaterialPropertyBlock bubbleProperties;
+        private string bubbleDisplayError;
+        private bool showBubbles = true;
+        private bool frozenBubblesOnly;
+        private int selectedBubble = -1;
         private GraphicsBuffer sphereVertices;
         private GraphicsBuffer sphereIndices;
         private MaterialPropertyBlock particleProperties;
@@ -83,6 +89,7 @@ namespace Sealingwax.Prototype
         private string lastClosedAirRecord;
         private Vector2 controlsScroll;
         private Vector2 measurementsScroll;
+        private Vector2 closeControlsScroll;
         private bool paused;
         private bool showHead = true;
         private bool topView;
@@ -116,6 +123,7 @@ namespace Sealingwax.Prototype
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
                 emitMeltedParticles = (bead, first, count) => meltingStage.Emit(bead, first, count, beadMelting.Temperature);
                 CreateParticleGeometry();
+                CreateBubbleDisplay();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions, fluid.RedUnits);
                 ResetMeasurements();
             }
@@ -158,6 +166,7 @@ namespace Sealingwax.Prototype
             }
             fluid.UpdateColorTotals();
             fluid.UpdateThermalSummary();
+            fluid.UpdateBubbleSummary();
             UpdateTrappedAirMeasurements();
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
@@ -169,6 +178,7 @@ namespace Sealingwax.Prototype
             {
                 DrawParticles();
             }
+            DrawBubbles();
         }
 
         private void OnDestroy()

@@ -136,7 +136,7 @@ namespace Sealingwax.Prototype
                     ToggleDisplayMode();
                 }
                 GUILayout.EndHorizontal();
-                if (GUILayout.Button("X 近接確認（筋と押し跡）"))
+                if (GUILayout.Button("X 近接確認（筋・押し跡・気泡）"))
                 {
                     ToggleCloseView();
                 }
@@ -186,6 +186,8 @@ namespace Sealingwax.Prototype
                 GUILayout.Space(4f);
                 DrawColorTotals(wrappedLabelStyle);
                 GUILayout.Space(4f);
+                DrawBubbleStatus(wrappedLabelStyle);
+                GUILayout.Space(4f);
                 DrawThermalStatus(wrappedLabelStyle);
                 if (!meltingMode) DrawHeadReleaseStatus(wrappedLabelStyle);
                 if (!meltingMode) DrawTrappedAirStatus(wrappedLabelStyle);
@@ -221,7 +223,8 @@ namespace Sealingwax.Prototype
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
             GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
-            GUILayout.Label("近接確認：筋と押し跡。注ぐ・押す設定は全体表示に戻して操作できます。");
+            closeControlsScroll = GUILayout.BeginScrollView(closeControlsScroll);
+            GUILayout.Label("近接確認：筋・押し跡・気泡。注ぐ・押す設定は全体表示に戻して操作できます。");
             GUILayout.Label($"蝋の平均温度（仮）{fluid.Temperature:F1}℃／固化 {fluid.SolidFraction:P1}／平均粘度（仮）{fluid.AverageViscosity:F3}");
             if (!meltingMode)
             {
@@ -230,6 +233,7 @@ namespace Sealingwax.Prototype
                 DrawTrappedAirStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
             }
             DrawReheatButtons();
+            DrawBubbleStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示")) ToggleDisplayMode();
             if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
@@ -241,6 +245,7 @@ namespace Sealingwax.Prototype
             if (!meltingMode && GUILayout.Button(showHead ? "H ヘッドを隠す" : "H ヘッドを表示")) ToggleHead();
             GUILayout.EndHorizontal();
             if (surfaceRenderer.Error != null) GUILayout.Label(surfaceRenderer.Error);
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
             GUI.matrix = previousGuiMatrix;
         }
