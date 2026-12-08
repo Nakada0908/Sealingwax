@@ -112,7 +112,7 @@ namespace Sealingwax.Prototype
         private static Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
             Floor(StirringOrbitRadius) + WaxFluidSimulation.ParticleRadius, Mathf.Sin(phase) * StirringOrbitRadius);
 
-        internal bool Emit(int bead, int first, int count)
+        internal bool Emit(int bead, int first, int count, float temperature)
         {
             for (int i = 0; i < count; i++)
             {
@@ -120,7 +120,7 @@ namespace Sealingwax.Prototype
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = WaxParticleColor.BeadRedUnits(bead);
             }
-            return fluid.TryAppendParticles(emission, count, emissionColors);
+            return fluid.TryAppendParticles(emission, count, emissionColors, temperature);
         }
 
         public void Dispose()

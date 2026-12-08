@@ -12,12 +12,10 @@ namespace Sealingwax.Prototype
         internal const decimal GramsPerBead = 0.3m; // 実測値。
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
 
-        // 仮の温度 (℃)、加熱・冷却速度 (℃/秒)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
-        internal const float AmbientTemperature = 25f;
-        internal const float MeltingTemperature = 60f;
-        internal const float HeaterTemperature = 100f;
-        private const float HeatingRate = 12f;
-        private const float CoolingRate = 8f;
+        // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
+        internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
+        internal const float MeltingTemperature = WaxThermalModel.MeltingTemperature;
+        internal const float HeaterTemperature = WaxThermalModel.HeaterTemperature;
         private const float MeltParticlesPerSecond = 30f;
 
         private readonly int[] remaining = new int[BeadsPerBatch];
@@ -26,6 +24,7 @@ namespace Sealingwax.Prototype
         internal bool HasBatch { get; private set; }
         internal bool Heating { get; set; }
         internal float Temperature { get; private set; } = AmbientTemperature;
+        internal float SpoonTemperature { get; private set; } = AmbientTemperature;
         internal decimal InputGrams => HasBatch ? BeadsPerBatch * GramsPerBead : 0m;
         internal decimal SolidGrams
         {
@@ -61,6 +60,7 @@ namespace Sealingwax.Prototype
             HasBatch = false;
             Heating = false;
             Temperature = AmbientTemperature;
+            SpoonTemperature = AmbientTemperature;
             Array.Clear(remaining, 0, remaining.Length);
             Array.Clear(meltCredit, 0, meltCredit.Length);
         }
@@ -72,9 +72,11 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
-            Temperature = Heating
-                ? Math.Min(HeaterTemperature, Temperature + HeatingRate * seconds)
-                : Math.Max(AmbientTemperature, Temperature - CoolingRate * seconds);
+            // 仮: ヒーター→スプーン→ビーズ。スプーンを加熱・冷却してから接触熱を伝える。
+            float target = Heating ? HeaterTemperature : AmbientTemperature;
+            float rate = Heating ? WaxThermalModel.SpoonHeatingExchange : WaxThermalModel.SpoonCoolingExchange;
+            SpoonTemperature = target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds);
+            Temperature = WaxThermalModel.Exchange(Temperature, SpoonTemperature, WaxThermalModel.SpoonExchange, seconds);
             // 仮: 加熱を止めると融解も止める。液体の再凝固は後続タスクで扱う。
             if (!HasBatch || !Heating || Temperature < MeltingTemperature)
             {
