@@ -55,16 +55,23 @@ namespace Sealingwax.Prototype
                 else
                 {
                     DrawTrappedAirControls(wrappedLabelStyle);
-                    GUILayout.Label(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
-                        : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
-                        : fluid.HasPouredInitialState
-                        ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
-                        : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
-                    GUILayout.Label(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
-                        : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
-                        : fluid.HasPouredInitialState
-                        ? "赤と金：注いだときの色を引き継ぎ"
-                        : "初期色：赤と金を左右に分離（同じ物性）");
+                    if (DoublePressActive)
+                    {
+                        GUILayout.Label($"封蝋の蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／端材 {fluid.OffcutCount * WaxBeadMelting.GramsPerParticle:F3}g");
+                    }
+                    else
+                    {
+                        GUILayout.Label(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
+                            : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
+                            : fluid.HasPouredInitialState
+                            ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
+                            : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
+                        GUILayout.Label(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
+                            : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
+                            : fluid.HasPouredInitialState
+                            ? "赤と金：注いだときの色を引き継ぎ"
+                            : "初期色：赤と金を左右に分離（同じ物性）");
+                    }
                     GUILayout.BeginHorizontal();
                     if (GUILayout.Button("1 蝋：十分"))
                     {
@@ -80,8 +87,7 @@ namespace Sealingwax.Prototype
                         GUILayout.Label("十分／少量を選ぶと従来の試験に戻ります。");
                     }
                     GUILayout.Space(4f);
-                    DrawHeadReleaseControls();
-                    DrawCutPatternControls();
+                    DrawStampWorkControls();
                     GUILayout.Label($"経過 {simulatedTime:F1}秒");
                     GUILayout.Space(4f);
                     GUILayout.BeginHorizontal();
@@ -200,7 +206,9 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.Label(meltingMode
                     ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
-                    : "押し切ると自動停止・ヘッド非表示。冷やすボタンで待ち、上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
+                    : DoublePressActive
+                        ? "二度押しは固化までヘッドを下げたまま冷却します。R：最初の押印に戻す。"
+                        : "押し切ると自動停止・ヘッド非表示。冷やすボタンで待ち、上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
                 if (!meltingMode)
                 {
                     GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
@@ -229,8 +237,7 @@ namespace Sealingwax.Prototype
             GUILayout.Label($"蝋の平均温度（仮）{fluid.Temperature:F1}℃／固化 {fluid.SolidFraction:P1}／平均粘度（仮）{fluid.AverageViscosity:F3}");
             if (!meltingMode)
             {
-                DrawHeadReleaseControls();
-                DrawCutPatternControls();
+                DrawStampWorkControls();
                 DrawHeadReleaseStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
                 DrawTrappedAirStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
             }

@@ -72,6 +72,8 @@ float _StampHeight;
 float _StampTilt; // Radians around the z axis.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+int _MountedPartCount;
+float _MountedPartShift;
 float _HeadLift;
 float _HeadAdhesionLift;
 float _HeadAdhesionRange;
@@ -188,7 +190,9 @@ void Predict(uint id : SV_DispatchThreadID)
     {
         // 固化部は重力・棒・ヘッドの投影で動かさない。スプーンの剛体移動だけは MoveSpoon が扱う。
         // 位置指定のヘッドへの反力・破断は未対応。ヘッドと重なっても固定形状を優先する。
-        _Predicted[id] = _Positions[id];
+        float4 fixedWax = _Positions[id];
+        if (id < (uint)_MountedPartCount) fixedWax.y += _MountedPartShift;
+        _Predicted[id] = fixedWax;
         return;
     }
     float3 velocity = _Velocities[id].xyz;
@@ -316,6 +320,8 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     float3 position = _Predicted[id].xyz;
     float3 correction = 0.0;
     float referenceWeight = Weight(0.09 * _Support * _Support);
+    // The broad three-layer backing contracts abruptly with the usual pooling attraction.
+    float cohesionStrength = _MountedPartCount > 0 ? 0.075 : 0.75;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -333,8 +339,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             {
                 float weightRatio = Weight(d2) / referenceWeight;
                 float repulsion = -0.006 * _Spacing * _Spacing * pow(weightRatio, 4);
-                //A short-range attraction keeps the wax pooled after landing.
-                float cohesion = 0.75 * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
+                float cohesion = cohesionStrength * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
                 float pressure = _Lambdas[id] + _Lambdas[neighbor] + repulsion + cohesion;
                 correction += pressure * Gradient(offset, d2) * _InverseRestDensity;
             }
@@ -434,7 +439,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float target = weightedTemperature / rate;
     float temperature = target + (_ThermalState[id].x - target) * exp(-rate * _Step);
     float solid = _ThermalState[id].z;
-    if (temperature <= _SolidificationTemperature) solid = 1.0;
+    if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;
     _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, 0.0);
     // 仮の無次元粘度。相は別成分で管理し、粒子の量・色を変更しない。
@@ -452,6 +457,8 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
 
     if (_ThermalState[id].z > 0.5)
     {
+        // Commit the head's rigid shift after the bubble pass has seen both positions.
+        if (id < (uint)_MountedPartCount) _Positions[id] = _Predicted[id];
         _Velocities[id] = 0.0;
         return;
     }

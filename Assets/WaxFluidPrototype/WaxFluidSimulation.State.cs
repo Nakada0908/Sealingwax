@@ -8,6 +8,7 @@ namespace Sealingwax.Prototype
     {
         internal void Reset(bool lowAmount = false, bool usePresetAmount = false)
         {
+            ResetDoublePress();
             SetReheating(0);
             if (usePresetAmount)
             {
@@ -57,6 +58,7 @@ namespace Sealingwax.Prototype
             {
                 throw new InvalidOperationException("The melting batch exceeds the fixed fluid capacity.");
             }
+            ResetDoublePress();
             SetReheating(0);
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;

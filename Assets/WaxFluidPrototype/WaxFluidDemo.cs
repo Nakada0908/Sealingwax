@@ -211,14 +211,24 @@ namespace Sealingwax.Prototype
             // Keep the low edge's gap at the existing press limit, including the collision radius.
             float minimumStampHeight = LoweredStampHeights[gapIndex] + Mathf.Abs(Mathf.Tan(stampTiltRadians))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+            if (DoublePressActive) minimumStampHeight = secondPressHeight;
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
-            float speed = pressed ? PressSpeeds[pressSpeedIndex] : PressSpeeds[releaseSpeedIndex];
+            float speed = pressed ? (DoublePressActive ? DoublePressSpeed : PressSpeeds[pressSpeedIndex])
+                : PressSpeeds[releaseSpeedIndex];
             stampHeight = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
             fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset, releasing);
             simulatedTime += WaxFluidSimulation.StepSeconds;
-            if (releasing && stampHeight >= RaisedStampHeight) releasing = false;
+            if (releasing && stampHeight >= RaisedStampHeight)
+            {
+                releasing = false;
+                if (DoublePressActive)
+                {
+                    paused = true;
+                    showHead = false;
+                }
+            }
             if (pressed && fullPressAt < 0f && stampHeight <= minimumStampHeight) fullPressAt = simulatedTime;
             if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
             {
