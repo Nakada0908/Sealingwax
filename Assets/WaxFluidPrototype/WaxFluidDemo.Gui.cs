@@ -27,6 +27,7 @@ namespace Sealingwax.Prototype
             var wrappedLabelStyle = new GUIStyle(GUI.skin.label) { wordWrap = true };
 
             GUILayout.BeginArea(new Rect(margin, margin, controlPanelWidth, controlPanelHeight), GUI.skin.box);
+            controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             if (startupError != null)
             {
                 GUILayout.Label(startupError, wrappedLabelStyle);
@@ -53,11 +54,14 @@ namespace Sealingwax.Prototype
                 }
                 else
                 {
-                    GUILayout.Label(fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
+                    DrawTrappedAirControls(wrappedLabelStyle);
+                    GUILayout.Label(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
+                        : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
                         : fluid.HasPouredInitialState
                         ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
                         : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
-                    GUILayout.Label(fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
+                    GUILayout.Label(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
+                        : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
                         : fluid.HasPouredInitialState
                         ? "赤と金：注いだときの色を引き継ぎ"
                         : "初期色：赤と金を左右に分離（同じ物性）");
@@ -159,12 +163,14 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.EndHorizontal();
             }
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
 
             if (startupError == null && fluid != null)
             {
                 float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
+                measurementsScroll = GUILayout.BeginScrollView(measurementsScroll);
                 if (meltingMode)
                 {
                     DrawMeltingMass(wrappedLabelStyle);
@@ -182,6 +188,7 @@ namespace Sealingwax.Prototype
                 GUILayout.Space(4f);
                 DrawThermalStatus(wrappedLabelStyle);
                 if (!meltingMode) DrawHeadReleaseStatus(wrappedLabelStyle);
+                if (!meltingMode) DrawTrappedAirStatus(wrappedLabelStyle);
                 GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
@@ -199,6 +206,7 @@ namespace Sealingwax.Prototype
                 {
                     GUILayout.Label(surfaceRenderer.Error, wrappedLabelStyle);
                 }
+                GUILayout.EndScrollView();
                 GUILayout.EndArea();
             }
 
@@ -208,7 +216,7 @@ namespace Sealingwax.Prototype
         private void DrawCloseViewControls()
         {
             const float width = 640f;
-            const float height = 410f;
+            const float height = 490f;
             float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
@@ -219,6 +227,7 @@ namespace Sealingwax.Prototype
             {
                 DrawHeadReleaseControls();
                 DrawHeadReleaseStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
+                DrawTrappedAirStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
             }
             DrawReheatButtons();
             GUILayout.BeginHorizontal();

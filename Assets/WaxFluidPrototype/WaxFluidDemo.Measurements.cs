@@ -140,6 +140,10 @@ namespace Sealingwax.Prototype
                 return;
             }
             var timing = frameWindow.Summarize();
+            MeasureTrappedAirNow();
+            Debug.Log($"[06-1 溝の空気・仮] 逃げ道：{(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}／"
+                + $"有効充填率 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
+                + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／局所重心 {fluid.TrappedAir.AirLocalCenter}", this);
             float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
             string statistics = frameWindow.Count > 0

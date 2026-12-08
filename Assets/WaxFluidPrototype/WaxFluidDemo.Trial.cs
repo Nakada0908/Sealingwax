@@ -180,6 +180,7 @@ namespace Sealingwax.Prototype
             paused = false;
             showHead = true;
             captureAtFullPress = false;
+            ResetTrappedAirMeasurements();
             PositionCamera();
             UpdateTrialPresentation();
             ResetMeasurements();
