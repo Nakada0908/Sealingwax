@@ -1,0 +1,202 @@
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    // Trial transitions, tool settings and replay actions shared by keyboard and GUI.
+    public sealed partial class WaxFluidDemo
+    {
+        private void TogglePress()
+        {
+            if (pressed)
+            {
+                // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
+                fluid.ReadThermalSummary();
+                string wait = fullPressAt >= 0f ? $"押し切り後 {simulatedTime - fullPressAt:F3}秒" : "押し途中";
+                lastReleaseRecord = $"{wait}／押し始めから {simulatedTime - pressBeganAt:F3}秒\n"
+                    + $"固化 {fluid.SolidFraction:P1}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
+                    + $"{HeadReleaseSettings}";
+                Debug.Log($"[05-3 離型開始の記録]\n{lastReleaseRecord}", this);
+                pressed = false;
+                releasing = true;
+                captureAtFullPress = false;
+            }
+            else
+            {
+                fluid.ReadThermalSummary();
+                pressInitialTemperature = fluid.Temperature;
+                pressBeganAt = simulatedTime;
+                fullPressAt = -1f;
+                pressed = true;
+                releasing = false;
+                captureAtFullPress = true;
+            }
+            paused = false;
+            accumulator = 0f;
+            showHead = true;
+            ResetMeasurements();
+        }
+
+        private void TogglePause()
+        {
+            paused = !paused;
+            ResetMeasurements();
+        }
+
+        private void ToggleHead()
+        {
+            showHead = !showHead;
+            ResetMeasurements();
+        }
+
+        private void CycleGrooveWidth()
+        {
+            grooveWidthIndex = (grooveWidthIndex + 1) % GrooveWidths.Length;
+            fluid.SetGrooveWidth(GrooveWidths[grooveWidthIndex]);
+            UpdateGrooveGuide();
+            ResetTrial();
+        }
+
+        private void CycleGap()
+        {
+            gapIndex = (gapIndex + 1) % LoweredStampHeights.Length;
+            ResetTrial();
+        }
+
+        private void ToggleDisplayMode()
+        {
+            if (surfaceRenderer.Error != null)
+            {
+                Debug.LogWarning(surfaceRenderer.Error, this);
+                return;
+            }
+            surfaceMode = !surfaceMode;
+            ResetMeasurements();
+        }
+
+        private void AdjustStampTilt(float changeDegrees)
+        {
+            stampTiltDegrees = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
+            ResetMeasurements();
+        }
+
+        private void CyclePressSpeed()
+        {
+            pressSpeedIndex = (pressSpeedIndex + 1) % PressSpeeds.Length;
+            ResetMeasurements();
+        }
+
+        private void AdjustStampOffset(float change)
+        {
+            stampOffset = Mathf.Clamp(stampOffset + change, -MaxStampOffset, MaxStampOffset);
+            if (closeView) PositionCamera();
+            ResetMeasurements();
+        }
+
+        private void SelectAmount(bool useLowAmount)
+        {
+            lowAmount = useLowAmount;
+            ResetTrial(true);
+        }
+
+        private void SelectTrialMode(bool useMelting)
+        {
+            if (meltingMode == useMelting)
+            {
+                return;
+            }
+            if (meltingMode)
+            {
+                fluid.CapturePouredWax();
+            }
+            meltingMode = useMelting;
+            ResetTrial();
+        }
+
+        private void ToggleStirring()
+        {
+            stirring = !stirring;
+            ResetMeasurements();
+        }
+
+        private void CycleStirringSpeed()
+        {
+            stirringSpeedIndex = (stirringSpeedIndex + 1) % StirringSpeeds.Length;
+            ResetMeasurements();
+        }
+
+        private void AdjustSpoon(float tiltChange, float offsetChange)
+        {
+            spoonTiltDegrees = Mathf.Clamp(spoonTiltDegrees + tiltChange, 0f, MaxSpoonTiltDegrees);
+            pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
+            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset);
+            UpdateTrialPresentation();
+            ResetMeasurements();
+        }
+
+        private void StartReheating(int side)
+        {
+            fluid.SetReheating(side);
+            paused = false;
+            accumulator = 0f;
+            ResetMeasurements();
+        }
+
+        private void SelectWaxKind(WaxKind kind)
+        {
+            fluid.SetWaxKind(kind);
+            ResetMeasurements();
+        }
+
+        private void SelectBaseKind(WaxBaseKind kind)
+        {
+            fluid.SetBaseKind(kind);
+            ResetMeasurements();
+        }
+
+        private void ResetTrial(bool usePresetAmount = false)
+        {
+            // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
+            beadMelting.Reset();
+            stirring = false;
+            stirringSpeedIndex = 0;
+            spoonTiltDegrees = 0f;
+            pourOffset = 0f;
+            if (meltingMode)
+            {
+                fluid.ResetMelting();
+            }
+            else
+            {
+                fluid.Reset(lowAmount, usePresetAmount);
+            }
+            meltingStage.ResetTools();
+            accumulator = 0f;
+            simulatedTime = 0f;
+            stampHeight = RaisedStampHeight;
+            pressed = false;
+            releasing = false;
+            pressBeganAt = -1f;
+            fullPressAt = -1f;
+            paused = false;
+            showHead = true;
+            captureAtFullPress = false;
+            PositionCamera();
+            UpdateTrialPresentation();
+            ResetMeasurements();
+        }
+
+        private void ToggleCamera()
+        {
+            topView = !topView;
+            PositionCamera();
+            ResetMeasurements();
+        }
+
+        private void ToggleCloseView()
+        {
+            closeView = !closeView;
+            PositionCamera();
+            ResetMeasurements();
+        }
+    }
+}

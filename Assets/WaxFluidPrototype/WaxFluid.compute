@@ -1,3 +1,5 @@
+// Kernel entry points (one compute shader asset).
+// Dispatch order is owned by WaxFluidSimulation.Step, not the declaration order below.
 #pragma kernel Predict
 #pragma kernel ClearGrid
 #pragma kernel FillGrid
@@ -12,6 +14,9 @@
 #pragma kernel ExchangeColors
 #pragma kernel ApplyColorExchange
 
+// -----------------------------------------------------------------------------
+// Shared GPU buffers and solver parameters (bound in WaxFluidSimulation.Resources).
+// -----------------------------------------------------------------------------
 // D3D11 の同時 UAV 上限は8個。各カーネルで参照する RW バッファは読み取り専用でも数え、追加時に確認する。
 RWStructuredBuffer<float4> _Positions;
 RWStructuredBuffer<float4> _Predicted;
@@ -88,6 +93,9 @@ float _ColorStirring;
 
 static const float PI = 3.14159265359;
 
+// -----------------------------------------------------------------------------
+// Shared helpers: neighbor grid, PBF weights and tool/container boundaries.
+// -----------------------------------------------------------------------------
 int3 CellOf(float3 position)
 {
     return clamp((int3)floor((position - _DomainMin) / _Support), 0, _GridSize - 1);
@@ -163,6 +171,9 @@ float4 ProjectToContainer(float4 particle)
     return particle;
 }
 
+// -----------------------------------------------------------------------------
+// Motion prediction and spoon pose changes. Solid particles keep their positions.
+// -----------------------------------------------------------------------------
 [numthreads(64, 1, 1)]
 void Predict(uint id : SV_DispatchThreadID)
 {
@@ -214,6 +225,9 @@ void MoveSpoon(uint id : SV_DispatchThreadID)
     }
 }
 
+// -----------------------------------------------------------------------------
+// Neighbor grid and PBF density constraints; the CPU repeats the correction passes.
+// -----------------------------------------------------------------------------
 [numthreads(64, 1, 1)]
 void ClearGrid(uint id : SV_DispatchThreadID)
 {
@@ -360,6 +374,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
     }
 }
 
+// Velocity reconstruction also counts each contained-to-poured transition once.
 [numthreads(64, 1, 1)]
 void CalculateVelocity(uint id : SV_DispatchThreadID)
 {
@@ -375,6 +390,9 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
     }
 }
 
+// -----------------------------------------------------------------------------
+// Thermal phase/viscosity update (dispatched before Predict), then velocity/position commit.
+// -----------------------------------------------------------------------------
 [numthreads(64, 1, 1)]
 void UpdateTemperature(uint id : SV_DispatchThreadID)
 {
@@ -485,6 +503,9 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     _Positions[id] = _Predicted[id];
 }
 
+// -----------------------------------------------------------------------------
+// Conservative integer color exchange: prepare -> pairwise exchange -> apply.
+// -----------------------------------------------------------------------------
 // All three color passes use the same final neighbor grid. No positions or velocities are changed.
 [numthreads(64, 1, 1)]
 void PrepareColorExchange(uint id : SV_DispatchThreadID)

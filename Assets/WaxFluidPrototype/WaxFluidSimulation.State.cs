@@ -1,0 +1,255 @@
+using System;
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    // Trial initial states, reset/capture and active-particle emission.
+    internal sealed partial class WaxFluidSimulation
+    {
+        internal void Reset(bool lowAmount = false, bool usePresetAmount = false)
+        {
+            SetReheating(0);
+            if (usePresetAmount)
+            {
+                IsSolidificationTrial = false;
+                pouredInitialPositions = null;
+                pouredInitialVelocities = null;
+                pouredInitialColors = null;
+                pouredInitialThermalState = null;
+            }
+            spoonActive = false;
+            solver.SetInt("_SpoonActive", 0);
+            solver.SetInt("_StirrerActive", 0);
+            ResetPourCount();
+            if (HasPouredInitialState)
+            {
+                SetActiveCount(pouredInitialPositions.Length);
+                Positions.SetData(pouredInitialPositions);
+                velocities.SetData(pouredInitialVelocities);
+                SetInitialColors(pouredInitialColors);
+                ThermalState.SetData(pouredInitialThermalState);
+                Array.Copy(pouredInitialThermalState, thermalReadback, Count);
+            }
+            else
+            {
+                CreateInitialState(lowAmount);
+                SetActiveCount(initialPositions.Length);
+                Positions.SetData(initialPositions);
+                velocities.SetData(initialVelocities);
+                var colors = new int[Count];
+                for (int i = 0; i < Count; i++)
+                {
+                    colors[i] = initialPositions[i].x < 0f ? WaxParticleColor.Units : 0;
+                }
+                SetInitialColors(colors);
+                SetInitialTemperature(WaxThermalModel.InitialWaxTemperature);
+            }
+            SummarizeThermalState(Count);
+            nextThermalReadbackTime = 0f;
+        }
+
+        internal void ResetMelting()
+        {
+            if (WaxBeadMelting.MaximumParticles > Capacity)
+            {
+                throw new InvalidOperationException("The melting batch exceeds the fixed fluid capacity.");
+            }
+            SetReheating(0);
+            IsSolidificationTrial = false;
+            spoonActive = true;
+            solver.SetInt("_SpoonActive", 1);
+            solver.SetInt("_StirrerActive", 0);
+            pouredInitialPositions = null;
+            pouredInitialVelocities = null;
+            pouredInitialColors = null;
+            pouredInitialThermalState = null;
+            SetActiveCount(0);
+            ExpectedRedUnits = 0;
+            ColorErrorUnits = 0;
+            nextColorReadbackTime = 0f;
+            ResetPourCount();
+            SetSpoonPose(0f, 0f);
+            SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
+            SummarizeThermalState(0);
+            nextThermalReadbackTime = 0f;
+        }
+
+        // 05-2 の単色試験。仮の4層円盤、1.5g。初期状態として保存し R で同じ配置に戻す。
+        internal void ResetSolidificationTrial()
+        {
+            const int layers = 4;
+            int perLayer = WaxBeadMelting.MaximumParticles / layers;
+            var candidates = new System.Collections.Generic.List<Vector3>();
+            for (int z = -12; z <= 12; z++)
+            for (int x = -12; x <= 12; x++) candidates.Add(new Vector3(x, 0f, z));
+            candidates.Sort((a, b) =>
+            {
+                int radius = a.sqrMagnitude.CompareTo(b.sqrMagnitude);
+                int z = a.z.CompareTo(b.z);
+                return radius != 0 ? radius : z != 0 ? z : a.x.CompareTo(b.x);
+            });
+            int count = WaxBeadMelting.MaximumParticles;
+            pouredInitialPositions = new Vector4[count];
+            pouredInitialVelocities = new Vector4[count];
+            pouredInitialColors = new int[count];
+            pouredInitialThermalState = new Vector4[count];
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 point = candidates[i % perLayer] * Spacing;
+                pouredInitialPositions[i] = new Vector4(point.x, ParticleRadius + i / perLayer * Spacing, point.z, 1f);
+                pouredInitialColors[i] = WaxParticleColor.Units;
+                pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
+            }
+            IsSolidificationTrial = true;
+            Reset();
+        }
+
+        private void SetInitialTemperature(float temperature)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                thermalReadback[i] = new Vector4(temperature, 1f, temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
+            }
+            ThermalState.SetData(thermalReadback, 0, 0, Count);
+        }
+
+        private void SetInitialColors(int[] colors)
+        {
+            RedUnits.SetData(colors);
+            ExpectedRedUnits = 0;
+            foreach (int color in colors)
+            {
+                ExpectedRedUnits += color;
+            }
+            ColorErrorUnits = 0;
+            nextColorReadbackTime = 0f;
+        }
+
+        internal bool CapturePouredWax()
+        {
+            if (!spoonActive || Count == 0)
+            {
+                return false;
+            }
+            // A one-time readback on mode change preserves the actual pool, including falling droplets.
+            var positions = new Vector4[Count];
+            var speeds = new Vector4[Count];
+            var colors = new int[Count];
+            var thermal = new Vector4[Count];
+            Positions.GetData(positions, 0, 0, Count);
+            velocities.GetData(speeds, 0, 0, Count);
+            RedUnits.GetData(colors, 0, 0, Count);
+            ThermalState.GetData(thermal, 0, 0, Count);
+            int poured = 0;
+            for (int i = 0; i < Count; i++)
+            {
+                if (positions[i].w < 0.5f)
+                {
+                    continue;
+                }
+                positions[poured] = positions[i];
+                speeds[poured] = speeds[i];
+                colors[poured] = colors[i];
+                thermal[poured++] = thermal[i];
+            }
+            if (poured == 0)
+            {
+                return false;
+            }
+            Array.Resize(ref positions, poured);
+            Array.Resize(ref speeds, poured);
+            Array.Resize(ref colors, poured);
+            Array.Resize(ref thermal, poured);
+            pouredInitialPositions = positions;
+            pouredInitialVelocities = speeds;
+            pouredInitialColors = colors;
+            pouredInitialThermalState = thermal;
+            IsSolidificationTrial = false;
+            return true;
+        }
+
+        private void ResetPourCount()
+        {
+            stateVersion++;
+            previousStampActive = false;
+            wasReleasing = false;
+            headReleaseTravel = 0f;
+            PouredCount = 0;
+            countReadback[0] = 0;
+            pourCount.SetData(countReadback);
+            nextPourReadbackTime = 0f;
+        }
+
+        internal bool TryAppendParticles(Vector4[] positions, int count, int[] colors = null,
+            float temperature = WaxThermalModel.InitialWaxTemperature)
+        {
+            if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
+                || count > zeroVelocities.Length || float.IsNaN(temperature) || float.IsInfinity(temperature))
+            {
+                return false;
+            }
+            if (colors != null && count > colors.Length)
+            {
+                return false;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                int color = colors != null ? colors[i] : (positions[i].x < 0f ? WaxParticleColor.Units : 0);
+                if (color < 0 || color > WaxParticleColor.Units)
+                {
+                    return false;
+                }
+                colorReadback[i] = color;
+                thermalEmission[i] = new Vector4(temperature, positions[i].w,
+                    temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
+            }
+
+            // Write only the new tail: moving liquid is never read back or overwritten.
+            Positions.SetData(positions, 0, Count, count);
+            velocities.SetData(zeroVelocities, 0, Count, count);
+            RedUnits.SetData(colorReadback, 0, Count, count);
+            ThermalState.SetData(thermalEmission, 0, Count, count);
+            for (int i = 0; i < count; i++)
+            {
+                ExpectedRedUnits += colorReadback[i];
+            }
+            SetActiveCount(Count + count);
+            return true;
+        }
+
+        private void SetActiveCount(int count)
+        {
+            Count = count;
+            particleGroups = (count + ThreadsPerGroup - 1) / ThreadsPerGroup;
+            solver.SetInt("_ParticleCount", count);
+        }
+
+        private void CreateInitialState(bool lowAmount = false)
+        {
+            var positions = new System.Collections.Generic.List<Vector4>();
+            var random = new System.Random(165);
+            // 仮置きの蝋量: 粒子間隔・物性は共通にし、初期液滴の横幅で量を変える。
+            int horizontalRadius = lowAmount ? 4 : 7;
+            for (int y = -8; y <= 8; y++)
+            {
+                for (int z = -horizontalRadius; z <= horizontalRadius; z++)
+                {
+                    for (int x = -horizontalRadius; x <= horizontalRadius; x++)
+                    {
+                        if ((x * x + z * z) / (float)(horizontalRadius * horizontalRadius) + y * y / 64f > 1f)
+                        {
+                            continue;
+                        }
+
+                        float dx = ((float)random.NextDouble() - 0.5f) * 0.14f;
+                        float dz = ((float)random.NextDouble() - 0.5f) * 0.14f;
+                        positions.Add(new Vector4(x * Spacing + dx, 15f + y * Spacing, z * Spacing + dz, 0f));
+                    }
+                }
+            }
+
+            initialPositions = positions.ToArray();
+            initialVelocities = new Vector4[initialPositions.Length];
+        }
+    }
+}
