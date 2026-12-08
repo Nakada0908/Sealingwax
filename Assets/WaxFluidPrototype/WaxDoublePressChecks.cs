@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
             Debug.Log("07-2 合格：ヘッドへの固定、背景の充填、二色の接続、離型時の位置、質量・赤・金の保存。");
         }
 
-        private static void CheckDoublePress(WaxFluidSimulation fluid)
+        internal static void CheckDoublePress(WaxFluidSimulation fluid)
         {
             // 仮の制御配置。溝内の単色パーツと、輪郭外の端材を用意する。
             const float raised = 28f;

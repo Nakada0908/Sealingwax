@@ -15,6 +15,12 @@ namespace Sealingwax.Prototype
         public static void Run()
         {
             WaxBeadMeltingChecks.RunMixPour(); // Includes the 03-1 integer mass regression checks.
+            CheckColorConservation();
+            Debug.Log("04-1 色の総量保存に合格しました。初期・融解途中・未撹拌・撹拌途中・撹拌後・注ぎ後・押印引き継ぎ・再実行を確認済み。赤0.600000g＋金0.900000g＝1.5g、色の許容差は±0.000001g。粒子表示と表面表示の筋は試験シーンでも確認してください。");
+        }
+
+        internal static void CheckColorConservation()
+        {
             ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
@@ -35,7 +41,6 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             Require(fluid.Count == 0 && fluid.ExpectedRedUnits == 0 && fluid.ReadColorTotals() == 0,
                 "空のスプーンに前回の色が残っています。");
-            Debug.Log("04-1 色の総量保存に合格しました。初期・融解途中・未撹拌・撹拌途中・撹拌後・注ぎ後・押印引き継ぎ・再実行を確認済み。赤0.600000g＋金0.900000g＝1.5g、色の許容差は±0.000001g。粒子表示と表面表示の筋は試験シーンでも確認してください。");
         }
 
         private static void CheckLocalExchange(WaxFluidSimulation fluid)
