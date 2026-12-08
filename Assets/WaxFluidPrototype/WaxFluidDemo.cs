@@ -143,22 +143,30 @@ namespace Sealingwax.Prototype
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16, 16, 560, 420), GUI.skin.box);
+            const float margin = 16f;
+            const float panelGap = 16f;
+            const float controlPanelWidth = 420f;
+            const float controlPanelHeight = 440f;
+            const float measurementPanelWidth = 500f;
+            const float measurementPanelHeight = 300f;
+            const float valueLabelWidth = 210f;
+            float panelScale = Mathf.Min(1f,
+                Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
+                Screen.height / (controlPanelHeight + margin * 2f));
+            Matrix4x4 previousGuiMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
+            var wrappedLabelStyle = new GUIStyle(GUI.skin.label) { wordWrap = true };
+
+            GUILayout.BeginArea(new Rect(margin, margin, controlPanelWidth, controlPanelHeight), GUI.skin.box);
             if (startupError != null)
             {
-                GUILayout.Label(startupError);
+                GUILayout.Label(startupError, wrappedLabelStyle);
             }
             else if (fluid != null)
             {
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
-                GUILayout.Label("蝋の流体試作 02-3 計測", statusStyle);
-                GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | 溝 幅{fluid.GrooveWidth:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm | 最小隙間設定 {LoweredStampHeights[gapIndex]:F1}mm（仮）");
-                GUILayout.Label($"{fluid.Count:N0} 粒子 | 経過 {simulatedTime:F1}秒 | 隙間 中央 {stampHeight:F2}／平面端 {CurrentHeadPlaneMinimumGap:F2}mm");
-                GUILayout.Label($"傾き {stampTiltDegrees:F0}°   |   押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s");
-                GUILayout.Label($"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm | {(surfaceMode ? "表面表示" : "粒子表示")}");
-                var timing = frameWindow.Summarize();
-                GUILayout.Label($"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms");
-                GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2} | 60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）");
+                GUILayout.Label("操作", statusStyle);
+                GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("1 蝋：十分"))
                 {
@@ -169,11 +177,57 @@ namespace Sealingwax.Prototype
                     SelectAmount(true);
                 }
                 GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
+                GUILayout.Space(4f);
                 if (GUILayout.Button("Space 押す／上げる"))
                 {
                     TogglePress();
                 }
+                GUILayout.Label($"経過 {simulatedTime:F1}秒");
+                GUILayout.Space(4f);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"傾き {stampTiltDegrees:F0}°", GUILayout.Width(valueLabelWidth));
+                if (GUILayout.Button("Q 傾き－"))
+                {
+                    AdjustStampTilt(-StampTiltStepDegrees);
+                }
+                if (GUILayout.Button("E 傾き＋"))
+                {
+                    AdjustStampTilt(StampTiltStepDegrees);
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"押す速さ {PressSpeeds[pressSpeedIndex]:F0}mm/s", GUILayout.Width(valueLabelWidth));
+                if (GUILayout.Button("S 速さ"))
+                {
+                    CyclePressSpeed();
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"溝 幅{fluid.GrooveWidth:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm", GUILayout.Width(valueLabelWidth));
+                if (GUILayout.Button("G 溝幅"))
+                {
+                    CycleGrooveWidth();
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"最小隙間設定 {LoweredStampHeights[gapIndex]:F1}mm（仮）", GUILayout.Width(valueLabelWidth));
+                if (GUILayout.Button("B 隙間"))
+                {
+                    CycleGap();
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.Label($"隙間 中央 {stampHeight:F2}／平面端 {CurrentHeadPlaneMinimumGap:F2}mm");
+                GUILayout.Space(4f);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(surfaceMode ? "表面表示" : "粒子表示", GUILayout.Width(valueLabelWidth));
+                if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示"))
+                {
+                    ToggleDisplayMode();
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.Label($"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm");
+                GUILayout.Space(4f);
+                GUILayout.BeginHorizontal();
                 if (GUILayout.Button("R リセット"))
                 {
                     ResetTrial();
@@ -193,47 +247,34 @@ namespace Sealingwax.Prototype
                     ToggleHead();
                 }
                 GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("G 溝幅"))
-                {
-                    CycleGrooveWidth();
-                }
-                if (GUILayout.Button("B 隙間"))
-                {
-                    CycleGap();
-                }
-                if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示"))
-                {
-                    ToggleDisplayMode();
-                }
-                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndArea();
+
+            if (startupError == null && fluid != null)
+            {
+                float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
+                GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
+                GUILayout.Label("蝋の流体試作 02-3 計測", statusStyle);
+                var timing = frameWindow.Summarize();
+                GUILayout.Label($"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms", wrappedLabelStyle);
+                GUILayout.Label($"{demoCamera.pixelWidth}×{demoCamera.pixelHeight} | レンダースケール {RenderScale:F2}", wrappedLabelStyle);
+                GUILayout.Label($"60fps目標の余裕（p95）：{(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")}ms（待ち時間含む）", wrappedLabelStyle);
+                GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
                     DumpMeasurement("manual");
                     ResetMeasurements();
                 }
-                GUILayout.Label("押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。");
-                GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。");
+                GUILayout.Label("押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。", wrappedLabelStyle);
+                GUILayout.Label("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
                 if (surfaceRenderer.Error != null)
                 {
-                    GUILayout.Label(surfaceRenderer.Error);
+                    GUILayout.Label(surfaceRenderer.Error, wrappedLabelStyle);
                 }
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Q 傾き－"))
-                {
-                    AdjustStampTilt(-StampTiltStepDegrees);
-                }
-                if (GUILayout.Button("E 傾き＋"))
-                {
-                    AdjustStampTilt(StampTiltStepDegrees);
-                }
-                if (GUILayout.Button("S 速さ"))
-                {
-                    CyclePressSpeed();
-                }
-                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
             }
-            GUILayout.EndArea();
+
+            GUI.matrix = previousGuiMatrix;
         }
 
         private void Advance()
