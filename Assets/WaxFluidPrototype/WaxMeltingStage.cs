@@ -19,6 +19,11 @@ namespace Sealingwax.Prototype
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
         private readonly Mesh spoonMesh;
+        private readonly Transform stirrer;
+        // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
+        private const float StirringOrbitRadius = 8f;
+        private float stirringPhase;
+        private Vector3 stirrerTip;
 
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
@@ -41,6 +46,10 @@ namespace Sealingwax.Prototype
             GameObject handle = CreateProp("スプーンの柄", PrimitiveType.Cube, spoonMaterial);
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
+            stirrer = CreateProp("かき混ぜ棒", PrimitiveType.Cylinder, spoonMaterial).transform;
+            // 仮: 棒の見た目の直径は 1.4 mm。影響範囲はソルバー側で設定する。
+            stirrer.localScale = new Vector3(1.4f, WaxFluidSimulation.StirrerLength * 0.5f, 1.4f);
+            ResetTools();
 
             for (int bead = 0; bead < beads.Length; bead++)
             {
@@ -62,6 +71,9 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
+            root.transform.localPosition = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero);
+            root.transform.localRotation = fluid.SpoonRotation;
+            stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
@@ -74,11 +86,32 @@ namespace Sealingwax.Prototype
             }
         }
 
+        internal void ResetTools()
+        {
+            stirringPhase = 0f;
+            stirrerTip = StirrerTip(0f);
+            fluid.SetStirrer(false, stirrerTip, Vector3.zero);
+        }
+
+        internal void StepStirrer(bool stirring, float speed)
+        {
+            Vector3 previous = stirrerTip;
+            if (stirring)
+            {
+                stirringPhase = Mathf.Repeat(stirringPhase + speed * WaxFluidSimulation.StepSeconds, 2f * Mathf.PI);
+                stirrerTip = StirrerTip(stirringPhase);
+            }
+            fluid.SetStirrer(stirring, stirrerTip, (stirrerTip - previous) / WaxFluidSimulation.StepSeconds);
+        }
+
+        private static Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
+            Floor(StirringOrbitRadius) + WaxFluidSimulation.ParticleRadius, Mathf.Sin(phase) * StirringOrbitRadius);
+
         internal bool Emit(int bead, int first, int count)
         {
             for (int i = 0; i < count; i++)
             {
-                Vector3 position = centers[bead] + particleOffsets[first + i];
+                Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(centers[bead] + particleOffsets[first + i]);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
             }
             return fluid.TryAppendParticles(emission, count);

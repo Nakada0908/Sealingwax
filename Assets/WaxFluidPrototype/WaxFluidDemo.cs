@@ -14,6 +14,13 @@ namespace Sealingwax.Prototype
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
         private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。
         private const int MaxStepsPerFrame = 8;
+        // 仮: スプーンの傾き範囲・操作刻み (度)、注ぐ位置の移動範囲・刻み (mm)。
+        private const float MaxSpoonTiltDegrees = 75f;
+        private const float SpoonTiltStepDegrees = 15f;
+        private const float MaxPourOffset = 6f;
+        private const float PourOffsetStep = 2f;
+        // 仮: 混ぜる速さは普通・速いの2段階 (rad/s)。
+        private static readonly float[] StirringSpeeds = { 1.5f, 3f };
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
@@ -33,6 +40,10 @@ namespace Sealingwax.Prototype
         private readonly WaxBeadMelting beadMelting = new();
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;
+        private bool stirring;
+        private int stirringSpeedIndex;
+        private float spoonTiltDegrees;
+        private float pourOffset;
         private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
         private Material trayMaterial;
@@ -120,6 +131,10 @@ namespace Sealingwax.Prototype
                 }
             }
 
+            if (meltingMode)
+            {
+                fluid.UpdatePouredCount();
+            }
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
@@ -159,9 +174,9 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            const float controlPanelHeight = 500f;
+            float controlPanelHeight = meltingMode ? 600f : 500f;
             const float measurementPanelWidth = 500f;
-            const float measurementPanelHeight = 340f;
+            float measurementPanelHeight = meltingMode ? 450f : 340f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
@@ -195,7 +210,9 @@ namespace Sealingwax.Prototype
                 }
                 else
                 {
-                    GUILayout.Label($"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
+                    GUILayout.Label(fluid.HasPouredInitialState
+                        ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
+                        : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
                     GUILayout.BeginHorizontal();
                     if (GUILayout.Button("1 蝋：十分"))
                     {
@@ -206,6 +223,10 @@ namespace Sealingwax.Prototype
                         SelectAmount(true);
                     }
                     GUILayout.EndHorizontal();
+                    if (fluid.HasPouredInitialState)
+                    {
+                        GUILayout.Label("十分／少量を選ぶと従来の試験に戻ります。");
+                    }
                     GUILayout.Space(4f);
                     if (GUILayout.Button("Space 押す／上げる"))
                     {
@@ -303,7 +324,7 @@ namespace Sealingwax.Prototype
                     ResetMeasurements();
                 }
                 GUILayout.Label(meltingMode
-                    ? "R：空のスプーンに戻す。モード切替でも投入量・加熱・液体をリセットします。"
+                    ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
                     : "押し切ると自動で一時停止・ヘッド非表示。R：同じ設定で再実行。", wrappedLabelStyle);
                 if (!meltingMode)
                 {
@@ -324,6 +345,7 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 beadMelting.Step(WaxFluidSimulation.StepSeconds, emitMeltedParticles);
+                meltingStage.StepStirrer(stirring, StirringSpeeds[stirringSpeedIndex]);
                 fluid.Step(false, RaisedStampHeight, 0f);
                 simulatedTime += WaxFluidSimulation.StepSeconds;
                 return;
@@ -405,6 +427,37 @@ namespace Sealingwax.Prototype
             {
                 CycleGap();
             }
+            if (meltingMode)
+            {
+                if (keyboard.cKey.wasPressedThisFrame)
+                {
+                    ToggleStirring();
+                }
+                if (keyboard.sKey.wasPressedThisFrame)
+                {
+                    CycleStirringSpeed();
+                }
+                if (keyboard.qKey.wasPressedThisFrame)
+                {
+                    AdjustSpoon(-SpoonTiltStepDegrees, 0f);
+                }
+                if (keyboard.eKey.wasPressedThisFrame)
+                {
+                    AdjustSpoon(SpoonTiltStepDegrees, 0f);
+                }
+                if (keyboard.zKey.wasPressedThisFrame)
+                {
+                    AdjustSpoon(-spoonTiltDegrees, 0f);
+                }
+                if (keyboard.aKey.wasPressedThisFrame)
+                {
+                    AdjustSpoon(0f, -PourOffsetStep);
+                }
+                if (keyboard.dKey.wasPressedThisFrame)
+                {
+                    AdjustSpoon(0f, PourOffsetStep);
+                }
+            }
             if (keyboard.fKey.wasPressedThisFrame)
             {
                 ToggleDisplayMode();
@@ -475,7 +528,7 @@ namespace Sealingwax.Prototype
         private void SelectAmount(bool useLowAmount)
         {
             lowAmount = useLowAmount;
-            ResetTrial();
+            ResetTrial(true);
         }
 
         private void SelectTrialMode(bool useMelting)
@@ -484,8 +537,33 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
+            if (meltingMode)
+            {
+                fluid.CapturePouredWax();
+            }
             meltingMode = useMelting;
             ResetTrial();
+        }
+
+        private void ToggleStirring()
+        {
+            stirring = !stirring;
+            ResetMeasurements();
+        }
+
+        private void CycleStirringSpeed()
+        {
+            stirringSpeedIndex = (stirringSpeedIndex + 1) % StirringSpeeds.Length;
+            ResetMeasurements();
+        }
+
+        private void AdjustSpoon(float tiltChange, float offsetChange)
+        {
+            spoonTiltDegrees = Mathf.Clamp(spoonTiltDegrees + tiltChange, 0f, MaxSpoonTiltDegrees);
+            pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
+            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset);
+            UpdateTrialPresentation();
+            ResetMeasurements();
         }
 
         private void DrawMeltingControls()
@@ -508,37 +586,84 @@ namespace Sealingwax.Prototype
             GUILayout.Label("投入は1回分まで。入れ直すときはリセット。");
             GUILayout.Label($"経過 {simulatedTime:F1}秒{(paused ? "（一時停止中）" : "")}");
             GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(stirring ? "C 混ぜるのを止める" : "C 混ぜる"))
+            {
+                ToggleStirring();
+            }
+            if (GUILayout.Button($"S 混ぜる速さ：{(stirringSpeedIndex == 0 ? "普通" : "速い")}（仮）"))
+            {
+                CycleStirringSpeed();
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"スプーンの傾き（仮）：{spoonTiltDegrees:F0}°");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Q 傾き－"))
+            {
+                AdjustSpoon(-SpoonTiltStepDegrees, 0f);
+            }
+            if (GUILayout.Button("E 傾き＋"))
+            {
+                AdjustSpoon(SpoonTiltStepDegrees, 0f);
+            }
+            if (GUILayout.Button("Z 水平に戻す"))
+            {
+                AdjustSpoon(-spoonTiltDegrees, 0f);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"注ぐ位置のずらし（仮）：{pourOffset:F0}mm");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("A 注ぐ位置を左へ"))
+            {
+                AdjustSpoon(0f, -PourOffsetStep);
+            }
+            if (GUILayout.Button("D 注ぐ位置を右へ"))
+            {
+                AdjustSpoon(0f, PourOffsetStep);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label("傾ける角度・時間で量を調整。水平に戻すと止まります。");
+            GUILayout.Space(4f);
         }
 
         private void DrawMeltingMass(GUIStyle wrappedLabelStyle)
         {
             decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
+            decimal poured = fluid.PouredCount * WaxBeadMelting.GramsPerParticle;
             decimal solid = beadMelting.SolidGrams;
             decimal total = solid + liquid;
             decimal difference = total - beadMelting.InputGrams;
-            GUILayout.Label("蝋の流体試作 03-1 質量確認", statusStyle);
+            GUILayout.Label("蝋の流体試作 03-2 質量確認", statusStyle);
             GUILayout.Label($"投入量：{beadMelting.InputGrams:F3} g");
             GUILayout.Label($"固形分：{solid:F3} g");
-            GUILayout.Label($"液体分：{liquid:F3} g（有効 {fluid.Count:N0} 粒子）");
+            GUILayout.Label($"スプーンに残った量（液体）：{liquid - poured:F3} g");
+            GUILayout.Label($"注いだ量（落下中を含む）：{poured:F3} g");
+            GUILayout.Label($"液体分合計：{liquid:F3} g（有効 {fluid.Count:N0} 粒子）");
             GUILayout.Label($"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）");
             GUILayout.Label($"投入量との差：{difference:F3} g");
             GUILayout.Label($"温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
             GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
             GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
+            GUILayout.Label("固形分＋スプーン内液体＋注いだ量＝投入量。内訳の計測は約0.2秒ごと。", wrappedLabelStyle);
         }
 
-        private void ResetTrial()
+        private void ResetTrial(bool usePresetAmount = false)
         {
-            // Preserve tilt and speed so the same initial state can be replayed with selected settings.
+            // Preserve stamp tilt and press speed so the same initial state can be replayed.
             beadMelting.Reset();
+            stirring = false;
+            stirringSpeedIndex = 0;
+            spoonTiltDegrees = 0f;
+            pourOffset = 0f;
             if (meltingMode)
             {
                 fluid.ResetMelting();
             }
             else
             {
-                fluid.Reset(lowAmount);
+                fluid.Reset(lowAmount, usePresetAmount);
             }
+            meltingStage.ResetTools();
             accumulator = 0f;
             simulatedTime = 0f;
             stampHeight = RaisedStampHeight;
@@ -720,9 +845,12 @@ namespace Sealingwax.Prototype
         {
             if (meltingMode)
             {
+                int pouredCount = fluid.ReadPouredCount();
                 decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
-                Debug.Log($"[WaxFluid 03-1] {reason}\n"
+                decimal poured = pouredCount * WaxBeadMelting.GramsPerParticle;
+                Debug.Log($"[WaxFluid 03-2] {reason}\n"
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
+                    + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={StirringSpeeds[stirringSpeedIndex]:F1}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
                 return;
             }
@@ -734,7 +862,7 @@ namespace Sealingwax.Prototype
                 : "median_ms=n/a p95_ms=n/a average_fps=n/a over_16.667ms=n/a budget_minus_p95_ms=n/a";
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
-                + FormattableString.Invariant($"particles={fluid.Count} amount={(lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
+                + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")

@@ -6,6 +6,7 @@
 #pragma kernel ApplyCorrection
 #pragma kernel CalculateVelocity
 #pragma kernel ApplyViscosity
+#pragma kernel MoveSpoon
 
 RWStructuredBuffer<float4> _Positions;
 RWStructuredBuffer<float4> _Predicted;
@@ -14,6 +15,7 @@ RWStructuredBuffer<float4> _Scratch;
 RWStructuredBuffer<float> _Lambdas;
 RWStructuredBuffer<int> _CellHeads;
 RWStructuredBuffer<int> _Next;
+RWStructuredBuffer<int> _PourCount;
 
 int _ParticleCount;
 int _CellCount;
@@ -37,6 +39,17 @@ int _SpoonActive;
 float _SpoonRadius;
 float _SpoonBaseHeight;
 float _SpoonCurvature;
+float4x4 _SpoonToWorld;
+float4x4 _WorldToSpoon;
+float4x4 _SpoonMotion;
+int _PourEnabled;
+int _StirrerActive;
+float3 _StirrerPosition;
+float3 _StirrerVelocity;
+float3 _StirrerAxis;
+float _StirrerRadius;
+float _StirrerLength;
+float _StirrerDrag;
 
 static const float PI = 3.14159265359;
 
@@ -74,16 +87,29 @@ float SpoonFloor(float2 xz)
         + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
 }
 
-float3 ProjectToContainer(float3 position)
+// w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
+float4 ProjectToContainer(float4 particle)
 {
+    float3 position = particle.xyz;
     position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
-    if (_SpoonActive)
+    if (_SpoonActive && particle.w < 0.5)
     {
-        // 仮置き: 縁より上でも半径を制限し、03-1 ではスプーンからこぼさない。
-        float radius = length(position.xz);
-        position.xz *= min(1.0, (_SpoonRadius - _Radius) / max(radius, 0.0001));
-        position.y = max(position.y, SpoonFloor(position.xz));
-        return position;
+        float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
+        float radius = length(local.xz);
+        float limit = _SpoonRadius - _Radius;
+        float2 edge = local.xz * min(1.0, limit / max(radius, 0.0001));
+        local.y = max(local.y, SpoonFloor(edge));
+        if (_PourEnabled && radius > limit && local.x < 0.0)
+        {
+            // The particle reaches the lowered rim along the bowl, then falls under world gravity.
+            particle.w = 1.0;
+        }
+        else
+        {
+            // Keep the original 03-1 closed boundary while level, including during stirring.
+            local.xz = edge;
+        }
+        position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
     }
     float limit = _StampRadius + _Radius;
     if (_StampActive && dot(position.xz, position.xz) < limit * limit)
@@ -94,7 +120,8 @@ float3 ProjectToContainer(float3 position)
             + (inGroove ? _GrooveDepth : 0.0);
         position.y = min(position.y, ceiling);
     }
-    return position;
+    particle.xyz = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    return particle;
 }
 
 [numthreads(64, 1, 1)]
@@ -106,8 +133,26 @@ void Predict(uint id : SV_DispatchThreadID)
     }
 
     float3 velocity = _Velocities[id].xyz;
+    if (_SpoonActive && _StirrerActive && _Positions[id].w < 0.5)
+    {
+        float3 offset = _Positions[id].xyz - _StirrerPosition;
+        float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
+        float distance = length(offset - along * _StirrerAxis);
+        float influence = saturate(1.0 - distance / _StirrerRadius);
+        velocity = lerp(velocity, _StirrerVelocity, saturate(_StirrerDrag * _Step * influence));
+    }
     velocity.y -= _Gravity * _Step;
-    _Predicted[id] = float4(ProjectToContainer(_Positions[id].xyz + _Step * velocity), 0.0);
+    _Predicted[id] = ProjectToContainer(float4(_Positions[id].xyz + _Step * velocity, _Positions[id].w));
+}
+
+[numthreads(64, 1, 1)]
+void MoveSpoon(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_ParticleCount && _Positions[id].w < 0.5)
+    {
+        _Positions[id] = float4(mul(_SpoonMotion, float4(_Positions[id].xyz, 1.0)).xyz, 0.0);
+        _Velocities[id] = float4(mul(_SpoonMotion, float4(_Velocities[id].xyz, 0.0)).xyz, 0.0);
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -219,8 +264,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount)
     {
-        float3 corrected = ProjectToContainer(_Predicted[id].xyz + _Scratch[id].xyz);
-        _Predicted[id] = float4(corrected, 0.0);
+        _Predicted[id] = ProjectToContainer(float4(_Predicted[id].xyz + _Scratch[id].xyz, _Predicted[id].w));
     }
 }
 
@@ -269,13 +313,22 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     }
 
     velocity = (velocity + _Viscosity * exchange / weightSum) * float3(0.78, 0.92, 0.78);
-    float floor = _SpoonActive ? SpoonFloor(position.xz) : _DomainMin.y + _Radius;
-    if (position.y < floor + 0.001)
+    bool contained = _SpoonActive && _Predicted[id].w < 0.5;
+    float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
+    float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
+    if (contactPosition.y < floor + 0.001)
     {
-        velocity.y = max(0.0, velocity.y);
-        velocity.xz *= 0.68;
+        // Resolve bowl contact in its own coordinates; poured particles use the tray's world floor.
+        float3 contactVelocity = contained ? mul(_WorldToSpoon, float4(velocity, 0.0)).xyz : velocity;
+        contactVelocity.y = max(0.0, contactVelocity.y);
+        contactVelocity.xz *= 0.68;
+        velocity = contained ? mul(_SpoonToWorld, float4(contactVelocity, 0.0)).xyz : contactVelocity;
     }
 
+    if (_SpoonActive && _Positions[id].w < 0.5 && _Predicted[id].w >= 0.5)
+    {
+        InterlockedAdd(_PourCount[0], 1);
+    }
     _Velocities[id] = float4(velocity, 0.0);
-    _Positions[id] = float4(position, 0.0);
+    _Positions[id] = _Predicted[id];
 }
