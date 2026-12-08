@@ -5,13 +5,14 @@
 #pragma kernel CalculateCorrection
 #pragma kernel ApplyCorrection
 #pragma kernel CalculateVelocity
-#pragma kernel ApplyViscosity VISCOSITY_PASS
+#pragma kernel ApplyViscosity
 #pragma kernel UpdateTemperature
 #pragma kernel MoveSpoon
 #pragma kernel PrepareColorExchange
 #pragma kernel ExchangeColors
 #pragma kernel ApplyColorExchange
 
+// D3D11 の同時 UAV 上限は8個。各カーネルで参照する RW バッファは読み取り専用でも数え、追加時に確認する。
 RWStructuredBuffer<float4> _Positions;
 RWStructuredBuffer<float4> _Predicted;
 RWStructuredBuffer<float4> _Velocities;
@@ -25,12 +26,7 @@ RWStructuredBuffer<int> _ColorDelta;
 RWStructuredBuffer<float> _ColorWeights;
 // x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 予約。
 RWStructuredBuffer<float4> _ThermalState;
-// D3D11 の同時 UAV 上限8個を守る。このパスでは粘度を読むだけなので SRV にする。
-#if defined(VISCOSITY_PASS)
-StructuredBuffer<float> _Viscosity;
-#else
 RWStructuredBuffer<float> _Viscosity;
-#endif
 
 int _ParticleCount;
 int _CellCount;
@@ -355,6 +351,11 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
     {
         _Scratch[id] = _ThermalState[id].z > 0.5 ? 0.0
             : float4((_Predicted[id].xyz - _Positions[id].xyz) / _Step, 0.0);
+        // ApplyViscosity を UAV 8個以下に保つため、最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
+        if (_SpoonActive && _Positions[id].w < 0.5 && _Predicted[id].w >= 0.5)
+        {
+            InterlockedAdd(_PourCount[0], 1);
+        }
     }
 }
 
@@ -464,10 +465,6 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         velocity = contained ? mul(_SpoonToWorld, float4(contactVelocity, 0.0)).xyz : contactVelocity;
     }
 
-    if (_SpoonActive && _Positions[id].w < 0.5 && _Predicted[id].w >= 0.5)
-    {
-        InterlockedAdd(_PourCount[0], 1);
-    }
     _Velocities[id] = float4(velocity, 0.0);
     _Positions[id] = _Predicted[id];
 }

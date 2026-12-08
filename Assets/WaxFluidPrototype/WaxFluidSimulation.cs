@@ -196,9 +196,9 @@ namespace Sealingwax.Prototype
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
             applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
-            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState), ("_PourCount", pourCount));
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
-            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_PourCount", pourCount), ("_Viscosity", viscosity), ("_ThermalState", ThermalState));
+            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_Viscosity", viscosity), ("_ThermalState", ThermalState));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             prepareColorExchange = Bind("PrepareColorExchange", ("_Predicted", predicted), ("_CellHeads", cellHeads),
                 ("_Next", next), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
