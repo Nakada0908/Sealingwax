@@ -25,13 +25,13 @@ namespace Sealingwax.Prototype
             Shader shader = Resources.Load<Shader>("WaxFluidSurface");
             if (settings == null || settings.enableRenderCompatibilityMode)
             {
-                Error = "Surface mode requires URP Render Graph (Compatibility Mode off).";
+                Error = "表面表示には URP Render Graph（Compatibility Mode オフ）が必要です。";
                 return;
             }
             if (shader == null || !shader.isSupported
                 || !SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render))
             {
-                Error = "Surface mode requires the WaxFluidSurface shader and R32 float render targets.";
+                Error = "表面表示には WaxFluidSurface シェーダーと R32 浮動小数点レンダーターゲットが必要です。";
                 return;
             }
 
