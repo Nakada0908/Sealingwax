@@ -9,11 +9,11 @@ namespace Sealingwax.Prototype
         internal const float Spacing = 1.12f;
         internal const float ParticleRadius = 0.53f;
         internal const float StampRadius = 12.5f;
-        internal const float GrooveWidth = 3f;
+        internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
         private const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
-        private const int Iterations = 3;
+        internal const int Iterations = 3;
 
         private static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
@@ -40,6 +40,13 @@ namespace Sealingwax.Prototype
 
         internal ComputeBuffer Positions { get; private set; }
         internal int Count => initialPositions.Length;
+        internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
+
+        internal void SetGrooveWidth(float width)
+        {
+            GrooveWidth = width;
+            solver.SetFloat("_GrooveWidth", GrooveWidth);
+        }
 
         internal void Initialize(ComputeShader source)
         {

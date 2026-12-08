@@ -2,13 +2,14 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Sealingwax.Prototype
 {
     public sealed class WaxFluidDemo : MonoBehaviour
     {
         private const float RaisedStampHeight = 28f;
-        private const float LoweredStampHeight = 2.3f;
+        internal const float VisualRadius = 0.66f; // 仮表示の半径。衝突半径とは別で、両表示モードで共通。
         private const float StampThickness = 3f;
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
         private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。
@@ -16,12 +17,19 @@ namespace Sealingwax.Prototype
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
+        // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
+        private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
+        // 衝突半径 0.53 mm では直径 1.06 mm 未満の隙間に 1 粒も収まらない。
+        // 仮置きの 1.1 mm はその幾何学的下限ぎりぎりで、表現可能な厚みを保証しない。
+        private static readonly float[] LoweredStampHeights = { 2.3f, 1.5f, 1.1f };
 
         [SerializeField] private ComputeShader fluidShader = null;
         [SerializeField] private Shader particleShader = null;
         [SerializeField] private Shader litShader = null;
 
         private WaxFluidSimulation fluid;
+        private WaxFluidSurfaceRenderer surfaceRenderer;
+        private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
         private Material trayMaterial;
         private Material stampMaterial;
@@ -30,17 +38,26 @@ namespace Sealingwax.Prototype
         private MaterialPropertyBlock particleProperties;
         private Camera demoCamera;
         private GameObject stamp;
+        private Transform grooveGuide;
         private int indexCount;
         private float accumulator;
         private float stampHeight = RaisedStampHeight;
         private float stampTiltDegrees;
         private int pressSpeedIndex = 1;
+        private int grooveWidthIndex;
+        private int gapIndex;
         private float simulatedTime;
         private bool pressed;
         private bool paused;
         private bool showHead = true;
         private bool topView;
         private bool lowAmount;
+        private bool surfaceMode;
+        private bool captureAtFullPress;
+        private Vector2Int measuredResolution;
+        private float measuredRenderScale;
+        private int measuredVSync;
+        private int measuredFrameCap;
         private string startupError;
         private GUIStyle statusStyle;
 
@@ -61,6 +78,8 @@ namespace Sealingwax.Prototype
                 fluid.Initialize(fluidShader);
                 CreateStage();
                 CreateParticleGeometry();
+                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions);
+                ResetMeasurements();
             }
             catch (Exception error)
             {
@@ -77,14 +96,21 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            // Record completed frame intervals before applying this frame's inputs.
+            CheckMeasurementConditions();
+            frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             HandleKeyboard();
             if (!paused)
             {
                 accumulator = Mathf.Min(accumulator + Time.unscaledDeltaTime, MaxStepsPerFrame * WaxFluidSimulation.StepSeconds);
-                while (accumulator >= WaxFluidSimulation.StepSeconds)
+                while (!paused && accumulator >= WaxFluidSimulation.StepSeconds)
                 {
                     Advance();
                     accumulator -= WaxFluidSimulation.StepSeconds;
+                }
+                if (paused)
+                {
+                    accumulator = 0f;
                 }
             }
 
@@ -93,7 +119,12 @@ namespace Sealingwax.Prototype
             // Rotate around the centre of the underside to match the shader's plane.
             stamp.transform.localPosition = Vector3.up * stampHeight + stampRotation * (Vector3.up * (StampThickness * 0.5f));
             stamp.SetActive(showHead);
-            DrawParticles();
+            surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
+            surfaceRenderer.ParticleCount = fluid.Count;
+            if (!surfaceMode)
+            {
+                DrawParticles();
+            }
         }
 
         private void OnDestroy()
@@ -101,9 +132,18 @@ namespace Sealingwax.Prototype
             ReleaseResources();
         }
 
+        private void OnDisable()
+        {
+            if (surfaceRenderer != null)
+            {
+                surfaceRenderer.Enabled = false;
+            }
+            ResetMeasurements();
+        }
+
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(16, 16, 420, 260), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(16, 16, 560, 420), GUI.skin.box);
             if (startupError != null)
             {
                 GUILayout.Label(startupError);
@@ -111,10 +151,14 @@ namespace Sealingwax.Prototype
             else if (fluid != null)
             {
                 statusStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 16 };
-                GUILayout.Label("Wax fluid prototype", statusStyle);
-                GUILayout.Label($"Wax: {(lowAmount ? "Low" : "Sufficient")}   |   Groove {WaxFluidSimulation.GrooveWidth:F1} x {WaxFluidSimulation.GrooveDepth:F1} mm (top guide)");
-                GUILayout.Label($"{fluid.Count:N0} particles   |   {simulatedTime:F1} s   |   center gap {stampHeight:F1} mm");
+                GUILayout.Label("Wax fluid 02-3 measurement", statusStyle);
+                GUILayout.Label($"Wax: {(lowAmount ? "Low" : "Sufficient")} | Groove {fluid.GrooveWidth:F1} x {WaxFluidSimulation.GrooveDepth:F1} mm | Min gap preset {LoweredStampHeights[gapIndex]:F1} mm (provisional)");
+                GUILayout.Label($"{fluid.Count:N0} particles | {simulatedTime:F1} s | Gap center {stampHeight:F2} / plane edge {CurrentHeadPlaneMinimumGap:F2} mm");
                 GUILayout.Label($"Tilt {stampTiltDegrees:F0} deg   |   Press speed {PressSpeeds[pressSpeedIndex]:F0} mm/s");
+                GUILayout.Label($"Spacing {WaxFluidSimulation.Spacing:F2} mm | Collision radius {WaxFluidSimulation.ParticleRadius:F2} mm | {(surfaceMode ? "Surface" : "Spheres")}");
+                var timing = frameWindow.Summarize();
+                GUILayout.Label($"Frame interval ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity}): median {timing.median:F2} / p95 {timing.p95:F2} ms");
+                GUILayout.Label($"{demoCamera.pixelWidth} x {demoCamera.pixelHeight} | Render scale {RenderScale:F2} | 60 fps budget - p95: {(frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--")} ms (includes waits)");
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("1  Sufficient wax"))
                 {
@@ -128,7 +172,7 @@ namespace Sealingwax.Prototype
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button(pressed ? "Space  Raise" : "Space  Press"))
                 {
-                    pressed = !pressed;
+                    TogglePress();
                 }
                 if (GUILayout.Button("R  Reset"))
                 {
@@ -136,7 +180,7 @@ namespace Sealingwax.Prototype
                 }
                 if (GUILayout.Button(paused ? "P  Resume" : "P  Pause"))
                 {
-                    paused = !paused;
+                    TogglePause();
                 }
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
@@ -146,9 +190,34 @@ namespace Sealingwax.Prototype
                 }
                 if (GUILayout.Button(showHead ? "H  Hide head" : "H  Show head"))
                 {
-                    showHead = !showHead;
+                    ToggleHead();
                 }
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("G  Groove width"))
+                {
+                    CycleGrooveWidth();
+                }
+                if (GUILayout.Button("B  Minimum gap"))
+                {
+                    CycleGap();
+                }
+                if (GUILayout.Button(surfaceMode ? "F  Spheres" : "F  Surface"))
+                {
+                    ToggleDisplayMode();
+                }
+                GUILayout.EndHorizontal();
+                if (GUILayout.Button("M  Dump measurement summary"))
+                {
+                    DumpMeasurement("manual");
+                    ResetMeasurements();
+                }
+                GUILayout.Label("Full press: auto pause + hide head. R: replay selected settings.");
+                GUILayout.Label("Changing test/view settings clears the 300-frame window.");
+                if (surfaceRenderer.Error != null)
+                {
+                    GUILayout.Label(surfaceRenderer.Error);
+                }
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Q  Tilt -"))
                 {
@@ -171,7 +240,7 @@ namespace Sealingwax.Prototype
         {
             float stampTiltRadians = stampTiltDegrees * Mathf.Deg2Rad;
             // Keep the low edge's gap at the existing press limit, including the collision radius.
-            float minimumStampHeight = LoweredStampHeight + Mathf.Abs(Mathf.Tan(stampTiltRadians))
+            float minimumStampHeight = LoweredStampHeights[gapIndex] + Mathf.Abs(Mathf.Tan(stampTiltRadians))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
             stampHeight = Mathf.MoveTowards(stampHeight, destination, PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds);
@@ -179,6 +248,15 @@ namespace Sealingwax.Prototype
             stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
             fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians);
             simulatedTime += WaxFluidSimulation.StepSeconds;
+            if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
+            {
+                // Log the preceding running frames, then freeze the exact endpoint, before another step.
+                DumpMeasurement("press-complete; preceding running frames");
+                captureAtFullPress = false;
+                paused = true;
+                showHead = false;
+                ResetMeasurements();
+            }
         }
 
         private void HandleKeyboard()
@@ -191,7 +269,7 @@ namespace Sealingwax.Prototype
 
             if (keyboard.spaceKey.wasPressedThisFrame)
             {
-                pressed = !pressed;
+                TogglePress();
             }
             if (keyboard.rKey.wasPressedThisFrame)
             {
@@ -199,7 +277,7 @@ namespace Sealingwax.Prototype
             }
             if (keyboard.pKey.wasPressedThisFrame)
             {
-                paused = !paused;
+                TogglePause();
             }
             if (keyboard.vKey.wasPressedThisFrame)
             {
@@ -207,7 +285,7 @@ namespace Sealingwax.Prototype
             }
             if (keyboard.hKey.wasPressedThisFrame)
             {
-                showHead = !showHead;
+                ToggleHead();
             }
             if (keyboard.digit1Key.wasPressedThisFrame)
             {
@@ -229,16 +307,79 @@ namespace Sealingwax.Prototype
             {
                 CyclePressSpeed();
             }
+            if (keyboard.gKey.wasPressedThisFrame)
+            {
+                CycleGrooveWidth();
+            }
+            if (keyboard.bKey.wasPressedThisFrame)
+            {
+                CycleGap();
+            }
+            if (keyboard.fKey.wasPressedThisFrame)
+            {
+                ToggleDisplayMode();
+            }
+            if (keyboard.mKey.wasPressedThisFrame)
+            {
+                DumpMeasurement("manual");
+                ResetMeasurements();
+            }
+        }
+
+        private void TogglePress()
+        {
+            pressed = !pressed;
+            captureAtFullPress = pressed;
+            ResetMeasurements();
+        }
+
+        private void TogglePause()
+        {
+            paused = !paused;
+            ResetMeasurements();
+        }
+
+        private void ToggleHead()
+        {
+            showHead = !showHead;
+            ResetMeasurements();
+        }
+
+        private void CycleGrooveWidth()
+        {
+            grooveWidthIndex = (grooveWidthIndex + 1) % GrooveWidths.Length;
+            fluid.SetGrooveWidth(GrooveWidths[grooveWidthIndex]);
+            UpdateGrooveGuide();
+            ResetTrial();
+        }
+
+        private void CycleGap()
+        {
+            gapIndex = (gapIndex + 1) % LoweredStampHeights.Length;
+            ResetTrial();
+        }
+
+        private void ToggleDisplayMode()
+        {
+            if (surfaceRenderer.Error != null)
+            {
+                Debug.LogWarning(surfaceRenderer.Error, this);
+                return;
+            }
+            surfaceMode = !surfaceMode;
+            ResetMeasurements();
         }
 
         private void AdjustStampTilt(float changeDegrees)
         {
             stampTiltDegrees = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
+            ResetMeasurements();
         }
 
         private void CyclePressSpeed()
         {
             pressSpeedIndex = (pressSpeedIndex + 1) % PressSpeeds.Length;
+            ResetMeasurements();
         }
 
         private void SelectAmount(bool useLowAmount)
@@ -256,6 +397,9 @@ namespace Sealingwax.Prototype
             stampHeight = RaisedStampHeight;
             pressed = false;
             paused = false;
+            showHead = true;
+            captureAtFullPress = false;
+            ResetMeasurements();
         }
 
         private void CreateStage()
@@ -289,12 +433,18 @@ namespace Sealingwax.Prototype
             stamp.transform.localScale = new Vector3(2f * WaxFluidSimulation.StampRadius, StampThickness * 0.5f, 2f * WaxFluidSimulation.StampRadius);
 
             // Mark the groove on top so it is visible from both cameras; collision uses the recessed underside.
-            float halfWidth = WaxFluidSimulation.GrooveWidth * 0.5f;
+            grooveGuide = CreateProp("Groove position (z axis)", PrimitiveType.Cube, trayMaterial).transform;
+            grooveGuide.localPosition = Vector3.up * (stampHeight + StampThickness + 0.03f);
+            grooveGuide.SetParent(stamp.transform, true);
+            UpdateGrooveGuide();
+        }
+
+        private void UpdateGrooveGuide()
+        {
+            float halfWidth = fluid.GrooveWidth * 0.5f;
             float guideLength = 2f * Mathf.Sqrt(WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius - halfWidth * halfWidth);
-            GameObject grooveGuide = CreateProp("Groove position (z axis)", PrimitiveType.Cube, trayMaterial);
-            grooveGuide.transform.localPosition = Vector3.up * (stampHeight + StampThickness + 0.03f);
-            grooveGuide.transform.localScale = new Vector3(WaxFluidSimulation.GrooveWidth, 0.06f, guideLength);
-            grooveGuide.transform.SetParent(stamp.transform, true);
+            Vector3 parentScale = stamp.transform.localScale;
+            grooveGuide.localScale = new Vector3(fluid.GrooveWidth / parentScale.x, 0.06f / parentScale.y, guideLength / parentScale.z);
         }
 
         private Material MakeLitMaterial(Color color, float smoothness, float metallic)
@@ -320,6 +470,7 @@ namespace Sealingwax.Prototype
         {
             topView = !topView;
             PositionCamera();
+            ResetMeasurements();
         }
 
         private void PositionCamera()
@@ -354,7 +505,7 @@ namespace Sealingwax.Prototype
             particleProperties = new MaterialPropertyBlock();
             particleProperties.SetBuffer("_WaxPositions", fluid.Positions);
             particleProperties.SetBuffer("_SphereVertices", sphereVertices);
-            particleProperties.SetFloat("_VisualRadius", 0.66f);
+            particleProperties.SetFloat("_VisualRadius", VisualRadius);
         }
 
         private void DrawParticles()
@@ -372,6 +523,8 @@ namespace Sealingwax.Prototype
 
         private void ReleaseResources()
         {
+            surfaceRenderer?.Dispose();
+            surfaceRenderer = null;
             fluid?.Dispose();
             fluid = null;
             sphereVertices?.Dispose();
@@ -381,6 +534,50 @@ namespace Sealingwax.Prototype
             Destroy(waxMaterial);
             Destroy(trayMaterial);
             Destroy(stampMaterial);
+        }
+
+        private float RenderScale => GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline
+            ? pipeline.renderScale : 1f;
+
+        // The solver's tilted plane over the fixed world-XZ footprint, rather than the visual cylinder.
+        private float CurrentHeadPlaneMinimumGap => stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
+            * WaxFluidSimulation.StampRadius;
+
+        private void ResetMeasurements()
+        {
+            frameWindow.Clear();
+            measuredResolution = demoCamera != null ? new Vector2Int(demoCamera.pixelWidth, demoCamera.pixelHeight) : Vector2Int.zero;
+            measuredRenderScale = RenderScale;
+            measuredVSync = QualitySettings.vSyncCount;
+            measuredFrameCap = Application.targetFrameRate;
+        }
+
+        private void CheckMeasurementConditions()
+        {
+            if (measuredResolution.x != demoCamera.pixelWidth || measuredResolution.y != demoCamera.pixelHeight
+                || measuredRenderScale != RenderScale || measuredVSync != QualitySettings.vSyncCount
+                || measuredFrameCap != Application.targetFrameRate)
+            {
+                ResetMeasurements();
+            }
+        }
+
+        private void DumpMeasurement(string reason)
+        {
+            var timing = frameWindow.Summarize();
+            float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
+                * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+            string statistics = frameWindow.Count > 0
+                ? FormattableString.Invariant($"median_ms={timing.median:F3} p95_ms={timing.p95:F3} average_fps={timing.averageFps:F2} over_16.667ms={timing.overBudget} budget_minus_p95_ms={WaxFluidFrameWindow.BudgetMs - timing.p95:F3}")
+                : "median_ms=n/a p95_ms=n/a average_fps=n/a over_16.667ms=n/a budget_minus_p95_ms=n/a";
+            Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
+                + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
+                + FormattableString.Invariant($"particles={fluid.Count} amount={(lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
+                + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
+                + FormattableString.Invariant($"mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
+                + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
+                + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
+                + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. Solver decision pending human PC review.", this);
         }
     }
 }
