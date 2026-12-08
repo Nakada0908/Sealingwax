@@ -188,9 +188,9 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            float controlPanelHeight = meltingMode ? 750f : 670f;
+            float controlPanelHeight = meltingMode ? 920f : 860f;
             const float measurementPanelWidth = 500f;
-            float measurementPanelHeight = meltingMode ? 830f : 710f;
+            float measurementPanelHeight = meltingMode ? 970f : 850f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
@@ -219,16 +219,19 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.EndHorizontal();
                 DrawThermalControls();
+                DrawSolidificationControls();
                 if (meltingMode)
                 {
                     DrawMeltingControls();
                 }
                 else
                 {
-                    GUILayout.Label(fluid.HasPouredInitialState
+                    GUILayout.Label(fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
+                        : fluid.HasPouredInitialState
                         ? $"蝋：注いだ蝋 {fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g | {fluid.Count:N0} 粒子"
                         : $"蝋：{(lowAmount ? "少量" : "十分")} | {fluid.Count:N0} 粒子");
-                    GUILayout.Label(fluid.HasPouredInitialState
+                    GUILayout.Label(fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
+                        : fluid.HasPouredInitialState
                         ? "赤と金：注いだときの色を引き継ぎ"
                         : "初期色：赤と金を左右に分離（同じ物性）");
                     GUILayout.BeginHorizontal();
@@ -380,13 +383,14 @@ namespace Sealingwax.Prototype
         private void DrawCloseViewControls()
         {
             const float width = 640f;
-            const float height = 145f;
+            const float height = 210f;
             float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
             GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
             GUILayout.Label("近接確認：筋と押し跡。注ぐ・押す設定は全体表示に戻して操作できます。");
-            GUILayout.Label($"液体の平均温度（仮）{fluid.Temperature:F1}℃／平均粘度（仮）{fluid.AverageViscosity:F3}");
+            GUILayout.Label($"蝋の平均温度（仮）{fluid.Temperature:F1}℃／固化 {fluid.SolidFraction:P1}／平均粘度（仮）{fluid.AverageViscosity:F3}");
+            DrawReheatButtons();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示")) ToggleDisplayMode();
             if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
@@ -733,6 +737,49 @@ namespace Sealingwax.Prototype
             GUILayout.Label("同じ初期状態の比較は選択後にリセット。");
         }
 
+        private void DrawSolidificationControls()
+        {
+            GUILayout.Label("05-2 固まり方（仮設定）");
+            if (GUILayout.Button("単色の固化蝋を用意（赤1.5g・片面試験）"))
+            {
+                meltingMode = false;
+                fluid.ResetSolidificationTrial();
+                stampTiltDegrees = 0f;
+                stampOffset = 0f;
+                gapIndex = 0;
+                grooveWidthIndex = 0;
+                fluid.SetGrooveWidth(GrooveWidths[grooveWidthIndex]);
+                UpdateGrooveGuide();
+                ResetTrial();
+                if (surfaceRenderer.Error == null) surfaceMode = true;
+            }
+            DrawReheatButtons();
+            GUILayout.Label("世界の中心で左右を分け、注いだ蝋だけを照射。");
+            GUILayout.Label("片面を温める→押す→加熱を止めて再開→冷やす。");
+            GUILayout.Label("待ち時間比較：十分／少量で、待ってから押す。");
+        }
+
+        private void DrawReheatButtons()
+        {
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(fluid.ReheatSide < 0 ? "左半分を加熱中" : "左半分を温める")) StartReheating(-1);
+            if (GUILayout.Button(fluid.ReheatSide > 0 ? "右半分を加熱中" : "右半分を温める")) StartReheating(1);
+            if (GUILayout.Button("温め直しを止める"))
+            {
+                fluid.SetReheating(0);
+                ResetMeasurements();
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private void StartReheating(int side)
+        {
+            fluid.SetReheating(side);
+            paused = false;
+            accumulator = 0f;
+            ResetMeasurements();
+        }
+
         private void SelectWaxKind(WaxKind kind)
         {
             fluid.SetWaxKind(kind);
@@ -747,17 +794,22 @@ namespace Sealingwax.Prototype
 
         private void DrawThermalStatus(GUIStyle wrappedLabelStyle)
         {
-            GUILayout.Label("05-1 温度と粘度（仮）", statusStyle);
+            GUILayout.Label("05-1 温度と粘度／05-2 固まり方（仮）", statusStyle);
             if (meltingMode)
                 GUILayout.Label($"スプーン {beadMelting.SpoonTemperature:F1}℃／ビーズ {beadMelting.Temperature:F1}℃");
             GUILayout.Label(fluid.Count > 0
-                ? $"液体の平均温度 {fluid.Temperature:F1}℃／平均粘度 {fluid.AverageViscosity:F3}"
-                : "液体の温度・粘度：まだ液体がありません。");
+                ? $"蝋の平均温度 {fluid.Temperature:F1}℃／平均粘度 {fluid.AverageViscosity:F3}"
+                : "蝋の温度・粘度：まだ粒子がありません。");
+            GUILayout.Label($"固化 {fluid.SolidCount:N0}／{fluid.Count:N0} 粒子（{fluid.SolidFraction:P1}）");
+            GUILayout.Label($"固化 {WaxThermalModel.SolidificationTemperature:F0}℃以下／再流動 {WaxThermalModel.RemeltingTemperature:F0}℃以上（仮）");
+            GUILayout.Label($"片面温め直し：{(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左半分" : "右半分")}／熱源 {WaxThermalModel.ReheatTemperature:F0}℃（仮）");
+            GUILayout.Label("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。", wrappedLabelStyle);
+            GUILayout.Label("ヘッドは位置指定の試験です。固化部の反力・破断は扱わず、重なる場合があります。", wrappedLabelStyle);
             GUILayout.Label("粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
             if (fluid.ThermalPouredCount > 0)
             {
                 string readiness = fluid.PouredTemperature > WaxThermalModel.StampReadyMaximum ? "まだ熱い"
-                    : fluid.PouredTemperature >= WaxThermalModel.StampReadyMinimum ? "押し頃" : "冷えて粘りが強い";
+                    : fluid.PouredTemperature >= WaxThermalModel.StampReadyMinimum ? "押し頃" : "冷却中（固化割合も確認）";
                 GUILayout.Label($"注いだ蝋の平均 {fluid.PouredTemperature:F1}℃：{readiness}");
             }
             GUILayout.Label($"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃。経過秒数で冷却を比較できます。目安による操作制限はありません。", wrappedLabelStyle);
@@ -773,16 +825,16 @@ namespace Sealingwax.Prototype
             decimal difference = total - beadMelting.InputGrams;
             GUILayout.Label("蝋の流体試作 03-2 質量確認", statusStyle);
             GUILayout.Label($"投入量：{beadMelting.InputGrams:F3} g");
-            GUILayout.Label($"固形分：{solid:F3} g");
-            GUILayout.Label($"スプーンに残った量（液体）：{liquid - poured:F3} g");
+            GUILayout.Label($"未融解のビーズ：{solid:F3} g");
+            GUILayout.Label($"スプーンに残った量（固化蝋も含む）：{liquid - poured:F3} g");
             GUILayout.Label($"注いだ量（落下中を含む）：{poured:F3} g");
-            GUILayout.Label($"液体分合計：{liquid:F3} g（有効 {fluid.Count:N0} 粒子）");
+            GUILayout.Label($"粒子化した蝋：{liquid:F3} g（うち再固化 {fluid.SolidCount * WaxBeadMelting.GramsPerParticle:F3} g）");
             GUILayout.Label($"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）");
             GUILayout.Label($"投入量との差：{difference:F3} g");
             GUILayout.Label($"ビーズ温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
             GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
             GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
-            GUILayout.Label("固形分＋スプーン内液体＋注いだ量＝投入量。内訳の計測は約0.2秒ごと。", wrappedLabelStyle);
+            GUILayout.Label("未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。", wrappedLabelStyle);
         }
 
         private void DrawColorTotals(GUIStyle wrappedLabelStyle)

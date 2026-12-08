@@ -5,7 +5,7 @@ namespace Sealingwax.Prototype
     internal enum WaxKind { Runny, Tenacious }
     internal enum WaxBaseKind { Marble, SiliconeMat }
 
-    // 05-1 の仮の熱・粘度モデル。実測の材料定数ではなく、相の量・色・固化は扱わない。
+    // 05-1～05-2 の仮の熱・粘度・固化設定。実測の材料定数ではない。
     internal static class WaxThermalModel
     {
         // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
@@ -22,6 +22,12 @@ namespace Sealingwax.Prototype
         internal const float HeadExchange = 0.8f;
         internal const float SpoonHeatingExchange = 0.9f;
         internal const float SpoonCoolingExchange = 0.2f;
+        // 仮: 50℃以下で固定、60℃以上で再流動。中間温度では直前の相を保ち、ちらつきを防ぐ。
+        internal const float SolidificationTemperature = 50f;
+        internal const float RemeltingTemperature = MeltingTemperature;
+        // 仮: 片面ヒーターの温度 (℃) と熱交換速度 (/秒)。直接照射する半分だけに適用する。
+        internal const float ReheatTemperature = 100f;
+        internal const float ReheatExchange = 3f;
         // 仮の押印温度帯。操作を制限せず、固化判定にも使わない。
         internal const float StampReadyMaximum = 75f;
         internal const float StampReadyMinimum = 55f;

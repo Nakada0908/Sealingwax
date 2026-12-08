@@ -1,0 +1,299 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    public static class WaxSolidificationChecks
+    {
+        // 小さい配置で実際のGPUカーネルを実行する。時間・距離の判定値は試作用の仮設定。
+        [MenuItem("シーリングワックス/検証/05-2 固まり方")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using (var fluid = new WaxFluidSimulation())
+            {
+                fluid.Initialize(shader);
+                // 計画書どおり、赤ベース＋金フィルムより先に単色の片面試験を行う。
+                CheckOneSidedReheat(fluid, -1);
+                CheckOneSidedReheat(fluid, 1);
+                CheckCoolingAndHold(fluid);
+                CheckSolidLiquidContact(fluid);
+                CheckSpoonMotion(fluid);
+                CheckWaitingBeforePress(fluid);
+                CheckBatchConservationAndReset(fluid);
+            }
+            WaxThermalChecks.Run(); // 05-1 → 04-2 → 04-1 → 03-2 → 03-1 の既存回帰検証も含む。
+            Debug.Log("05-2 固まり方のGPU検証に合格しました。単色の左右片面温め直し・再固化後の形状保持、自然冷却、固液接触、スプーンの剛体移動と再融解、押すまでの待ち時間による溝の充填差、1.5g・赤0.6g・金0.9gの保存、再実行、および03-1～05-1を確認済み。実際の印影と描画負荷はPCの試験シーンで確認してください。");
+        }
+
+        private static void CheckOneSidedReheat(WaxFluidSimulation fluid, int side)
+        {
+            var points = new List<Vector4>();
+            foreach (int sign in new[] { -1, 1 })
+            for (int y = 0; y < 2; y++)
+            for (int z = 0; z < 2; z++)
+            for (int x = 0; x < 2; x++)
+                points.Add(new Vector4(sign * (4f + x * WaxFluidSimulation.Spacing),
+                    WaxFluidSimulation.ParticleRadius + y * WaxFluidSimulation.Spacing,
+                    (z - 0.5f) * WaxFluidSimulation.Spacing, 1f));
+            Vector4[] initial = points.ToArray();
+            Prepare(fluid, initial, WaxThermalModel.AmbientTemperature);
+            fluid.SetReheating(side);
+            Steps(fluid, 180, true);
+            Vector4[] hot = Positions(fluid);
+            Vector4[] thermal = Thermal(fluid);
+            bool deformed = false;
+            for (int i = 0; i < hot.Length; i++)
+            {
+                if (initial[i].x * side > 0f)
+                {
+                    Require(thermal[i].z == 0f && thermal[i].x >= WaxThermalModel.RemeltingTemperature,
+                        "照射した側が再流動しません。");
+                    deformed |= Vector3.Distance(initial[i], hot[i]) > 0.05f;
+                }
+                else
+                {
+                    Require(thermal[i].z == 1f && thermal[i].x < WaxThermalModel.SolidificationTemperature,
+                        "照射していない側まで溶けています。");
+                    Same(initial[i], hot[i], "片面を温めると反対側の固化蝋まで移動しました。");
+                }
+            }
+            Require(deformed, "温めた側に実際の変形がありません。");
+            CheckTotals(fluid, initial.Length, (long)initial.Length * WaxParticleColor.Units);
+            fluid.SetReheating(0);
+            Steps(fluid, 480, true);
+            fluid.ReadThermalSummary();
+            Require(fluid.SolidCount == fluid.Count, "片面加熱を止めて冷やしても全粒子が再固化しません。");
+            Vector4[] cooled = Positions(fluid);
+            // ヘッドを押し込んでも、その後に力学上のヘッドがなくても、固化位置を保持する。
+            Steps(fluid, 120, true, 1.1f);
+            Steps(fluid, 240);
+            SameAll(cooled, Positions(fluid), "片面再固化後の形状が時間経過やヘッドで変わりました。");
+            CheckTotals(fluid, initial.Length, (long)initial.Length * WaxParticleColor.Units);
+            fluid.Reset();
+            SameAll(initial, Positions(fluid), "片面試験をリセットしても初期位置に戻りません。");
+            Require(fluid.ReheatSide == 0 && Thermal(fluid)[0].z == 1f, "再実行に加熱や相の履歴が残っています。");
+        }
+
+        private static void CheckCoolingAndHold(WaxFluidSimulation fluid)
+        {
+            Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, 80f);
+            Steps(fluid, 240);
+            fluid.ReadThermalSummary();
+            Require(fluid.SolidCount == 1 && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
+                "室温の土台に接した粒子が自然に固まりません。");
+            Vector4[] fixedPoints = Positions(fluid);
+            for (int step = 0; step < 360; step++)
+                fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);
+            Steps(fluid, 240);
+            SameAll(fixedPoints, Positions(fluid), "冷えて固まった粒子が位置を保持しません。");
+            CheckTotals(fluid, 1, WaxParticleColor.Units);
+        }
+
+        private static void CheckSolidLiquidContact(WaxFluidSimulation fluid)
+        {
+            fluid.ResetMelting();
+            var solid = new Vector4(0f, WaxFluidSimulation.ParticleRadius, 0f, 1f);
+            var liquid = new Vector4(0f, WaxFluidSimulation.ParticleRadius + 0.8f, 0f, 1f);
+            Require(fluid.TryAppendParticles(new[] { solid }, 1, new[] { WaxParticleColor.Units }, 25f)
+                && fluid.TryAppendParticles(new[] { liquid }, 1, new[] { 0 }, 80f)
+                && fluid.CapturePouredWax(), "固液接触の検証を準備できません。");
+            fluid.Reset();
+            Steps(fluid, 8);
+            var positions = Positions(fluid);
+            var thermal = Thermal(fluid);
+            Same(solid, positions[0], "液体との接触で固化部が押し動かされました。");
+            Require(thermal[0].z == 1f && thermal[1].z == 0f && Vector3.Distance(liquid, positions[1]) > 0.01f,
+                "固液接触で液体側だけが動く状態になりません。");
+            Require(Vector3.Distance(positions[0], positions[1]) >= WaxFluidSimulation.ParticleRadius * 2f - 0.001f,
+                "液体が固化部の衝突球にめり込んでいます。");
+            var colors = new int[2];
+            fluid.RedUnits.GetData(colors, 0, 0, 2);
+            Require(colors[0] == WaxParticleColor.Units && colors[1] == 0, "固化部の色が拡散で変わりました。");
+            CheckTotals(fluid, 2, WaxParticleColor.Units);
+        }
+
+        private static void CheckSpoonMotion(WaxFluidSimulation fluid)
+        {
+            fluid.ResetMelting();
+            float x = 8f;
+            float y = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * x * x
+                + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
+                    * WaxFluidSimulation.SpoonCurvature * x * x);
+            var initial = new[] { new Vector4(x, y, 0f, 0f), new Vector4(-6f, 0.53f, 0f, 1f) };
+            Require(fluid.TryAppendParticles(initial, 2, null, 25f), "スプーン内の固化蝋を準備できません。");
+            fluid.SetStirrer(true, new Vector3(x, y, 0f), Vector3.forward * 24f);
+            Steps(fluid, 120);
+            SameAll(initial, Positions(fluid), "かき混ぜ棒で固化蝋が流れました。");
+            fluid.SetSpoonPose(30f, 2f);
+            Vector4[] moved = Positions(fluid);
+            Vector3 expected = fluid.SpoonToWorld.MultiplyPoint3x4(initial[0]);
+            Require(Vector3.Distance(expected, moved[0]) < 0.00001f, "固化蝋がスプーンに剛体追従しません。");
+            Same(initial[1], moved[1], "スプーンを動かすと注いだ固化蝋まで移動します。");
+            Steps(fluid, 120);
+            SameAll(moved, Positions(fluid), "スプーンの移動後に固化蝋が変形しました。");
+            fluid.SetSpoonTemperature(100f);
+            Steps(fluid, 120);
+            var thermal = Thermal(fluid);
+            Require(thermal[0].z == 0f && thermal[1].z == 1f, "スプーン接触部だけの再融解ができません。");
+            Require(fluid.ReadPouredCount() == 0, "固化や剛体追従で注いだ量が増えました。");
+            CheckTotals(fluid, 2, WaxParticleColor.Units);
+        }
+
+        private static void CheckWaitingBeforePress(WaxFluidSimulation fluid)
+        {
+            var points = new List<Vector4>();
+            for (int y = 0; y < 4; y++)
+            for (int z = -3; z <= 3; z++)
+            for (int x = -3; x <= 3; x++)
+                points.Add(new Vector4(x * WaxFluidSimulation.Spacing, WaxFluidSimulation.ParticleRadius
+                    + y * WaxFluidSimulation.Spacing, z * WaxFluidSimulation.Spacing, 1f));
+            var initial = points.ToArray();
+            Prepare(fluid, initial, 80f);
+            fluid.Step(true, 2.3f, 0f);
+            int immediateFill = GrooveFill(fluid);
+            Prepare(fluid, initial, 80f);
+            // 空気冷却しか受けない上層も含む。読み戻しは0.5秒おき、最大40秒で打ち切る。
+            for (int step = 0; step < 80; step++)
+            {
+                Steps(fluid, 60);
+                fluid.ReadThermalSummary();
+                if (fluid.SolidCount == fluid.Count) break;
+            }
+            Require(fluid.SolidCount == fluid.Count, "待ち時間の試験が制限時間内に固まりません。");
+            Vector4[] frozen = Positions(fluid);
+            Steps(fluid, 60, true);
+            SameAll(frozen, Positions(fluid), "待って固まった蝋を押すと形が変わります。");
+            int delayedFill = GrooveFill(fluid);
+            Require(immediateFill > delayedFill, "待ち時間を変えても溝の充填・欠けに差が出ません。");
+            Debug.Log($"05-2 仮の溝充填指標：すぐ押す {immediateFill} 粒子／固まるまで待って押す {delayedFill} 粒子。");
+        }
+
+        private static int GrooveFill(WaxFluidSimulation fluid)
+        {
+            int filled = 0;
+            foreach (Vector4 point in Positions(fluid))
+                if (Mathf.Abs(point.x) < fluid.GrooveWidth * 0.5f && point.y > 2.3f
+                    && point.y <= 2.3f + WaxFluidSimulation.GrooveDepth - WaxFluidSimulation.ParticleRadius + 0.001f)
+                    filled++;
+            return filled;
+        }
+
+        private static void CheckBatchConservationAndReset(WaxFluidSimulation fluid)
+        {
+            fluid.ResetSolidificationTrial();
+            Require(fluid.SolidCount == fluid.Count && fluid.IsSolidificationTrial, "単色固化試験の初期化に失敗しました。");
+            Vector4[] points = Positions(fluid);
+            var colors = new int[points.Length];
+            for (int i = 0; i < colors.Length; i++)
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(points, points.Length, colors, 25f) && fluid.CapturePouredWax(),
+                "二色1.5gの固化検証を準備できません。");
+            fluid.Reset();
+            CheckBatchTotals(fluid);
+            Steps(fluid, 60, true);
+            SameAll(points, Positions(fluid), "1.5gの固化蝋が押されて流れました。");
+            fluid.SetReheating(-1);
+            Steps(fluid, 120, true);
+            fluid.ReadThermalSummary();
+            int reheatedSolid = fluid.SolidCount;
+            Require(reheatedSolid > 0 && reheatedSolid < fluid.Count, "1.5gの蝋に固液共存がありません。");
+            CheckBatchTotals(fluid);
+            fluid.SetReheating(0);
+            Steps(fluid, 480, true);
+            fluid.ReadThermalSummary();
+            Require(fluid.SolidCount > reheatedSolid, "1.5gの蝋が加熱停止後に再固化しません。");
+            CheckBatchTotals(fluid);
+            fluid.Reset();
+            SameAll(points, Positions(fluid), "再実行で固化位置が変わりました。");
+            Require(fluid.ReheatSide == 0 && fluid.SolidCount == fluid.Count, "リセットで相や照射を復元できません。");
+            fluid.ResetMelting();
+            Require(fluid.Count == 0 && fluid.SolidCount == 0 && fluid.ReheatSide == 0,
+                "空のスプーンに前回の固化・照射が残っています。");
+            Require(fluid.TryAppendParticles(new[] { new Vector4(0f, 8f, 0f, 0f) }, 1, null, 80f),
+                "固化試験後に新しい液体を生成できません。");
+            Require(Thermal(fluid)[0].z == 0f, "新しい液体に古い固化フラグが残っています。");
+        }
+
+        private static void CheckBatchTotals(WaxFluidSimulation fluid)
+        {
+            fluid.ReadThermalSummary();
+            Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m
+                && (fluid.SolidCount * WaxBeadMelting.GramsPerParticle
+                    + (fluid.Count - fluid.SolidCount) * WaxBeadMelting.GramsPerParticle) == 1.5m,
+                "固化分＋流動分が投入量1.5gと一致しません。");
+            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
+            long red = fluid.ReadColorTotals();
+            long gold = (long)fluid.Count * WaxParticleColor.Units - red;
+            Require(Math.Abs(WaxParticleColor.Grams(red) - 0.6m) <= WaxParticleColor.ToleranceGrams
+                && Math.Abs(WaxParticleColor.Grams(gold) - 0.9m) <= WaxParticleColor.ToleranceGrams,
+                "固化・再融解で赤0.6g・金0.9gの総量が変わりました。");
+        }
+
+        private static void Prepare(WaxFluidSimulation fluid, Vector4[] positions, float temperature)
+        {
+            fluid.ResetMelting();
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetGrooveWidth(WaxFluidSimulation.DefaultGrooveWidth);
+            var colors = new int[positions.Length];
+            Array.Fill(colors, WaxParticleColor.Units);
+            Require(fluid.TryAppendParticles(positions, positions.Length, colors, temperature) && fluid.CapturePouredWax(),
+                "固化検証用の配置を準備できません。");
+            fluid.Reset();
+        }
+
+        private static void CheckTotals(WaxFluidSimulation fluid, int count, long expectedRed)
+        {
+            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedRed && fluid.ColorErrorUnits == 0,
+                "固化・再融解で粒子数または整数の色総量が変わりました。");
+            var colors = new int[count];
+            fluid.RedUnits.GetData(colors, 0, 0, count);
+            foreach (int color in colors)
+                Require(color >= 0 && color <= WaxParticleColor.Units, "色成分が範囲外です。");
+        }
+
+        private static void Steps(WaxFluidSimulation fluid, int count, bool stamp = false, float height = 2.3f)
+        {
+            for (int step = 0; step < count; step++) fluid.Step(stamp, height, 0f);
+        }
+
+        private static Vector4[] Positions(WaxFluidSimulation fluid)
+        {
+            var data = new Vector4[fluid.Count];
+            fluid.Positions.GetData(data, 0, 0, data.Length);
+            return data;
+        }
+
+        private static Vector4[] Thermal(WaxFluidSimulation fluid)
+        {
+            var data = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(data, 0, 0, data.Length);
+            return data;
+        }
+
+        private static void SameAll(Vector4[] expected, Vector4[] actual, string message)
+        {
+            Require(expected.Length == actual.Length, message);
+            for (int i = 0; i < expected.Length; i++) Same(expected[i], actual[i], message);
+        }
+
+        private static void Same(Vector4 expected, Vector4 actual, string message)
+        {
+            // Vector4.operator== の近似比較に頼らず、固定粒子は全成分が完全に同じことを要求する。
+            Require(expected.Equals(actual), message);
+        }
+
+        private static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+    }
+}
+#endif
