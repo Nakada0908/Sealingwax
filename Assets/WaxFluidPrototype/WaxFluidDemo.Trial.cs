@@ -16,6 +16,11 @@ namespace Sealingwax.Prototype
                     + $"固化 {fluid.SolidFraction:P1}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
                     + $"{HeadReleaseSettings}";
                 Debug.Log($"[05-3 離型開始の記録]\n{lastReleaseRecord}", this);
+                if (fullPressAt >= 0f)
+                {
+                    cutImprintOffset = stampOffset;
+                    if (fluid.ClosedGrooveEnds) MeasureTrappedAirNow();
+                }
                 pressed = false;
                 releasing = true;
                 captureAtFullPress = false;
@@ -23,6 +28,8 @@ namespace Sealingwax.Prototype
             else
             {
                 fluid.ReadThermalSummary();
+                if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
+                    cutMissingCells = System.Array.Empty<Vector3>();
                 pressInitialTemperature = fluid.Temperature;
                 pressBeganAt = simulatedTime;
                 fullPressAt = -1f;
@@ -156,6 +163,9 @@ namespace Sealingwax.Prototype
         private void ResetTrial(bool usePresetAmount = false)
         {
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
+            ClearCutResult();
+            cutMissingCells = System.Array.Empty<Vector3>();
+            cutImprintOffset = null;
             beadMelting.Reset();
             stirring = false;
             stirringSpeedIndex = 0;

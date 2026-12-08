@@ -148,6 +148,7 @@ namespace Sealingwax.Prototype
             HandleKeyboard();
             if (!paused)
             {
+                if (cutResult != null) ClearCutResult();
                 accumulator = Mathf.Min(accumulator + Time.unscaledDeltaTime, MaxStepsPerFrame * WaxFluidSimulation.StepSeconds);
                 while (!paused && accumulator >= WaxFluidSimulation.StepSeconds)
                 {

@@ -81,6 +81,7 @@ namespace Sealingwax.Prototype
                     }
                     GUILayout.Space(4f);
                     DrawHeadReleaseControls();
+                    DrawCutPatternControls();
                     GUILayout.Label($"経過 {simulatedTime:F1}秒");
                     GUILayout.Space(4f);
                     GUILayout.BeginHorizontal();
@@ -229,6 +230,7 @@ namespace Sealingwax.Prototype
             if (!meltingMode)
             {
                 DrawHeadReleaseControls();
+                DrawCutPatternControls();
                 DrawHeadReleaseStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
                 DrawTrappedAirStatus(new GUIStyle(GUI.skin.label) { wordWrap = true }, true);
             }
