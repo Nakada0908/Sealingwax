@@ -29,6 +29,7 @@ namespace Sealingwax.Prototype
                 stampHeight = AirTrialStartHeight;
                 paused = true;
                 MeasureTrappedAirNow();
+                SaveCutMissingCells();
             }
         }
 
@@ -42,7 +43,14 @@ namespace Sealingwax.Prototype
         {
             fluid.MeasureTrappedAir(stampHeight < RaisedStampHeight, stampHeight,
                 stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
+            if (pressed) SaveCutMissingCells();
             nextAirMeasurementTime = simulatedTime + AirMeasurementInterval;
+        }
+
+        private void SaveCutMissingCells()
+        {
+            // ヘッドを上げた後も、押印中に計測した欠けの位置を切り出しに使う。
+            cutMissingCells = fluid.CaptureCutMissingCells(stampHeight, stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
         }
 
         private void RecordTrappedAirTrial()

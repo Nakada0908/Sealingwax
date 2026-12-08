@@ -21,17 +21,19 @@ namespace Sealingwax.Prototype
         private void DrawBubbles()
         {
             if (!showBubbles || bubbleMaterial == null || fluid.Count == 0) return;
-            bubbleProperties.SetInt("_SelectedBubble", selectedBubble);
+            int count = ShowingCutBuffers ? cutBubbleDrawCount : WaxFluidSimulation.BubbleCapacity;
+            if (count == 0) return;
+            bubbleProperties.SetInt("_SelectedBubble", ShowingCutBuffers ? -1 : selectedBubble);
             bubbleProperties.SetInt("_FrozenBubblesOnly", frozenBubblesOnly ? 1 : 0);
             var parameters = new RenderParams(bubbleMaterial)
             {
                 camera = demoCamera,
-                worldBounds = new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
                 matProps = bubbleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false
             };
-            Graphics.RenderPrimitives(parameters, MeshTopology.Triangles, 6, WaxFluidSimulation.BubbleCapacity);
+            Graphics.RenderPrimitives(parameters, MeshTopology.Triangles, 6, count);
         }
 
         private bool MatchesBubbleFilter(WaxBubble bubble)

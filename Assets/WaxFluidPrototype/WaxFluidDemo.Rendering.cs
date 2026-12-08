@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
             // Count is the active prefix, including zero before the first bead starts melting.
-            surfaceRenderer.ParticleCount = fluid.Count;
+            surfaceRenderer.ParticleCount = ShowingCutBuffers ? cutDrawCount : fluid.Count;
         }
 
         private void CreateStage()
@@ -83,6 +83,8 @@ namespace Sealingwax.Prototype
         {
             demoCamera.orthographicSize = closeView ? CloseViewSize : 32f;
             Vector3 focus = closeView ? new Vector3(meltingMode ? pourOffset : stampOffset, 0f, 0f) : Vector3.zero;
+            if (ShowingCutBuffers)
+                focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);
             Transform view = demoCamera.transform;
             if (topView)
             {
@@ -92,6 +94,14 @@ namespace Sealingwax.Prototype
             {
                 view.position = focus + new Vector3(58f, 52f, -72f);
                 view.LookAt(focus + new Vector3(0f, 5f, 0f));
+            }
+            if (ShowingCutBuffers && cutView == CutView.Together)
+            {
+                Vector3 halfSize = cutDrawBounds.extents + Vector3.one * 3f; // 仮の余白。
+                Vector3 right = view.right;
+                float halfWidth = Mathf.Abs(right.x) * halfSize.x + Mathf.Abs(right.y) * halfSize.y
+                    + Mathf.Abs(right.z) * halfSize.z;
+                demoCamera.orthographicSize = Mathf.Max(demoCamera.orthographicSize, halfWidth / demoCamera.aspect);
             }
         }
 
@@ -129,12 +139,12 @@ namespace Sealingwax.Prototype
             var parameters = new RenderParams(waxMaterial)
             {
                 camera = demoCamera,
-                worldBounds = new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
                 matProps = particleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false
             };
-            Graphics.RenderPrimitivesIndexed(parameters, MeshTopology.Triangles, sphereIndices, indexCount, 0, fluid.Count);
+            Graphics.RenderPrimitivesIndexed(parameters, MeshTopology.Triangles, sphereIndices, indexCount, 0, ShowingCutBuffers ? cutDrawCount : fluid.Count);
         }
 
         private void ReleaseResources()
@@ -143,6 +153,10 @@ namespace Sealingwax.Prototype
             meltingStage = null;
             surfaceRenderer?.Dispose();
             surfaceRenderer = null;
+            cutPositions?.Release();
+            cutColors?.Release();
+            cutBubbles?.Release();
+            cutPositions = cutColors = cutBubbles = null;
             fluid?.Dispose();
             fluid = null;
             sphereVertices?.Dispose();

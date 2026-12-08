@@ -43,6 +43,9 @@ namespace Sealingwax.Prototype
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
 
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits)
+            => pass?.SetParticleBuffers(positions, redUnits);
+
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
             if (Enabled && renderingCamera == camera && ParticleCount > 0)
@@ -80,9 +83,14 @@ namespace Sealingwax.Prototype
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 // All passes share the camera's offscreen projection/UV orientation, even without post FX.
                 requiresIntermediateTexture = true;
+                SetParticleBuffers(positions, redUnits);
+                depthProperties.SetFloat("_VisualRadius", WaxFluidDemo.VisualRadius);
+            }
+
+            internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits)
+            {
                 depthProperties.SetBuffer("_WaxPositions", positions);
                 depthProperties.SetBuffer("_WaxRedUnits", redUnits);
-                depthProperties.SetFloat("_VisualRadius", WaxFluidDemo.VisualRadius);
             }
 
             private sealed class DepthData
