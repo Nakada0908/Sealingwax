@@ -222,9 +222,11 @@ namespace Sealingwax.Prototype
                 CheckBatchTotals(fluid, model, "全量が固形の初期状態");
                 model.Heating = true;
                 bool sawPartial = false;
+                Func<int, int, int, bool> emit = (bead, first, count) => stage.Emit(bead, first, count, model.Temperature);
                 for (int step = 0; step < 1800; step++)
                 {
-                    model.Step(WaxFluidSimulation.StepSeconds, stage.Emit);
+                    model.Step(WaxFluidSimulation.StepSeconds, emit);
+                    fluid.SetSpoonTemperature(model.SpoonTemperature);
                     stage.StepStirrer(false, 3f);
                     fluid.Step(false, 28f, 0f);
                     if (step % 120 == 0)

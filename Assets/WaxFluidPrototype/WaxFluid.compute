@@ -6,6 +6,7 @@
 #pragma kernel ApplyCorrection
 #pragma kernel CalculateVelocity
 #pragma kernel ApplyViscosity
+#pragma kernel UpdateTemperature
 #pragma kernel MoveSpoon
 #pragma kernel PrepareColorExchange
 #pragma kernel ExchangeColors
@@ -22,6 +23,8 @@ RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int> _RedUnits;
 RWStructuredBuffer<int> _ColorDelta;
 RWStructuredBuffer<float> _ColorWeights;
+RWStructuredBuffer<float2> _ThermalState;
+RWStructuredBuffer<float> _Viscosity;
 
 int _ParticleCount;
 int _CellCount;
@@ -34,7 +37,20 @@ float _Support;
 float _InverseRestDensity;
 float _Step;
 float _Gravity;
-float _Viscosity;
+float _AmbientTemperature;
+float _SpoonTemperature;
+float _HeadTemperature;
+float _BaseTemperature;
+float _AirExchange;
+float _SpoonExchange;
+float _HeadExchange;
+float _BaseExchange;
+float _ThermalContactRange;
+float _ReferenceViscosity;
+float _ViscosityReferenceTemperature;
+float _ViscosityTemperatureScale;
+float _MinimumViscosity;
+float _MaximumViscosity;
 float _StampRadius;
 float _GrooveWidth;
 float _GrooveDepth;
@@ -96,6 +112,13 @@ float SpoonFloor(float2 xz)
         + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
 }
 
+float StampCeiling(float3 position)
+{
+    float2 xz = position.xz - float2(_StampOffset, 0.0);
+    bool inGroove = abs(xz.x) < _GrooveWidth * 0.5 && dot(xz, xz) < _StampRadius * _StampRadius;
+    return _StampHeight + tan(_StampTilt) * xz.x - _Radius + (inGroove ? _GrooveDepth : 0.0);
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
 float4 ProjectToContainer(float4 particle)
 {
@@ -124,11 +147,7 @@ float4 ProjectToContainer(float4 particle)
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
     if (_StampActive && dot(stampXZ, stampXZ) < limit * limit)
     {
-        bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5
-            && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
-        float ceiling = _StampHeight + tan(_StampTilt) * stampXZ.x - _Radius
-            + (inGroove ? _GrooveDepth : 0.0);
-        position.y = min(position.y, ceiling);
+        position.y = min(position.y, StampCeiling(position));
     }
     particle.xyz = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
     return particle;
@@ -288,6 +307,44 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
 }
 
 [numthreads(64, 1, 1)]
+void UpdateTemperature(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+    float3 position = _Predicted[id].xyz;
+    bool contained = _SpoonActive && _Predicted[id].w < 0.5;
+    float rate = _AirExchange;
+    float weightedTemperature = _AmbientTemperature * rate;
+    if (contained)
+    {
+        float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
+        float contact = saturate(1.0 - max(0.0, local.y - SpoonFloor(local.xz)) / _ThermalContactRange);
+        rate += contact * _SpoonExchange;
+        weightedTemperature += contact * _SpoonExchange * _SpoonTemperature;
+    }
+    else
+    {
+        float contact = saturate(1.0 - max(0.0, position.y - (_DomainMin.y + _Radius)) / _ThermalContactRange);
+        rate += contact * _BaseExchange;
+        weightedTemperature += contact * _BaseExchange * _BaseTemperature;
+        float2 xz = position.xz - float2(_StampOffset, 0.0);
+        float limit = _StampRadius + _Radius;
+        if (_StampActive && dot(xz, xz) < limit * limit)
+        {
+            contact = saturate(1.0 - max(0.0, StampCeiling(position) - position.y) / _ThermalContactRange);
+            rate += contact * _HeadExchange;
+            weightedTemperature += contact * _HeadExchange * _HeadTemperature;
+        }
+    }
+    // 仮: 室温と接触物への熱交換を解析積分する。近傍粒子間の熱伝導はまだ扱わない。
+    float target = weightedTemperature / rate;
+    float temperature = target + (_ThermalState[id].x - target) * exp(-rate * _Step);
+    _ThermalState[id] = float2(temperature, contained ? 0.0 : 1.0);
+    // 仮の無次元粘度。冷却しても粒子を固定せず、固化や相の量は変更しない。
+    _Viscosity[id] = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - temperature)
+        / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+}
+
+[numthreads(64, 1, 1)]
 void ApplyViscosity(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount)
@@ -322,7 +379,11 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         }
     }
 
-    velocity = (velocity + _Viscosity * exchange / weightSum) * float3(0.78, 0.92, 0.78);
+    float viscosity = _Viscosity[id];
+    // 仮: 既存の減衰を μ=0.42 の基準とし、粘度に応じて連続的に変える。
+    // XSPH だけでは一様な流れに差が出にくいため、既存の流動抵抗にも同じ係数を使う。
+    velocity = (velocity + viscosity * exchange / weightSum)
+        * pow(float3(0.78, 0.92, 0.78), viscosity / 0.42);
     bool contained = _SpoonActive && _Predicted[id].w < 0.5;
     float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
     float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;

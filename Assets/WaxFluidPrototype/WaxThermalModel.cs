@@ -1,0 +1,45 @@
+using System;
+
+namespace Sealingwax.Prototype
+{
+    internal enum WaxKind { Runny, Tenacious }
+    internal enum WaxBaseKind { Marble, SiliconeMat }
+
+    // 05-1 の仮の熱・粘度モデル。実測の材料定数ではなく、相の量・色・固化は扱わない。
+    internal static class WaxThermalModel
+    {
+        // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
+        internal const float AmbientTemperature = 25f;
+        internal const float MeltingTemperature = 60f;
+        internal const float HeaterTemperature = 100f;
+        internal const float InitialWaxTemperature = 80f;
+        internal const float ReferenceTemperature = 80f;
+        internal const float ViscosityTemperatureScale = 20f;
+        internal const float MinimumViscosity = 0.03f;
+        internal const float MaximumViscosity = 0.94f;
+        internal const float AirExchange = 0.035f;
+        internal const float SpoonExchange = 1f;
+        internal const float HeadExchange = 0.8f;
+        internal const float SpoonHeatingExchange = 0.9f;
+        internal const float SpoonCoolingExchange = 0.2f;
+        // 仮の押印温度帯。操作を制限せず、固化判定にも使わない。
+        internal const float StampReadyMaximum = 75f;
+        internal const float StampReadyMinimum = 55f;
+
+        internal static float ReferenceViscosity(WaxKind kind) => kind == WaxKind.Runny ? 0.16f : 0.60f;
+        internal static float BaseExchange(WaxBaseKind kind) => kind == WaxBaseKind.Marble ? 0.7f : 0.09f;
+
+        // 仮: μ(T) = clamp(μ80 × exp((80 - T) / 20), 0.03, 0.94)。GPU と同じ式。
+        internal static float ViscosityAt(float temperature, WaxKind kind) => (float)Math.Max(MinimumViscosity,
+            Math.Min(MaximumViscosity, ReferenceViscosity(kind)
+                * Math.Exp((ReferenceTemperature - temperature) / ViscosityTemperatureScale)));
+
+        // 同時に接する室温・接触物への Newton 冷却を解析積分し、固定ステップでも行き過ぎない。
+        internal static float Exchange(float temperature, float contactTemperature, float contactRate, float seconds)
+        {
+            float totalRate = AirExchange + contactRate;
+            float target = (AmbientTemperature * AirExchange + contactTemperature * contactRate) / totalRate;
+            return target + (temperature - target) * (float)Math.Exp(-totalRate * seconds);
+        }
+    }
+}

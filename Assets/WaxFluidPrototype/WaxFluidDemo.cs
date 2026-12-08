@@ -99,7 +99,7 @@ namespace Sealingwax.Prototype
                 fluid.Initialize(fluidShader);
                 CreateStage();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
-                emitMeltedParticles = meltingStage.Emit;
+                emitMeltedParticles = (bead, first, count) => meltingStage.Emit(bead, first, count, beadMelting.Temperature);
                 CreateParticleGeometry();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions, fluid.RedUnits);
                 ResetMeasurements();
@@ -142,6 +142,7 @@ namespace Sealingwax.Prototype
                 fluid.UpdatePouredCount();
             }
             fluid.UpdateColorTotals();
+            fluid.UpdateThermalSummary();
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
             stamp.transform.localRotation = stampRotation;
             // Rotate around the centre of the underside to match the shader's plane.
@@ -187,9 +188,9 @@ namespace Sealingwax.Prototype
             const float margin = 16f;
             const float panelGap = 16f;
             const float controlPanelWidth = 420f;
-            float controlPanelHeight = meltingMode ? 650f : 570f;
+            float controlPanelHeight = meltingMode ? 750f : 670f;
             const float measurementPanelWidth = 500f;
-            float measurementPanelHeight = meltingMode ? 640f : 520f;
+            float measurementPanelHeight = meltingMode ? 830f : 710f;
             const float valueLabelWidth = 210f;
             float panelScale = Mathf.Min(1f,
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
@@ -217,6 +218,7 @@ namespace Sealingwax.Prototype
                     SelectTrialMode(true);
                 }
                 GUILayout.EndHorizontal();
+                DrawThermalControls();
                 if (meltingMode)
                 {
                     DrawMeltingControls();
@@ -351,6 +353,8 @@ namespace Sealingwax.Prototype
                 GUILayout.Space(4f);
                 DrawColorTotals(wrappedLabelStyle);
                 GUILayout.Space(4f);
+                DrawThermalStatus(wrappedLabelStyle);
+                GUILayout.Space(4f);
                 if (GUILayout.Button("M 計測結果を出す"))
                 {
                     DumpMeasurement("manual");
@@ -376,12 +380,13 @@ namespace Sealingwax.Prototype
         private void DrawCloseViewControls()
         {
             const float width = 640f;
-            const float height = 120f;
+            const float height = 145f;
             float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
             GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
             GUILayout.Label("近接確認：筋と押し跡。注ぐ・押す設定は全体表示に戻して操作できます。");
+            GUILayout.Label($"液体の平均温度（仮）{fluid.Temperature:F1}℃／平均粘度（仮）{fluid.AverageViscosity:F3}");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(surfaceMode ? "F 粒子表示" : "F 表面表示")) ToggleDisplayMode();
             if (GUILayout.Button(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
@@ -402,6 +407,7 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 beadMelting.Step(WaxFluidSimulation.StepSeconds, emitMeltedParticles);
+                fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
                 meltingStage.StepStirrer(stirring, StirringSpeeds[stirringSpeedIndex]);
                 fluid.Step(false, RaisedStampHeight, 0f);
                 simulatedTime += WaxFluidSimulation.StepSeconds;
@@ -709,6 +715,55 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
         }
 
+        private void DrawThermalControls()
+        {
+            GUILayout.Label("05-1 温度と粘度（すべて仮設定）");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(fluid.Kind == WaxKind.Runny ? "サラサラな蝋（選択中）" : "サラサラな蝋"))
+                SelectWaxKind(WaxKind.Runny);
+            if (GUILayout.Button(fluid.Kind == WaxKind.Tenacious ? "粘り強い蝋（選択中）" : "粘り強い蝋"))
+                SelectWaxKind(WaxKind.Tenacious);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(fluid.BaseKind == WaxBaseKind.Marble ? "大理石（選択中）" : "大理石"))
+                SelectBaseKind(WaxBaseKind.Marble);
+            if (GUILayout.Button(fluid.BaseKind == WaxBaseKind.SiliconeMat ? "シリコンマット（選択中）" : "シリコンマット"))
+                SelectBaseKind(WaxBaseKind.SiliconeMat);
+            GUILayout.EndHorizontal();
+            GUILayout.Label("同じ初期状態の比較は選択後にリセット。");
+        }
+
+        private void SelectWaxKind(WaxKind kind)
+        {
+            fluid.SetWaxKind(kind);
+            ResetMeasurements();
+        }
+
+        private void SelectBaseKind(WaxBaseKind kind)
+        {
+            fluid.SetBaseKind(kind);
+            ResetMeasurements();
+        }
+
+        private void DrawThermalStatus(GUIStyle wrappedLabelStyle)
+        {
+            GUILayout.Label("05-1 温度と粘度（仮）", statusStyle);
+            if (meltingMode)
+                GUILayout.Label($"スプーン {beadMelting.SpoonTemperature:F1}℃／ビーズ {beadMelting.Temperature:F1}℃");
+            GUILayout.Label(fluid.Count > 0
+                ? $"液体の平均温度 {fluid.Temperature:F1}℃／平均粘度 {fluid.AverageViscosity:F3}"
+                : "液体の温度・粘度：まだ液体がありません。");
+            GUILayout.Label("粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
+            if (fluid.ThermalPouredCount > 0)
+            {
+                string readiness = fluid.PouredTemperature > WaxThermalModel.StampReadyMaximum ? "まだ熱い"
+                    : fluid.PouredTemperature >= WaxThermalModel.StampReadyMinimum ? "押し頃" : "冷えて粘りが強い";
+                GUILayout.Label($"注いだ蝋の平均 {fluid.PouredTemperature:F1}℃：{readiness}");
+            }
+            GUILayout.Label($"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃。経過秒数で冷却を比較できます。目安による操作制限はありません。", wrappedLabelStyle);
+            GUILayout.Label($"室温・土台・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測。", wrappedLabelStyle);
+        }
+
         private void DrawMeltingMass(GUIStyle wrappedLabelStyle)
         {
             decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
@@ -724,7 +779,7 @@ namespace Sealingwax.Prototype
             GUILayout.Label($"液体分合計：{liquid:F3} g（有効 {fluid.Count:N0} 粒子）");
             GUILayout.Label($"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）");
             GUILayout.Label($"投入量との差：{difference:F3} g");
-            GUILayout.Label($"温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
+            GUILayout.Label($"ビーズ温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
             GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
             GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
             GUILayout.Label("固形分＋スプーン内液体＋注いだ量＝投入量。内訳の計測は約0.2秒ごと。", wrappedLabelStyle);
