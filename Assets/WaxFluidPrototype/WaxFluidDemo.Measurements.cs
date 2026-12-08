@@ -139,13 +139,15 @@ namespace Sealingwax.Prototype
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
                     + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={StirringSpeeds[stirringSpeedIndex]:F1}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
-                return;
+            }
+            else
+            {
+                MeasureTrappedAirNow();
+                Debug.Log($"[06-1 溝の空気・仮] 逃げ道：{(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}／"
+                    + $"有効充填率 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
+                    + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／局所重心 {fluid.TrappedAir.AirLocalCenter}", this);
             }
             var timing = frameWindow.Summarize();
-            MeasureTrappedAirNow();
-            Debug.Log($"[06-1 溝の空気・仮] 逃げ道：{(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}／"
-                + $"有効充填率 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
-                + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／局所重心 {fluid.TrappedAir.AirLocalCenter}", this);
             float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
             string statistics = frameWindow.Count > 0
@@ -155,7 +157,7 @@ namespace Sealingwax.Prototype
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
-                + FormattableString.Invariant($"mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
+                + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. Solver decision pending human PC review.", this);

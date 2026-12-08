@@ -13,6 +13,12 @@ namespace Sealingwax.Prototype
         {
             // Existing menus form a regression chain: 04-2 → 04-1 → 03-2 → 03-1.
             WaxParticleColorChecks.RunMarbleSurface();
+            CheckTemperatureAndViscosity();
+            Debug.Log("05-1 温度と粘度の検証に合格しました。GPUの温度・粘度式、同温度での流動差、スプーン・土台・ヘッドの接触、土台ごとの押印温度帯までの時間、温度の引き継ぎと再実行、全設定の1.5g・赤0.6g・金0.9g、および03-1～04-2を確認済み。広がり方と押印形状の差は試験シーンでも確認してください。");
+        }
+
+        internal static void CheckTemperatureAndViscosity()
+        {
             ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
@@ -21,7 +27,6 @@ namespace Sealingwax.Prototype
             CheckContacts(fluid);
             CheckCoolingWindow(fluid);
             CheckBatchConservation(fluid);
-            Debug.Log("05-1 温度と粘度の検証に合格しました。GPUの温度・粘度式、同温度での流動差、スプーン・土台・ヘッドの接触、土台ごとの押印温度帯までの時間、温度の引き継ぎと再実行、全設定の1.5g・赤0.6g・金0.9g、および03-1～04-2を確認済み。広がり方と押印形状の差は試験シーンでも確認してください。");
         }
 
         private static void CheckViscosityAndFlow(WaxFluidSimulation fluid)

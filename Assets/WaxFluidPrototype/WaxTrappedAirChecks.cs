@@ -11,6 +11,13 @@ namespace Sealingwax.Prototype
         [MenuItem("シーリングワックス/検証/06-1 溝に閉じ込められる空気")]
         public static void Run()
         {
+            CheckTrappedAir();
+            WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証。
+            Debug.Log("06-1 溝に閉じ込められる空気の検証に合格しました。下面の封止、開放端・閉塞端、途中の逃げ道、床による封止、再開放、位置・体積、同量押印の有効充填差と区画の欠け、質量・色の保存、リセット、および既存の検証を確認済み。描画・操作はPCのUnityでも確認してください。");
+        }
+
+        internal static void CheckTrappedAir()
+        {
             CheckConnectivity();
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
@@ -34,8 +41,6 @@ namespace Sealingwax.Prototype
                     "溶かす試験に閉じ込め空気や比較試験の履歴が残っています。");
                 Debug.Log($"06-1 同量押印・仮：開放 {openFill:P1}／閉塞 {closedFill:P1}。ともに1.5g・赤0.6g・金0.9g。欠けは充填表示に反映する方式です。");
             }
-            WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証。
-            Debug.Log("06-1 溝に閉じ込められる空気の検証に合格しました。下面の封止、開放端・閉塞端、途中の逃げ道、床による封止、再開放、位置・体積、同量押印の有効充填差と区画の欠け、質量・色の保存、リセット、および既存の検証を確認済み。描画・操作はPCのUnityでも確認してください。");
         }
 
         private static void CheckConnectivity()

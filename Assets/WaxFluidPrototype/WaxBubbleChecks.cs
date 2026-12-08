@@ -11,6 +11,14 @@ namespace Sealingwax.Prototype
         [MenuItem("シーリングワックス/検証/06-2 注ぐ前からある気泡")]
         public static void Run()
         {
+            CheckBubbles();
+            // 06-1の既存の充填差の合格値は留保中なので変更せず、そのメニューも独立して残す。
+            WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証（03-2・04-2を含む）。
+            Debug.Log("06-2 注ぐ前からある気泡のGPU検証に合格しました。確率発生・速さと乱数の差、静止・固化時の発生停止、流れと浮上・追従先の変更、表面脱出、ヘッドによる脱出抑制、部分注ぎと番号の引き継ぎ、固化した印影での位置・直径の保持、再融解、1.5gと赤0.6g・金0.9gの保存、リセットおよび03-1～05-3を確認済み。透視描画・GUIと負荷はPCのUnityで確認してください。");
+        }
+
+        internal static void CheckBubbles()
+        {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             var display = Resources.Load<Shader>("WaxBubbles");
@@ -31,9 +39,6 @@ namespace Sealingwax.Prototype
                 fluid.ResetTrappedAirTrial(true);
                 Require(fluid.BornBubbleCount == 0, "06-1の比較試験に前回の気泡が残っています。");
             }
-            // 06-1の既存の充填差の合格値は留保中なので変更せず、そのメニューも独立して残す。
-            WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証（03-2・04-2を含む）。
-            Debug.Log("06-2 注ぐ前からある気泡のGPU検証に合格しました。確率発生・速さと乱数の差、静止・固化時の発生停止、流れと浮上・追従先の変更、表面脱出、ヘッドによる脱出抑制、部分注ぎと番号の引き継ぎ、固化した印影での位置・直径の保持、再融解、1.5gと赤0.6g・金0.9gの保存、リセットおよび03-1～05-3を確認済み。透視描画・GUIと負荷はPCのUnityで確認してください。");
         }
 
         private static void CheckEmission(WaxFluidSimulation fluid)
