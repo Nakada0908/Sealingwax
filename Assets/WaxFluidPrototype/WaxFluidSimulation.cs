@@ -70,6 +70,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_Step", StepSeconds);
             solver.SetFloat("_Gravity", 180f);
             solver.SetFloat("_Viscosity", 0.42f);
+            solver.SetFloat("_StampRadius", StampRadius);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
