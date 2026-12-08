@@ -13,6 +13,8 @@ Shader "Sealingwax/Prototype Surface"
         float4 _WaxTexelSize;
         float4 _WaxBlurStep;
         float _WaxBlurSigma;
+        float4 _WaxColorBlurStep;
+        float _WaxColorBlurSigma;
         float4 _WaxRed;
         float4 _WaxGold;
         float _WaxColorUnitInverse;
@@ -128,24 +130,39 @@ Shader "Sealingwax/Prototype Surface"
 
             float2 BlurFragment(ScreenVaryings input) : SV_Target
             {
-                float center = ReadEyeDepth(input.uv);
+                float2 center = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rg;
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
-                if (center <= 0.0)
+                if (center.r <= 0.0)
                     return 0.0;
                 float2 sum = 0.0;
-                float weights = 0.0;
+                float2 weights = 0.0;
                 [unroll]
                 for (int tap = -4; tap <= 4; tap++)
                 {
                     float2 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
                         input.uv + tap * _WaxBlurStep.xy, 0).rg;
-                    float sampleDepth = sampleValue.r;
-                    if (sampleDepth <= 0.0)
-                        continue;
-                    float difference = (sampleDepth - center) / _WaxBlurSigma;
-                    float weight = exp(-0.125 * tap * tap - 0.5 * difference * difference);
-                    sum += weight * sampleValue;
-                    weights += weight;
+                    if (sampleValue.r > 0.0)
+                    {
+                        float difference = (sampleValue.r - center.r) / _WaxBlurSigma;
+                        float weight = exp(-0.125 * tap * tap - 0.5 * difference * difference);
+                        sum.r += weight * sampleValue.r;
+                        weights.r += weight;
+                    }
+
+                    // Reconstruct color locally, independently of the wider shape filter.
+                    // Color edges stop the filter crossing a thin red/gold streak. The guide is
+                    // the advected particle fraction, so uniformly mixed wax stays uniform.
+                    float2 colorSample = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
+                        input.uv + tap * _WaxColorBlurStep.xy, 0).rg;
+                    if (colorSample.r > 0.0)
+                    {
+                        float depthDifference = (colorSample.r - center.r) / _WaxBlurSigma;
+                        float colorDifference = (colorSample.g - center.g) / _WaxColorBlurSigma;
+                        float colorWeight = exp(-0.125 * tap * tap
+                            - 0.5 * (depthDifference * depthDifference + colorDifference * colorDifference));
+                        sum.g += colorWeight * colorSample.g;
+                        weights.g += colorWeight;
+                    }
                 }
                 return sum / max(weights, 0.00001);
             }

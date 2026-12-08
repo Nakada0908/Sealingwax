@@ -64,6 +64,8 @@ namespace Sealingwax.Prototype
             private static readonly int TexelSize = Shader.PropertyToID("_WaxTexelSize");
             private static readonly int BlurStep = Shader.PropertyToID("_WaxBlurStep");
             private static readonly int BlurSigma = Shader.PropertyToID("_WaxBlurSigma");
+            private static readonly int ColorBlurStep = Shader.PropertyToID("_WaxColorBlurStep");
+            private static readonly int ColorBlurSigma = Shader.PropertyToID("_WaxColorBlurSigma");
             private readonly Material material;
             private readonly MaterialPropertyBlock depthProperties = new();
             private readonly MaterialPropertyBlock horizontalProperties = new();
@@ -106,7 +108,7 @@ namespace Sealingwax.Prototype
                 var descriptor = new TextureDesc(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height)
                 {
                     name = "Wax raw eye depth",
-                    // Eye depth and red fraction travel together through the depth-aware blur.
+                    // R = eye depth, G = red fraction; each has its own smoothing footprint.
                     colorFormat = GraphicsFormat.R32G32_SFloat,
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
@@ -172,6 +174,9 @@ namespace Sealingwax.Prototype
                 properties.SetVector(TexelSize, texels);
                 properties.SetVector(BlurStep, step);
                 properties.SetFloat(BlurSigma, WaxFluidSimulation.Spacing * 0.5f);
+                // 仮: 色の範囲は形状の1/4。赤成分の差0.12を境界の目安にして細い筋を残す。
+                properties.SetVector(ColorBlurStep, step * 0.25f);
+                properties.SetFloat(ColorBlurSigma, 0.12f);
             }
 
             private void AddScreenPass(RenderGraph graph, string name, TextureHandle source, TextureHandle destination,

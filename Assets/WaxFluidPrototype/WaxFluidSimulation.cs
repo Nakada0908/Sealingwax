@@ -449,7 +449,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_ParticleCount", count);
         }
 
-        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians)
+        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f)
         {
             if (Count == 0)
             {
@@ -458,6 +458,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_StampActive", stampActive && !spoonActive ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
             solver.SetFloat("_StampTilt", stampTiltRadians);
+            solver.SetFloat("_StampOffset", stampOffset);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             for (int i = 0; i < Iterations; i++)
