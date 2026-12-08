@@ -33,6 +33,10 @@ float _GrooveDepth;
 float _StampHeight;
 float _StampTilt; // Radians around the z axis.
 int _StampActive;
+int _SpoonActive;
+float _SpoonRadius;
+float _SpoonBaseHeight;
+float _SpoonCurvature;
 
 static const float PI = 3.14159265359;
 
@@ -62,9 +66,25 @@ float3 Gradient(float3 offset, float distanceSquared)
     return normalization * q * q * offset / max(distance, 0.0001);
 }
 
+float SpoonFloor(float2 xz)
+{
+    float r2 = dot(xz, xz);
+    // Offset the inner surface by the particle radius, including the slope of the bowl.
+    return _SpoonBaseHeight + _SpoonCurvature * r2
+        + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
+}
+
 float3 ProjectToContainer(float3 position)
 {
     position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    if (_SpoonActive)
+    {
+        // 仮置き: 縁より上でも半径を制限し、03-1 ではスプーンからこぼさない。
+        float radius = length(position.xz);
+        position.xz *= min(1.0, (_SpoonRadius - _Radius) / max(radius, 0.0001));
+        position.y = max(position.y, SpoonFloor(position.xz));
+        return position;
+    }
     float limit = _StampRadius + _Radius;
     if (_StampActive && dot(position.xz, position.xz) < limit * limit)
     {
@@ -249,7 +269,8 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     }
 
     velocity = (velocity + _Viscosity * exchange / weightSum) * float3(0.78, 0.92, 0.78);
-    if (position.y < _DomainMin.y + _Radius + 0.001)
+    float floor = _SpoonActive ? SpoonFloor(position.xz) : _DomainMin.y + _Radius;
+    if (position.y < floor + 0.001)
     {
         velocity.y = max(0.0, velocity.y);
         velocity.xz *= 0.68;
