@@ -7,6 +7,9 @@
 #pragma kernel CalculateVelocity
 #pragma kernel ApplyViscosity
 #pragma kernel MoveSpoon
+#pragma kernel PrepareColorExchange
+#pragma kernel ExchangeColors
+#pragma kernel ApplyColorExchange
 
 RWStructuredBuffer<float4> _Positions;
 RWStructuredBuffer<float4> _Predicted;
@@ -16,6 +19,9 @@ RWStructuredBuffer<float> _Lambdas;
 RWStructuredBuffer<int> _CellHeads;
 RWStructuredBuffer<int> _Next;
 RWStructuredBuffer<int> _PourCount;
+RWStructuredBuffer<int> _RedUnits;
+RWStructuredBuffer<int> _ColorDelta;
+RWStructuredBuffer<float> _ColorWeights;
 
 int _ParticleCount;
 int _CellCount;
@@ -50,6 +56,8 @@ float3 _StirrerAxis;
 float _StirrerRadius;
 float _StirrerLength;
 float _StirrerDrag;
+float _ColorDiffusion;
+float _ColorStirring;
 
 static const float PI = 3.14159265359;
 
@@ -331,4 +339,90 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     }
     _Velocities[id] = float4(velocity, 0.0);
     _Positions[id] = _Predicted[id];
+}
+
+// All three color passes use the same final neighbor grid. No positions or velocities are changed.
+[numthreads(64, 1, 1)]
+void PrepareColorExchange(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+        return;
+    _ColorDelta[id] = 0;
+    float sum = 0.0;
+    float3 position = _Predicted[id].xyz;
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float3 offset = position - _Predicted[neighbor].xyz;
+            float q = saturate(1.0 - dot(offset, offset) / (_Support * _Support));
+            if (neighbor != (int)id)
+                sum += q * q * q;
+            neighbor = _Next[neighbor];
+        }
+    }
+    _ColorWeights[id] = sum;
+}
+
+float ColorStirringInfluence(uint id)
+{
+    if (!_SpoonActive || !_StirrerActive || _Predicted[id].w >= 0.5)
+        return 0.0;
+    float3 offset = _Predicted[id].xyz - _StirrerPosition;
+    float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
+    return saturate(1.0 - length(offset - along * _StirrerAxis) / _StirrerRadius);
+}
+
+[numthreads(64, 1, 1)]
+void ExchangeColors(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount)
+        return;
+    float3 position = _Predicted[id].xyz;
+    float stirring = ColorStirringInfluence(id);
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            // Visit each unordered pair once and apply exactly opposite integer deltas.
+            if (neighbor > (int)id)
+            {
+                float3 offset = position - _Predicted[neighbor].xyz;
+                float q = saturate(1.0 - dot(offset, offset) / (_Support * _Support));
+                if (q > 0.0)
+                {
+                    // 仮: 棒の移動速度 24 mm/s で撹拌時の交換速度を最大にする。
+                    float agitation = max(stirring, ColorStirringInfluence(neighbor))
+                        * saturate(length(_StirrerVelocity) / 24.0);
+                    float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
+                        * q * q * q / max(1.0, max(_ColorWeights[id], _ColorWeights[neighbor]));
+                    // Truncate towards zero. The symmetric denominator bounds each row sum by one,
+                    // so red stays within its initial range without a clamp or float atomics.
+                    int transfer = (int)((_RedUnits[neighbor] - _RedUnits[id]) * fraction);
+                    InterlockedAdd(_ColorDelta[id], transfer);
+                    InterlockedAdd(_ColorDelta[neighbor], -transfer);
+                }
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
+void ApplyColorExchange(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_ParticleCount)
+        _RedUnits[id] += _ColorDelta[id];
 }

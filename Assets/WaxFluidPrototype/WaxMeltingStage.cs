@@ -15,9 +15,11 @@ namespace Sealingwax.Prototype
         private readonly Vector3[] centers = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] particleOffsets;
         private readonly Vector4[] emission = new Vector4[WaxBeadMelting.ParticlesPerBead];
+        private readonly int[] emissionColors = new int[WaxBeadMelting.ParticlesPerBead];
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
+        private readonly Material goldBeadMaterial;
         private readonly Mesh spoonMesh;
         private readonly Transform stirrer;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
@@ -35,8 +37,10 @@ namespace Sealingwax.Prototype
             spoonMaterial.SetFloat("_Metallic", 0.65f);
             spoonMaterial.SetFloat("_Smoothness", 0.6f);
             beadMaterial = new Material(litShader);
-            beadMaterial.SetColor("_BaseColor", new Color(0.55f, 0.024f, 0.085f));
+            beadMaterial.SetColor("_BaseColor", WaxParticleColor.Red);
             beadMaterial.SetFloat("_Smoothness", 0.3f);
+            goldBeadMaterial = new Material(beadMaterial);
+            goldBeadMaterial.SetColor("_BaseColor", WaxParticleColor.Gold);
 
             spoonMesh = CreateSpoonMesh();
             var bowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
@@ -56,7 +60,8 @@ namespace Sealingwax.Prototype
                 float angle = 2f * Mathf.PI * bead / beads.Length;
                 centers[bead] = new Vector3(Mathf.Cos(angle) * BeadRingRadius,
                     Floor(BeadRingRadius) + BeadRadius + 1f, Mathf.Sin(angle) * BeadRingRadius);
-                beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere, beadMaterial);
+                beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere,
+                    WaxParticleColor.BeadRedUnits(bead) > 0 ? beadMaterial : goldBeadMaterial);
                 beads[bead].transform.localPosition = centers[bead];
                 beads[bead].SetActive(false);
             }
@@ -113,16 +118,18 @@ namespace Sealingwax.Prototype
             {
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(centers[bead] + particleOffsets[first + i]);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
+                emissionColors[i] = WaxParticleColor.BeadRedUnits(bead);
             }
-            return fluid.TryAppendParticles(emission, count);
+            return fluid.TryAppendParticles(emission, count, emissionColors);
         }
 
         public void Dispose()
         {
-            UnityEngine.Object.Destroy(root);
-            UnityEngine.Object.Destroy(spoonMesh);
-            UnityEngine.Object.Destroy(spoonMaterial);
-            UnityEngine.Object.Destroy(beadMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(root);
+            UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
+            UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(beadMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(goldBeadMaterial);
         }
 
         private GameObject CreateProp(string name, PrimitiveType primitive, Material material)

@@ -13,6 +13,9 @@ Shader "Sealingwax/Prototype Surface"
         float4 _WaxTexelSize;
         float4 _WaxBlurStep;
         float _WaxBlurSigma;
+        float4 _WaxRed;
+        float4 _WaxGold;
+        float _WaxColorUnitInverse;
 
         struct ScreenVaryings
         {
@@ -68,6 +71,7 @@ Shader "Sealingwax/Prototype Surface"
             #pragma fragment DepthFragment
 
             StructuredBuffer<float4> _WaxPositions;
+            StructuredBuffer<int> _WaxRedUnits;
             float _VisualRadius;
 
             struct DepthVaryings
@@ -75,6 +79,7 @@ Shader "Sealingwax/Prototype Surface"
                 float4 positionCS : SV_POSITION;
                 float2 offset : TEXCOORD0;
                 float3 centerVS : TEXCOORD1;
+                nointerpolation float red : TEXCOORD2;
             };
 
             DepthVaryings DepthVertex(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
@@ -87,12 +92,13 @@ Shader "Sealingwax/Prototype Surface"
                 output.offset = corners[vertexID] * _VisualRadius;
                 output.centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
                 output.positionCS = mul(UNITY_MATRIX_P, float4(output.centerVS + float3(output.offset, 0), 1));
+                output.red = _WaxRedUnits[instanceID] * _WaxColorUnitInverse;
                 return output;
             }
 
             struct DepthOutput
             {
-                float eyeDepth : SV_Target;
+                float2 depthAndColor : SV_Target;
                 float depth : SV_Depth;
             };
 
@@ -102,7 +108,7 @@ Shader "Sealingwax/Prototype Surface"
                 clip(sphereZ2);
                 float eyeDepth = -(input.centerVS.z + sqrt(max(0.0, sphereZ2)));
                 DepthOutput output;
-                output.eyeDepth = eyeDepth;
+                output.depthAndColor = float2(eyeDepth, input.red);
                 output.depth = DeviceDepth(eyeDepth);
                 return output;
             }
@@ -120,23 +126,25 @@ Shader "Sealingwax/Prototype Surface"
             #pragma vertex ScreenVertex
             #pragma fragment BlurFragment
 
-            float BlurFragment(ScreenVaryings input) : SV_Target
+            float2 BlurFragment(ScreenVaryings input) : SV_Target
             {
                 float center = ReadEyeDepth(input.uv);
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
                 if (center <= 0.0)
                     return 0.0;
-                float sum = 0.0;
+                float2 sum = 0.0;
                 float weights = 0.0;
                 [unroll]
                 for (int tap = -4; tap <= 4; tap++)
                 {
-                    float sampleDepth = ReadEyeDepth(input.uv + tap * _WaxBlurStep.xy);
+                    float2 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
+                        input.uv + tap * _WaxBlurStep.xy, 0).rg;
+                    float sampleDepth = sampleValue.r;
                     if (sampleDepth <= 0.0)
                         continue;
                     float difference = (sampleDepth - center) / _WaxBlurSigma;
                     float weight = exp(-0.125 * tap * tap - 0.5 * difference * difference);
-                    sum += weight * sampleDepth;
+                    sum += weight * sampleValue;
                     weights += weight;
                 }
                 return sum / max(weights, 0.00001);
@@ -187,7 +195,9 @@ Shader "Sealingwax/Prototype Surface"
                 float diffuse = saturate(dot(normal, light));
                 float specular = pow(saturate(dot(normal, normalize(light + view))), 32);
                 SurfaceOutput output;
-                output.color = half4(half3(0.55, 0.024, 0.085) * (0.32 + 0.68 * diffuse) + 0.27 * specular, 1);
+                float red = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).g;
+                float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, red);
+                output.color = half4(color * (0.32 + 0.68 * diffuse) + 0.27 * specular, 1);
                 // Scene/head occlusion uses this surface depth, rather than an always-on-top overlay.
                 output.depth = DeviceDepth(eyeDepth);
                 return output;
