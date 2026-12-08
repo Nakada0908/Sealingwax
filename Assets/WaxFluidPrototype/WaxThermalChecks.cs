@@ -163,7 +163,7 @@ namespace Sealingwax.Prototype
 
         private static float ReadTemperature(WaxFluidSimulation fluid)
         {
-            var thermal = new Vector2[1];
+            var thermal = new Vector4[1];
             fluid.ThermalState.GetData(thermal, 0, 0, 1);
             return thermal[0].x;
         }

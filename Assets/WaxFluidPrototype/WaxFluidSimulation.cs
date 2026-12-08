@@ -40,10 +40,10 @@ namespace Sealingwax.Prototype
         private ComputeBuffer colorWeights;
         // Separate thermal buffers never participate in particle counts or integer color exchange.
         private ComputeBuffer viscosity;
-        private Vector2[] thermalReadback;
-        private Vector2[] thermalEmission;
+        private Vector4[] thermalReadback;
+        private Vector4[] thermalEmission;
         private int thermalSummaryCount;
-        private Vector2[] pouredInitialThermalState;
+        private Vector4[] pouredInitialThermalState;
         private AsyncGPUReadbackRequest thermalReadbackRequest;
         private bool thermalReadbackPending;
         private int thermalReadbackVersion;
@@ -87,7 +87,7 @@ namespace Sealingwax.Prototype
 
         internal ComputeBuffer Positions { get; private set; }
         internal ComputeBuffer RedUnits { get; private set; }
-        // x = temperature (℃), y = deposited flag. The flag avoids a second position readback for the GUI.
+        // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 予約。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
         internal WaxKind Kind { get; private set; } = WaxKind.Runny;
@@ -96,6 +96,10 @@ namespace Sealingwax.Prototype
         internal float AverageViscosity { get; private set; }
         internal float PouredTemperature { get; private set; }
         internal int ThermalPouredCount { get; private set; }
+        internal int SolidCount { get; private set; }
+        internal float SolidFraction => Count > 0 ? SolidCount / (float)Count : 0f;
+        internal int ReheatSide { get; private set; }
+        internal bool IsSolidificationTrial { get; private set; }
         internal long ExpectedRedUnits { get; private set; }
         // Difference between the sampled GPU sum and the input sum at the same instant.
         internal long ColorErrorUnits { get; private set; }
@@ -121,8 +125,8 @@ namespace Sealingwax.Prototype
             Capacity = initialPositions.Length;
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new int[Capacity];
-            thermalReadback = new Vector2[Capacity];
-            thermalEmission = new Vector2[Capacity];
+            thermalReadback = new Vector4[Capacity];
+            thermalEmission = new Vector4[Capacity];
 
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
             Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
@@ -141,7 +145,7 @@ namespace Sealingwax.Prototype
             RedUnits = new ComputeBuffer(Capacity, sizeof(int));
             colorDelta = new ComputeBuffer(Capacity, sizeof(int));
             colorWeights = new ComputeBuffer(Capacity, sizeof(float));
-            ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 2);
+            ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 4);
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
 
             solver.SetInt("_CellCount", cellCount);
@@ -167,6 +171,10 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale);
             solver.SetFloat("_MinimumViscosity", WaxThermalModel.MinimumViscosity);
             solver.SetFloat("_MaximumViscosity", WaxThermalModel.MaximumViscosity);
+            solver.SetFloat("_SolidificationTemperature", WaxThermalModel.SolidificationTemperature);
+            solver.SetFloat("_RemeltingTemperature", WaxThermalModel.RemeltingTemperature);
+            solver.SetFloat("_ReheatTemperature", WaxThermalModel.ReheatTemperature);
+            solver.SetFloat("_ReheatExchange", WaxThermalModel.ReheatExchange);
             SetWaxKind(Kind);
             SetBaseKind(BaseKind);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
@@ -182,28 +190,30 @@ namespace Sealingwax.Prototype
             // 仮: 静止時は筋を残す弱い拡散 (/秒)、動く棒の近くでの追加交換速度 (/秒)。
             solver.SetFloat("_ColorDiffusion", 0.02f);
             solver.SetFloat("_ColorStirring", 12f);
-            predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities));
+            predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_ThermalState", ThermalState));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next));
-            calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas));
-            calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch));
-            applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch));
-            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch));
-            updateTemperature = Bind("UpdateTemperature", ("_Predicted", predicted), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
-            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_PourCount", pourCount), ("_Viscosity", viscosity));
+            calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
+            calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState), ("_PourCount", pourCount));
+            updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
+            applyViscosity = Bind("ApplyViscosity", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next), ("_Viscosity", viscosity), ("_ThermalState", ThermalState));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             prepareColorExchange = Bind("PrepareColorExchange", ("_Predicted", predicted), ("_CellHeads", cellHeads),
                 ("_Next", next), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
-                ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights));
+                ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights), ("_ThermalState", ThermalState));
             applyColorExchange = Bind("ApplyColorExchange", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta));
             Reset();
         }
 
         internal void Reset(bool lowAmount = false, bool usePresetAmount = false)
         {
+            SetReheating(0);
             if (usePresetAmount)
             {
+                IsSolidificationTrial = false;
                 pouredInitialPositions = null;
                 pouredInitialVelocities = null;
                 pouredInitialColors = null;
@@ -246,6 +256,8 @@ namespace Sealingwax.Prototype
             {
                 throw new InvalidOperationException("The melting batch exceeds the fixed fluid capacity.");
             }
+            SetReheating(0);
+            IsSolidificationTrial = false;
             spoonActive = true;
             solver.SetInt("_SpoonActive", 1);
             solver.SetInt("_StirrerActive", 0);
@@ -280,11 +292,47 @@ namespace Sealingwax.Prototype
 
         internal void SetSpoonTemperature(float temperature) => solver.SetFloat("_SpoonTemperature", temperature);
 
+        internal void SetReheating(int side)
+        {
+            ReheatSide = Math.Sign(side);
+            solver.SetInt("_ReheatSide", ReheatSide);
+        }
+
+        // 05-2 の単色試験。仮の4層円盤、1.5g。初期状態として保存し R で同じ配置に戻す。
+        internal void ResetSolidificationTrial()
+        {
+            const int layers = 4;
+            int perLayer = WaxBeadMelting.MaximumParticles / layers;
+            var candidates = new System.Collections.Generic.List<Vector3>();
+            for (int z = -12; z <= 12; z++)
+            for (int x = -12; x <= 12; x++) candidates.Add(new Vector3(x, 0f, z));
+            candidates.Sort((a, b) =>
+            {
+                int radius = a.sqrMagnitude.CompareTo(b.sqrMagnitude);
+                int z = a.z.CompareTo(b.z);
+                return radius != 0 ? radius : z != 0 ? z : a.x.CompareTo(b.x);
+            });
+            int count = WaxBeadMelting.MaximumParticles;
+            pouredInitialPositions = new Vector4[count];
+            pouredInitialVelocities = new Vector4[count];
+            pouredInitialColors = new int[count];
+            pouredInitialThermalState = new Vector4[count];
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 point = candidates[i % perLayer] * Spacing;
+                pouredInitialPositions[i] = new Vector4(point.x, ParticleRadius + i / perLayer * Spacing, point.z, 1f);
+                pouredInitialColors[i] = WaxParticleColor.Units;
+                pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
+            }
+            IsSolidificationTrial = true;
+            Reset();
+        }
+
         private void SetInitialTemperature(float temperature)
         {
             for (int i = 0; i < Count; i++)
             {
-                thermalReadback[i] = new Vector2(temperature, 1f);
+                thermalReadback[i] = new Vector4(temperature, 1f, temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
             }
             ThermalState.SetData(thermalReadback, 0, 0, Count);
         }
@@ -303,7 +351,7 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        thermalReadbackRequest.GetData<Vector2>().CopyTo(thermalReadback);
+                        thermalReadbackRequest.GetData<Vector4>().CopyTo(thermalReadback);
                         SummarizeThermalState(thermalReadbackCount);
                     }
                 }
@@ -338,10 +386,12 @@ namespace Sealingwax.Prototype
             double coefficient = 0;
             double poured = 0;
             ThermalPouredCount = 0;
+            SolidCount = 0;
             for (int i = 0; i < count; i++)
             {
                 temperature += thermalReadback[i].x;
                 coefficient += WaxThermalModel.ViscosityAt(thermalReadback[i].x, Kind);
+                if (thermalReadback[i].z > 0.5f) SolidCount++;
                 if (thermalReadback[i].y >= 0.5f)
                 {
                     poured += thermalReadback[i].x;
@@ -367,7 +417,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_PourEnabled", tiltDegrees > 0f ? 1 : 0);
             if (spoonActive && Count > 0)
             {
-                // Carry only the contained liquid with the moving spoon; poured wax stays in world space.
+                // 固化部も含め、スプーン内の蝋だけを剛体移動。注いだ蝋は世界座標に残す。
                 solver.SetMatrix("_SpoonMotion", SpoonToWorld * previous.inverse);
                 solver.Dispatch(moveSpoon, particleGroups, 1, 1);
             }
@@ -513,7 +563,7 @@ namespace Sealingwax.Prototype
             var positions = new Vector4[Count];
             var speeds = new Vector4[Count];
             var colors = new int[Count];
-            var thermal = new Vector2[Count];
+            var thermal = new Vector4[Count];
             Positions.GetData(positions, 0, 0, Count);
             velocities.GetData(speeds, 0, 0, Count);
             RedUnits.GetData(colors, 0, 0, Count);
@@ -542,6 +592,7 @@ namespace Sealingwax.Prototype
             pouredInitialVelocities = speeds;
             pouredInitialColors = colors;
             pouredInitialThermalState = thermal;
+            IsSolidificationTrial = false;
             return true;
         }
 
@@ -574,7 +625,8 @@ namespace Sealingwax.Prototype
                     return false;
                 }
                 colorReadback[i] = color;
-                thermalEmission[i] = new Vector2(temperature, positions[i].w);
+                thermalEmission[i] = new Vector4(temperature, positions[i].w,
+                    temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
             }
 
             // Write only the new tail: moving liquid is never read back or overwritten.
@@ -607,6 +659,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StampHeight", stampHeight);
             solver.SetFloat("_StampTilt", stampTiltRadians);
             solver.SetFloat("_StampOffset", stampOffset);
+            solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             for (int i = 0; i < Iterations; i++)
@@ -619,7 +672,6 @@ namespace Sealingwax.Prototype
 
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
-            solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
             solver.Dispatch(prepareColorExchange, particleGroups, 1, 1);
             solver.Dispatch(exchangeColors, particleGroups, 1, 1);
