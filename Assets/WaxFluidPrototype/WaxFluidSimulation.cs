@@ -12,6 +12,9 @@ namespace Sealingwax.Prototype
         internal const float StampRadius = 12.5f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
+        // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで (1.12 / 2 mm)。
+        internal const float HeadAdhesionRange = Spacing;
+        internal const float HeadAdhesionTravel = GrooveDepth;
         // 仮置き: 03-1 の浅いスプーン。内面 y = 底 + 曲率 * (x² + z²)、単位 mm。
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 3f;
@@ -70,6 +73,10 @@ namespace Sealingwax.Prototype
         private Vector4[] initialPositions;
         private Vector4[] initialVelocities;
         private bool spoonActive;
+        private bool previousStampActive;
+        private bool wasReleasing;
+        private float previousStampHeight;
+        private float headReleaseTravel;
         private int particleGroups;
         private int gridGroups;
         private int predict;
@@ -98,6 +105,8 @@ namespace Sealingwax.Prototype
         internal int ThermalPouredCount { get; private set; }
         internal int SolidCount { get; private set; }
         internal float SolidFraction => Count > 0 ? SolidCount / (float)Count : 0f;
+        // 仮の保守的な離型目安は固化100%。05-2 の固定位置・色をそのまま保持できる。
+        internal bool CanReleaseHead => Count > 0 && SolidCount == Count;
         internal int ReheatSide { get; private set; }
         internal bool IsSolidificationTrial { get; private set; }
         internal long ExpectedRedUnits { get; private set; }
@@ -181,6 +190,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StampRadius", StampRadius);
             solver.SetFloat("_GrooveWidth", GrooveWidth);
             solver.SetFloat("_GrooveDepth", GrooveDepth);
+            solver.SetFloat("_HeadAdhesionRange", HeadAdhesionRange);
             solver.SetFloat("_SpoonRadius", SpoonRadius);
             solver.SetFloat("_SpoonBaseHeight", SpoonBaseHeight);
             solver.SetFloat("_SpoonCurvature", SpoonCurvature);
@@ -599,6 +609,9 @@ namespace Sealingwax.Prototype
         private void ResetPourCount()
         {
             stateVersion++;
+            previousStampActive = false;
+            wasReleasing = false;
+            headReleaseTravel = 0f;
             PouredCount = 0;
             countReadback[0] = 0;
             pourCount.SetData(countReadback);
@@ -649,16 +662,28 @@ namespace Sealingwax.Prototype
             solver.SetInt("_ParticleCount", count);
         }
 
-        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f)
+        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f,
+            bool releasing = false)
         {
+            bool active = stampActive && !spoonActive;
+            float lift = active && previousStampActive && releasing
+                ? Mathf.Max(0f, stampHeight - previousStampHeight) : 0f;
+            if (!releasing || !wasReleasing) headReleaseTravel = 0f;
+            float adhesionLift = Mathf.Min(lift, Mathf.Max(0f, HeadAdhesionTravel - headReleaseTravel));
+            headReleaseTravel += lift;
+            previousStampHeight = stampHeight;
+            previousStampActive = active;
+            wasReleasing = releasing;
             if (Count == 0)
             {
                 return; // A zero-group dispatch is invalid on some graphics APIs.
             }
-            solver.SetInt("_StampActive", stampActive && !spoonActive ? 1 : 0);
+            solver.SetInt("_StampActive", active ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
             solver.SetFloat("_StampTilt", stampTiltRadians);
             solver.SetFloat("_StampOffset", stampOffset);
+            solver.SetFloat("_HeadLift", lift);
+            solver.SetFloat("_HeadAdhesionLift", adhesionLift);
             solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 

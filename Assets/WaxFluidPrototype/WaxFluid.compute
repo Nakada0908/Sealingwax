@@ -65,6 +65,9 @@ float _StampHeight;
 float _StampTilt; // Radians around the z axis.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+float _HeadLift;
+float _HeadAdhesionLift;
+float _HeadAdhesionRange;
 int _SpoonActive;
 float _SpoonRadius;
 float _SpoonBaseHeight;
@@ -185,6 +188,19 @@ void Predict(uint id : SV_DispatchThreadID)
         velocity = lerp(velocity, _StirrerVelocity, saturate(_StirrerDrag * _Step * influence));
     }
     velocity.y -= _Gravity * _Step;
+    if (_StampActive && _HeadAdhesionLift > 0.0)
+    {
+        float3 position = _Positions[id].xyz;
+        float2 xz = position.xz - float2(_StampOffset, 0.0);
+        if (dot(xz, xz) < _StampRadius * _StampRadius)
+        {
+            // 仮のくっつき: 上げる直前の下面・溝に近い液体だけを鉛直に引きずる。
+            // 最初の2 mmで付着が切れ、その後は重力と既存PBFで崩れる。固化粒子は上の分岐で固定。
+            float gap = abs(StampCeiling(position) - _HeadLift - position.y);
+            float contact = saturate(1.0 - gap / _HeadAdhesionRange);
+            velocity.y = lerp(velocity.y, _HeadAdhesionLift / _Step, contact);
+        }
+    }
     _Predicted[id] = ProjectToContainer(float4(_Positions[id].xyz + _Step * velocity, _Positions[id].w));
 }
 
