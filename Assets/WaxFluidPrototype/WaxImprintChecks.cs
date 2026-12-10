@@ -131,6 +131,7 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
+            fluid.SetWaxKind(WaxKind.Runny);
             fluid.ResetTrappedAirTrial(false);
             Require(!WaxImprintProfile.Read(fluid, 0f, 0f).Detected, "押す前の平らな蝋を凸部として検出しました。");
 

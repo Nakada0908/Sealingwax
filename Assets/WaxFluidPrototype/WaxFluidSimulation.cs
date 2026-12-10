@@ -110,7 +110,7 @@ namespace Sealingwax.Prototype
         // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 予約。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
-        internal WaxKind Kind { get; private set; } = WaxKind.Runny;
+        internal WaxKind Kind { get; private set; } = WaxKind.Tenacious;
         internal WaxBaseKind BaseKind { get; private set; } = WaxBaseKind.Marble;
         internal float Temperature { get; private set; } = WaxThermalModel.InitialWaxTemperature;
         internal float AverageViscosity { get; private set; }

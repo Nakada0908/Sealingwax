@@ -21,8 +21,10 @@ namespace Sealingwax.Prototype
         private const float MaxStampOffset = 6f;
         private const float StampOffsetStep = 2f;
         private const float CloseViewSize = 20f;
-        // 仮: 混ぜる速さは普通・速いの2段階 (rad/s)。
-        private static readonly float[] StirringSpeeds = { 1.5f, 3f };
+        // 仮: 蝋が温かいうちに混ぜられるよう、棒の角速度 (rad/s) を上げる。
+        private const float MinimumStirringSpeed = 1.5f;
+        internal const float DefaultStirringSpeed = 4.5f;
+        private const float MaximumStirringSpeed = 6f;
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
@@ -49,7 +51,7 @@ namespace Sealingwax.Prototype
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;
         private bool stirring;
-        private int stirringSpeedIndex;
+        private float stirringSpeed = DefaultStirringSpeed;
         private float spoonTiltDegrees;
         private float pourOffset;
         private readonly WaxFluidFrameWindow frameWindow = new();
@@ -202,7 +204,7 @@ namespace Sealingwax.Prototype
             {
                 beadMelting.Step(WaxFluidSimulation.StepSeconds, emitMeltedParticles);
                 fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
-                meltingStage.StepStirrer(stirring, StirringSpeeds[stirringSpeedIndex]);
+                meltingStage.StepStirrer(stirring, stirringSpeed);
                 fluid.Step(false, RaisedStampHeight, 0f);
                 simulatedTime += WaxFluidSimulation.StepSeconds;
                 return;

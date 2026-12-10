@@ -99,10 +99,10 @@ namespace Sealingwax.Prototype
 
             for (int step = 0; step < 120; step++)
             {
-                stage.StepStirrer(true, 1.5f);
+                stage.StepStirrer(true, WaxFluidDemo.DefaultStirringSpeed);
                 fluid.Step(false, RaisedHeight, 0f);
             }
-            stage.StepStirrer(false, 1.5f);
+            stage.StepStirrer(false, WaxFluidDemo.DefaultStirringSpeed);
             Require(fluid.ReadPouredCount() == 0, "混ぜている間に水平なスプーンから流出しました。");
             CheckTotals(fluid, batchCount, batchRed, "混ぜた後");
 

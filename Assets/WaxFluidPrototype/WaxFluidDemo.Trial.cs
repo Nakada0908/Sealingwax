@@ -141,7 +141,18 @@ namespace Sealingwax.Prototype
 
         private void CycleStirringSpeed()
         {
-            stirringSpeedIndex = (stirringSpeedIndex + 1) % StirringSpeeds.Length;
+            if (stirringSpeed < DefaultStirringSpeed)
+                SetStirringSpeed(DefaultStirringSpeed);
+            else if (stirringSpeed < MaximumStirringSpeed)
+                SetStirringSpeed(MaximumStirringSpeed);
+            else
+                SetStirringSpeed(MinimumStirringSpeed);
+        }
+
+        private void SetStirringSpeed(float speed)
+        {
+            if (stirringSpeed == speed) return;
+            stirringSpeed = speed;
             ResetMeasurements();
         }
 
@@ -186,7 +197,7 @@ namespace Sealingwax.Prototype
             cutImprintHeight = null;
             beadMelting.Reset();
             stirring = false;
-            stirringSpeedIndex = 0;
+            stirringSpeed = DefaultStirringSpeed;
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
             if (meltingMode)
