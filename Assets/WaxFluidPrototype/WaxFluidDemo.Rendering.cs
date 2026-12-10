@@ -10,7 +10,10 @@ namespace Sealingwax.Prototype
         {
             stamp.SetActive(!meltingMode && showHead);
             meltingStage.Update(meltingMode, beadMelting);
-            surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
+            surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
+            densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
+            if (densityRenderer.Enabled)
+                densityRenderer.SetFinish(surfaceRenderer.Gloss, surfaceRenderer.Rim, surfaceRenderer.Relief);
         }
 
         private void CreateStage()
@@ -189,6 +192,8 @@ namespace Sealingwax.Prototype
             meltingStage = null;
             surfaceRenderer?.Dispose();
             surfaceRenderer = null;
+            densityRenderer?.Dispose();
+            densityRenderer = null;
             cutPositions?.Release();
             cutColors?.Release();
             cutBubbles?.Release();

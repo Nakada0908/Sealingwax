@@ -190,37 +190,56 @@ namespace Sealingwax.Prototype
                 camera.targetTexture = target;
                 camera.GetUniversalAdditionalCameraData();
 
-                using var surface = new WaxFluidSurfaceRenderer(camera, fluid) { Enabled = true };
                 var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
-                if (surface.Error != null || !SystemInfo.supportsAsyncGPUReadback
-                    || !RenderPipeline.SupportsRenderRequest(camera, request))
+                if (!SystemInfo.supportsAsyncGPUReadback || !RenderPipeline.SupportsRenderRequest(camera, request))
                 {
-                    Debug.LogWarning(surface.Error ?? "描画深度の計測には URP の検証カメラ描画と GPU 読み戻しが必要です。");
+                    Debug.LogWarning("描画深度の計測には URP の検証カメラ描画と GPU 読み戻しが必要です。");
                     return;
                 }
-                surface.EnableDepthCapture();
 
-                // Measure the actual composite depth with the same section rules, for visual tuning.
-                foreach (float strength in new[] { 0f, WaxFluidSurfaceRenderer.DefaultAnisotropyStrength })
+                using (var surface = new WaxFluidSurfaceRenderer(camera, fluid) { Enabled = true })
                 {
-                    surface.AnisotropyStrength = strength;
-                    RenderPipeline.SubmitRenderRequest(camera, request);
-                    RenderTexture depth = surface.CapturedDepth;
+                    if (surface.Error != null) Debug.LogWarning(surface.Error);
+                    else
+                    {
+                        surface.EnableDepthCapture();
+                        foreach (float strength in new[] { 0f, WaxFluidSurfaceRenderer.DefaultAnisotropyStrength })
+                        {
+                            surface.AnisotropyStrength = strength;
+                            RenderPipeline.SubmitRenderRequest(camera, request);
+                            ReportDepth(surface.CapturedDepth, $"異方性 {strength:F2}");
+                        }
+                    }
+                }
+
+                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                if (density.Error != null)
+                {
+                    Debug.LogWarning(density.Error);
+                    return;
+                }
+                density.EnableDepthCapture();
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                ReportDepth(density.CapturedDepth, "レイマーチ");
+
+                // Measure each rendered surface with the same section rules as the particle check.
+                void ReportDepth(RenderTexture depth, string method)
+                {
                     if (depth == null)
                     {
-                        Debug.LogWarning("描画後の表面深度が見つかりません。");
+                        Debug.LogWarning($"描画後の表面深度が見つかりません（{method}）。");
                         return;
                     }
                     var readback = AsyncGPUReadback.Request(depth);
                     readback.WaitForCompletion();
                     if (readback.hasError)
                     {
-                        Debug.LogWarning("描画後の表面深度を読み取れません。");
+                        Debug.LogWarning($"描画後の表面深度を読み取れません（{method}）。");
                         return;
                     }
                     var profile = WaxImprintProfile.ReadSurface(readback.GetData<Vector2>(), depth.width, depth.height,
                         halfSize, cameraY, fluid.GrooveWidth);
-                    Debug.Log($"描画後の幅3 mm溝（異方性 {strength:F2}）：{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
+                    Debug.Log($"描画後の幅3 mm溝（{method}）：{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
                 }
             }
             finally

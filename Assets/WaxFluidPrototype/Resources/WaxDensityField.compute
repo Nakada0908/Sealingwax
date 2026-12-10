@@ -1,0 +1,122 @@
+#pragma kernel FindBounds
+#pragma kernel ClearVolume
+#pragma kernel SplatParticles
+#pragma kernel NormalizeVolume
+
+StructuredBuffer<float4> _WaxPositions;
+StructuredBuffer<int> _WaxRedUnits;
+uint _ParticleCount;
+float3 _VolumeSize;
+float _VoxelSize;
+float _SplatRadius;
+float _InverseRestDensity;
+float _WaxColorUnitInverse;
+
+RWStructuredBuffer<float4> _GridOutput;
+StructuredBuffer<float4> _WaxGrid; // [0] world origin / voxel size, [1] active dimensions.
+RWByteAddressBuffer _VolumeDispatch;
+
+RWTexture3D<uint> _DensitySum;
+RWTexture3D<uint> _ColorWeightSum;
+RWTexture3D<uint> _RedWeightSum;
+Texture3D<uint> _DensityInput;
+Texture3D<uint> _ColorWeightInput;
+Texture3D<uint> _RedWeightInput;
+RWTexture3D<float4> _WaxDensityVolume;
+
+// Even if all 16,338 live/cut particles land in one voxel, this scale fits in a uint.
+static const float FixedScale = 65536.0;
+groupshared float3 boundsMin[256];
+groupshared float3 boundsMax[256];
+
+[numthreads(256, 1, 1)]
+void FindBounds(uint lane : SV_GroupIndex)
+{
+    float3 lo = 1e20;
+    float3 hi = -1e20;
+    // One group reduces the active prefix, including spoon particles and shifted cut copies.
+    for (uint i = lane; i < _ParticleCount; i += 256)
+    {
+        float3 position = _WaxPositions[i].xyz;
+        lo = min(lo, position);
+        hi = max(hi, position);
+    }
+    boundsMin[lane] = lo;
+    boundsMax[lane] = hi;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128; stride > 0; stride >>= 1)
+    {
+        if (lane < stride)
+        {
+            boundsMin[lane] = min(boundsMin[lane], boundsMin[lane + stride]);
+            boundsMax[lane] = max(boundsMax[lane], boundsMax[lane + stride]);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (lane == 0)
+    {
+        lo = boundsMin[0] - _SplatRadius;
+        hi = boundsMax[0] + _SplatRadius;
+        float3 required = (hi - lo) / (_VolumeSize - 4.0);
+        // Coarsen in 0.125 mm increments for wide views. Align to a world-space lattice
+        // so a moving AABB doesn't shift the samples over stationary wax.
+        float voxel = max(_VoxelSize, ceil(max(required.x, max(required.y, required.z)) * 8.0) / 8.0);
+        float3 origin = (floor(lo / voxel) - 1.0) * voxel;
+        uint3 size = (uint3)ceil((hi - origin) / voxel) + 1;
+        _GridOutput[0] = float4(origin, voxel);
+        _GridOutput[1] = float4(size, 0.0);
+        // Both volume passes use 4x4x4 groups. Leave a zero border for filtering and normals.
+        _VolumeDispatch.Store3(0, (size + 3) / 4);
+    }
+}
+
+[numthreads(4, 4, 4)]
+void ClearVolume(uint3 voxel : SV_DispatchThreadID)
+{
+    if (any(voxel >= (uint3)_WaxGrid[1].xyz)) return;
+    _DensitySum[voxel] = 0;
+    _ColorWeightSum[voxel] = 0;
+    _RedWeightSum[voxel] = 0;
+}
+
+[numthreads(128, 1, 1)]
+void SplatParticles(uint id : SV_DispatchThreadID)
+{
+    if (id >= _ParticleCount) return;
+    float4 grid = _WaxGrid[0];
+    float3 center = (_WaxPositions[id].xyz - grid.xyz) / grid.w - 0.5;
+    float radius = _SplatRadius / grid.w;
+    int3 lo = (int3)ceil(center - radius);
+    int3 hi = (int3)floor(center + radius);
+    float inverseRadiusSquared = rcp(radius * radius);
+    float red = saturate(_WaxRedUnits[id] * _WaxColorUnitInverse);
+    for (int z = lo.z; z <= hi.z; z++)
+    for (int y = lo.y; y <= hi.y; y++)
+    for (int x = lo.x; x <= hi.x; x++)
+    {
+        int3 voxel = int3(x, y, z);
+        float3 delta = voxel - center;
+        float falloff = saturate(1.0 - dot(delta, delta) * inverseRadiusSquared);
+        float weight = falloff * falloff * falloff;
+        uint density = (uint)round(weight * FixedScale);
+        if (density == 0) continue;
+        // Square most of the kernel for a narrower color footprint. The small broad
+        // component keeps color defined on the outer surface of an isolated particle.
+        uint colorWeight = max(1u, (uint)round(density * (0.0625 + 0.9375 * weight)));
+        InterlockedAdd(_DensitySum[voxel], density);
+        InterlockedAdd(_ColorWeightSum[voxel], colorWeight);
+        InterlockedAdd(_RedWeightSum[voxel], (uint)round(colorWeight * red));
+    }
+}
+
+[numthreads(4, 4, 4)]
+void NormalizeVolume(uint3 voxel : SV_DispatchThreadID)
+{
+    if (any(voxel >= (uint3)_WaxGrid[1].xyz)) return;
+    int4 address = int4(voxel, 0);
+    float density = _DensityInput.Load(address) * (_InverseRestDensity / FixedScale);
+    float colorWeight = _ColorWeightInput.Load(address) / FixedScale;
+    float redWeight = _RedWeightInput.Load(address) / FixedScale;
+    _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, 0.0);
+}

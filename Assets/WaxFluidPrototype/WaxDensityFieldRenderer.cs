@@ -1,0 +1,371 @@
+using System;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
+
+namespace Sealingwax.Prototype
+{
+    internal sealed class WaxDensityFieldRenderer : IDisposable
+    {
+        internal const float MinThreshold = 0.2f;
+        internal const float MaxThreshold = 0.8f;
+        internal const int MinSteps = 32;
+        internal const int MaxSteps = 128;
+
+        private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
+        private readonly Camera camera;
+        private readonly WaxFluidSimulation fluid;
+        private readonly Material material;
+        private readonly DensityPass pass;
+        private int cutParticleCount;
+
+        internal bool Enabled { get; set; }
+        // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
+        internal float DensityThreshold { get; set; } = 0.5f;
+        // 64 steps cover 12 mm at half-voxel spacing, including typical oblique views of the thin imprint.
+        internal int RaymarchSteps { get; set; } = 64;
+        internal string Error { get; }
+
+        internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
+        {
+            this.camera = camera;
+            this.fluid = fluid;
+            var settings = GraphicsSettings.GetRenderPipelineSettings<RenderGraphSettings>();
+            if (settings == null || settings.enableRenderCompatibilityMode)
+            {
+                Error = "レイマーチ表示には URP Render Graph（Compatibility Mode オフ）が必要です。";
+                return;
+            }
+
+            var compute = Resources.Load<ComputeShader>("WaxDensityField");
+            var shader = Resources.Load<Shader>("WaxDensityRaymarch");
+            if (compute == null || shader == null || !shader.isSupported || !SystemInfo.supportsComputeShaders
+                || !SystemInfo.supports3DRenderTextures
+                || !SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.LoadStore)
+                || !SystemInfo.IsFormatSupported(VolumeFormat, GraphicsFormatUsage.LoadStore)
+                || !SystemInfo.IsFormatSupported(VolumeFormat, GraphicsFormatUsage.Linear))
+            {
+                Error = "レイマーチ表示には密度場シェーダーと 3D テクスチャの Compute Shader 書き込みが必要です。";
+                return;
+            }
+
+            material = new Material(shader);
+            material.SetColor("_WaxRed", WaxParticleColor.Red);
+            material.SetColor("_WaxGold", WaxParticleColor.Gold);
+            pass = new DensityPass(compute, material, fluid.Positions, fluid.RedUnits);
+            SetFinish(0.85f, 0.3f, 1f);
+            RenderPipelineManager.beginCameraRendering += BeginCamera;
+        }
+
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount)
+        {
+            cutParticleCount = cutCount;
+            pass?.SetParticleBuffers(positions, redUnits);
+        }
+
+        internal void SetFinish(float gloss, float rim, float relief)
+        {
+            if (material == null) return;
+            material.SetFloat("_WaxGloss", gloss);
+            material.SetFloat("_WaxRim", rim);
+            material.SetFloat("_WaxRelief", relief);
+        }
+
+#if UNITY_EDITOR
+        internal void EnableDepthCapture() => pass.CaptureDepth = true;
+        internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
+#endif
+
+        private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
+        {
+            if (!Enabled || renderingCamera != camera || !renderingCamera.orthographic) return;
+            int count = cutParticleCount > 0 ? cutParticleCount : fluid.Count;
+            if (count == 0) return;
+
+            pass.ParticleCount = count;
+            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps);
+            renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+        }
+
+        public void Dispose()
+        {
+            RenderPipelineManager.beginCameraRendering -= BeginCamera;
+#if UNITY_EDITOR
+            pass?.CapturedDepth?.Release();
+#endif
+            CoreUtils.Destroy(material);
+        }
+
+        private sealed class DensityPass : ScriptableRenderPass
+        {
+            private const int VolumeWidth = 128;
+            private const int VolumeHeight = 96;
+            private const int VolumeDepth = 128;
+            private const float VoxelSize = WaxFluidSimulation.Spacing * 0.5f;
+            // Overlap neighboring caps to smooth particle-scale bumps. The 2.7 mm support
+            // diameter is smaller than the 3 mm groove, leaving room for both shoulders.
+            private const float SplatRadius = WaxFluidSimulation.Spacing * 1.8f;
+            private static readonly float InverseRestDensity = 1f / CalculateRestDensity();
+
+            private readonly ComputeShader compute;
+            private readonly Material material;
+            private readonly MaterialPropertyBlock properties = new();
+            private readonly int boundsKernel;
+            private readonly int clearKernel;
+            private readonly int splatKernel;
+            private readonly int normalizeKernel;
+            private ComputeBuffer positions;
+            private ComputeBuffer redUnits;
+
+            internal int ParticleCount { get; set; }
+#if UNITY_EDITOR
+            internal bool CaptureDepth { get; set; }
+            internal RTHandle CapturedDepth;
+#endif
+
+            internal DensityPass(ComputeShader compute, Material material, ComputeBuffer positions, ComputeBuffer redUnits)
+            {
+                this.compute = compute;
+                this.material = material;
+                SetParticleBuffers(positions, redUnits);
+                boundsKernel = compute.FindKernel("FindBounds");
+                clearKernel = compute.FindKernel("ClearVolume");
+                splatKernel = compute.FindKernel("SplatParticles");
+                normalizeKernel = compute.FindKernel("NormalizeVolume");
+                properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
+                renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+                requiresIntermediateTexture = true;
+            }
+
+            internal void SetParticleBuffers(ComputeBuffer particlePositions, ComputeBuffer particleRedUnits)
+            {
+                positions = particlePositions;
+                redUnits = particleRedUnits;
+            }
+
+            internal void SetRaymarchSettings(float threshold, int steps)
+            {
+                properties.SetFloat("_DensityThreshold", Mathf.Clamp(threshold, MinThreshold, MaxThreshold));
+                properties.SetFloat("_RaymarchSteps", Mathf.Clamp(steps, MinSteps, MaxSteps));
+            }
+
+            private sealed class FieldData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal int Count;
+                internal ComputeBuffer Positions;
+                internal ComputeBuffer RedUnits;
+                internal BufferHandle Grid;
+                internal BufferHandle DispatchArgs;
+                internal TextureHandle Density;
+                internal TextureHandle ColorWeight;
+                internal TextureHandle RedWeight;
+                internal TextureHandle Volume;
+            }
+
+            private sealed class DrawData
+            {
+                internal Material Material;
+                internal MaterialPropertyBlock Properties;
+                internal BufferHandle Grid;
+                internal TextureHandle Volume;
+                internal int ShaderPass;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                BufferHandle grid = graph.CreateBuffer(new BufferDesc(2, sizeof(float) * 4) { name = "Wax density grid" });
+                BufferHandle dispatch = graph.CreateBuffer(new BufferDesc(3, sizeof(uint),
+                    GraphicsBuffer.Target.Raw | GraphicsBuffer.Target.IndirectArguments) { name = "Wax density volume dispatch" });
+                TextureHandle density = CreateVolume(graph, "Wax density sum", GraphicsFormat.R32_UInt, FilterMode.Point);
+                TextureHandle colorWeight = CreateVolume(graph, "Wax color weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
+                TextureHandle redWeight = CreateVolume(graph, "Wax red weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
+                TextureHandle volume = CreateVolume(graph, "Wax filtered density and color", VolumeFormat, FilterMode.Bilinear);
+
+                using (var builder = graph.AddComputePass<FieldData>("Wax density: particle bounds", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = boundsKernel;
+                    data.Count = ParticleCount;
+                    data.Positions = positions;
+                    data.Grid = grid;
+                    data.DispatchArgs = dispatch;
+                    builder.UseBuffer(grid, AccessFlags.WriteAll);
+                    builder.UseBuffer(dispatch, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        cmd.SetComputeIntParam(field.Compute, "_ParticleCount", field.Count);
+                        cmd.SetComputeVectorParam(field.Compute, "_VolumeSize", new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                        cmd.SetComputeFloatParam(field.Compute, "_VoxelSize", VoxelSize);
+                        cmd.SetComputeFloatParam(field.Compute, "_SplatRadius", SplatRadius);
+                        // Solver buffers are written before camera rendering on the same GPU queue.
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_GridOutput", (GraphicsBuffer)field.Grid);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_VolumeDispatch", (GraphicsBuffer)field.DispatchArgs);
+                        cmd.DispatchCompute(field.Compute, field.Kernel, 1, 1, 1);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<FieldData>("Wax density: clear active volume", out var data))
+                {
+                    SetVolumeData(data, clearKernel, grid, density, colorWeight, redWeight);
+                    data.DispatchArgs = dispatch;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(dispatch, AccessFlags.Read);
+                    builder.UseTexture(density, AccessFlags.WriteAll);
+                    builder.UseTexture(colorWeight, AccessFlags.WriteAll);
+                    builder.UseTexture(redWeight, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
+                    {
+                        BindSums(context.cmd, field);
+                        context.cmd.DispatchCompute(field.Compute, field.Kernel, (GraphicsBuffer)field.DispatchArgs, 0);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<FieldData>("Wax density: splat particles", out var data))
+                {
+                    SetVolumeData(data, splatKernel, grid, density, colorWeight, redWeight);
+                    data.Count = ParticleCount;
+                    data.Positions = positions;
+                    data.RedUnits = redUnits;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseTexture(density, AccessFlags.ReadWrite);
+                    builder.UseTexture(colorWeight, AccessFlags.ReadWrite);
+                    builder.UseTexture(redWeight, AccessFlags.ReadWrite);
+                    builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        BindSums(cmd, field);
+                        cmd.SetComputeIntParam(field.Compute, "_ParticleCount", field.Count);
+                        cmd.SetComputeFloatParam(field.Compute, "_SplatRadius", SplatRadius);
+                        cmd.SetComputeFloatParam(field.Compute, "_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxRedUnits", field.RedUnits);
+                        cmd.DispatchCompute(field.Compute, field.Kernel, (field.Count + 127) / 128, 1, 1);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<FieldData>("Wax density: normalize volume", out var data))
+                {
+                    SetVolumeData(data, normalizeKernel, grid, density, colorWeight, redWeight);
+                    data.DispatchArgs = dispatch;
+                    data.Volume = volume;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(dispatch, AccessFlags.Read);
+                    builder.UseTexture(density, AccessFlags.Read);
+                    builder.UseTexture(colorWeight, AccessFlags.Read);
+                    builder.UseTexture(redWeight, AccessFlags.Read);
+                    builder.UseTexture(volume, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        cmd.SetComputeFloatParam(field.Compute, "_InverseRestDensity", InverseRestDensity);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxGrid", (GraphicsBuffer)field.Grid);
+                        cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_DensityInput", field.Density);
+                        cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_ColorWeightInput", field.ColorWeight);
+                        cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_RedWeightInput", field.RedWeight);
+                        cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_WaxDensityVolume", field.Volume);
+                        cmd.DispatchCompute(field.Compute, field.Kernel, (GraphicsBuffer)field.DispatchArgs, 0);
+                    });
+                }
+
+                var resources = frameData.Get<UniversalResourceData>();
+#if UNITY_EDITOR
+                TextureHandle capture = default;
+                if (CaptureDepth)
+                {
+                    // The validation camera uses a non-MSAA target at full resolution.
+                    var color = graph.GetTextureDesc(resources.activeColorTexture);
+                    var descriptor = new TextureDesc(color.width, color.height)
+                    {
+                        colorFormat = GraphicsFormat.R32G32_SFloat,
+                        filterMode = FilterMode.Point,
+                        msaaSamples = MSAASamples.None
+                    };
+                    RenderingUtils.ReAllocateHandleIfNeeded(ref CapturedDepth, descriptor, "Wax raymarched imprint eye depth");
+                    capture = graph.ImportTexture(CapturedDepth,
+                        new ImportResourceParams { clearOnFirstUse = true, clearColor = Color.clear });
+                }
+#endif
+                using (var builder = graph.AddRasterRenderPass<DrawData>("Wax density: raymarch and shade", out var data))
+                {
+                    data.Material = material;
+                    data.Properties = properties;
+                    data.Grid = grid;
+                    data.Volume = volume;
+                    data.ShaderPass = 0;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseTexture(volume, AccessFlags.Read);
+                    builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                    builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
+#if UNITY_EDITOR
+                    if (CaptureDepth)
+                    {
+                        builder.SetRenderAttachment(capture, 1, AccessFlags.Write);
+                        data.ShaderPass = 1;
+                    }
+#endif
+                    builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) =>
+                    {
+                        draw.Properties.SetBuffer("_WaxGrid", (GraphicsBuffer)draw.Grid);
+                        draw.Properties.SetTexture("_WaxDensityVolume", (Texture)draw.Volume);
+                        context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, draw.ShaderPass,
+                            MeshTopology.Triangles, 3, 1, draw.Properties);
+                    });
+                }
+            }
+
+            private static TextureHandle CreateVolume(RenderGraph graph, string name, GraphicsFormat format, FilterMode filter)
+            {
+                return graph.CreateTexture(new TextureDesc(VolumeWidth, VolumeHeight)
+                {
+                    name = name,
+                    slices = VolumeDepth,
+                    dimension = TextureDimension.Tex3D,
+                    colorFormat = format,
+                    enableRandomWrite = true,
+                    filterMode = filter,
+                    wrapMode = TextureWrapMode.Clamp
+                });
+            }
+
+            private void SetVolumeData(FieldData data, int kernel, BufferHandle grid, TextureHandle density,
+                TextureHandle colorWeight, TextureHandle redWeight)
+            {
+                data.Compute = compute;
+                data.Kernel = kernel;
+                data.Grid = grid;
+                data.Density = density;
+                data.ColorWeight = colorWeight;
+                data.RedWeight = redWeight;
+            }
+
+            private static void BindSums(ComputeCommandBuffer cmd, FieldData field)
+            {
+                cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxGrid", (GraphicsBuffer)field.Grid);
+                cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_DensitySum", field.Density);
+                cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_ColorWeightSum", field.ColorWeight);
+                cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_RedWeightSum", field.RedWeight);
+            }
+
+            private static float CalculateRestDensity()
+            {
+                int radiusInParticles = Mathf.CeilToInt(SplatRadius / WaxFluidSimulation.Spacing);
+                float ratio = WaxFluidSimulation.Spacing / SplatRadius;
+                float density = 0f;
+                for (int z = -radiusInParticles; z <= radiusInParticles; z++)
+                for (int y = -radiusInParticles; y <= radiusInParticles; y++)
+                for (int x = -radiusInParticles; x <= radiusInParticles; x++)
+                {
+                    float weight = Mathf.Max(0f, 1f - (x * x + y * y + z * z) * ratio * ratio);
+                    density += weight * weight * weight;
+                }
+                return density;
+            }
+        }
+    }
+}

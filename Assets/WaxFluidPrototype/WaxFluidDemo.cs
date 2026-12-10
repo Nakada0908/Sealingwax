@@ -46,6 +46,7 @@ namespace Sealingwax.Prototype
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
+        private WaxDensityFieldRenderer densityRenderer;
         private WaxMeltingStage meltingStage;
         private readonly WaxBeadMelting beadMelting = new();
         private Func<int, int, int, bool> emitMeltedParticles;
@@ -98,6 +99,7 @@ namespace Sealingwax.Prototype
         private bool closeView;
         private bool lowAmount;
         private bool surfaceMode;
+        private bool useDensityRaymarch;
         private bool captureAtFullPress;
         private Vector2Int measuredResolution;
         private float measuredRenderScale;
@@ -127,6 +129,7 @@ namespace Sealingwax.Prototype
                 CreateParticleGeometry();
                 CreateBubbleDisplay();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
+                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid);
                 ResetMeasurements();
             }
             catch (Exception error)
@@ -195,6 +198,7 @@ namespace Sealingwax.Prototype
             {
                 surfaceRenderer.Enabled = false;
             }
+            if (densityRenderer != null) densityRenderer.Enabled = false;
             ResetMeasurements();
         }
 

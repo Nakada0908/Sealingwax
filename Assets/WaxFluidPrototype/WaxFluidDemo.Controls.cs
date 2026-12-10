@@ -143,7 +143,7 @@ namespace Sealingwax.Prototype
                 fluid.SetGrooveWidth(GrooveWidths[grooveWidthIndex]);
                 UpdateGrooveGuide();
                 ResetTrial();
-                if (surfaceRenderer.Error == null) surfaceMode = true;
+                if (SurfaceDisplayError == null) surfaceMode = true;
             }
             DrawReheatButtons();
             DrawLabel("世界の中心で左右を分け、注いだ蝋だけを照射。");

@@ -81,14 +81,29 @@ namespace Sealingwax.Prototype
             ResetTrial();
         }
 
+        private string SurfaceDisplayError => useDensityRaymarch ? densityRenderer.Error : surfaceRenderer.Error;
+
         private void ToggleDisplayMode()
         {
-            if (surfaceRenderer.Error != null)
+            if (SurfaceDisplayError != null)
             {
-                Debug.LogWarning(surfaceRenderer.Error, this);
+                Debug.LogWarning(SurfaceDisplayError, this);
                 return;
             }
             surfaceMode = !surfaceMode;
+            ResetMeasurements();
+        }
+
+        private void ToggleSurfaceMethod()
+        {
+            string error = useDensityRaymarch ? surfaceRenderer.Error : densityRenderer.Error;
+            if (error != null)
+            {
+                Debug.LogWarning(error, this);
+                return;
+            }
+            useDensityRaymarch = !useDensityRaymarch;
+            surfaceMode = true;
             ResetMeasurements();
         }
 
