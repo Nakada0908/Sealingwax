@@ -225,12 +225,13 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.Space(4f);
                 GUILayout.BeginHorizontal();
-                DrawLabel(surfaceMode ? "表面表示" : "粒子表示", useValueWidth: true);
+                DrawLabel(surfaceMode ? SurfaceMethodLabel : "粒子表示", useValueWidth: true);
                 if (DrawButton(surfaceMode ? "F 粒子表示" : "F 表面表示"))
                 {
                     ToggleDisplayMode();
                 }
                 GUILayout.EndHorizontal();
+                DrawSurfaceMethodButton();
                 if (DrawButton("X 近接確認（筋・押し跡・気泡）"))
                 {
                     ToggleCloseView();
@@ -294,9 +295,9 @@ namespace Sealingwax.Prototype
                 {
                     DrawLabel("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
                 }
-                if (surfaceRenderer.Error != null)
+                if (SurfaceDisplayError != null)
                 {
-                    DrawLabel(surfaceRenderer.Error, wrappedLabelStyle);
+                    DrawLabel(SurfaceDisplayError, wrappedLabelStyle);
                 }
                 GUILayout.EndScrollView();
                 GUILayout.EndArea();
@@ -310,6 +311,14 @@ namespace Sealingwax.Prototype
             if (!DrawButton("M 計測結果を出す")) return;
             DumpMeasurement("manual");
             ResetMeasurements();
+        }
+
+        private string SurfaceMethodLabel => useDensityRaymarch ? "表面表示（レイマーチ）" : "表面表示（スプラッティング）";
+
+        private void DrawSurfaceMethodButton()
+        {
+            if (DrawButton(useDensityRaymarch ? "表面表示（スプラッティング）へ" : "表面表示（レイマーチ）へ"))
+                ToggleSurfaceMethod();
         }
 
         private void DrawCloseViewControls()
@@ -337,7 +346,8 @@ namespace Sealingwax.Prototype
             if (DrawButton(topView ? "V 斜め視点" : "V 真上視点")) ToggleCamera();
             if (DrawButton("X 全体表示に戻る")) ToggleCloseView();
             GUILayout.EndHorizontal();
-            if (surfaceMode && surfaceRenderer.Error == null)
+            DrawSurfaceMethodButton();
+            if (surfaceMode && SurfaceDisplayError == null)
             {
                 GUILayout.BeginHorizontal();
                 // 仮の調整範囲。表面表示のみに適用する。
@@ -348,24 +358,8 @@ namespace Sealingwax.Prototype
                 DrawLabel("刻印の陰影");
                 surfaceRenderer.Relief = GUILayout.HorizontalSlider(surfaceRenderer.Relief, 0f, 1f);
                 GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                DrawLabel($"曲率フロー {surfaceRenderer.CurvatureIterations}回");
-                surfaceRenderer.CurvatureIterations = Mathf.RoundToInt(GUILayout.HorizontalSlider(
-                    surfaceRenderer.CurvatureIterations, 0f, WaxFluidSurfaceRenderer.MaxCurvatureIterations));
-                DrawLabel($"深度半径 {surfaceRenderer.DepthRadiusScale:F2}倍");
-                surfaceRenderer.DepthRadiusScale = GUILayout.HorizontalSlider(
-                    surfaceRenderer.DepthRadiusScale, 1f, WaxFluidSurfaceRenderer.MaxDepthRadiusScale);
-                DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px（大きいほど滑らか）");
-                surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
-                    surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
-                GUILayout.EndHorizontal();
-                if (!ShowingCutBuffers)
-                {
-                    GUILayout.BeginHorizontal();
-                    DrawLabel($"異方性 {surfaceRenderer.AnisotropyStrength:F2}（0で球）");
-                    surfaceRenderer.AnisotropyStrength = GUILayout.HorizontalSlider(surfaceRenderer.AnisotropyStrength, 0f, 1f);
-                    GUILayout.EndHorizontal();
-                }
+                if (useDensityRaymarch) DrawRaymarchControls();
+                else DrawSplattingControls();
             }
             GUILayout.BeginHorizontal();
             if (DrawButton(paused ? "P 再開" : "P 一時停止")) TogglePause();
@@ -373,10 +367,44 @@ namespace Sealingwax.Prototype
             if (!meltingMode && DrawButton(showHead ? "H ヘッドを隠す" : "H ヘッドを表示")) ToggleHead();
             DrawFrameMeasurementButton();
             GUILayout.EndHorizontal();
-            if (surfaceRenderer.Error != null) DrawLabel(surfaceRenderer.Error);
+            if (SurfaceDisplayError != null) DrawLabel(SurfaceDisplayError);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
             GUI.matrix = previousGuiMatrix;
+        }
+
+        private void DrawRaymarchControls()
+        {
+            GUILayout.BeginHorizontal();
+            DrawLabel($"密度しきい値 {densityRenderer.DensityThreshold:F2}");
+            densityRenderer.DensityThreshold = GUILayout.HorizontalSlider(densityRenderer.DensityThreshold,
+                WaxDensityFieldRenderer.MinThreshold, WaxDensityFieldRenderer.MaxThreshold);
+            DrawLabel($"レイマーチ {densityRenderer.RaymarchSteps}ステップ");
+            densityRenderer.RaymarchSteps = Mathf.RoundToInt(GUILayout.HorizontalSlider(densityRenderer.RaymarchSteps,
+                WaxDensityFieldRenderer.MinSteps, WaxDensityFieldRenderer.MaxSteps));
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawSplattingControls()
+        {
+            GUILayout.BeginHorizontal();
+            DrawLabel($"曲率フロー {surfaceRenderer.CurvatureIterations}回");
+            surfaceRenderer.CurvatureIterations = Mathf.RoundToInt(GUILayout.HorizontalSlider(
+                surfaceRenderer.CurvatureIterations, 0f, WaxFluidSurfaceRenderer.MaxCurvatureIterations));
+            DrawLabel($"深度半径 {surfaceRenderer.DepthRadiusScale:F2}倍");
+            surfaceRenderer.DepthRadiusScale = GUILayout.HorizontalSlider(
+                surfaceRenderer.DepthRadiusScale, 1f, WaxFluidSurfaceRenderer.MaxDepthRadiusScale);
+            DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px（大きいほど滑らか）");
+            surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
+                surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
+            GUILayout.EndHorizontal();
+            if (!ShowingCutBuffers)
+            {
+                GUILayout.BeginHorizontal();
+                DrawLabel($"異方性 {surfaceRenderer.AnisotropyStrength:F2}（0で球）");
+                surfaceRenderer.AnisotropyStrength = GUILayout.HorizontalSlider(surfaceRenderer.AnisotropyStrength, 0f, 1f);
+                GUILayout.EndHorizontal();
+            }
         }
     }
 }
