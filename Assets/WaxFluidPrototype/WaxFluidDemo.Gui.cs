@@ -348,6 +348,17 @@ namespace Sealingwax.Prototype
                 DrawLabel("刻印の陰影");
                 surfaceRenderer.Relief = GUILayout.HorizontalSlider(surfaceRenderer.Relief, 0f, 1f);
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                DrawLabel($"曲率フロー {surfaceRenderer.CurvatureIterations}回");
+                surfaceRenderer.CurvatureIterations = Mathf.RoundToInt(GUILayout.HorizontalSlider(
+                    surfaceRenderer.CurvatureIterations, 0f, WaxFluidSurfaceRenderer.MaxCurvatureIterations));
+                DrawLabel($"深度半径 {surfaceRenderer.DepthRadiusScale:F2}倍");
+                surfaceRenderer.DepthRadiusScale = GUILayout.HorizontalSlider(
+                    surfaceRenderer.DepthRadiusScale, 1f, WaxFluidSurfaceRenderer.MaxDepthRadiusScale);
+                DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px");
+                surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
+                    surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
+                GUILayout.EndHorizontal();
             }
             GUILayout.BeginHorizontal();
             if (DrawButton(paused ? "P 再開" : "P 一時停止")) TogglePause();

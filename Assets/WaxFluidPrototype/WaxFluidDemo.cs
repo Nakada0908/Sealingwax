@@ -7,7 +7,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo : MonoBehaviour
     {
         private const float RaisedStampHeight = 28f;
-        internal const float VisualRadius = WaxFluidSimulation.Spacing * (0.66f / WaxFluidSimulation.PreviousSpacing); // 仮表示の半径。衝突半径とは別で、両表示モードで共通。
+        internal const float VisualRadius = WaxFluidSimulation.Spacing * (0.66f / WaxFluidSimulation.PreviousSpacing); // 粒子表示の半径と表面深度の基準半径。衝突半径とは別。
         private const float StampThickness = 3f;
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
         private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。

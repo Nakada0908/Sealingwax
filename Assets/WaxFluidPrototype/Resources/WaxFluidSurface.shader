@@ -11,6 +11,8 @@ Shader "Sealingwax/Prototype Surface"
         TEXTURE2D(_WaxDepthTexture);
         SAMPLER(sampler_WaxDepthTexture);
         float4 _WaxTexelSize;
+        float4 _WaxFlowTexelSize;
+        float _WaxDepthDiscontinuity;
         float4 _WaxBlurStep;
         float _WaxBlurSigma;
         float4 _WaxColorBlurStep;
@@ -78,6 +80,7 @@ Shader "Sealingwax/Prototype Surface"
             StructuredBuffer<float4> _WaxPositions;
             StructuredBuffer<int> _WaxRedUnits;
             float _VisualRadius;
+            float _WaxDepthRadius;
 
             struct DepthVaryings
             {
@@ -94,7 +97,7 @@ Shader "Sealingwax/Prototype Surface"
                     float2(-1, -1), float2(1, 1), float2(1, -1)
                 };
                 DepthVaryings output;
-                output.offset = corners[vertexID] * _VisualRadius;
+                output.offset = corners[vertexID] * _WaxDepthRadius;
                 output.centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
                 output.positionCS = mul(UNITY_MATRIX_P, float4(output.centerVS + float3(output.offset, 0), 1));
                 output.red = _WaxRedUnits[instanceID] * _WaxColorUnitInverse;
@@ -109,9 +112,11 @@ Shader "Sealingwax/Prototype Surface"
 
             DepthOutput DepthFragment(DepthVaryings input)
             {
-                float sphereZ2 = _VisualRadius * _VisualRadius - dot(input.offset, input.offset);
+                float sphereZ2 = _WaxDepthRadius * _WaxDepthRadius - dot(input.offset, input.offset);
                 clip(sphereZ2);
-                float eyeDepth = -(input.centerVS.z + sqrt(max(0.0, sphereZ2)));
+                // Widen the cap while keeping its peak at the original depth for head occlusion.
+                float cap = sqrt(max(0.0, sphereZ2)) - (_WaxDepthRadius - _VisualRadius);
+                float eyeDepth = -(input.centerVS.z + cap);
                 DepthOutput output;
                 output.depthAndColor = float2(eyeDepth, input.red);
                 output.depth = DeviceDepth(eyeDepth);
@@ -195,28 +200,49 @@ Shader "Sealingwax/Prototype Surface"
             #pragma vertex ScreenVertex
             #pragma fragment SurfaceFragment
 
+            TEXTURE2D(_WaxNormalDepthTexture);
+            float _WaxNormalStep;
+
             struct SurfaceOutput
             {
                 half4 color : SV_Target;
                 float depth : SV_Depth;
             };
 
-            float3 SurfaceDerivative(float2 uv, float2 stepUV, float centerDepth, float3 center,
+            float NormalDepth(float2 uv, float detailDepth)
+            {
+                if (_WaxFlowTexelSize.x == 0.0 || detailDepth <= 0.0)
+                    return detailDepth;
+
+                // Match the 2x2 downsample grid, including a partial block at an odd target edge.
+                float2 flowUV = uv * (0.5 * _WaxTexelSize.zw * _WaxFlowTexelSize.xy);
+                float2 filtered = SAMPLE_TEXTURE2D_LOD(_WaxNormalDepthTexture, sampler_LinearClamp, flowUV, 0).rg;
+                // Invalid cells contribute the full-resolution depth. Reject unrelated depth layers.
+                float delta = filtered.r - filtered.g * detailDepth;
+                return abs(delta) <= _WaxDepthDiscontinuity * filtered.g ? detailDepth + delta : detailDepth;
+            }
+
+            float3 SurfaceDerivative(float2 uv, float2 stepUV, float detailDepth, float normalDepth, float3 center,
                 out float recess)
             {
-                float ahead = ReadEyeDepth(uv + stepUV);
-                float behind = ReadEyeDepth(uv - stepUV);
-                float aheadDelta = ahead - centerDepth;
-                float behindDelta = behind - centerDepth;
-                // 仮: only count local valleys bracketed by wax on both sides.
-                recess = ahead > 0.0 && behind > 0.0
-                    ? saturate(-min(max(aheadDelta, behindDelta), 0.0) * 8.0) : 0.0;
-                // One-sided differences avoid a normal reaching across a silhouette or a deep groove.
-                if (ahead > 0.0 && (behind <= 0.0 || abs(aheadDelta) <= abs(behindDelta)))
+                float aheadDetail = ReadEyeDepth(uv + stepUV);
+                float behindDetail = ReadEyeDepth(uv - stepUV);
+                // Use the full-resolution depths for valleys bracketed by wax on both sides.
+                recess = aheadDetail > 0.0 && behindDetail > 0.0
+                    ? saturate((detailDepth - max(aheadDetail, behindDetail)) * 8.0) : 0.0;
+
+                float ahead = NormalDepth(uv + stepUV, aheadDetail);
+                float behind = NormalDepth(uv - stepUV, behindDetail);
+                float aheadDelta = abs(ahead - normalDepth);
+                float behindDelta = abs(behind - normalDepth);
+                if (ahead > 0.0 && behind > 0.0 && max(aheadDelta, behindDelta) <= _WaxDepthDiscontinuity)
+                    return WorldPosition(uv + stepUV, ahead) - WorldPosition(uv - stepUV, behind);
+                // Use the closer side at a silhouette or a depth discontinuity.
+                if (ahead > 0.0 && (behind <= 0.0 || aheadDelta <= behindDelta))
                     return WorldPosition(uv + stepUV, ahead) - center;
                 if (behind > 0.0)
                     return center - WorldPosition(uv - stepUV, behind);
-                return WorldPosition(uv + stepUV, centerDepth) - center;
+                return WorldPosition(uv + stepUV, normalDepth) - center;
             }
 
             SurfaceOutput SurfaceFragment(ScreenVaryings input)
@@ -224,10 +250,12 @@ Shader "Sealingwax/Prototype Surface"
                 float2 depthAndColor = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rg;
                 float eyeDepth = depthAndColor.r;
                 clip(eyeDepth - 0.00001);
-                float3 positionWS = WorldPosition(input.uv, eyeDepth);
+                float normalDepth = NormalDepth(input.uv, eyeDepth);
+                float3 positionWS = WorldPosition(input.uv, normalDepth);
+                float2 stepUV = _WaxNormalStep * _WaxTexelSize.xy;
                 float recessX, recessY;
-                float3 dx = SurfaceDerivative(input.uv, float2(_WaxTexelSize.x, 0), eyeDepth, positionWS, recessX);
-                float3 dy = SurfaceDerivative(input.uv, float2(0, _WaxTexelSize.y), eyeDepth, positionWS, recessY);
+                float3 dx = SurfaceDerivative(input.uv, float2(stepUV.x, 0), eyeDepth, normalDepth, positionWS, recessX);
+                float3 dy = SurfaceDerivative(input.uv, float2(0, stepUV.y), eyeDepth, normalDepth, positionWS, recessY);
                 float3 normal = normalize(cross(dx, dy));
                 float3 view = GetWorldSpaceNormalizeViewDir(positionWS);
                 normal *= dot(normal, view) < 0.0 ? -1.0 : 1.0;
@@ -250,6 +278,91 @@ Shader "Sealingwax/Prototype Surface"
                 // Scene/head occlusion uses this surface depth, rather than an always-on-top overlay.
                 output.depth = DeviceDepth(eyeDepth);
                 return output;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CurvatureDownsample"
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ScreenVertex
+            #pragma fragment DownsampleFragment
+
+            float2 DownsampleFragment(ScreenVaryings input) : SV_Target
+            {
+                float2 block = floor(input.uv * _WaxFlowTexelSize.zw);
+                float2 uv = (2.0 * block + 0.5) * _WaxTexelSize.xy;
+                float2 texel = _WaxTexelSize.xy;
+                float d00 = ReadEyeDepth(uv);
+                float d10 = ReadEyeDepth(uv + float2(texel.x, 0.0));
+                float d01 = ReadEyeDepth(uv + float2(0.0, texel.y));
+                float d11 = ReadEyeDepth(uv + texel);
+                float nearest = min(min(d00, d10), min(d01, d11));
+                float farthest = max(max(d00, d10), max(d01, d11));
+                // Leave partial coverage and depth breaks to the full-resolution composite.
+                if (nearest <= 0.0 || farthest - nearest > _WaxDepthDiscontinuity)
+                    return 0.0;
+                return float2(0.25 * (d00 + d10 + d01 + d11), 1.0);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CurvatureFlow"
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ScreenVertex
+            #pragma fragment CurvatureFragment
+
+            float NeighborDelta(float2 uv, float center)
+            {
+                float neighbor = ReadEyeDepth(uv);
+                float delta = neighbor - center;
+                return neighbor > 0.0 && abs(delta) <= _WaxDepthDiscontinuity ? delta : 0.0;
+            }
+
+            float2 CurvatureFragment(ScreenVaryings input) : SV_Target
+            {
+                float center = ReadEyeDepth(input.uv);
+                [branch]
+                if (center <= 0.0)
+                    return 0.0;
+
+                float2 stepX = float2(_WaxFlowTexelSize.x, 0.0);
+                float2 stepY = float2(0.0, _WaxFlowTexelSize.y);
+                float left = NeighborDelta(input.uv - stepX, center);
+                float right = NeighborDelta(input.uv + stepX, center);
+                float down = NeighborDelta(input.uv - stepY, center);
+                float up = NeighborDelta(input.uv + stepY, center);
+                float mixed = NeighborDelta(input.uv + stepX + stepY, center)
+                    - NeighborDelta(input.uv + stepX - stepY, center)
+                    - NeighborDelta(input.uv - stepX + stepY, center)
+                    + NeighborDelta(input.uv - stepX - stepY, center);
+
+                // Mean-curvature flow of the orthographic eye-depth graph (van der Laan et al., I3D 2009).
+                // For perspective, use the local pixel size at the center depth.
+                float2 focal = abs(float2(UNITY_MATRIX_P[0][0], UNITY_MATRIX_P[1][1]));
+                float2 pixelSize = 4.0 * _WaxTexelSize.xy * lerp(center, 1.0, unity_OrthoParams.w) / focal;
+                float2 spacingSquared = pixelSize * pixelSize;
+                float2 slope = 0.5 * float2(right - left, up - down) / pixelSize;
+                float2 second = float2(right + left, up + down) / spacingSquared;
+                mixed *= 0.25 / (pixelSize.x * pixelSize.y);
+                float curvature = (dot(1.0 + slope.yx * slope.yx, second) - 2.0 * slope.x * slope.y * mixed)
+                    / (1.0 + dot(slope, slope));
+                // Explicit Euler step under the 2D diffusion limit. Bound the mixed term's overshoot.
+                float delta = 0.2 * min(spacingSquared.x, spacingSquared.y) * curvature;
+                float low = min(0.0, min(min(left, right), min(down, up)));
+                float high = max(0.0, max(max(left, right), max(down, up)));
+                return float2(center + clamp(delta, low, high), 1.0);
             }
             ENDHLSL
         }
