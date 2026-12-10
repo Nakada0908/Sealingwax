@@ -359,6 +359,13 @@ namespace Sealingwax.Prototype
                 surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
                     surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
                 GUILayout.EndHorizontal();
+                if (!ShowingCutBuffers)
+                {
+                    GUILayout.BeginHorizontal();
+                    DrawLabel($"異方性 {surfaceRenderer.AnisotropyStrength:F2}（0で球）");
+                    surfaceRenderer.AnisotropyStrength = GUILayout.HorizontalSlider(surfaceRenderer.AnisotropyStrength, 0f, 1f);
+                    GUILayout.EndHorizontal();
+                }
             }
             GUILayout.BeginHorizontal();
             if (DrawButton(paused ? "P 再開" : "P 一時停止")) TogglePause();

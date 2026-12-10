@@ -11,8 +11,6 @@ namespace Sealingwax.Prototype
             stamp.SetActive(!meltingMode && showHead);
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && isActiveAndEnabled;
-            // Count is the active prefix, including zero before the first bead starts melting.
-            surfaceRenderer.ParticleCount = ShowingCutBuffers ? cutDrawCount : fluid.Count;
         }
 
         private void CreateStage()

@@ -34,6 +34,7 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker StepMarker = new("Wax fluid: fixed step");
         private static readonly ProfilerMarker DensityMarker = new("Wax fluid: density and boundaries");
         private static readonly ProfilerMarker FinishMarker = new("Wax fluid: velocity, bubbles and color");
+        private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
         internal const int Iterations = 3;
 
         private static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
@@ -88,6 +89,8 @@ namespace Sealingwax.Prototype
         private int particleGroups;
         private int previousGridCount;
         private int previousGridGroups;
+        private bool surfaceGridCurrent;
+        private bool surfaceAnisotropyCurrent;
         private int predict;
         private int clearGrid;
         private int fillGrid;
@@ -99,9 +102,11 @@ namespace Sealingwax.Prototype
         private int moveSpoon;
         private int exchangeColors;
         private int commitParticles;
+        private int calculateSurfaceAnisotropy;
 
         internal ComputeBuffer Positions { get; private set; }
         internal ComputeBuffer RedUnits { get; private set; }
+        internal ComputeBuffer SurfaceAnisotropy { get; private set; }
         // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 予約。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
@@ -176,6 +181,7 @@ namespace Sealingwax.Prototype
                 solver.SetMatrix("_SpoonMotion", SpoonToWorld * previous.inverse);
                 solver.Dispatch(moveSpoon, particleGroups, 1, 1);
                 solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
+                surfaceGridCurrent = surfaceAnisotropyCurrent = false;
             }
             solver.SetInt("_StirrerActive", 0); // Refreshed with the rod's new pose before the next step.
         }
@@ -238,6 +244,31 @@ namespace Sealingwax.Prototype
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
             if (exchangeEnabled) solver.Dispatch(exchangeColors, particleGroups, 1, 1);
             solver.Dispatch(commitParticles, particleGroups, 1, 1);
+            surfaceGridCurrent = true; // Commit copied the positions already indexed by the final grid.
+            surfaceAnisotropyCurrent = false;
+        }
+
+        internal void UpdateSurfaceAnisotropy()
+        {
+            if (Count == 0 || surfaceAnisotropyCurrent) return;
+
+            using var scope = SurfaceAnisotropyMarker.Auto();
+            if (!surfaceGridCurrent)
+            {
+                // Reset, emission and spoon motion can change positions even with the solver paused.
+                solver.SetBuffer(fillGrid, "_Predicted", Positions);
+                try
+                {
+                    RebuildGrid();
+                }
+                finally
+                {
+                    solver.SetBuffer(fillGrid, "_Predicted", predicted);
+                }
+                surfaceGridCurrent = true;
+            }
+            solver.Dispatch(calculateSurfaceAnisotropy, particleGroups, 1, 1);
+            surfaceAnisotropyCurrent = true;
         }
 
         private void RebuildGrid()

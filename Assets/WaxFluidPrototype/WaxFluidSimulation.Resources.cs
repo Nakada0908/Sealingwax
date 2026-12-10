@@ -22,6 +22,7 @@ namespace Sealingwax.Prototype
 
             // Preserve the sufficient-amount capacity; low-amount and melting modes use an active prefix.
             Positions = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            SurfaceAnisotropy = new ComputeBuffer(Capacity, sizeof(float) * 12); // Three float4 axes.
             predicted = new ComputeBuffer(Capacity, sizeof(float) * 4);
             velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
             scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
@@ -106,6 +107,8 @@ namespace Sealingwax.Prototype
                 ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights), ("_ThermalState", ThermalState));
             commitParticles = Bind("CommitParticles", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta),
                 ("_Positions", Positions), ("_Predicted", predicted));
+            calculateSurfaceAnisotropy = Bind("CalculateSurfaceAnisotropy", ("_Positions", Positions),
+                ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
             InitializeBubbles();
             Reset();
         }
@@ -140,6 +143,7 @@ namespace Sealingwax.Prototype
                 pourReadbackPending = false;
             }
             Positions?.Release();
+            SurfaceAnisotropy?.Release();
             predicted?.Release();
             velocities?.Release();
             scratch?.Release();

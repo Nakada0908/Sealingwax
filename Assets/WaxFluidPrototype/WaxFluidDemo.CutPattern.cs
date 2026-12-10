@@ -135,7 +135,7 @@ namespace Sealingwax.Prototype
             particleProperties.SetBuffer("_WaxPositions", positions);
             particleProperties.SetBuffer("_WaxRedUnits", colors);
             bubbleProperties?.SetBuffer("_Bubbles", ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
-            surfaceRenderer.SetParticleBuffers(positions, colors);
+            surfaceRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
         }
 
         private void ClearCutResult()

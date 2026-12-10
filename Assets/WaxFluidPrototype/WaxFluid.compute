@@ -12,6 +12,7 @@
 #pragma kernel MoveSpoon
 #pragma kernel ExchangeColors
 #pragma kernel CommitParticles
+#pragma kernel CalculateSurfaceAnisotropy
 #pragma kernel UpdateBubbles
 #pragma kernel MoveSpoonBubbles
 
@@ -33,6 +34,16 @@ RWStructuredBuffer<float> _ColorWeights;
 // x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 予約。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
+
+// Each principal axis stores its direction in xyz and the change from unit radius in w.
+struct SurfaceSplat
+{
+    float4 axisX;
+    float4 axisY;
+    float4 axisZ;
+};
+
+RWStructuredBuffer<SurfaceSplat> _SurfaceAnisotropy;
 
 int _ParticleCount;
 int _CellCount;
@@ -636,6 +647,108 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         // The bubble pass has already seen both old and final positions.
         _Positions[id] = _Predicted[id];
     }
+}
+
+// One Jacobi rotation of the symmetric covariance. Basis vectors are stored as rows.
+void RotateSurfaceAxes(inout float3x3 covariance, inout float3x3 axes, int a, int b, int other)
+{
+    float coupling = covariance[a][b];
+    if (abs(coupling) < 0.000001) return;
+
+    float delta = covariance[b][b] - covariance[a][a];
+    float twiceCoupling = 2.0 * coupling;
+    float signDelta = delta >= 0.0 ? 1.0 : -1.0;
+    float tangent = twiceCoupling / (delta + signDelta * sqrt(delta * delta + twiceCoupling * twiceCoupling));
+    float cosine = rsqrt(1.0 + tangent * tangent);
+    float sine = tangent * cosine;
+
+    covariance[a][a] -= tangent * coupling;
+    covariance[b][b] += tangent * coupling;
+    covariance[a][b] = covariance[b][a] = 0.0;
+    float otherA = covariance[a][other];
+    float otherB = covariance[b][other];
+    covariance[a][other] = covariance[other][a] = cosine * otherA - sine * otherB;
+    covariance[b][other] = covariance[other][b] = sine * otherA + cosine * otherB;
+
+    float3 axisA = axes[a];
+    float3 axisB = axes[b];
+    axes[a] = cosine * axisA - sine * axisB;
+    axes[b] = sine * axisA + cosine * axisB;
+}
+
+[numthreads(64, 1, 1)]
+void CalculateSurfaceAnisotropy(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+
+    float3 position = _Positions[id].xyz;
+    int3 cell = CellOf(position);
+    int3 first = max(0, cell - 1);
+    int3 last = min(_GridSize - 1, cell + 1);
+    int neighborCount = 0;
+    // Include the center particle (unit weight, zero offset) in the weighted moments.
+    float weightSum = 1.0;
+    float3 firstMoment = 0.0;
+    float3 diagonal = 0.0;
+    float3 crossMoment = 0.0; // xy, xz, yz
+
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float3 offset = _Positions[neighbor].xyz - position;
+            float d2 = dot(offset, offset);
+            if (neighbor != (int)id && d2 < _Support * _Support)
+            {
+                float weight = Weight(d2);
+                weightSum += weight;
+                firstMoment += weight * offset;
+                diagonal += weight * offset * offset;
+                crossMoment += weight * offset.xxy * offset.yzz;
+                neighborCount++;
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+
+    SurfaceSplat splat = (SurfaceSplat)0;
+    if (neighborCount >= 5)
+    {
+        float inverseWeight = rcp(weightSum);
+        float3 mean = firstMoment * inverseWeight;
+        diagonal = diagonal * inverseWeight - mean * mean;
+        crossMoment = crossMoment * inverseWeight - mean.xxy * mean.yzz;
+        float3x3 covariance = float3x3(
+            diagonal.x, crossMoment.x, crossMoment.y,
+            crossMoment.x, diagonal.y, crossMoment.z,
+            crossMoment.y, crossMoment.z, diagonal.z);
+        float3x3 axes = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+        [unroll]
+        for (int sweep = 0; sweep < 3; sweep++)
+        {
+            RotateSurfaceAxes(covariance, axes, 0, 1, 2);
+            RotateSurfaceAxes(covariance, axes, 0, 2, 1);
+            RotateSurfaceAxes(covariance, axes, 1, 2, 0);
+        }
+
+        float3 variance = max(0.0, float3(covariance[0][0], covariance[1][1], covariance[2][2]));
+        float largest = max(variance.x, max(variance.y, variance.z));
+        float3 relativeVariance = saturate(variance / max(largest, 0.000001));
+        float contrast = 1.0 - min(relativeVariance.x, min(relativeVariance.y, relativeVariance.z));
+        // Fade out in the isotropic bulk and where a few weak neighbors provide little support.
+        float confidence = smoothstep(0.12, 0.55, contrast)
+            * saturate((largest - 0.000001) / 0.01) * saturate((weightSum - 1.0) / 2.0);
+        // Bounded render radii protect the rim and leave room for the 3 mm stamped feature.
+        float3 axisScale = lerp(0.28, 1.20, smoothstep(0.40, 0.85, relativeVariance));
+        float3 radiusDelta = confidence * (axisScale - 1.0);
+        splat.axisX = float4(axes[0], radiusDelta.x);
+        splat.axisY = float4(axes[1], radiusDelta.y);
+        splat.axisZ = float4(axes[2], radiusDelta.z);
+    }
+    _SurfaceAnisotropy[id] = splat;
 }
 
 #include "WaxBubbles.hlsl"
