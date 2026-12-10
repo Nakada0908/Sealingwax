@@ -16,67 +16,110 @@ namespace Sealingwax.Prototype
             + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F0}mm／傾き {stampTiltDegrees:F0}度／"
             + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
 
+        private const float FrameTimingDisplayInterval = 0.2f;
+        private float nextFrameTimingDisplay;
+        private string frameTimingText;
+        private readonly PanelText<(int width, int height, float scale)> resolutionText = new();
+        private readonly PanelText<(float spoon, float beads)> spoonTemperatureText = new();
+        private readonly PanelText<(float temperature, float viscosity)> waxTemperatureText = new();
+        private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
+        private readonly PanelText<int> reheatText = new();
+        private readonly PanelText<(float temperature, string readiness)> pouredTemperatureText = new();
+        private readonly PanelText<(decimal input, decimal solid, int count, int poured, int solidCount, float temperature, bool heating, bool paused)> meltingMassText = new();
+        private readonly PanelText<(long red, long total, long error)> colorTotalsText = new();
+        private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
+
+        private static readonly string ThermalThresholdsText =
+            $"固化 {WaxThermalModel.SolidificationTemperature:F0}℃以下／再流動 {WaxThermalModel.RemeltingTemperature:F0}℃以上（仮）";
+        private static readonly string ThermalGuideText =
+            $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
+            + $"室温・土台・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測。";
+        private static readonly string BeadMassGuideText =
+            $"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F4}g\n"
+            + "未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
+
+        private void DrawFrameTimingStatus()
+        {
+            if (Event.current.type == EventType.Layout && (frameTimingText == null || Time.unscaledTime >= nextFrameTimingDisplay))
+            {
+                nextFrameTimingDisplay = Time.unscaledTime + FrameTimingDisplayInterval;
+                var timing = frameWindow.Summarize();
+                string margin = frameWindow.Count > 0 ? (WaxFluidFrameWindow.BudgetMs - timing.p95).ToString("F2") : "--";
+                frameTimingText = $"フレーム時間 ({frameWindow.Count}/{WaxFluidFrameWindow.Capacity})：中央値 {timing.median:F2}／p95 {timing.p95:F2}ms\n"
+                    + resolutionText.Get((demoCamera.pixelWidth, demoCamera.pixelHeight, RenderScale),
+                        static v => $"{v.width}×{v.height} | レンダースケール {v.scale:F2}")
+                    + $"\n60fps目標の余裕（p95）：{margin}ms（待ち時間含む）";
+            }
+            // Keep the same layout entry if an input event reset the window since Layout.
+            DrawLabel(frameTimingText ?? "", wrappedLabelStyle);
+        }
+
         private void DrawHeadReleaseStatus(GUIStyle wrappedLabelStyle, bool compact = false)
         {
-            GUILayout.Label("05-3 ヘッドを外す（仮）");
-            GUILayout.Label(pressBeganAt < 0f ? "まだ押していません。"
-                : pressed ? $"押し始めから {simulatedTime - pressBeganAt:F2}秒／"
-                    + (fullPressAt < 0f ? "押し途中" : $"押し切り後の待ち時間 {simulatedTime - fullPressAt:F2}秒")
+            DrawLabel("05-3 ヘッドを外す（仮）");
+            DrawLabel(pressBeganAt < 0f ? "まだ押していません。"
+                : pressed ? releaseTimingText.Get((simulatedTime - pressBeganAt,
+                    fullPressAt < 0f ? -1f : simulatedTime - fullPressAt),
+                    static v => $"押し始めから {v.elapsed:F2}秒／"
+                        + (v.wait < 0f ? "押し途中" : $"押し切り後の待ち時間 {v.wait:F2}秒"))
                 : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
-            GUILayout.Label(ReleaseReadiness, wrappedLabelStyle);
+            DrawLabel(ReleaseReadiness, wrappedLabelStyle);
             if (!compact)
             {
-                GUILayout.Label("目安は全粒子の固化。操作は制限しません。秒数は一時停止を除く計算時間です。", wrappedLabelStyle);
-                GUILayout.Label("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
-                GUILayout.Label("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
-                GUILayout.Label(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);
-                GUILayout.Label("設定を選んでリセット→押す→待つ→上げる。記録はコンソールにも残ります。", wrappedLabelStyle);
+                DrawLabel("目安は全粒子の固化。操作は制限しません。秒数は一時停止を除く計算時間です。", wrappedLabelStyle);
+                DrawLabel("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
+                DrawLabel("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
+                DrawLabel(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);
+                DrawLabel("設定を選んでリセット→押す→待つ→上げる。記録はコンソールにも残ります。", wrappedLabelStyle);
             }
         }
 
         private void DrawThermalStatus(GUIStyle wrappedLabelStyle)
         {
-            GUILayout.Label("05-1 温度と粘度／05-2 固まり方（仮）", statusStyle);
+            DrawLabel("05-1 温度と粘度／05-2 固まり方（仮）", statusStyle);
             if (meltingMode)
-                GUILayout.Label($"スプーン {beadMelting.SpoonTemperature:F1}℃／ビーズ {beadMelting.Temperature:F1}℃");
-            GUILayout.Label(fluid.Count > 0
-                ? $"蝋の平均温度 {fluid.Temperature:F1}℃／平均粘度 {fluid.AverageViscosity:F3}"
+                DrawLabel(spoonTemperatureText.Get((beadMelting.SpoonTemperature, beadMelting.Temperature),
+                    static v => $"スプーン {v.spoon:F1}℃／ビーズ {v.beads:F1}℃"));
+            DrawLabel(fluid.Count > 0
+                ? waxTemperatureText.Get((fluid.Temperature, fluid.AverageViscosity),
+                    static v => $"蝋の平均温度 {v.temperature:F1}℃／平均粘度 {v.viscosity:F3}")
                 : "蝋の温度・粘度：まだ粒子がありません。");
-            GUILayout.Label($"固化 {fluid.SolidCount:N0}／{fluid.Count:N0} 粒子（{fluid.SolidFraction:P1}）");
-            GUILayout.Label($"固化 {WaxThermalModel.SolidificationTemperature:F0}℃以下／再流動 {WaxThermalModel.RemeltingTemperature:F0}℃以上（仮）");
-            GUILayout.Label($"片面温め直し：{(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左半分" : "右半分")}／熱源 {WaxThermalModel.ReheatTemperature:F0}℃（仮）");
-            GUILayout.Label("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。", wrappedLabelStyle);
-            GUILayout.Label("ヘッドは位置指定の試験です。固化部の反力・破断は扱わず、重なる場合があります。", wrappedLabelStyle);
-            GUILayout.Label("粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
+            DrawLabel(solidificationText.Get((fluid.SolidCount, fluid.Count, fluid.SolidFraction),
+                static v => $"固化 {v.solid:N0}／{v.count:N0} 粒子（{v.fraction:P1}）"));
+            DrawLabel(ThermalThresholdsText);
+            DrawLabel(reheatText.Get(fluid.ReheatSide, static side =>
+                $"片面温め直し：{(side == 0 ? "切" : side < 0 ? "左半分" : "右半分")}／熱源 {WaxThermalModel.ReheatTemperature:F0}℃（仮）"));
+            DrawLabel("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。\n"
+                + "ヘッドは位置指定の試験です。固化部の反力・破断は扱わず、重なる場合があります。\n"
+                + "粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
             if (fluid.ThermalPouredCount > 0)
             {
                 string readiness = fluid.PouredTemperature > WaxThermalModel.StampReadyMaximum ? "まだ熱い"
                     : fluid.PouredTemperature >= WaxThermalModel.StampReadyMinimum ? "押し頃" : "冷却中（固化割合も確認）";
-                GUILayout.Label($"注いだ蝋の平均 {fluid.PouredTemperature:F1}℃：{readiness}");
+                DrawLabel(pouredTemperatureText.Get((fluid.PouredTemperature, readiness),
+                    static v => $"注いだ蝋の平均 {v.temperature:F1}℃：{v.readiness}"));
             }
-            GUILayout.Label($"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃。経過秒数で冷却を比較できます。目安による操作制限はありません。", wrappedLabelStyle);
-            GUILayout.Label($"室温・土台・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測。", wrappedLabelStyle);
+            DrawLabel(ThermalGuideText, wrappedLabelStyle);
         }
 
         private void DrawMeltingMass(GUIStyle wrappedLabelStyle)
         {
-            decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
-            decimal poured = fluid.PouredCount * WaxBeadMelting.GramsPerParticle;
-            decimal solid = beadMelting.SolidGrams;
-            decimal total = solid + liquid;
-            decimal difference = total - beadMelting.InputGrams;
-            GUILayout.Label("蝋の流体試作 03-2 質量確認", statusStyle);
-            GUILayout.Label($"投入量：{beadMelting.InputGrams:F3} g");
-            GUILayout.Label($"未融解のビーズ：{solid:F3} g");
-            GUILayout.Label($"スプーンに残った量（固化蝋も含む）：{liquid - poured:F3} g");
-            GUILayout.Label($"注いだ量（落下中を含む）：{poured:F3} g");
-            GUILayout.Label($"粒子化した蝋：{liquid:F3} g（うち再固化 {fluid.SolidCount * WaxBeadMelting.GramsPerParticle:F3} g）");
-            GUILayout.Label($"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）");
-            GUILayout.Label($"投入量との差：{difference:F3} g");
-            GUILayout.Label($"ビーズ温度（仮）：{beadMelting.Temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃");
-            GUILayout.Label($"加熱：{(beadMelting.Heating ? "入" : "切")}／{(paused ? "一時停止中" : "進行中")}");
-            GUILayout.Label($"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F3}g", wrappedLabelStyle);
-            GUILayout.Label("未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。", wrappedLabelStyle);
+            DrawLabel("蝋の流体試作 03-2 質量確認", statusStyle);
+            DrawLabel(meltingMassText.Get((beadMelting.InputGrams, beadMelting.SolidGrams, fluid.Count,
+                fluid.PouredCount, fluid.SolidCount, beadMelting.Temperature, beadMelting.Heating, paused), static v =>
+            {
+                decimal liquid = v.count * WaxBeadMelting.GramsPerParticle;
+                decimal poured = v.poured * WaxBeadMelting.GramsPerParticle;
+                decimal total = v.solid + liquid;
+                decimal difference = total - v.input;
+                return $"投入量：{v.input:F3} g\n未融解のビーズ：{v.solid:F3} g\n"
+                    + $"スプーンに残った量（固化蝋も含む）：{liquid - poured:F3} g\n注いだ量（落下中を含む）：{poured:F3} g\n"
+                    + $"粒子化した蝋：{liquid:F3} g（うち再固化 {v.solidCount * WaxBeadMelting.GramsPerParticle:F3} g）\n"
+                    + $"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）\n投入量との差：{difference:F3} g\n"
+                    + $"ビーズ温度（仮）：{v.temperature:F1}℃／融点（仮）{WaxBeadMelting.MeltingTemperature:F0}℃\n"
+                    + $"加熱：{(v.heating ? "入" : "切")}／{(v.paused ? "一時停止中" : "進行中")}";
+            }), wrappedLabelStyle);
+            DrawLabel(BeadMassGuideText, wrappedLabelStyle);
         }
 
         private void DrawColorTotals(GUIStyle wrappedLabelStyle)
@@ -87,17 +130,18 @@ namespace Sealingwax.Prototype
             long totalUnits = (long)(meltingMode
                 ? (beadMelting.HasBatch ? WaxBeadMelting.MaximumParticles : 0)
                 : fluid.Count + fluid.OffcutCount) * WaxParticleColor.Units;
-            decimal red = WaxParticleColor.Grams(expectedRed);
-            decimal gold = WaxParticleColor.Grams(totalUnits - expectedRed);
-            decimal error = WaxParticleColor.Grams(fluid.ColorErrorUnits);
-            // Include the un-emitted solid color in melting mode. A readback is compared with
-            // its own input snapshot, so newly emitted particles cannot produce a false error.
-            GUILayout.Label("04-1 色の総量（固形分＋液体分）", statusStyle);
-            GUILayout.Label($"赤：{red + error:F6} g（基準 {red:F6} g）");
-            GUILayout.Label($"金：{gold - error:F6} g（基準 {gold:F6} g）");
-            GUILayout.Label($"基準との差：赤 {error:F6}／金 {-error:F6} g");
-            GUILayout.Label($"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}");
-            GUILayout.Label(DoublePressActive
+            // Include the un-emitted solid color and use the error from the matching GPU snapshot.
+            DrawLabel("04-1 色の総量（固形分＋液体分）", statusStyle);
+            DrawLabel(colorTotalsText.Get((expectedRed, totalUnits, fluid.ColorErrorUnits), static v =>
+            {
+                decimal red = WaxParticleColor.Grams(v.red);
+                decimal gold = WaxParticleColor.Grams(v.total - v.red);
+                decimal error = WaxParticleColor.Grams(v.error);
+                return $"赤：{red + error:F6} g（基準 {red:F6} g）\n金：{gold - error:F6} g（基準 {gold:F6} g）\n"
+                    + $"基準との差：赤 {error:F6}／金 {-error:F6} g\n"
+                    + $"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}";
+            }), wrappedLabelStyle);
+            DrawLabel(DoublePressActive
                 ? "色の総量には、切り出し時に取り分けた端材も含みます。"
                 : "色は約0.2秒ごとに計測。液体分はスプーン内と注いだ分の両方を含みます。", wrappedLabelStyle);
         }
@@ -112,6 +156,7 @@ namespace Sealingwax.Prototype
         private void ResetMeasurements()
         {
             frameWindow.Clear();
+            nextFrameTimingDisplay = 0f;
             measuredResolution = demoCamera != null ? new Vector2Int(demoCamera.pixelWidth, demoCamera.pixelHeight) : Vector2Int.zero;
             measuredRenderScale = RenderScale;
             measuredVSync = QualitySettings.vSyncCount;
@@ -160,7 +205,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
-                + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. Solver decision pending human PC review.", this);
+                + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);
         }
     }
 }

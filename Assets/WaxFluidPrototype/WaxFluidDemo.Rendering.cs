@@ -107,12 +107,50 @@ namespace Sealingwax.Prototype
 
         private void CreateParticleGeometry()
         {
-            GameObject source = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            source.SetActive(false);
-            Mesh sphere = source.GetComponent<MeshFilter>().sharedMesh;
-            Destroy(source);
-            Vector3[] vertices = sphere.vertices;
-            int[] indices = sphere.GetIndices(0);
+            // The individual spheres are small even in the close-up. Smooth normals
+            // retain their shading with only 168 triangles per instance.
+            const int segments = 12;
+            const int latitudeSteps = 8;
+            var vertices = new Vector3[2 + (latitudeSteps - 1) * segments];
+            var indices = new int[6 * segments * (latitudeSteps - 1)];
+            vertices[0] = Vector3.up;
+            vertices[vertices.Length - 1] = Vector3.down;
+            for (int ring = 1; ring < latitudeSteps; ring++)
+            {
+                float polar = ring * Mathf.PI / latitudeSteps;
+                float radius = Mathf.Sin(polar);
+                float y = Mathf.Cos(polar);
+                for (int segment = 0; segment < segments; segment++)
+                {
+                    float angle = segment * 2f * Mathf.PI / segments;
+                    vertices[1 + (ring - 1) * segments + segment] =
+                        new Vector3(radius * Mathf.Cos(angle), y, radius * Mathf.Sin(angle));
+                }
+            }
+
+            int index = 0;
+            for (int segment = 0; segment < segments; segment++)
+            {
+                int next = (segment + 1) % segments;
+                AddTriangle(0, 1 + next, 1 + segment);
+                for (int ring = 0; ring < latitudeSteps - 2; ring++)
+                {
+                    int a = 1 + ring * segments + segment;
+                    int b = 1 + ring * segments + next;
+                    AddTriangle(a, b, a + segments);
+                    AddTriangle(b, b + segments, a + segments);
+                }
+                int bottom = 1 + (latitudeSteps - 2) * segments;
+                AddTriangle(bottom + segment, bottom + next, vertices.Length - 1);
+            }
+
+            void AddTriangle(int a, int b, int c)
+            {
+                indices[index++] = a;
+                indices[index++] = b;
+                indices[index++] = c;
+            }
+
             indexCount = indices.Length;
             sphereVertices = new GraphicsBuffer(GraphicsBuffer.Target.Structured, vertices.Length, sizeof(float) * 3);
             sphereVertices.SetData(vertices);

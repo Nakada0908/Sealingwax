@@ -10,9 +10,8 @@
 #pragma kernel ApplyViscosity
 #pragma kernel UpdateTemperature
 #pragma kernel MoveSpoon
-#pragma kernel PrepareColorExchange
 #pragma kernel ExchangeColors
-#pragma kernel ApplyColorExchange
+#pragma kernel CommitParticles
 #pragma kernel UpdateBubbles
 #pragma kernel MoveSpoonBubbles
 
@@ -37,12 +36,18 @@ RWStructuredBuffer<float> _Viscosity;
 
 int _ParticleCount;
 int _CellCount;
+int _ParticleCapacity;
+int _PreviousGridCount;
+int _ExchangeEnabled;
 int3 _GridSize;
 float3 _DomainMin;
 float3 _DomainMax;
 float _Spacing;
 float _Radius;
 float _Support;
+float _InverseSupport;
+float _InverseSupportSquared;
+float _GradientNormalization;
 float _InverseRestDensity;
 float _Step;
 float _Gravity;
@@ -69,7 +74,7 @@ float _StampRadius;
 float _GrooveWidth;
 float _GrooveDepth;
 float _StampHeight;
-float _StampTilt; // Radians around the z axis.
+float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
 int _MountedPartCount;
@@ -102,7 +107,7 @@ static const float PI = 3.14159265359;
 // -----------------------------------------------------------------------------
 int3 CellOf(float3 position)
 {
-    return clamp((int3)floor((position - _DomainMin) / _Support), 0, _GridSize - 1);
+    return clamp((int3)floor((position - _DomainMin) * _InverseSupport), 0, _GridSize - 1);
 }
 
 int Flatten(int3 cell)
@@ -110,20 +115,18 @@ int Flatten(int3 cell)
     return cell.x + _GridSize.x * (cell.y + _GridSize.y * cell.z);
 }
 
+// The common kernel factor cancels in viscosity and color exchange. PBF uses
+// the same dimensionless weight with its rest density expressed in those units.
 float Weight(float distanceSquared)
 {
-    float h2 = _Support * _Support;
-    float q = max(0.0, 1.0 - distanceSquared / h2);
-    float normalization = 315.0 / (64.0 * PI * h2 * _Support);
-    return normalization * q * q * q;
+    float q = max(0.0, 1.0 - distanceSquared * _InverseSupportSquared);
+    return q * q * q;
 }
 
-float3 Gradient(float3 offset, float distanceSquared)
+float3 DensityGradient(float3 offset, float distance)
 {
-    float distance = sqrt(distanceSquared);
-    float q = max(0.0, 1.0 - distance / _Support);
-    float normalization = -45.0 / (PI * pow(_Support, 4));
-    return normalization * q * q * offset / max(distance, 0.0001);
+    float q = max(0.0, 1.0 - distance * _InverseSupport);
+    return _GradientNormalization * q * q * offset / max(distance, 0.0001);
 }
 
 float SpoonFloor(float2 xz)
@@ -138,7 +141,7 @@ float StampCeiling(float3 position)
 {
     float2 xz = position.xz - float2(_StampOffset, 0.0);
     bool inGroove = abs(xz.x) < _GrooveWidth * 0.5 && dot(xz, xz) < _StampRadius * _StampRadius;
-    return _StampHeight + tan(_StampTilt) * xz.x - _Radius + (inGroove ? _GrooveDepth : 0.0);
+    return _StampHeight + _StampSlope * xz.x - _Radius + (inGroove ? _GrooveDepth : 0.0);
 }
 
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
@@ -237,9 +240,16 @@ void MoveSpoon(uint id : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void ClearGrid(uint id : SV_DispatchThreadID)
 {
-    if (id < (uint)_CellCount)
+    if (id >= (uint)_PreviousGridCount) return;
+    if (id == 0) _CellHeads[2 * _CellCount] = 0;
+    // Each occupied cell has exactly one tail. Its negative link encodes the
+    // cell to clear, including on the first step after a reset or count change.
+    int link = _Next[id];
+    if (link < 0)
     {
-        _CellHeads[id] = -1;
+        int cell = -1 - link;
+        _CellHeads[cell] = -1;
+        _CellHeads[cell + _CellCount] = -1;
     }
 }
 
@@ -254,7 +264,14 @@ void FillGrid(uint id : SV_DispatchThreadID)
     int previousHead;
     int cell = Flatten(CellOf(_Predicted[id].xyz));
     InterlockedExchange(_CellHeads[cell], (int)id, previousHead);
-    _Next[id] = previousHead;
+    _Next[id] = previousHead >= 0 ? previousHead : -1 - cell;
+    if (_ThermalState[id].z > 0.5)
+    {
+        InterlockedExchange(_CellHeads[cell + _CellCount], (int)id, previousHead);
+        _Next[id + _ParticleCapacity] = previousHead;
+        // Only the first solid inserted into a cell publishes its presence.
+        if (previousHead < 0) InterlockedOr(_CellHeads[2 * _CellCount], 1);
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -271,9 +288,10 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
         return;
     }
     float3 position = _Predicted[id].xyz;
-    float density = Weight(0.0);
+    float density = 1.0;
     float3 ownGradient = 0.0;
     float gradientSquares = 0.0;
+    bool hasSolids = _CellHeads[2 * _CellCount] != 0;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -290,10 +308,10 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
             if (neighbor != (int)id && d2 < _Support * _Support)
             {
                 density += Weight(d2);
-                float3 gradient = Gradient(offset, d2) * _InverseRestDensity;
+                float3 gradient = DensityGradient(offset, sqrt(d2));
                 ownGradient += gradient;
                 // 固化粒子の逆質量は0。ただし密度と液体自身の勾配には寄与する静止境界。
-                if (_ThermalState[neighbor].z < 0.5)
+                if (!hasSolids || _ThermalState[neighbor].z < 0.5)
                     gradientSquares += dot(gradient, gradient);
             }
             neighbor = _Next[neighbor];
@@ -319,8 +337,9 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
     float3 position = _Predicted[id].xyz;
     float3 correction = 0.0;
-    float referenceWeight = Weight(0.09 * _Support * _Support);
-    // The broad three-layer backing contracts abruptly with the usual pooling attraction.
+    static const float referenceWeight = 0.91 * 0.91 * 0.91;
+    float ownLambda = _Lambdas[id];
+    // The broad backing contracts abruptly with the usual pooling attraction.
     float cohesionStrength = _MountedPartCount > 0 ? 0.075 : 0.75;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
@@ -338,10 +357,12 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             if (neighbor != (int)id && d2 < _Support * _Support)
             {
                 float weightRatio = Weight(d2) / referenceWeight;
-                float repulsion = -0.006 * _Spacing * _Spacing * pow(weightRatio, 4);
-                float cohesion = cohesionStrength * _Spacing * _Spacing * saturate((sqrt(d2) / _Spacing - 0.95) / 0.45);
-                float pressure = _Lambdas[id] + _Lambdas[neighbor] + repulsion + cohesion;
-                correction += pressure * Gradient(offset, d2) * _InverseRestDensity;
+                float weightSquared = weightRatio * weightRatio;
+                float distance = sqrt(d2);
+                float repulsion = -0.006 * _Spacing * _Spacing * weightSquared * weightSquared;
+                float cohesion = cohesionStrength * _Spacing * _Spacing * saturate((distance / _Spacing - 0.95) / 0.45);
+                float pressure = ownLambda + _Lambdas[neighbor] + repulsion + cohesion;
+                correction += pressure * DensityGradient(offset, distance);
             }
             neighbor = _Next[neighbor];
         }
@@ -350,25 +371,30 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
     // 固液境界では密度補正だけに頼らず、固化粒子の衝突球から液体を押し出す。
     // 読み取りはこのパス中に変わらない _Predicted のみ。固定部に反作用を適用しない。
-    float3 candidate = position + correction;
-    for (int sz = first.z; sz <= last.z; sz++)
-    for (int sy = first.y; sy <= last.y; sy++)
-    for (int sx = first.x; sx <= last.x; sx++)
+    [branch]
+    if (_CellHeads[2 * _CellCount] != 0)
     {
-        int solid = _CellHeads[Flatten(int3(sx, sy, sz))];
-        while (solid >= 0)
+        float3 candidate = position + correction;
+        for (int sz = first.z; sz <= last.z; sz++)
+        for (int sy = first.y; sy <= last.y; sy++)
+        for (int sx = first.x; sx <= last.x; sx++)
         {
-            if (_ThermalState[solid].z > 0.5)
+            int solid = _CellHeads[Flatten(int3(sx, sy, sz)) + _CellCount];
+            while (solid >= 0)
             {
                 float3 offset = candidate - _Predicted[solid].xyz;
-                float distance = length(offset);
-                float3 normal = distance > 0.0001 ? offset / distance : float3(0.0, 1.0, 0.0);
-                candidate += normal * max(0.0, 2.0 * _Radius - distance);
+                float d2 = dot(offset, offset);
+                if (d2 < 4.0 * _Radius * _Radius)
+                {
+                    float distance = sqrt(d2);
+                    float3 normal = distance > 0.0001 ? offset / distance : float3(0.0, 1.0, 0.0);
+                    candidate += normal * (2.0 * _Radius - distance);
+                }
+                solid = _Next[solid + _ParticleCapacity];
             }
-            solid = _Next[solid];
         }
+        correction = candidate - position;
     }
-    correction = candidate - position;
     _Scratch[id] = float4(correction, 0.0);
 }
 
@@ -387,9 +413,10 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount)
     {
+        if (_ExchangeEnabled) _ColorDelta[id] = 0;
         _Scratch[id] = _ThermalState[id].z > 0.5 ? 0.0
             : float4((_Predicted[id].xyz - _Positions[id].xyz) / _Step, 0.0);
-        // ApplyViscosity を UAV 8個以下に保つため、最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
+        // 最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
         if (_SpoonActive && _Positions[id].w < 0.5 && _Predicted[id].w >= 0.5)
         {
             InterlockedAdd(_PourCount[0], 1);
@@ -457,8 +484,6 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
 
     if (_ThermalState[id].z > 0.5)
     {
-        // Commit the head's rigid shift after the bubble pass has seen both positions.
-        if (id < (uint)_MountedPartCount) _Positions[id] = _Predicted[id];
         _Velocities[id] = 0.0;
         return;
     }
@@ -467,7 +492,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     float3 position = _Predicted[id].xyz;
     float3 velocity = _Scratch[id].xyz;
     float3 exchange = 0.0;
-    float weightSum = Weight(0.0);
+    float neighborWeightSum = 0.0;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -485,16 +510,17 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
             {
                 float weight = Weight(d2);
                 exchange += weight * (_Scratch[neighbor].xyz - velocity);
-                weightSum += weight;
+                neighborWeightSum += weight;
             }
             neighbor = _Next[neighbor];
         }
     }
 
+    if (_ExchangeEnabled) _ColorWeights[id] = neighborWeightSum;
     float viscosity = _Viscosity[id];
     // 仮: 既存の減衰を μ=0.42 の基準とし、粘度に応じて連続的に変える。
     // XSPH だけでは一様な流れに差が出にくいため、既存の流動抵抗にも同じ係数を使う。
-    velocity = (velocity + viscosity * exchange / weightSum)
+    velocity = (velocity + viscosity * exchange / (1.0 + neighborWeightSum))
         * pow(float3(0.78, 0.92, 0.78), viscosity / 0.42);
     bool contained = _SpoonActive && _Predicted[id].w < 0.5;
     float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
@@ -509,41 +535,11 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     }
 
     _Velocities[id] = float4(velocity, 0.0);
-    _Positions[id] = _Predicted[id];
 }
 
 // -----------------------------------------------------------------------------
-// Conservative integer color exchange: prepare -> pairwise exchange -> apply.
-// -----------------------------------------------------------------------------
-// All three color passes use the same final neighbor grid. No positions or velocities are changed.
-[numthreads(64, 1, 1)]
-void PrepareColorExchange(uint id : SV_DispatchThreadID)
-{
-    if (id >= (uint)_ParticleCount)
-        return;
-    _ColorDelta[id] = 0;
-    float sum = 0.0;
-    float3 position = _Predicted[id].xyz;
-    int3 center = CellOf(position);
-    int3 first = max(0, center - 1);
-    int3 last = min(_GridSize - 1, center + 1);
-    for (int z = first.z; z <= last.z; z++)
-    for (int y = first.y; y <= last.y; y++)
-    for (int x = first.x; x <= last.x; x++)
-    {
-        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
-        while (neighbor >= 0)
-        {
-            float3 offset = position - _Predicted[neighbor].xyz;
-            float q = saturate(1.0 - dot(offset, offset) / (_Support * _Support));
-            if (neighbor != (int)id)
-                sum += q * q * q;
-            neighbor = _Next[neighbor];
-        }
-    }
-    _ColorWeights[id] = sum;
-}
-
+// Conservative integer color exchange. CalculateVelocity clears the deltas
+// and ApplyViscosity provides the final neighbor weights for liquid particles.
 float ColorStirringInfluence(uint id)
 {
     if (!_SpoonActive || !_StirrerActive || _Predicted[id].w >= 0.5)
@@ -556,10 +552,13 @@ float ColorStirringInfluence(uint id)
 [numthreads(64, 1, 1)]
 void ExchangeColors(uint id : SV_DispatchThreadID)
 {
-    if (id >= (uint)_ParticleCount)
+    if (id >= (uint)_ParticleCount || _ThermalState[id].z > 0.5)
         return;
     float3 position = _Predicted[id].xyz;
+    int red = _RedUnits[id];
+    float weightSum = _ColorWeights[id];
     float stirring = ColorStirringInfluence(id);
+    float stirSpeed = _SpoonActive && _StirrerActive ? saturate(length(_StirrerVelocity) / 24.0) : 0.0;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -572,22 +571,31 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
         {
             // Visit each unordered pair once and apply exactly opposite integer deltas.
             // 固化部の色も保持する。液体同士では従来の対称整数交換を継続する。
-            if (neighbor > (int)id && _ThermalState[id].z < 0.5 && _ThermalState[neighbor].z < 0.5)
+            if (neighbor > (int)id && _ThermalState[neighbor].z < 0.5)
             {
+                int difference = _RedUnits[neighbor] - red;
+                if (difference == 0)
+                {
+                    neighbor = _Next[neighbor];
+                    continue;
+                }
                 float3 offset = position - _Predicted[neighbor].xyz;
-                float q = saturate(1.0 - dot(offset, offset) / (_Support * _Support));
-                if (q > 0.0)
+                float weight = Weight(dot(offset, offset));
+                if (weight > 0.0)
                 {
                     // 仮: 棒の移動速度 24 mm/s で撹拌時の交換速度を最大にする。
-                    float agitation = max(stirring, ColorStirringInfluence(neighbor))
-                        * saturate(length(_StirrerVelocity) / 24.0);
+                    float agitation = stirSpeed > 0.0
+                        ? max(stirring, ColorStirringInfluence(neighbor)) * stirSpeed : 0.0;
                     float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
-                        * q * q * q / max(1.0, max(_ColorWeights[id], _ColorWeights[neighbor]));
+                        * weight / max(1.0, max(weightSum, _ColorWeights[neighbor]));
                     // Truncate towards zero. The symmetric denominator bounds each row sum by one,
                     // so red stays within its initial range without a clamp or float atomics.
-                    int transfer = (int)((_RedUnits[neighbor] - _RedUnits[id]) * fraction);
-                    InterlockedAdd(_ColorDelta[id], transfer);
-                    InterlockedAdd(_ColorDelta[neighbor], -transfer);
+                    int transfer = (int)(difference * fraction);
+                    if (transfer != 0)
+                    {
+                        InterlockedAdd(_ColorDelta[id], transfer);
+                        InterlockedAdd(_ColorDelta[neighbor], -transfer);
+                    }
                 }
             }
             neighbor = _Next[neighbor];
@@ -596,10 +604,18 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
 }
 
 [numthreads(64, 1, 1)]
-void ApplyColorExchange(uint id : SV_DispatchThreadID)
+void CommitParticles(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount)
-        _RedUnits[id] += _ColorDelta[id];
+    {
+        if (_ExchangeEnabled)
+        {
+            int delta = _ColorDelta[id];
+            if (delta != 0) _RedUnits[id] += delta;
+        }
+        // The bubble pass has already seen both old and final positions.
+        _Positions[id] = _Predicted[id];
+    }
 }
 
 #include "WaxBubbles.hlsl"

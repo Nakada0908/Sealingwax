@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -20,11 +21,15 @@ namespace Sealingwax.Prototype
 
     internal sealed partial class WaxFluidSimulation
     {
+        private static readonly ProfilerMarker BubbleReadbackWait = new("Wax fluid: sync readback (bubbles)");
+
         // 仮: 1仕込みにつき最大256件。脱出後も同じ番号で記録し、再利用しない。
         internal const int BubbleCapacity = 256;
         // 仮: 混ぜる時の粒子あたり発生頻度 (/秒)、縁を越える時の発生率、半径(mm)、浮上速度(mm/秒)。
-        internal const float BubbleStirringRate = 0.12f;
-        internal const float BubblePouringRate = 0.018f;
+        // Keep the default expected emissions per gram when the batch has more particles.
+        private const float RelativeParticleMass = (float)(WaxBeadMelting.GramsPerParticle / 0.001m);
+        internal const float BubbleStirringRate = 0.12f * RelativeParticleMass;
+        internal const float BubblePouringRate = 0.018f * RelativeParticleMass;
         internal const float BubbleMinimumRadius = 0.18f;
         internal const float BubbleMaximumRadius = 0.50f;
         internal const float BubbleRiseSpeed = 0.35f;
@@ -115,7 +120,7 @@ namespace Sealingwax.Prototype
 
         internal void ReadBubbles()
         {
-            Bubbles.GetData(BubbleSamples);
+            using (BubbleReadbackWait.Auto()) Bubbles.GetData(BubbleSamples);
             SummarizeBubbles();
         }
 

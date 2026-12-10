@@ -1,32 +1,76 @@
 using System;
+using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
     internal sealed partial class WaxFluidSimulation
     {
+        private static readonly ProfilerMarker AirReadbackWait = new("Wax fluid: sync readback (groove air)");
+
         internal readonly WaxTrappedAir TrappedAir = new();
         internal bool ClosedGrooveEnds { get; private set; }
         internal bool IsTrappedAirTrial { get; private set; }
         private Vector4[] airPositionReadback;
+        private AsyncGPUReadbackRequest airReadback;
+        private bool airReadbackPending;
+        private int airReadbackVersion;
+        private (int count, float height, float tilt, float offset) airReadbackSample;
 
         internal void SetClosedGrooveEnds(bool closed)
         {
             ClosedGrooveEnds = closed;
+            airReadbackVersion = -1;
             TrappedAir.Reset();
         }
 
-        // 計測専用の同期読み戻し。GUIは仮の0.2秒間隔と押し切り時だけ呼ぶ。
+        // 比較試験・閉塞・押し切り時など、測定の瞬間を固定する同期読み戻し。
         internal void MeasureTrappedAir(bool stampActive, float height, float tilt, float offset = 0f)
         {
+            airReadbackVersion = -1;
             if (!stampActive || spoonActive || Count == 0)
             {
                 TrappedAir.Reset();
                 return;
             }
             if (airPositionReadback == null) airPositionReadback = new Vector4[Capacity];
-            Positions.GetData(airPositionReadback, 0, 0, Count);
+            using (AirReadbackWait.Auto()) Positions.GetData(airPositionReadback, 0, 0, Count);
             TrappedAir.Sample(airPositionReadback, Count, GrooveWidth, ClosedGrooveEnds, height, tilt, offset);
+        }
+
+        internal bool UpdateOpenAirMeasurement(bool stampActive, bool sampleDue, float height, float tilt, float offset)
+        {
+            if (airReadbackPending && airReadback.done)
+            {
+                airReadbackPending = false;
+                if (stampActive && airReadbackVersion == stateVersion)
+                {
+                    if (airReadback.hasError)
+                    {
+                        MeasureTrappedAir(true, height, tilt, offset);
+                        return true;
+                    }
+                    var pose = airReadbackSample;
+                    airReadback.GetData<Vector4>().CopyTo(airPositionReadback);
+                    TrappedAir.Sample(airPositionReadback, pose.count, GrooveWidth, false, pose.height, pose.tilt, pose.offset);
+                }
+            }
+
+            if (!sampleDue || airReadbackPending) return false;
+            if (!stampActive || spoonActive || Count == 0)
+            {
+                TrappedAir.Reset();
+                return true;
+            }
+
+            // 通常の開放試験の途中計測では、GPUを待たず、採取時のヘッド姿勢と組み合わせる。
+            airPositionReadback ??= new Vector4[Capacity];
+            airReadbackSample = (Count, height, tilt, offset);
+            airReadbackVersion = stateVersion;
+            airReadback = AsyncGPUReadback.Request(Positions);
+            airReadbackPending = true;
+            return true;
         }
 
         internal void ResetTrappedAirTrial(bool closed)
@@ -34,16 +78,18 @@ namespace Sealingwax.Prototype
             ResetMelting();
             SetClosedGrooveEnds(closed);
             SetGrooveWidth(DefaultGrooveWidth);
-            // 仮: 封止と押し込みだけを比較する制御配置。15×25×4層＝1,500粒子＝1.5g。
+            // 仮: 封止と押し込みだけを比較する制御配置。6層で5,000粒子＝1.5g。
             // 蝋を落とす待ち時間で冷やさず、溝全長を覆った状態から既存PBFで押す。
             var points = new Vector4[WaxBeadMelting.MaximumParticles];
             var colors = new int[points.Length];
             int i = 0;
-            for (int y = 0; y < 4; y++)
-            for (int z = -12; z <= 12; z++)
-            for (int x = -7; x <= 7; x++)
+            for (int y = 0; y < 6; y++)
+            for (int z = 0; z < 40; z++)
+            for (int x = -10; x <= 10; x++)
             {
-                points[i] = new Vector4(x * Spacing, ParticleRadius + y * Spacing, z * Spacing, 1f);
+                // Omit only the outermost positions in the top layer to keep the groove covered.
+                if (y == 5 && (z == 0 || z == 39) && x != 0) continue;
+                points[i] = new Vector4(x * Spacing, ParticleRadius + y * Spacing, (z - 19.5f) * Spacing, 1f);
                 colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
                 i++;
             }

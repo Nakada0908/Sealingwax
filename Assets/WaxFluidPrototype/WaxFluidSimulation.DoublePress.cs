@@ -6,10 +6,11 @@ namespace Sealingwax.Prototype
 {
     internal sealed partial class WaxFluidSimulation
     {
-        // 仮: 裏打ちの隙間は粒子1層分。背景はヘッド径に近い3層の液滴として落とす。
+        // 仮: 裏打ちの隙間は粒子1層分。背景は元の質量と直径を目安に重ねて落とす。
         internal const float BackingGap = Spacing;
-        private const int BackgroundLayers = 3;
-        private const int BackgroundGridRadius = 10;
+        private const int BackgroundLayers = 5;
+        private const int BackgroundGridRadius = 15;
+        private const int BackgroundParticles = 3169; // 0.9507 g（元は0.951 g）。
         private const float BackgroundTemperature = 95f; // 仮: 押し切るまで流れるように高めに注ぐ。
         internal int MountedPartCount { get; private set; }
         internal int BackgroundCount { get; private set; }
@@ -80,12 +81,18 @@ namespace Sealingwax.Prototype
                 ? 0 : WaxParticleColor.Units;
             var positions = new List<Vector4>();
             for (int layer = 0; layer < BackgroundLayers; layer++)
-            for (int z = -BackgroundGridRadius; z <= BackgroundGridRadius; z++)
-            for (int x = -BackgroundGridRadius; x <= BackgroundGridRadius; x++)
             {
-                if (x * x + z * z > BackgroundGridRadius * BackgroundGridRadius) continue;
-                // 仮: 台から2粒子間隔の高さで注ぎ始める。
-                positions.Add(new Vector4(centerX + x * Spacing, ParticleRadius + (2 + layer) * Spacing, z * Spacing, 1f));
+                bool top = layer + 1 == BackgroundLayers;
+                int radius = top ? 11 : BackgroundGridRadius;
+                int radiusSquared = top ? 104 : radius * radius;
+                for (int z = -radius; z <= radius; z++)
+                for (int x = -radius; x <= radius; x++)
+                {
+                    if (x * x + z * z > radiusSquared) continue;
+                    // 台からの落下距離を維持する。最上層は中央に寄せる。
+                    positions.Add(new Vector4(centerX + x * Spacing,
+                        ParticleRadius + 2f * PreviousSpacing + layer * Spacing, z * Spacing, 1f));
+                }
             }
 
             int count = positions.Count;

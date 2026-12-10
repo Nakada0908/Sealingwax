@@ -4,6 +4,11 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        private readonly PanelText<(float fill, float rawFill, float volume, Vector3 center)> airSummaryText = new();
+        private readonly PanelText<(int section, float fill, float volume)>[] airSectionText =
+            new PanelText<(int section, float fill, float volume)>[WaxTrappedAir.Sections];
+        private readonly PanelText<(string open, string closed)> airComparisonText = new();
+
         private void StartTrappedAirTrial(bool closed)
         {
             meltingMode = false;
@@ -35,8 +40,16 @@ namespace Sealingwax.Prototype
 
         private void UpdateTrappedAirMeasurements()
         {
-            if (meltingMode || paused || simulatedTime < nextAirMeasurementTime) return;
-            MeasureTrappedAirNow();
+            if (meltingMode || paused) return;
+            bool sampleDue = simulatedTime >= nextAirMeasurementTime;
+            if (!fluid.ClosedGrooveEnds && !fluid.IsTrappedAirTrial && SystemInfo.supportsAsyncGPUReadback)
+            {
+                if (fluid.UpdateOpenAirMeasurement(stampHeight < RaisedStampHeight, sampleDue,
+                    stampHeight, stampTiltDegrees * Mathf.Deg2Rad, stampOffset))
+                    nextAirMeasurementTime = simulatedTime + AirMeasurementInterval;
+                return;
+            }
+            if (sampleDue) MeasureTrappedAirNow();
         }
 
         private void MeasureTrappedAirNow()
@@ -69,44 +82,49 @@ namespace Sealingwax.Prototype
 
         private void DrawTrappedAirControls(GUIStyle wrappedLabelStyle)
         {
-            GUILayout.Label("06-1 溝の空気（仮・計測表示方式）");
-            if (GUILayout.Button(fluid.ClosedGrooveEnds ? "空気の逃げ道：閉塞（切替・リセット）" : "空気の逃げ道：開放（切替・リセット）"))
+            DrawLabel("06-1 溝の空気（仮・計測表示方式）");
+            if (DrawButton(fluid.ClosedGrooveEnds ? "空気の逃げ道：閉塞（切替・リセット）" : "空気の逃げ道：開放（切替・リセット）"))
             {
                 fluid.SetClosedGrooveEnds(!fluid.ClosedGrooveEnds);
                 ResetTrial();
             }
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("開放試験を再生（1.5g）")) StartTrappedAirTrial(false);
-            if (GUILayout.Button("閉塞試験を再生（1.5g）")) StartTrappedAirTrial(true);
+            if (DrawButton("開放試験を再生（1.5g）")) StartTrappedAirTrial(false);
+            if (DrawButton("閉塞試験を再生（1.5g）")) StartTrappedAirTrial(true);
             GUILayout.EndHorizontal();
-            GUILayout.Label("比較ボタンは同じ配置・幅3mm・隙間2.3mm・水平・普通の速さで押します。", wrappedLabelStyle);
+            DrawLabel("比較ボタンは同じ配置・幅3mm・隙間2.3mm・水平・普通の速さで押します。", wrappedLabelStyle);
         }
 
         private void DrawTrappedAirStatus(GUIStyle wrappedLabelStyle, bool compact = false)
         {
             WaxTrappedAir air = fluid.TrappedAir;
-            GUILayout.Label($"06-1 空気の逃げ道：{(fluid.ClosedGrooveEnds ? "両端を閉塞" : "両端を開放")}（仮）");
+            DrawLabel(fluid.ClosedGrooveEnds ? "06-1 空気の逃げ道：両端を閉塞（仮）" : "06-1 空気の逃げ道：両端を開放（仮）");
             if (!air.HasSample)
             {
-                GUILayout.Label("ヘッドを下げると溝の充填と閉じ込め空気を計測します。", wrappedLabelStyle);
+                DrawLabel("ヘッドを下げると溝の充填と閉じ込め空気を計測します。", wrappedLabelStyle);
                 return;
             }
-            GUILayout.Label($"溝の有効充填率 {air.FillFraction:P1}／粒子だけの充填率 {air.RawFillFraction:P1}", wrappedLabelStyle);
-            Vector3 center = air.AirLocalCenter;
-            GUILayout.Label(air.AirVolume > 0f
-                ? $"閉じ込め空気 {air.AirVolume:F1}mm³／重心 横{center.x:F1}・長手{center.z:F1}・深さ{center.y:F1}mm"
-                : "閉じ込め空気 0.0mm³（外気への経路あり、または空気なし）", wrappedLabelStyle);
+            DrawLabel(airSummaryText.Get((air.FillFraction, air.RawFillFraction, air.AirVolume, air.AirLocalCenter),
+                static v => $"溝の有効充填率 {v.fill:P1}／粒子だけの充填率 {v.rawFill:P1}\n"
+                    + (v.volume > 0f
+                        ? $"閉じ込め空気 {v.volume:F1}mm³／重心 横{v.center.x:F1}・長手{v.center.z:F1}・深さ{v.center.y:F1}mm"
+                        : "閉じ込め空気 0.0mm³（外気への経路あり、または空気なし）")), wrappedLabelStyle);
             if (compact) return;
-            GUILayout.Label("欠けの場所：長手方向の負側→正側。深さは溝の入口から天井へ。体積・充填率は仮。", wrappedLabelStyle);
+            DrawLabel("欠けの場所：長手方向の負側→正側。深さは溝の入口から天井へ。体積・充填率は仮。", wrappedLabelStyle);
             for (int section = 0; section < WaxTrappedAir.Sections; section++)
             {
-                float start = -WaxFluidSimulation.StampRadius + 2f * WaxFluidSimulation.StampRadius * section / WaxTrappedAir.Sections;
-                float end = start + 2f * WaxFluidSimulation.StampRadius / WaxTrappedAir.Sections;
-                GUILayout.Label($"区画{section + 1}（長手{start:F1}～{end:F1}mm）：{air.SectionFill(section):P1}／空気 {air.SectionAir(section):F1}mm³");
+                airSectionText[section] ??= new();
+                DrawLabel(airSectionText[section].Get((section, air.SectionFill(section), air.SectionAir(section)), static v =>
+                {
+                    float start = -WaxFluidSimulation.StampRadius + 2f * WaxFluidSimulation.StampRadius * v.section / WaxTrappedAir.Sections;
+                    float end = start + 2f * WaxFluidSimulation.StampRadius / WaxTrappedAir.Sections;
+                    return $"区画{v.section + 1}（長手{start:F1}～{end:F1}mm）：{v.fill:P1}／空気 {v.volume:F1}mm³";
+                }), index: section);
             }
-            GUILayout.Label("両端のふたは計測モデル内の境界。空気区画を有効充填から除外し、粒子と表面形状は変更しません。", wrappedLabelStyle);
-            GUILayout.Label("閉鎖時の空気を半分に仮圧縮して保持。約0.2計算秒ごとの同期計測は負荷に含まれます。", wrappedLabelStyle);
-            GUILayout.Label($"直近の同量比較・開放：{lastOpenAirRecord ?? "未実施"}\n閉塞：{lastClosedAirRecord ?? "未実施"}", wrappedLabelStyle);
+            DrawLabel("両端のふたは計測モデル内の境界。空気区画を有効充填から除外し、粒子と表面形状は変更しません。", wrappedLabelStyle);
+            DrawLabel("閉鎖時の空気を半分に仮圧縮して保持。約0.2計算秒ごとの同期計測は負荷に含まれます。", wrappedLabelStyle);
+            DrawLabel(airComparisonText.Get((lastOpenAirRecord, lastClosedAirRecord), static v =>
+                $"直近の同量比較・開放：{v.open ?? "未実施"}\n閉塞：{v.closed ?? "未実施"}"), wrappedLabelStyle);
         }
     }
 }

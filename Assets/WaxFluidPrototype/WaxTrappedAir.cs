@@ -15,6 +15,10 @@ namespace Sealingwax.Prototype
         // 仮: 閉鎖時の空気は体積の半分まで圧縮され、天井側に残る。圧力計算は行わない。
         internal const float RemainingAirFraction = 0.5f;
 
+        private const float CoverageZOrigin = -WaxFluidSimulation.StampRadius - WaxCoverageRadius;
+        private readonly int[] coverageHeads = new int[Mathf.CeilToInt(-2f * CoverageZOrigin / WaxCoverageRadius) + 1];
+        private int[] coverageNext = Array.Empty<int>();
+
         private Vector3[] localPoints = Array.Empty<Vector3>();
         private float[] volumes = Array.Empty<float>();
         private bool[] occupied = Array.Empty<bool>();
@@ -57,6 +61,7 @@ namespace Sealingwax.Prototype
             float height, float tilt, float offset)
         {
             if (localPoints.Length == 0 || width != grooveWidth) BuildGrid(grooveWidth);
+            IndexCoverage(particles, count);
             Array.Clear(visited, 0, visited.Length);
             Array.Clear(nextTrapped, 0, nextTrapped.Length);
             float slope = Mathf.Tan(tilt);
@@ -64,7 +69,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < localPoints.Length; i++)
             {
                 Vector3 local = localPoints[i];
-                occupied[i] = Covered(particles, count, World(local, height, slope, offset));
+                occupied[i] = Covered(particles, World(local, height, slope, offset));
             }
             // 壁と天井は不通。下面は蝋または床で塞がれていない場所だけ外気につながる。
             // 開放端は大気へ通じる排気口、閉塞端は仮想のふた（計測モデル内の境界）。
@@ -75,7 +80,7 @@ namespace Sealingwax.Prototype
                 Vector3 mouth = localPoints[i];
                 mouth.y = -WaxFluidSimulation.Spacing * 0.5f; // 仮: 入口の半粒子間隔下で封止を調べる。
                 Vector3 worldMouth = World(mouth, height, slope, offset);
-                bool openMouth = y == 0 && worldMouth.y > 0f && !Covered(particles, count, worldMouth);
+                bool openMouth = y == 0 && worldMouth.y > 0f && !Covered(particles, worldMouth);
                 if (openMouth || (!closedEnds && (z == 0 || z == along - 1))) Enqueue(i, ref tail);
             }
             Flood(ref tail);
@@ -153,10 +158,30 @@ namespace Sealingwax.Prototype
             return center != 0 ? center : a.CompareTo(b);
         }
 
-        private static bool Covered(Vector4[] particles, int count, Vector3 point)
+        private static int CoverageBin(float z) => Mathf.FloorToInt((z - CoverageZOrigin) / WaxCoverageRadius);
+
+        private void IndexCoverage(Vector4[] particles, int count)
         {
-            float radiusSquared = WaxCoverageRadius * WaxCoverageRadius;
+            // All groove samples lie within the head radius in z. Particles outside
+            // this padded interval cannot pass the existing 3D coverage test.
+            Array.Fill(coverageHeads, -1);
+            if (coverageNext.Length < count) Array.Resize(ref coverageNext, count);
             for (int i = 0; i < count; i++)
+            {
+                int bin = CoverageBin(particles[i].z);
+                if (bin < 0 || bin >= coverageHeads.Length) continue;
+                coverageNext[i] = coverageHeads[bin];
+                coverageHeads[bin] = i;
+            }
+        }
+
+        private bool Covered(Vector4[] particles, Vector3 point)
+        {
+            const float radiusSquared = WaxCoverageRadius * WaxCoverageRadius;
+            int first = Mathf.Max(0, CoverageBin(point.z - WaxCoverageRadius));
+            int last = Mathf.Min(coverageHeads.Length - 1, CoverageBin(point.z + WaxCoverageRadius));
+            for (int bin = first; bin <= last; bin++)
+            for (int i = coverageHeads[bin]; i >= 0; i = coverageNext[i])
             {
                 Vector3 delta = (Vector3)particles[i] - point;
                 if (delta.sqrMagnitude <= radiusSquared) return true;

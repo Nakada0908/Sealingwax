@@ -6,8 +6,8 @@ namespace Sealingwax.Prototype
     internal sealed class WaxBeadMelting
     {
         internal const int BeadsPerBatch = 5;
-        // 仮置きの解像度: 1シールを既存の1,637粒容量内に収め、1粒子 = 0.001g にする。
-        internal const int ParticlesPerBead = 300;
+        // 0.75 mm 格子で1粒子 = 0.0003 g、1シール = 5,000粒子。
+        internal const int ParticlesPerBead = 1000;
         internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
         internal const decimal GramsPerBead = 0.3m; // 実測値。
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
@@ -16,7 +16,7 @@ namespace Sealingwax.Prototype
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
         internal const float MeltingTemperature = WaxThermalModel.MeltingTemperature;
         internal const float HeaterTemperature = WaxThermalModel.HeaterTemperature;
-        private const float MeltParticlesPerSecond = 30f;
+        private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
 
         private readonly int[] remaining = new int[BeadsPerBatch];
         private readonly float[] meltCredit = new float[BeadsPerBatch];

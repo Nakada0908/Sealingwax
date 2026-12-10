@@ -20,32 +20,36 @@ namespace Sealingwax.Prototype
         private int cutBubbleDrawCount;
         private Bounds cutDrawBounds;
 
+        private readonly PanelText<(Vector3 size, int part, int outside, int missing, int bubbles)> cutSummaryText = new();
+
         private void DrawCutPatternControls()
         {
-            GUILayout.Label("07-1 柄を切り出す（仮）");
+            DrawLabel("07-1 柄を切り出す（仮）");
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(cutPattern == WaxCutPattern.Groove ? "溝の帯（選択中）" : "溝の帯"))
+            if (DrawButton(cutPattern == WaxCutPattern.Groove ? "溝の帯（選択中）" : "溝の帯"))
                 cutPattern = WaxCutPattern.Groove;
-            if (GUILayout.Button(cutPattern == WaxCutPattern.Circle ? "ヘッドの円（選択中）" : "ヘッドの円"))
+            if (DrawButton(cutPattern == WaxCutPattern.Circle ? "ヘッドの円（選択中）" : "ヘッドの円"))
                 cutPattern = WaxCutPattern.Circle;
             GUILayout.EndHorizontal();
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !pressed && !releasing && stampHeight >= RaisedStampHeight;
-            if (GUILayout.Button("固まった蝋を切り出す")) CutWax();
+            if (DrawButton("固まった蝋を切り出す")) CutWax();
             GUI.enabled = enabled;
-            if (pressed || releasing) GUILayout.Label("冷やしてヘッドを上げると切り出せます。");
-            if (cutMessage != null) GUILayout.Label(cutMessage);
+            if (pressed || releasing) DrawLabel("冷やしてヘッドを上げると切り出せます。");
+            if (cutMessage != null) DrawLabel(cutMessage);
             if (cutResult == null) return;
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("切り出し前")) SetCutView(CutView.Original);
-            if (GUILayout.Button("パーツのみ")) SetCutView(CutView.Part);
-            if (GUILayout.Button("両方（左が切り出し前）")) SetCutView(CutView.Together);
+            if (DrawButton("切り出し前")) SetCutView(CutView.Original);
+            if (DrawButton("パーツのみ")) SetCutView(CutView.Part);
+            if (DrawButton("両方（左が切り出し前）")) SetCutView(CutView.Together);
             GUILayout.EndHorizontal();
             Vector3 size = cutResult.PartBounds.size + Vector3.one * (2f * VisualRadius);
-            GUILayout.Label($"外寸の目安 {size.x:F1} × {size.z:F1}mm／厚さ {size.y:F1}mm");
-            GUILayout.Label($"パーツ {cutResult.PartCount * WaxBeadMelting.GramsPerParticle:F3}g／外側 {(cutResult.Positions.Length - cutResult.PartCount) * WaxBeadMelting.GramsPerParticle:F3}g");
-            GUILayout.Label($"閉塞による欠け（計測）{cutResult.MissingCells.Length}区画／残留気泡 {cutResult.BubbleCount}個");
+            DrawLabel(cutSummaryText.Get((size, cutResult.PartCount, cutResult.Positions.Length - cutResult.PartCount,
+                cutResult.MissingCells.Length, cutResult.BubbleCount), static v =>
+                $"外寸の目安 {v.size.x:F1} × {v.size.z:F1}mm／厚さ {v.size.y:F1}mm\n"
+                + $"パーツ {v.part * WaxBeadMelting.GramsPerParticle:F3}g／外側 {v.outside * WaxBeadMelting.GramsPerParticle:F3}g\n"
+                + $"閉塞による欠け（計測）{v.missing}区画／残留気泡 {v.bubbles}個"), wrappedLabelStyle);
         }
 
         private void CutWax()

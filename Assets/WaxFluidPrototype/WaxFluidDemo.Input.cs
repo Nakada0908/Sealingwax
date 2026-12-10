@@ -41,6 +41,11 @@ namespace Sealingwax.Prototype
             {
                 ToggleDisplayMode();
             }
+            if (keyboard.mKey.wasPressedThisFrame)
+            {
+                DumpMeasurement("manual");
+                ResetMeasurements();
+            }
             // 近接確認では画面にある確認用ボタンと同じ操作だけを受け付ける。
             if (closeView)
             {
@@ -112,11 +117,6 @@ namespace Sealingwax.Prototype
                 {
                     AdjustSpoon(0f, PourOffsetStep);
                 }
-            }
-            if (keyboard.mKey.wasPressedThisFrame)
-            {
-                DumpMeasurement("manual");
-                ResetMeasurements();
             }
         }
     }

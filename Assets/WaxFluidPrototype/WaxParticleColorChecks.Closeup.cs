@@ -25,12 +25,13 @@ namespace Sealingwax.Prototype
             var particles = new Vector4[width * rows];
             var colors = new int[particles.Length];
             long expectedRed = 0;
+            const float pitch = WaxFluidSimulation.Spacing * (0.85f / WaxFluidSimulation.PreviousSpacing);
             for (int z = 0; z < rows; z++)
             for (int x = 0; x < width; x++)
             {
                 int index = z * width + x;
                 // 仮の制御配置。中央に高い一列を置き、左右を赤と金に分ける。
-                particles[index] = new Vector4((x - 5) * 0.85f, z == 4 ? 3.55f : 3f, (z - 4) * 0.85f, 0f);
+                particles[index] = new Vector4((x - 5) * pitch, z == 4 ? 3.55f : 3f, (z - 4) * pitch, 0f);
                 colors[index] = x < 5 ? WaxParticleColor.Units : 0;
                 expectedRed += colors[index];
             }

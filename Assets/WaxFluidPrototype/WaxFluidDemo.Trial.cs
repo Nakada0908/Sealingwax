@@ -40,6 +40,7 @@ namespace Sealingwax.Prototype
                 fluid.ReadThermalSummary();
                 if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
                     cutMissingCells = System.Array.Empty<Vector3>();
+                imprintMeasurement = null;
                 pressInitialTemperature = fluid.Temperature;
                 pressBeganAt = simulatedTime;
                 fullPressAt = -1f;
@@ -156,6 +157,7 @@ namespace Sealingwax.Prototype
         private void StartReheating(int side)
         {
             if (DoublePressActive) return;
+            imprintMeasurement = null;
             fluid.SetReheating(side);
             paused = false;
             accumulator = 0f;
@@ -178,6 +180,7 @@ namespace Sealingwax.Prototype
         {
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             ClearCutResult();
+            imprintMeasurement = null;
             cutMissingCells = System.Array.Empty<Vector3>();
             cutImprintOffset = null;
             cutImprintHeight = null;

@@ -22,27 +22,27 @@ namespace Sealingwax.Prototype
 
         private void DrawDoublePressControls()
         {
-            GUILayout.Label("07-2 パーツを戻して二度押し（仮）");
+            DrawLabel("07-2 パーツを戻して二度押し（仮）");
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !DoublePressActive && cutResult != null
                 && !pressed && !releasing && stampHeight >= RaisedStampHeight;
-            if (GUILayout.Button("パーツをヘッドにはめる")) MountCutPart();
+            if (DrawButton("パーツをヘッドにはめる")) MountCutPart();
             GUI.enabled = enabled;
             if (!DoublePressActive) return;
 
             if (fluid.MountedPartCount == 0)
             {
-                GUILayout.Label(releasing ? "ヘッドを上げています。" : "離型しました。二色の境目を確認できます。");
+                DrawLabel(releasing ? "ヘッドを上げています。" : "離型しました。二色の境目を確認できます。");
                 return;
             }
             GUI.enabled = enabled && fluid.BackgroundCount == 0;
-            if (GUILayout.Button("背景色の蝋を注ぐ")) fluid.TryPourBackground(stampOffset);
+            if (DrawButton("背景色の蝋を注ぐ")) fluid.TryPourBackground(stampOffset);
             GUI.enabled = enabled && fluid.BackgroundCount > 0 && !pressed;
-            if (GUILayout.Button("二度押しする")) TogglePress();
+            if (DrawButton("二度押しする")) TogglePress();
             GUI.enabled = enabled && pressed && fullPressAt >= 0f && fluid.CanReleaseHead;
-            if (GUILayout.Button("固まった封蝋からヘッドを上げる")) TogglePress();
+            if (DrawButton("固まった封蝋からヘッドを上げる")) TogglePress();
             GUI.enabled = enabled;
-            if (pressed && !fluid.CanReleaseHead) GUILayout.Label("ヘッドを下げたまま背景の蝋を冷やしています。");
+            if (pressed && !fluid.CanReleaseHead) DrawLabel("ヘッドを下げたまま背景の蝋を冷やしています。");
         }
 
         private void MountCutPart()
