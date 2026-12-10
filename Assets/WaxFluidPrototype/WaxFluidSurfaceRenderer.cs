@@ -10,6 +10,10 @@ namespace Sealingwax.Prototype
     // Runtime injection keeps the trial scene and renderer assets unchanged.
     internal sealed class WaxFluidSurfaceRenderer : IDisposable
     {
+        internal const int MaxCurvatureIterations = 16;
+        internal const float MaxDepthRadiusScale = 2f;
+        internal const int MaxNormalStepPixels = 4;
+
         private readonly Camera camera;
         private readonly Material material;
         private readonly SurfacePass pass;
@@ -20,6 +24,9 @@ namespace Sealingwax.Prototype
         internal float Gloss { get; set; } = 0.85f;
         internal float Rim { get; set; } = 0.8f;
         internal float Relief { get; set; } = 1f;
+        internal int CurvatureIterations { get; set; } = 8;
+        internal float DepthRadiusScale { get; set; } = 1.5f;
+        internal int NormalStepPixels { get; set; } = 2;
         internal string Error { get; }
 
         internal WaxFluidSurfaceRenderer(Camera camera, ComputeBuffer positions, ComputeBuffer redUnits)
@@ -43,6 +50,7 @@ namespace Sealingwax.Prototype
             material.SetColor("_WaxRed", WaxParticleColor.Red);
             material.SetColor("_WaxGold", WaxParticleColor.Gold);
             material.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
+            material.SetFloat("_WaxDepthDiscontinuity", WaxFluidSimulation.Spacing);
             pass = new SurfacePass(material, positions, redUnits);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
@@ -56,6 +64,7 @@ namespace Sealingwax.Prototype
             {
                 pass.ParticleCount = ParticleCount;
                 pass.SetFinish(Gloss, Rim, Relief);
+                pass.SetSmoothing(CurvatureIterations, DepthRadiusScale, NormalStepPixels);
                 renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
             }
         }
@@ -68,8 +77,18 @@ namespace Sealingwax.Prototype
 
         private sealed class SurfacePass : ScriptableRenderPass
         {
+            private const int ParticleDepthPass = 0;
+            private const int BilateralPass = 1;
+            private const int CompositePass = 2;
+            private const int DownsamplePass = 3;
+            private const int CurvaturePass = 4;
+
             private static readonly int DepthTexture = Shader.PropertyToID("_WaxDepthTexture");
+            private static readonly int NormalDepthTexture = Shader.PropertyToID("_WaxNormalDepthTexture");
             private static readonly int TexelSize = Shader.PropertyToID("_WaxTexelSize");
+            private static readonly int FlowTexelSize = Shader.PropertyToID("_WaxFlowTexelSize");
+            private static readonly int DepthRadius = Shader.PropertyToID("_WaxDepthRadius");
+            private static readonly int NormalStencilStep = Shader.PropertyToID("_WaxNormalStep");
             private static readonly int BlurStep = Shader.PropertyToID("_WaxBlurStep");
             private static readonly int BlurSigma = Shader.PropertyToID("_WaxBlurSigma");
             private static readonly int ColorBlurStep = Shader.PropertyToID("_WaxColorBlurStep");
@@ -81,7 +100,9 @@ namespace Sealingwax.Prototype
             private readonly MaterialPropertyBlock depthProperties = new();
             private readonly MaterialPropertyBlock horizontalProperties = new();
             private readonly MaterialPropertyBlock verticalProperties = new();
+            private readonly MaterialPropertyBlock flowProperties = new();
             private readonly MaterialPropertyBlock compositeProperties = new();
+            private int curvatureIterations;
 
             internal int ParticleCount { get; set; }
 
@@ -109,6 +130,14 @@ namespace Sealingwax.Prototype
                 compositeProperties.SetFloat(ReliefStrength, relief);
             }
 
+            internal void SetSmoothing(int iterations, float depthRadiusScale, int normalStep)
+            {
+                curvatureIterations = Mathf.Clamp(iterations, 0, MaxCurvatureIterations);
+                float radius = WaxFluidDemo.VisualRadius * Mathf.Clamp(depthRadiusScale, 1f, MaxDepthRadiusScale);
+                depthProperties.SetFloat(DepthRadius, radius);
+                compositeProperties.SetFloat(NormalStencilStep, Mathf.Clamp(normalStep, 1, MaxNormalStepPixels));
+            }
+
             private sealed class DepthData
             {
                 internal Material Material;
@@ -121,6 +150,7 @@ namespace Sealingwax.Prototype
                 internal Material Material;
                 internal MaterialPropertyBlock Properties;
                 internal TextureHandle Source;
+                internal TextureHandle NormalSource;
                 internal int ShaderPass;
             }
 
@@ -128,7 +158,7 @@ namespace Sealingwax.Prototype
             {
                 var resources = frameData.Get<UniversalResourceData>();
                 var cameraData = frameData.Get<UniversalCameraData>();
-                // Full camera resolution, no downsampling: small grooves are the subject of this test.
+                // Keep coverage, scene depth and wax color at the camera resolution.
                 var descriptor = new TextureDesc(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height)
                 {
                     name = "Wax raw eye depth",
@@ -141,12 +171,13 @@ namespace Sealingwax.Prototype
                     msaaSamples = MSAASamples.None
                 };
                 TextureHandle raw = graph.CreateTexture(descriptor);
-                // The two full-screen blur passes write every pixel, including zero for empty pixels.
+                // The full-screen passes write every pixel, including zero for empty pixels.
                 descriptor.clearBuffer = false;
                 descriptor.name = "Wax horizontal eye depth";
                 TextureHandle horizontal = graph.CreateTexture(descriptor);
                 descriptor.name = "Wax smoothed eye depth";
                 TextureHandle smoothed = graph.CreateTexture(descriptor);
+                TextureDesc flowDescriptor = descriptor;
                 descriptor.name = "Wax particle Z";
                 descriptor.colorFormat = GraphicsFormat.None;
                 descriptor.depthBufferBits = DepthBits.Depth32;
@@ -163,29 +194,41 @@ namespace Sealingwax.Prototype
                     builder.SetRenderFunc(static (DepthData draw, RasterGraphContext context) =>
                     {
                         // Analytic sphere billboards; no CPU readback or per-particle GameObjects.
-                        context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, 0,
+                        context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, ParticleDepthPass,
                             MeshTopology.Triangles, 6, draw.Count, draw.Properties);
                     });
                 }
 
                 Vector4 texels = new(1f / descriptor.width, 1f / descriptor.height, descriptor.width, descriptor.height);
-                // 仮置き: 9 taps per axis, support of one visual radius, range sigma of half a spacing.
-                // This renderer is for visual inspection, not an assertion that the solver resolves that detail.
-                float radiusPixels = Mathf.Clamp(WaxFluidDemo.VisualRadius * Mathf.Abs(cameraData.camera.projectionMatrix.m11)
-                    * descriptor.height * 0.5f, 1f, 24f);
-                ConfigureBlur(horizontalProperties, texels, new Vector4(texels.x * radiusPixels / 4f, 0f, 0f, 0f));
-                ConfigureBlur(verticalProperties, texels, new Vector4(0f, texels.y * radiusPixels / 4f, 0f, 0f));
-                AddScreenPass(graph, "Wax surface: bilateral horizontal", raw, horizontal, horizontalProperties, 1);
-                AddScreenPass(graph, "Wax surface: bilateral vertical", horizontal, smoothed, verticalProperties, 1);
+                float pixelsPerUnit = Mathf.Abs(cameraData.camera.projectionMatrix.m11) * descriptor.height * 0.5f;
+                // Span neighboring caps with the shape filter and keep the local color footprint.
+                float shapeSupport = Mathf.Max(1f, WaxFluidSimulation.Spacing * pixelsPerUnit);
+                float colorSupport = Mathf.Clamp(WaxFluidDemo.VisualRadius * pixelsPerUnit, 1f, 24f) * 0.25f;
+                ConfigureBlur(horizontalProperties, new Vector4(texels.x, 0f, 0f, 0f), shapeSupport, colorSupport);
+                ConfigureBlur(verticalProperties, new Vector4(0f, texels.y, 0f, 0f), shapeSupport, colorSupport);
+                AddScreenPass(graph, "Wax surface: bilateral horizontal", raw, horizontal, horizontalProperties, BilateralPass);
+                AddScreenPass(graph, "Wax surface: bilateral vertical", horizontal, smoothed, verticalProperties, BilateralPass);
 
                 compositeProperties.SetVector(TexelSize, texels);
+                TextureHandle normalDepth = smoothed;
+                if (curvatureIterations > 0)
+                {
+                    normalDepth = AddCurvatureFlow(graph, flowDescriptor, smoothed, texels);
+                }
+                else
+                {
+                    compositeProperties.SetVector(FlowTexelSize, Vector4.zero);
+                }
                 using (var builder = graph.AddRasterRenderPass<ScreenData>("Wax surface: normals and shade", out var data))
                 {
                     data.Material = material;
                     data.Properties = compositeProperties;
                     data.Source = smoothed;
-                    data.ShaderPass = 2;
+                    data.NormalSource = normalDepth;
+                    data.ShaderPass = CompositePass;
                     builder.UseTexture(smoothed, AccessFlags.Read);
+                    if (curvatureIterations > 0)
+                        builder.UseTexture(normalDepth, AccessFlags.Read);
                     // Preserve the scene outside the fluid silhouette and test/write real surface depth.
                     builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
                     builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
@@ -193,13 +236,37 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            private static void ConfigureBlur(MaterialPropertyBlock properties, Vector4 texels, Vector4 step)
+            private TextureHandle AddCurvatureFlow(RenderGraph graph, TextureDesc descriptor, TextureHandle smoothed,
+                Vector4 fullTexels)
             {
-                properties.SetVector(TexelSize, texels);
-                properties.SetVector(BlurStep, step);
+                // Two half-resolution targets, each storing eye depth and a valid-depth mask.
+                descriptor.width = (descriptor.width + 1) / 2;
+                descriptor.height = (descriptor.height + 1) / 2;
+                descriptor.name = "Wax curvature depth A";
+                TextureHandle current = graph.CreateTexture(descriptor);
+                descriptor.name = "Wax curvature depth B";
+                TextureHandle next = graph.CreateTexture(descriptor);
+                Vector4 flowTexels = new(1f / descriptor.width, 1f / descriptor.height, descriptor.width, descriptor.height);
+                flowProperties.SetVector(TexelSize, fullTexels);
+                flowProperties.SetVector(FlowTexelSize, flowTexels);
+                compositeProperties.SetVector(FlowTexelSize, flowTexels);
+
+                AddScreenPass(graph, "Wax surface: curvature downsample", smoothed, current, flowProperties, DownsamplePass);
+                for (int iteration = 0; iteration < curvatureIterations; iteration++)
+                {
+                    AddScreenPass(graph, "Wax surface: curvature flow", current, next, flowProperties, CurvaturePass);
+                    (current, next) = (next, current);
+                }
+                return current;
+            }
+
+            private static void ConfigureBlur(MaterialPropertyBlock properties, Vector4 axis, float shapeSupport,
+                float colorSupport)
+            {
+                properties.SetVector(BlurStep, axis * (shapeSupport / 4f));
                 properties.SetFloat(BlurSigma, WaxFluidSimulation.Spacing * 0.5f);
-                // 仮: 色の範囲は形状の1/4。赤成分の差0.12を境界の目安にして細い筋を残す。
-                properties.SetVector(ColorBlurStep, step * 0.25f);
+                // 赤成分の差0.12を境界の目安にして細い筋を残す。
+                properties.SetVector(ColorBlurStep, axis * (colorSupport / 4f));
                 properties.SetFloat(ColorBlurSigma, 0.12f);
             }
 
@@ -210,9 +277,10 @@ namespace Sealingwax.Prototype
                 data.Material = material;
                 data.Properties = properties;
                 data.Source = source;
+                data.NormalSource = default;
                 data.ShaderPass = shaderPass;
                 builder.UseTexture(source, AccessFlags.Read);
-                builder.SetRenderAttachment(destination, 0, AccessFlags.Write);
+                builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
                 builder.SetRenderFunc(static (ScreenData draw, RasterGraphContext context) => DrawScreen(draw, context));
             }
 
@@ -220,6 +288,8 @@ namespace Sealingwax.Prototype
             {
                 // Resolve the graph texture only during execution, not while recording the graph.
                 data.Properties.SetTexture(DepthTexture, (Texture)data.Source);
+                if (data.NormalSource.IsValid())
+                    data.Properties.SetTexture(NormalDepthTexture, (Texture)data.NormalSource);
                 context.cmd.DrawProcedural(Matrix4x4.identity, data.Material, data.ShaderPass,
                     MeshTopology.Triangles, 3, 1, data.Properties);
             }
