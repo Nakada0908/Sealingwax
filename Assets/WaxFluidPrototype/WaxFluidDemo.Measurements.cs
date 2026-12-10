@@ -198,11 +198,15 @@ namespace Sealingwax.Prototype
             string statistics = frameWindow.Count > 0
                 ? FormattableString.Invariant($"median_ms={timing.median:F3} p95_ms={timing.p95:F3} average_fps={timing.averageFps:F2} over_16.667ms={timing.overBudget} budget_minus_p95_ms={WaxFluidFrameWindow.BudgetMs - timing.p95:F3}")
                 : "median_ms=n/a p95_ms=n/a average_fps=n/a over_16.667ms=n/a budget_minus_p95_ms=n/a";
+            string surfaceSettings = surfaceMode
+                ? FormattableString.Invariant($"anisotropy={(ShowingCutBuffers ? 0f : surfaceRenderer.AnisotropyStrength):F2} curvature_iterations={surfaceRenderer.CurvatureIterations} depth_radius_scale={surfaceRenderer.DepthRadiusScale:F2} normal_step_px={surfaceRenderer.NormalStepPixels}\n")
+                : "";
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={(surfaceMode ? "surface" : "spheres")} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
+                + surfaceSettings
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);

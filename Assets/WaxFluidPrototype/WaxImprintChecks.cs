@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 #if UNITY_EDITOR
+using Unity.Collections;
 using UnityEditor;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 #endif
 
@@ -14,13 +18,15 @@ namespace Sealingwax.Prototype
 
         internal readonly int RaisedSections;
         internal readonly float MeanHeight;
+        internal readonly float MaxHeight;
         internal readonly float MeanWidth;
         internal bool Detected => RaisedSections >= 3;
 
-        private WaxImprintProfile(int raisedSections, float meanHeight, float meanWidth)
+        private WaxImprintProfile(int raisedSections, float meanHeight, float maxHeight, float meanWidth)
         {
             RaisedSections = raisedSections;
             MeanHeight = meanHeight;
+            MaxHeight = maxHeight;
             MeanWidth = meanWidth;
         }
 
@@ -34,10 +40,32 @@ namespace Sealingwax.Prototype
             return Measure(positions, fluid.GrooveWidth, offset, tilt);
         }
 
-        private static WaxImprintProfile Measure(Vector4[] positions, float width, float offset, float tilt)
+#if UNITY_EDITOR
+        internal static WaxImprintProfile ReadSurface(NativeArray<Vector2> pixels, int width, int height,
+            float halfSize, float cameraY, float grooveWidth)
+        {
+            // The validation camera looks straight down at the centered, level imprint.
+            float pixelSize = 2f * halfSize / height;
+            return Measure(SurfacePositions(), grooveWidth, 0f, 0f);
+
+            IEnumerable<Vector4> SurfacePositions()
+            {
+                for (int z = 0; z < height; z++)
+                for (int x = 0; x < width; x++)
+                {
+                    float depth = pixels[z * width + x].x;
+                    if (depth <= 0f) continue;
+                    yield return new Vector4((x + 0.5f - width * 0.5f) * pixelSize, cameraY - depth,
+                        (z + 0.5f - height * 0.5f) * pixelSize, 0f);
+                }
+            }
+        }
+#endif
+
+        private static WaxImprintProfile Measure(IEnumerable<Vector4> positions, float width, float offset, float tilt)
         {
             // Walk five transverse strips in the center of the stamp. Compare top
-            // particle centers against the higher of the two adjacent shoulders.
+            // heights against the higher of the two adjacent shoulders.
             int grooveBins = Mathf.Max(1, Mathf.CeilToInt(width / WaxFluidSimulation.Spacing));
             int bins = grooveBins + 4;
             float binWidth = width / grooveBins;
@@ -59,7 +87,7 @@ namespace Sealingwax.Prototype
             }
 
             int raisedSections = 0;
-            float heightTotal = 0f, widthTotal = 0f;
+            float heightTotal = 0f, maxHeight = 0f, widthTotal = 0f;
             for (int section = 0; section < SectionCount; section++)
             {
                 int index = section * bins;
@@ -77,6 +105,7 @@ namespace Sealingwax.Prototype
                     run = relief >= MinimumRelief ? run + 1 : 0;
                     longestRun = Mathf.Max(longestRun, run);
                 }
+                maxHeight = Mathf.Max(maxHeight, height);
                 float raisedWidth = longestRun * binWidth;
                 // Count a ridge only if at least half the designed width rises
                 // above both shoulders. A stray high particle cannot pass a 3 mm groove.
@@ -86,8 +115,8 @@ namespace Sealingwax.Prototype
                 widthTotal += raisedWidth;
             }
 
-            return raisedSections == 0 ? default
-                : new WaxImprintProfile(raisedSections, heightTotal / raisedSections, widthTotal / raisedSections);
+            float divisor = Mathf.Max(1, raisedSections);
+            return new WaxImprintProfile(raisedSections, heightTotal / divisor, maxHeight, widthTotal / divisor);
         }
     }
 
@@ -133,7 +162,71 @@ namespace Sealingwax.Prototype
                 && fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits,
                 "押印・離型で質量または色の総量が変わりました。");
             Require(profile.Detected, $"押印・固化・離型後の断面：{profile.Summary}");
-            Debug.Log($"解像度の検証に合格しました。幅3 mmの溝で{profile.Summary}。見え方は近接表示で確認してください。");
+            Debug.Log($"解像度の検証に合格しました。幅3 mmの溝で{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
+            ReportRenderedRelief(fluid);
+        }
+
+        private static void ReportRenderedRelief(WaxFluidSimulation fluid)
+        {
+            const int size = 512;
+            const float halfSize = 20f;
+            const float cameraY = 50f;
+            var cameraObject = new GameObject("押印後の凹凸 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32);
+            try
+            {
+                var camera = cameraObject.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.orthographic = true;
+                camera.orthographicSize = halfSize;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 100f;
+                camera.cullingMask = 0;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.allowHDR = false;
+                camera.allowMSAA = false;
+                camera.transform.SetPositionAndRotation(Vector3.up * cameraY, Quaternion.Euler(90f, 0f, 0f));
+                camera.targetTexture = target;
+                camera.GetUniversalAdditionalCameraData();
+
+                using var surface = new WaxFluidSurfaceRenderer(camera, fluid) { Enabled = true };
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                if (surface.Error != null || !SystemInfo.supportsAsyncGPUReadback
+                    || !RenderPipeline.SupportsRenderRequest(camera, request))
+                {
+                    Debug.LogWarning(surface.Error ?? "描画深度の計測には URP の検証カメラ描画と GPU 読み戻しが必要です。");
+                    return;
+                }
+                surface.EnableDepthCapture();
+
+                // Measure the actual composite depth with the same section rules, for visual tuning.
+                foreach (float strength in new[] { 0f, WaxFluidSurfaceRenderer.DefaultAnisotropyStrength })
+                {
+                    surface.AnisotropyStrength = strength;
+                    RenderPipeline.SubmitRenderRequest(camera, request);
+                    RenderTexture depth = surface.CapturedDepth;
+                    if (depth == null)
+                    {
+                        Debug.LogWarning("描画後の表面深度が見つかりません。");
+                        return;
+                    }
+                    var readback = AsyncGPUReadback.Request(depth);
+                    readback.WaitForCompletion();
+                    if (readback.hasError)
+                    {
+                        Debug.LogWarning("描画後の表面深度を読み取れません。");
+                        return;
+                    }
+                    var profile = WaxImprintProfile.ReadSurface(readback.GetData<Vector2>(), depth.width, depth.height,
+                        halfSize, cameraY, fluid.GrooveWidth);
+                    Debug.Log($"描画後の幅3 mm溝（異方性 {strength:F2}）：{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
         }
     }
 #endif

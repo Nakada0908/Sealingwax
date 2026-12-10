@@ -81,15 +81,23 @@ Shader "Sealingwax/Prototype Surface"
 
             StructuredBuffer<float4> _WaxPositions;
             StructuredBuffer<int> _WaxRedUnits;
+            struct SurfaceSplat
+            {
+                float4 axisX;
+                float4 axisY;
+                float4 axisZ;
+            };
+            StructuredBuffer<SurfaceSplat> _WaxSurfaceAnisotropy;
+            float _WaxAnisotropyStrength;
             float _VisualRadius;
             float _WaxDepthRadius;
 
             struct DepthVaryings
             {
                 float4 positionCS : SV_POSITION;
-                float2 offset : TEXCOORD0;
-                float3 centerVS : TEXCOORD1;
-                nointerpolation float red : TEXCOORD2;
+                float2 disk : TEXCOORD0;
+                nointerpolation float2 centerDepthAndRed : TEXCOORD1;
+                nointerpolation float4 cap : TEXCOORD2; // xy: depth slope, z: half chord, w: depth bias.
             };
 
             DepthVaryings DepthVertex(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
@@ -99,10 +107,43 @@ Shader "Sealingwax/Prototype Surface"
                     float2(-1, -1), float2(1, 1), float2(1, -1)
                 };
                 DepthVaryings output;
-                output.offset = corners[vertexID] * _WaxDepthRadius;
-                output.centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
-                output.positionCS = mul(UNITY_MATRIX_P, float4(output.centerVS + float3(output.offset, 0), 1));
-                output.red = _WaxRedUnits[instanceID] * _WaxColorUnitInverse;
+                output.disk = corners[vertexID];
+                float2 offset = output.disk * _WaxDepthRadius;
+                output.cap = float4(0.0, 0.0, _WaxDepthRadius, _WaxDepthRadius - _VisualRadius);
+                [branch]
+                if (_WaxAnisotropyStrength > 0.0)
+                {
+                    SurfaceSplat splat = _WaxSurfaceAnisotropy[instanceID];
+                    float3 radiusDelta = float3(splat.axisX.w, splat.axisY.w, splat.axisZ.w);
+                    [branch]
+                    if (any(radiusDelta != 0.0))
+                    {
+                        float3 radii = _WaxDepthRadius * (1.0 + _WaxAnisotropyStrength * radiusDelta);
+                        float3 axisX = mul((float3x3)UNITY_MATRIX_V, splat.axisX.xyz) * radii.x;
+                        float3 axisY = mul((float3x3)UNITY_MATRIX_V, splat.axisY.xyz) * radii.y;
+                        float3 axisZ = mul((float3x3)UNITY_MATRIX_V, splat.axisZ.xyz) * radii.z;
+                        float3 viewX = float3(axisX.x, axisY.x, axisZ.x);
+                        float3 viewY = float3(axisX.y, axisY.y, axisZ.y);
+                        float3 viewZ = float3(axisX.z, axisY.z, axisZ.z);
+
+                        // Factor the projected ellipse in view XY and complete the square
+                        // along the orthographic ray. The quad corners enclose its unit disk.
+                        float width = length(viewX);
+                        float3 diskX = viewX / width;
+                        float skew = dot(viewY, diskX);
+                        float3 diskY = viewY - skew * diskX;
+                        float height = length(diskY);
+                        diskY /= height;
+                        offset = float2(width * output.disk.x, dot(float2(skew, height), output.disk));
+                        float2 slope = float2(dot(viewZ, diskX), dot(viewZ, diskY));
+                        float depthRadius = length(viewZ);
+                        float halfChord = sqrt(max(0.0, dot(viewZ, viewZ) - dot(slope, slope)));
+                        output.cap = float4(slope, halfChord, depthRadius - _VisualRadius);
+                    }
+                }
+                float3 centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
+                output.positionCS = mul(UNITY_MATRIX_P, float4(centerVS + float3(offset, 0.0), 1.0));
+                output.centerDepthAndRed = float2(-centerVS.z, _WaxRedUnits[instanceID] * _WaxColorUnitInverse);
                 return output;
             }
 
@@ -114,13 +155,13 @@ Shader "Sealingwax/Prototype Surface"
 
             DepthOutput DepthFragment(DepthVaryings input)
             {
-                float sphereZ2 = _WaxDepthRadius * _WaxDepthRadius - dot(input.offset, input.offset);
-                clip(sphereZ2);
-                // Widen the cap while keeping its peak at the original depth for head occlusion.
-                float cap = sqrt(max(0.0, sphereZ2)) - (_WaxDepthRadius - _VisualRadius);
-                float eyeDepth = -(input.centerVS.z + cap);
+                float remaining = 1.0 - dot(input.disk, input.disk);
+                clip(remaining);
+                // Take the front root and keep the peak at the visual radius for head occlusion.
+                float cap = dot(input.cap.xy, input.disk) + input.cap.z * sqrt(max(0.0, remaining)) - input.cap.w;
+                float eyeDepth = input.centerDepthAndRed.x - cap;
                 DepthOutput output;
-                output.depthAndColor = float2(eyeDepth, input.red);
+                output.depthAndColor = float2(eyeDepth, input.centerDepthAndRed.y);
                 output.depth = DeviceDepth(eyeDepth);
                 return output;
             }
@@ -183,7 +224,7 @@ Shader "Sealingwax/Prototype Surface"
                         weights.g += colorWeight;
                     }
                 }
-                // 仮: retain the sphere-cap depth near the silhouette so the filter does not flatten the lip.
+                // Retain the splat depth near the silhouette so the filter does not flatten the lip.
                 rimWeight *= _WaxRim;
                 sum.r += rimWeight * center.r;
                 weights.r += rimWeight;

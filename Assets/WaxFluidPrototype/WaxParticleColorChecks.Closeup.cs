@@ -86,8 +86,7 @@ namespace Sealingwax.Prototype
                 camera.targetTexture = target;
                 camera.GetUniversalAdditionalCameraData();
 
-                using var surface = new WaxFluidSurfaceRenderer(camera, fluid.Positions, fluid.RedUnits)
-                    { Enabled = true, ParticleCount = fluid.Count, Gloss = 0f };
+                using var surface = new WaxFluidSurfaceRenderer(camera, fluid) { Enabled = true, Gloss = 0f };
                 Require(surface.Error == null, surface.Error);
                 Shader bubbleShader = Resources.Load<Shader>("WaxBubbles");
                 Require(bubbleShader != null && bubbleShader.isSupported && !ShaderUtil.ShaderHasError(bubbleShader),

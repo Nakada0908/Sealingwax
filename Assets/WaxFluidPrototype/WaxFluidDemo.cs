@@ -124,7 +124,7 @@ namespace Sealingwax.Prototype
                 emitMeltedParticles = (bead, first, count) => meltingStage.Emit(bead, first, count, beadMelting.Temperature);
                 CreateParticleGeometry();
                 CreateBubbleDisplay();
-                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid.Positions, fluid.RedUnits);
+                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
                 ResetMeasurements();
             }
             catch (Exception error)

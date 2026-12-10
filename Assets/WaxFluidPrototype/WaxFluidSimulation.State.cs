@@ -239,6 +239,7 @@ namespace Sealingwax.Prototype
             Count = count;
             particleGroups = (count + ThreadsPerGroup - 1) / ThreadsPerGroup;
             solver.SetInt("_ParticleCount", count);
+            surfaceGridCurrent = surfaceAnisotropyCurrent = false;
         }
 
         private void CreateInitialState(bool lowAmount = false)

@@ -13,13 +13,15 @@ namespace Sealingwax.Prototype
         internal const int MaxCurvatureIterations = 32;
         internal const float MaxDepthRadiusScale = 2.25f;
         internal const int MaxNormalStepPixels = 6;
+        internal const float DefaultAnisotropyStrength = 1f;
 
         private readonly Camera camera;
+        private readonly WaxFluidSimulation fluid;
         private readonly Material material;
         private readonly SurfacePass pass;
+        private int cutParticleCount;
 
         internal bool Enabled { get; set; }
-        internal int ParticleCount { get; set; }
         // 仮: 近接確認で調整する初期値。描画パスにだけ渡す。
         internal float Gloss { get; set; } = 0.85f;
         internal float Rim { get; set; } = 0.3f;
@@ -27,11 +29,13 @@ namespace Sealingwax.Prototype
         internal int CurvatureIterations { get; set; } = 24;
         internal float DepthRadiusScale { get; set; } = 2f;
         internal int NormalStepPixels { get; set; } = 1;
+        internal float AnisotropyStrength { get; set; } = DefaultAnisotropyStrength;
         internal string Error { get; }
 
-        internal WaxFluidSurfaceRenderer(Camera camera, ComputeBuffer positions, ComputeBuffer redUnits)
+        internal WaxFluidSurfaceRenderer(Camera camera, WaxFluidSimulation fluid)
         {
             this.camera = camera;
+            this.fluid = fluid;
             var settings = GraphicsSettings.GetRenderPipelineSettings<RenderGraphSettings>();
             Shader shader = Resources.Load<Shader>("WaxFluidSurface");
             if (settings == null || settings.enableRenderCompatibilityMode)
@@ -52,20 +56,33 @@ namespace Sealingwax.Prototype
             material.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
             material.SetFloat("_WaxDepthDiscontinuity", WaxFluidSimulation.Spacing * 1.25f);
             material.SetFloat("_WaxColorDepthSigma", WaxFluidSimulation.Spacing * 0.5f);
-            pass = new SurfacePass(material, positions, redUnits);
+            pass = new SurfacePass(material, fluid);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
 
-        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits)
-            => pass?.SetParticleBuffers(positions, redUnits);
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount)
+        {
+            cutParticleCount = cutCount;
+            pass?.SetParticleBuffers(positions, redUnits);
+        }
+
+#if UNITY_EDITOR
+        internal void EnableDepthCapture() => pass.CaptureDepth = true;
+        internal RenderTexture CapturedDepth => pass.CapturedDepth?.rt;
+#endif
 
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
-            if (Enabled && renderingCamera == camera && ParticleCount > 0)
+            int count = cutParticleCount > 0 ? cutParticleCount : fluid.Count;
+            if (Enabled && renderingCamera == camera && count > 0)
             {
-                pass.ParticleCount = ParticleCount;
+                // Cut display copies have their own indexing. The demo's live views are orthographic.
+                float anisotropy = cutParticleCount == 0 && renderingCamera.orthographic
+                    ? Mathf.Clamp01(AnisotropyStrength) : 0f;
+                if (anisotropy > 0f) fluid.UpdateSurfaceAnisotropy();
+                pass.ParticleCount = count;
                 pass.SetFinish(Gloss, Rim, Relief);
-                pass.SetSmoothing(CurvatureIterations, DepthRadiusScale, NormalStepPixels);
+                pass.SetSmoothing(CurvatureIterations, DepthRadiusScale, NormalStepPixels, anisotropy);
                 renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
             }
         }
@@ -73,6 +90,9 @@ namespace Sealingwax.Prototype
         public void Dispose()
         {
             RenderPipelineManager.beginCameraRendering -= BeginCamera;
+#if UNITY_EDITOR
+            pass?.CapturedDepth?.Release();
+#endif
             CoreUtils.Destroy(material);
         }
 
@@ -90,6 +110,7 @@ namespace Sealingwax.Prototype
             private static readonly int FlowTexelSize = Shader.PropertyToID("_WaxFlowTexelSize");
             private static readonly int FlowStep = Shader.PropertyToID("_WaxFlowStep");
             private static readonly int DepthRadius = Shader.PropertyToID("_WaxDepthRadius");
+            private static readonly int Anisotropy = Shader.PropertyToID("_WaxAnisotropyStrength");
             private static readonly int NormalStencilStep = Shader.PropertyToID("_WaxNormalStep");
             private static readonly int BlurStep = Shader.PropertyToID("_WaxBlurStep");
             private static readonly int BlurSigma = Shader.PropertyToID("_WaxBlurSigma");
@@ -108,14 +129,19 @@ namespace Sealingwax.Prototype
             private int curvatureIterations;
 
             internal int ParticleCount { get; set; }
+#if UNITY_EDITOR
+            internal bool CaptureDepth { get; set; }
+            internal RTHandle CapturedDepth;
+#endif
 
-            internal SurfacePass(Material material, ComputeBuffer positions, ComputeBuffer redUnits)
+            internal SurfacePass(Material material, WaxFluidSimulation fluid)
             {
                 this.material = material;
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 // All passes share the camera's offscreen projection/UV orientation, even without post FX.
                 requiresIntermediateTexture = true;
-                SetParticleBuffers(positions, redUnits);
+                SetParticleBuffers(fluid.Positions, fluid.RedUnits);
+                depthProperties.SetBuffer("_WaxSurfaceAnisotropy", fluid.SurfaceAnisotropy);
                 depthProperties.SetFloat("_VisualRadius", WaxFluidDemo.VisualRadius);
             }
 
@@ -133,11 +159,12 @@ namespace Sealingwax.Prototype
                 compositeProperties.SetFloat(ReliefStrength, relief);
             }
 
-            internal void SetSmoothing(int iterations, float depthRadiusScale, int normalStep)
+            internal void SetSmoothing(int iterations, float depthRadiusScale, int normalStep, float anisotropy)
             {
                 curvatureIterations = Mathf.Clamp(iterations, 0, MaxCurvatureIterations);
                 float radius = WaxFluidDemo.VisualRadius * Mathf.Clamp(depthRadiusScale, 1f, MaxDepthRadiusScale);
                 depthProperties.SetFloat(DepthRadius, radius);
+                depthProperties.SetFloat(Anisotropy, anisotropy);
                 compositeProperties.SetFloat(NormalStencilStep, Mathf.Clamp(normalStep, 1, MaxNormalStepPixels));
             }
 
@@ -179,7 +206,18 @@ namespace Sealingwax.Prototype
                 descriptor.name = "Wax horizontal eye depth";
                 TextureHandle horizontal = graph.CreateTexture(descriptor);
                 descriptor.name = "Wax smoothed eye depth";
-                TextureHandle smoothed = graph.CreateTexture(descriptor);
+                TextureHandle smoothed;
+#if UNITY_EDITOR
+                if (CaptureDepth)
+                {
+                    RenderingUtils.ReAllocateHandleIfNeeded(ref CapturedDepth, descriptor, "Wax imprint eye depth");
+                    smoothed = graph.ImportTexture(CapturedDepth);
+                }
+                else
+#endif
+                {
+                    smoothed = graph.CreateTexture(descriptor);
+                }
                 TextureDesc flowDescriptor = descriptor;
                 descriptor.name = "Wax particle Z";
                 descriptor.colorFormat = GraphicsFormat.None;
@@ -196,7 +234,7 @@ namespace Sealingwax.Prototype
                     builder.SetRenderAttachmentDepth(particleZ, AccessFlags.Write);
                     builder.SetRenderFunc(static (DepthData draw, RasterGraphContext context) =>
                     {
-                        // Analytic sphere billboards; no CPU readback or per-particle GameObjects.
+                        // Analytic particle billboards; no CPU readback or per-particle GameObjects.
                         context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, ParticleDepthPass,
                             MeshTopology.Triangles, 6, draw.Count, draw.Properties);
                     });
