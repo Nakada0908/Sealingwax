@@ -13,6 +13,8 @@ namespace Sealingwax.Prototype
         internal const float Spacing = 0.75f;
         internal const float ParticleRadius = Spacing * (0.53f / PreviousSpacing);
         internal const float StampRadius = 12.5f;
+        internal const float ReferencePressGap = 2.3f;
+        internal const float RimPressGap = 1.8f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
         // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。

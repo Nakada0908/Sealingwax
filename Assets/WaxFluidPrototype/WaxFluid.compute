@@ -71,6 +71,8 @@ int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 �
 float _ReheatTemperature;
 float _ReheatExchange;
 float _StampRadius;
+float _ReferencePressGap;
+float _RimPressGap;
 float _GrooveWidth;
 float _GrooveDepth;
 float _StampHeight;
@@ -137,11 +139,16 @@ float SpoonFloor(float2 xz)
         + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
 }
 
+float StampRecess(float2 stampXZ)
+{
+    bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5 && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
+    return inGroove ? _GrooveDepth : 0.0;
+}
+
 float StampCeiling(float3 position)
 {
-    float2 xz = position.xz - float2(_StampOffset, 0.0);
-    bool inGroove = abs(xz.x) < _GrooveWidth * 0.5 && dot(xz, xz) < _StampRadius * _StampRadius;
-    return _StampHeight + _StampSlope * xz.x - _Radius + (inGroove ? _GrooveDepth : 0.0);
+    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    return _StampHeight + _StampSlope * stampXZ.x - _Radius + StampRecess(stampXZ);
 }
 
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
@@ -369,6 +376,19 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
 
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
+    float limit = _StampRadius + _Radius;
+    if (_StampActive && _MountedPartCount == 0 && _HeadLift <= 0.0
+        && _StampHeight - abs(_StampSlope) * limit - _DomainMin.y < _ReferencePressGap)
+    {
+        float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+        if (dot(stampXZ, stampXZ) < limit * limit)
+        {
+            // In a shallow gap, soften vertical PBF corrections and keep the lateral pressure
+            // that drives wax out from under the head. Solid contacts are resolved below.
+            float gap = _StampHeight + _StampSlope * stampXZ.x + StampRecess(stampXZ) - _DomainMin.y;
+            correction.y *= lerp(0.55, 1.0, smoothstep(_RimPressGap, _ReferencePressGap, gap));
+        }
+    }
     // 固液境界では密度補正だけに頼らず、固化粒子の衝突球から液体を押し出す。
     // 読み取りはこのパス中に変わらない _Predicted のみ。固定部に反作用を適用しない。
     [branch]

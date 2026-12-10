@@ -355,7 +355,7 @@ namespace Sealingwax.Prototype
                 DrawLabel($"深度半径 {surfaceRenderer.DepthRadiusScale:F2}倍");
                 surfaceRenderer.DepthRadiusScale = GUILayout.HorizontalSlider(
                     surfaceRenderer.DepthRadiusScale, 1f, WaxFluidSurfaceRenderer.MaxDepthRadiusScale);
-                DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px");
+                DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px（大きいほど滑らか）");
                 surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
                     surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
                 GUILayout.EndHorizontal();
