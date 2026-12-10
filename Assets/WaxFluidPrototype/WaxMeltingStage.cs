@@ -7,12 +7,13 @@ namespace Sealingwax.Prototype
     // All melting props are created at runtime; no scene or prefab edits are required.
     internal sealed class WaxMeltingStage : IDisposable
     {
-        // 仮置きのビーズ配置・形状 (mm)。300粒分の格子を丸く切り出して使用する。
-        private const float BeadRingRadius = 8.8f;
+        // 仮置きのビーズの接地点と見た目の半径 (mm)。
+        private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
         private readonly GameObject root;
         private readonly GameObject[] beads = new GameObject[WaxBeadMelting.BeadsPerBatch];
-        private readonly Vector3[] centers = new Vector3[WaxBeadMelting.BeadsPerBatch];
+        private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
+        private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] particleOffsets;
         private readonly Vector4[] emission = new Vector4[WaxBeadMelting.ParticlesPerBead];
         private readonly int[] emissionColors = new int[WaxBeadMelting.ParticlesPerBead];
@@ -58,11 +59,13 @@ namespace Sealingwax.Prototype
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 float angle = 2f * Mathf.PI * bead / beads.Length;
-                centers[bead] = new Vector3(Mathf.Cos(angle) * BeadRingRadius,
-                    Floor(BeadRingRadius) + BeadRadius + 1f, Mathf.Sin(angle) * BeadRingRadius);
+                float x = Mathf.Cos(angle) * BeadContactRingRadius;
+                float z = Mathf.Sin(angle) * BeadContactRingRadius;
+                beadContacts[bead] = new Vector3(x, Floor(BeadContactRingRadius), z);
+                beadNormals[bead] = new Vector3(-2f * WaxFluidSimulation.SpoonCurvature * x, 1f,
+                    -2f * WaxFluidSimulation.SpoonCurvature * z).normalized;
                 beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere,
                     WaxParticleColor.BeadRedUnits(bead) > 0 ? beadMaterial : goldBeadMaterial);
-                beads[bead].transform.localPosition = centers[bead];
                 beads[bead].SetActive(false);
             }
             particleOffsets = CreateParticleOffsets();
@@ -87,7 +90,8 @@ namespace Sealingwax.Prototype
                 float fraction = remaining / (float)WaxBeadMelting.ParticlesPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
                 beads[bead].transform.localScale = Vector3.one * (2f * radius);
-                beads[bead].transform.localPosition = centers[bead] - Vector3.up * (BeadRadius - radius);
+                // Keep the sphere tangent to the tilted bowl surface as its radius shrinks.
+                beads[bead].transform.localPosition = beadContacts[bead] + radius * beadNormals[bead];
             }
         }
 
@@ -114,9 +118,18 @@ namespace Sealingwax.Prototype
 
         internal bool Emit(int bead, int first, int count, float temperature)
         {
+            Vector3 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
+            float firstLayer = particleOffsets[first].y;
             for (int i = 0; i < count; i++)
             {
-                Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(centers[bead] + particleOffsets[first + i]);
+                Vector3 local = beadCenter + particleOffsets[first + i];
+                float radiusSquared = local.x * local.x + local.z * local.z;
+                const float curvature = WaxFluidSimulation.SpoonCurvature;
+                // Release each layer at the spoon floor, offset by the collision radius like SpoonFloor.
+                local.y = WaxFluidSimulation.SpoonBaseHeight + curvature * radiusSquared
+                    + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * radiusSquared)
+                    + (particleOffsets[first + i].y - firstLayer);
+                Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = WaxParticleColor.BeadRedUnits(bead);
             }

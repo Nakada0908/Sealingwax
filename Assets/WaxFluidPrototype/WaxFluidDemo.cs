@@ -28,11 +28,12 @@ namespace Sealingwax.Prototype
         private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
-        // 既存の比較条件として隙間の寸法を維持する。
-        private static readonly float[] LoweredStampHeights = { 2.3f, 1.5f, 1.1f };
+        // 比較試験は先頭の隙間を使用し、通常の押印は 1.8 mm から始める。
+        private static readonly float[] LoweredStampHeights =
+            { WaxFluidSimulation.ReferencePressGap, WaxFluidSimulation.RimPressGap, 1.5f, 1.1f };
 
         // 仮: 06-1 の押し行程は既存の比較距離を維持する。
-        internal const float AirTrialEndHeight = 2.3f;
+        internal const float AirTrialEndHeight = WaxFluidSimulation.ReferencePressGap;
         internal const float AirTrialStartHeight = AirTrialEndHeight + WaxFluidSimulation.PreviousSpacing;
         internal const float AirTrialPressSpeed = 22f; // 既存の普通の速さ (mm/s)。
         private const float AirMeasurementInterval = 0.2f; // 仮: 計測専用の同期読み戻し間隔 (計算秒)。
@@ -75,7 +76,7 @@ namespace Sealingwax.Prototype
         private int pressSpeedIndex = 1;
         private int releaseSpeedIndex = 1; // 仮: 上げる速さも既存の 5 / 22 / 50 mm/s を使う。
         private int grooveWidthIndex;
-        private int gapIndex;
+        private int gapIndex = 1;
         private float simulatedTime;
         private bool pressed;
         private bool releasing;

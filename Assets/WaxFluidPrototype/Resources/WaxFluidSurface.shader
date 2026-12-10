@@ -12,11 +12,13 @@ Shader "Sealingwax/Prototype Surface"
         SAMPLER(sampler_WaxDepthTexture);
         float4 _WaxTexelSize;
         float4 _WaxFlowTexelSize;
+        float4 _WaxFlowStep; // xy: full-size UV step for projection, zw: flow-texture UV step for reads.
         float _WaxDepthDiscontinuity;
         float4 _WaxBlurStep;
         float _WaxBlurSigma;
         float4 _WaxColorBlurStep;
         float _WaxColorBlurSigma;
+        float _WaxColorDepthSigma;
         float4 _WaxRed;
         float4 _WaxGold;
         float _WaxColorUnitInverse;
@@ -140,6 +142,7 @@ Shader "Sealingwax/Prototype Surface"
             {
                 float2 center = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rg;
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
+                [branch]
                 if (center.r <= 0.0)
                     return 0.0;
                 // At tap zero both filters already have the center value and unit weight.
@@ -153,16 +156,16 @@ Shader "Sealingwax/Prototype Surface"
                     float2 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
                         input.uv + tap * _WaxBlurStep.xy, 0).rg;
                     float spatialWeight = exp(-0.125 * tap * tap);
-                    if (sampleValue.r > 0.0)
+                    if (sampleValue.r <= 0.0)
+                    {
+                        rimWeight += spatialWeight;
+                    }
+                    else if (abs(sampleValue.r - center.r) <= _WaxDepthDiscontinuity)
                     {
                         float difference = (sampleValue.r - center.r) / _WaxBlurSigma;
                         float weight = spatialWeight * exp(-0.5 * difference * difference);
                         sum.r += weight * sampleValue.r;
                         weights.r += weight;
-                    }
-                    else
-                    {
-                        rimWeight += spatialWeight;
                     }
 
                     // Reconstruct color locally, independently of the wider shape filter.
@@ -172,7 +175,7 @@ Shader "Sealingwax/Prototype Surface"
                         input.uv + tap * _WaxColorBlurStep.xy, 0).rg;
                     if (colorSample.r > 0.0)
                     {
-                        float depthDifference = (colorSample.r - center.r) / _WaxBlurSigma;
+                        float depthDifference = (colorSample.r - center.r) / _WaxColorDepthSigma;
                         float colorDifference = (colorSample.g - center.g) / _WaxColorBlurSigma;
                         float colorWeight = spatialWeight
                             * exp(-0.5 * (depthDifference * depthDifference + colorDifference * colorDifference));
@@ -222,21 +225,20 @@ Shader "Sealingwax/Prototype Surface"
                 return abs(delta) <= _WaxDepthDiscontinuity * filtered.g ? detailDepth + delta : detailDepth;
             }
 
-            float3 SurfaceDerivative(float2 uv, float2 stepUV, float detailDepth, float normalDepth, float3 center,
+            float3 SurfaceDerivative(float2 uv, float2 stepUV, float normalDepth, float3 center,
                 out float recess)
             {
-                float aheadDetail = ReadEyeDepth(uv + stepUV);
-                float behindDetail = ReadEyeDepth(uv - stepUV);
-                // Use the full-resolution depths for valleys bracketed by wax on both sides.
-                recess = aheadDetail > 0.0 && behindDetail > 0.0
-                    ? saturate((detailDepth - max(aheadDetail, behindDetail)) * 8.0) : 0.0;
-
-                float ahead = NormalDepth(uv + stepUV, aheadDetail);
-                float behind = NormalDepth(uv - stepUV, behindDetail);
+                float ahead = NormalDepth(uv + stepUV, ReadEyeDepth(uv + stepUV));
+                float behind = NormalDepth(uv - stepUV, ReadEyeDepth(uv - stepUV));
                 float aheadDelta = abs(ahead - normalDepth);
                 float behindDelta = abs(behind - normalDepth);
+                // Shade valleys in the reconstructed surface, including the stamp relief.
+                recess = 0.0;
                 if (ahead > 0.0 && behind > 0.0 && max(aheadDelta, behindDelta) <= _WaxDepthDiscontinuity)
+                {
+                    recess = saturate((normalDepth - max(ahead, behind)) * 8.0);
                     return WorldPosition(uv + stepUV, ahead) - WorldPosition(uv - stepUV, behind);
+                }
                 // Use the closer side at a silhouette or a depth discontinuity.
                 if (ahead > 0.0 && (behind <= 0.0 || aheadDelta <= behindDelta))
                     return WorldPosition(uv + stepUV, ahead) - center;
@@ -254,8 +256,8 @@ Shader "Sealingwax/Prototype Surface"
                 float3 positionWS = WorldPosition(input.uv, normalDepth);
                 float2 stepUV = _WaxNormalStep * _WaxTexelSize.xy;
                 float recessX, recessY;
-                float3 dx = SurfaceDerivative(input.uv, float2(stepUV.x, 0), eyeDepth, normalDepth, positionWS, recessX);
-                float3 dy = SurfaceDerivative(input.uv, float2(0, stepUV.y), eyeDepth, normalDepth, positionWS, recessY);
+                float3 dx = SurfaceDerivative(input.uv, float2(stepUV.x, 0), normalDepth, positionWS, recessX);
+                float3 dy = SurfaceDerivative(input.uv, float2(0, stepUV.y), normalDepth, positionWS, recessY);
                 float3 normal = normalize(cross(dx, dy));
                 float3 view = GetWorldSpaceNormalizeViewDir(positionWS);
                 normal *= dot(normal, view) < 0.0 ? -1.0 : 1.0;
@@ -268,8 +270,9 @@ Shader "Sealingwax/Prototype Surface"
                 float softReflection = pow(saturate(dot(reflected, fill)), 5.0);
                 float grazing = 1.0 - saturate(dot(normal, view));
                 float fresnel = grazing * grazing;
-                float relief = lerp(0.78, (0.43 + 0.57 * diffuse)
-                    * (1.0 - 0.22 * max(recessX, recessY)), _WaxRelief);
+                float reliefLight = (0.43 + 0.57 * diffuse) * (1.0 - 0.22 * max(recessX, recessY));
+                // Keep the stamp relief legible after smoothing its slopes.
+                float relief = lerp(0.78, saturate(0.78 + 1.25 * (reliefLight - 0.78)), _WaxRelief);
                 float3 reflection = float3(1.0, 0.91, 0.78) * (0.50 * streak)
                     + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
                 SurfaceOutput output;
@@ -298,16 +301,17 @@ Shader "Sealingwax/Prototype Surface"
                 float2 block = floor(input.uv * _WaxFlowTexelSize.zw);
                 float2 uv = (2.0 * block + 0.5) * _WaxTexelSize.xy;
                 float2 texel = _WaxTexelSize.xy;
-                float d00 = ReadEyeDepth(uv);
-                float d10 = ReadEyeDepth(uv + float2(texel.x, 0.0));
-                float d01 = ReadEyeDepth(uv + float2(0.0, texel.y));
-                float d11 = ReadEyeDepth(uv + texel);
-                float nearest = min(min(d00, d10), min(d01, d11));
-                float farthest = max(max(d00, d10), max(d01, d11));
-                // Leave partial coverage and depth breaks to the full-resolution composite.
-                if (nearest <= 0.0 || farthest - nearest > _WaxDepthDiscontinuity)
+                float4 depths = float4(ReadEyeDepth(uv), ReadEyeDepth(uv + float2(texel.x, 0.0)),
+                    ReadEyeDepth(uv + float2(0.0, texel.y)), ReadEyeDepth(uv + texel));
+                float farthest = max(max(depths.x, depths.y), max(depths.z, depths.w));
+                if (farthest < 0.00001)
                     return 0.0;
-                return float2(0.25 * (d00 + d10 + d01 + d11), 1.0);
+                // Keep partial blocks and average only the foremost continuous surface.
+                float4 covered = step(0.00001, depths);
+                float4 occupied = lerp(farthest, depths, covered);
+                float nearest = min(min(occupied.x, occupied.y), min(occupied.z, occupied.w));
+                float4 weights = covered * step(depths - nearest, _WaxDepthDiscontinuity);
+                return float2(dot(depths, weights) / dot(weights, float4(1.0, 1.0, 1.0, 1.0)), 1.0);
             }
             ENDHLSL
         }
@@ -337,8 +341,8 @@ Shader "Sealingwax/Prototype Surface"
                 if (center <= 0.0)
                     return 0.0;
 
-                float2 stepX = float2(_WaxFlowTexelSize.x, 0.0);
-                float2 stepY = float2(0.0, _WaxFlowTexelSize.y);
+                float2 stepX = float2(_WaxFlowStep.z, 0.0);
+                float2 stepY = float2(0.0, _WaxFlowStep.w);
                 float left = NeighborDelta(input.uv - stepX, center);
                 float right = NeighborDelta(input.uv + stepX, center);
                 float down = NeighborDelta(input.uv - stepY, center);
@@ -351,7 +355,7 @@ Shader "Sealingwax/Prototype Surface"
                 // Mean-curvature flow of the orthographic eye-depth graph (van der Laan et al., I3D 2009).
                 // For perspective, use the local pixel size at the center depth.
                 float2 focal = abs(float2(UNITY_MATRIX_P[0][0], UNITY_MATRIX_P[1][1]));
-                float2 pixelSize = 4.0 * _WaxTexelSize.xy * lerp(center, 1.0, unity_OrthoParams.w) / focal;
+                float2 pixelSize = 2.0 * _WaxFlowStep.xy * lerp(center, 1.0, unity_OrthoParams.w) / focal;
                 float2 spacingSquared = pixelSize * pixelSize;
                 float2 slope = 0.5 * float2(right - left, up - down) / pixelSize;
                 float2 second = float2(right + left, up + down) / spacingSquared;

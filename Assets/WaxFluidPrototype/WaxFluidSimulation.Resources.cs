@@ -76,6 +76,8 @@ namespace Sealingwax.Prototype
             SetBaseKind(BaseKind);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_StampRadius", StampRadius);
+            solver.SetFloat("_ReferencePressGap", ReferencePressGap);
+            solver.SetFloat("_RimPressGap", RimPressGap);
             solver.SetFloat("_GrooveWidth", GrooveWidth);
             solver.SetFloat("_GrooveDepth", GrooveDepth);
             solver.SetFloat("_HeadAdhesionRange", HeadAdhesionRange);
