@@ -182,7 +182,7 @@ namespace Sealingwax.Prototype
                 decimal poured = pouredCount * WaxBeadMelting.GramsPerParticle;
                 Debug.Log($"[WaxFluid 03-2] {reason}\n"
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
-                    + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={StirringSpeeds[stirringSpeedIndex]:F1}rad/s\n")
+                    + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F1}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
             }
             else

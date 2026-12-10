@@ -39,6 +39,7 @@ namespace Sealingwax.Prototype
             Array.Fill(stockColors, WaxParticleColor.Units);
             stockColors[stock.Count - 1] = WaxParticleColor.Units / 2;
             fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Runny);
             Require(fluid.TryAppendParticles(stock.ToArray(), stock.Count, stockColors, WaxThermalModel.AmbientTemperature)
                 && fluid.CapturePouredWax(), "切り出し用の蝋を用意できません。");
             fluid.Reset();

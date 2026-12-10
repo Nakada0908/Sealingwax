@@ -25,6 +25,8 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
+            // 混ざり方を比較する制御試験では従来の蝋を使う。
+            fluid.SetWaxKind(WaxKind.Runny);
 
             foreach (bool lowAmount in new[] { false, true })
             {

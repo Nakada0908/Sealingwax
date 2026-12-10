@@ -7,6 +7,7 @@ namespace Sealingwax.Prototype
     {
         private readonly PanelText<float> releaseSpeedText = new();
         private readonly PanelText<(double time, bool paused)> meltingElapsedText = new();
+        private readonly PanelText<float> stirringSpeedText = new();
         private readonly PanelText<float> spoonTiltText = new();
         private readonly PanelText<float> pourOffsetText = new();
 
@@ -72,11 +73,13 @@ namespace Sealingwax.Prototype
             {
                 ToggleStirring();
             }
-            if (DrawButton(stirringSpeedIndex == 0 ? "S 混ぜる速さ：普通（仮）" : "S 混ぜる速さ：速い（仮）"))
+            if (DrawButton("S 混ぜる速さを切り替え"))
             {
                 CycleStirringSpeed();
             }
             GUILayout.EndHorizontal();
+            DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F1} rad/s"));
+            SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
             DrawLabel("混ぜる時間で色の筋から均一へ（交換速度は仮）。");
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
