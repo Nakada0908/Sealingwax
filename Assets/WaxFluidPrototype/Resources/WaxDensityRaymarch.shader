@@ -11,6 +11,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         StructuredBuffer<float4> _WaxGrid;
+        ByteAddressBuffer _WaxEdgeDistances;
         TEXTURE3D(_WaxDensityVolume);
         TEXTURE3D(_WaxGlitterVolume);
         SAMPLER(sampler_WaxDensityVolume);
@@ -33,6 +34,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _PowderTint;
         float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (zero width disables the pattern).
         float4 _PenTint; // Ink RGB and squared stamp radius (negative enables the rim, zero disables all ink).
+        float _PenRimWidth; // mm inside the footprint edge.
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), red fraction, bonded flag.
 
         struct RayVaryings
@@ -57,6 +59,23 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
+        }
+
+        float ReadEdgeDistance(float2 position, float2 size)
+        {
+            // Distances live at XZ column centers. Interpolate them before feathering the ink.
+            float2 texel = clamp(position - 0.5, 0.0, size - 1.0);
+            uint2 lo = (uint2)texel;
+            uint2 hi = min(lo + 1u, (uint2)size - 1u);
+            float2 blend = frac(texel);
+            uint stride = (uint)round(rcp(_InverseVolumeSize.x));
+            uint rowLo = lo.y * stride;
+            uint rowHi = hi.y * stride;
+            float front = lerp(asfloat(_WaxEdgeDistances.Load(4u * (rowLo + lo.x))),
+                asfloat(_WaxEdgeDistances.Load(4u * (rowLo + hi.x))), blend.x);
+            float back = lerp(asfloat(_WaxEdgeDistances.Load(4u * (rowHi + lo.x))),
+                asfloat(_WaxEdgeDistances.Load(4u * (rowHi + hi.x))), blend.x);
+            return lerp(front, back, blend.y);
         }
 
         float3 ReadGlitter(float3 position, float3 size)
@@ -325,14 +344,14 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float facing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
                     ink = smoothstep(0.8, 0.95, facing);
                 }
-                else if (_PenTint.w < 0.0 && distanceSquared >= stampRadiusSquared)
+                [branch]
+                if (ink <= 0.0 && _PenTint.w < 0.0 && normal.y > 0.0)
                 {
-                    // Trace the upward-facing wax just outside the stamped disk.
-                    const float RimWidth = 2.0; // mm
+                    // Trace inward from the projected wax edge at the resolved surface hit.
                     const float RimFeather = 0.375; // mm
-                    float rimDistance = sqrt(distanceSquared) - sqrt(stampRadiusSquared);
+                    float rimDistance = ReadEdgeDistance(hit.xz, size.xz) * grid.w;
                     ink = smoothstep(0.0, RimFeather, rimDistance)
-                        * (1.0 - smoothstep(RimWidth - RimFeather, RimWidth, rimDistance))
+                        * (1.0 - smoothstep(_PenRimWidth - RimFeather, _PenRimWidth, rimDistance))
                         * smoothstep(0.0, 0.45, normal.y);
                 }
                 if (ink > 0.0)
