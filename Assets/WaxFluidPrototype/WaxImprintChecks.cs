@@ -219,6 +219,7 @@ namespace Sealingwax.Prototype
                     return;
                 }
                 density.EnableDepthCapture();
+                density.UseEdgePreservingBlur = false;
                 foreach (var (strength, radius) in new[]
                 {
                     (0f, WaxDensityFieldRenderer.DefaultBlurRadius),
@@ -228,10 +229,24 @@ namespace Sealingwax.Prototype
                     (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.MaxBlurRadius)
                 })
                 {
+                    ReportDensityDepth(strength, radius, "等方ぼかし");
+                }
+
+                // Compare range weighting on the same taps, at the same blur strength and radius.
+                density.UseEdgePreservingBlur = true;
+                foreach (float edgeStrength in new[] { 0f, WaxDensityFieldRenderer.DefaultEdgePreservationStrength })
+                {
+                    density.EdgePreservationStrength = edgeStrength;
+                    string method = edgeStrength > 0f ? $"エッジ保持オン {edgeStrength:F2}" : "エッジ保持オフ（範囲重みなし）";
+                    ReportDensityDepth(WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.DefaultBlurRadius, method);
+                }
+
+                void ReportDensityDepth(float strength, float radius, string method)
+                {
                     density.BlurStrength = strength;
                     density.BlurRadius = radius;
                     RenderPipeline.SubmitRenderRequest(camera, request);
-                    ReportDepth(density.CapturedDepth, $"レイマーチ ぼかし強さ {strength:F2}／半径 {radius:F3} mm");
+                    ReportDepth(density.CapturedDepth, $"レイマーチ {method}／ぼかし強さ {strength:F2}／半径 {radius:F3} mm");
                 }
 
                 // Measure each rendered surface with the same section rules as the particle check.
