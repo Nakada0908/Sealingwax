@@ -11,6 +11,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         StructuredBuffer<float4> _WaxGrid;
+        ByteAddressBuffer _WaxEdgeDistances;
         TEXTURE3D(_WaxDensityVolume);
         TEXTURE3D(_WaxGlitterVolume);
         SAMPLER(sampler_WaxDensityVolume);
@@ -31,8 +32,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _GlitterAuroraShift;
         float4 _PowderBrush; // World XZ center (mm), inner and outer radii squared (mm^2).
         float4 _PowderTint;
-        float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (mm except slope).
-        float4 _PenTint; // Ink RGB and squared stamp radius (zero disables the trace).
+        float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (zero width disables the pattern).
+        float4 _PenTint; // Ink RGB and squared stamp radius (negative enables the rim, zero disables all ink).
+        float _PenRimWidth; // mm inside the footprint edge.
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), red fraction, bonded flag.
 
         struct RayVaryings
@@ -57,6 +59,23 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
+        }
+
+        float ReadEdgeDistance(float2 position, float2 size)
+        {
+            // Distances live at XZ column centers. Interpolate them before feathering the ink.
+            float2 texel = clamp(position - 0.5, 0.0, size - 1.0);
+            uint2 lo = (uint2)texel;
+            uint2 hi = min(lo + 1u, (uint2)size - 1u);
+            float2 blend = frac(texel);
+            uint stride = (uint)round(rcp(_InverseVolumeSize.x));
+            uint rowLo = lo.y * stride;
+            uint rowHi = hi.y * stride;
+            float front = lerp(asfloat(_WaxEdgeDistances.Load(4u * (rowLo + lo.x))),
+                asfloat(_WaxEdgeDistances.Load(4u * (rowLo + hi.x))), blend.x);
+            float back = lerp(asfloat(_WaxEdgeDistances.Load(4u * (rowHi + lo.x))),
+                asfloat(_WaxEdgeDistances.Load(4u * (rowHi + hi.x))), blend.x);
+            return lerp(front, back, blend.y);
         }
 
         float3 ReadGlitter(float3 position, float3 size)
@@ -309,18 +328,34 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 }
             }
             [branch]
-            if (_PenTint.w > 0.0)
+            if (_PenTint.w != 0.0)
             {
                 // The recess in the head leaves a raised stripe. Use the first wax hit so a
                 // missing section has no ink and any deeper wax exposed by a chip stays bare.
                 float3 worldHit = grid.xyz + hit * grid.w;
                 float2 localXZ = worldHit.xz - float2(_PenTrace.x, 0.0);
+                float distanceSquared = dot(localXZ, localXZ);
+                float stampRadiusSquared = abs(_PenTint.w);
                 float height = worldHit.y - _PenTrace.y * localXZ.x;
-                if (abs(localXZ.x) < _PenTrace.w && dot(localXZ, localXZ) < _PenTint.w && height >= _PenTrace.z)
+                float ink = 0.0;
+                if (abs(localXZ.x) < _PenTrace.w && distanceSquared < stampRadiusSquared && height >= _PenTrace.z)
                 {
                     // The pen touches the crest, with reduced contact on sloping edges.
                     float facing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
-                    float ink = smoothstep(0.8, 0.95, facing);
+                    ink = smoothstep(0.8, 0.95, facing);
+                }
+                [branch]
+                if (ink <= 0.0 && _PenTint.w < 0.0 && normal.y > 0.0)
+                {
+                    // Trace inward from the projected wax edge at the resolved surface hit.
+                    const float RimFeather = 0.375; // mm
+                    float rimDistance = ReadEdgeDistance(hit.xz, size.xz) * grid.w;
+                    ink = smoothstep(0.0, RimFeather, rimDistance)
+                        * (1.0 - smoothstep(_PenRimWidth - RimFeather, _PenRimWidth, rimDistance))
+                        * smoothstep(0.0, 0.45, normal.y);
+                }
+                if (ink > 0.0)
+                {
                     color = lerp(color, _PenTint.rgb, ink);
                     glitter *= 1.0 - ink;
                 }

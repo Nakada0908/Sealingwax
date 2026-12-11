@@ -34,6 +34,7 @@ float _BlurRangeScale;
 float _FootprintThreshold;
 float _RimWidth;
 float _RimStrength;
+float _PenRimWidth;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
@@ -50,8 +51,8 @@ Texture3D<uint> _RedWeightInput;
 Texture3D<float4> _BlurInput;
 SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
-RWStructuredBuffer<float> _ColumnOutput;
-StructuredBuffer<float> _ColumnInput;
+RWStructuredBuffer<float> _WaxFootprint;
+RWByteAddressBuffer _WaxEdgeDistances;
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
@@ -313,7 +314,12 @@ void ProjectFootprint(uint3 id : SV_DispatchThreadID)
             break;
         }
     }
-    _ColumnOutput[ColumnIndex(column)] = covered;
+    _WaxFootprint[ColumnIndex(column)] = covered;
+}
+
+float RimWidthInVoxels()
+{
+    return max(1.0, _RimWidth / _WaxGrid[0].w);
 }
 
 [numthreads(8, 8, 1)]
@@ -324,14 +330,18 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
     if (any(column >= (uint2)size)) return;
 
     uint index = ColumnIndex(column);
-    if (_ColumnInput[index] == 0.0)
+    uint address = 4u * index;
+    if (_WaxFootprint[index] == 0.0)
     {
-        // Blur the low-density side of the silhouette as well.
-        _ColumnOutput[index] = 1.0;
+        // Put the boundary halfway between adjacent wax and air column centers.
+        _WaxEdgeDistances.Store(address, asuint(-0.5));
         return;
     }
 
-    float width = max(1.0, _RimWidth / _WaxGrid[0].w);
+    float width = RimWidthInVoxels();
+    // Leave an extra voxel at the inner edge for the raymarch's bilinear lookup.
+    if (_PenRimWidth > 0.0)
+        width = max(width, _PenRimWidth / _WaxGrid[0].w + 1.0);
     float reach = width + 0.5;
     float nearestSquared = reach * reach;
     int radius = (int)floor(reach);
@@ -347,12 +357,11 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
         {
             int dx = x - (int)column.x;
             float distanceSquared = dx * dx + dz * dz;
-            if (distanceSquared < nearestSquared && _ColumnInput[ColumnIndex(uint2(x, z))] == 0.0)
+            if (distanceSquared < nearestSquared && _WaxFootprint[ColumnIndex(uint2(x, z))] == 0.0)
                 nearestSquared = distanceSquared;
         }
     }
-    float distance = sqrt(nearestSquared) - 0.5; // Approximate the boundary between column centers.
-    _ColumnOutput[index] = 1.0 - smoothstep(0.5 * width, width, distance);
+    _WaxEdgeDistances.Store(address, asuint(sqrt(nearestSquared) - 0.5));
 }
 
 float3 ReadBlurInput(float3 voxelCenter, float3 size)
@@ -480,5 +489,9 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
 {
     float3 size = _WaxGrid[1].xyz;
     if (any(voxel >= (uint3)size)) return;
-    WriteBilateralBlur(voxel, size, _ColumnInput[ColumnIndex(voxel.xz)] * _RimStrength);
+    float width = RimWidthInVoxels();
+    float distance = asfloat(_WaxEdgeDistances.Load(4u * ColumnIndex(voxel.xz)));
+    // Blur the air side of the silhouette as well.
+    float rimBlend = 1.0 - smoothstep(0.5 * width, width, distance);
+    WriteBilateralBlur(voxel, size, rimBlend * _RimStrength);
 }
