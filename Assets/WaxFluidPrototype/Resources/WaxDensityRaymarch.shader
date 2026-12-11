@@ -190,23 +190,38 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float stride = max(0.5, (interval.y - interval.x) / steps);
             float lower = interval.x;
             float upper = lower;
-            float density = ReadField(origin + upper * direction, size).r;
+            float4 upperField = ReadField(origin + upper * direction, size);
+            float lowerDensity = upperField.r;
             [loop]
-            for (int i = 0; i < steps && density < _DensityThreshold && upper < interval.y; i++)
+            for (int i = 0; i < steps && upperField.r < _DensityThreshold && upper < interval.y; i++)
             {
                 lower = upper;
+                lowerDensity = upperField.r;
                 upper = min(interval.x + (i + 1) * stride, interval.y);
-                density = ReadField(origin + upper * direction, size).r;
+                upperField = ReadField(origin + upper * direction, size);
             }
-            clip(density - _DensityThreshold);
+            clip(upperField.r - _DensityThreshold);
             // Refine the first threshold crossing for a stable silhouette and scene depth.
             [unroll]
             for (int refinement = 0; refinement < 4; refinement++)
             {
                 float middle = (lower + upper) * 0.5;
-                if (ReadField(origin + middle * direction, size).r >= _DensityThreshold) upper = middle;
-                else lower = middle;
+                float4 middleField = ReadField(origin + middle * direction, size);
+                if (middleField.r >= _DensityThreshold)
+                {
+                    upper = middle;
+                    upperField = middleField;
+                }
+                else
+                {
+                    lower = middle;
+                    lowerDensity = middleField.r;
+                }
             }
+            // The polished band is linear near the crossing. Resolve it between steps
+            // to avoid depth terraces on a flat face seen from an angled camera.
+            if (upperField.a > 0.0 && upper > lower)
+                upper = lerp(lower, upper, (_DensityThreshold - lowerDensity) / (upperField.r - lowerDensity));
             float3 hit = origin + upper * direction;
             float3 axis = float3(1.0, 0.0, 0.0);
             float3 outward = float3(

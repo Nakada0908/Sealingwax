@@ -208,6 +208,7 @@ namespace Sealingwax.Prototype
                 surfaceSettings += FormattableString.Invariant($"color_cutoff={densityRenderer.ColorCutoff:F2} color_filter_offset_mm={WaxDensityFieldRenderer.ColorFilterOffset:F3}\n");
                 surfaceSettings += FormattableString.Invariant($"blur_mode={blurMode} edge_preservation_strength={densityRenderer.EdgePreservationStrength:F2}\n");
                 surfaceSettings += FormattableString.Invariant($"rim_rounding={densityRenderer.UseRimRounding} rim_width_mm={densityRenderer.RimWidth:F2} rim_strength={densityRenderer.RimStrength:F2}\n");
+                surfaceSettings += FormattableString.Invariant($"pressed_surface_polish={densityRenderer.PressedSurfacePolish:F2} pressed_surface_polish_active={densityRenderer.PressedSurfacePolishActive}\n");
                 surfaceSettings += FormattableString.Invariant($"glitter_brightness={densityRenderer.GlitterBrightness:F2} glitter_transmission_depth_mm={densityRenderer.GlitterTransmissionDepth:F2} glitter_aurora_shift={densityRenderer.GlitterAuroraShift:F2} wax_kind={fluid.Kind} added_glitter_selection={addedGlitterKind} added_glitter_dose_g={addedGlitterGrams:F3}\n");
             }
             else if (surfaceMode)

@@ -25,6 +25,7 @@ namespace Sealingwax.Prototype
         internal const float MaxRimWidth = WaxFluidSimulation.Spacing * 4f;
         internal const float DefaultRimWidth = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultRimStrength = 1f;
+        internal const float DefaultPressedSurfacePolish = 1f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private readonly Camera camera;
@@ -34,6 +35,7 @@ namespace Sealingwax.Prototype
         private int cutParticleCount;
         private ComputeBuffer cutGlitterUnits;
         private Vector4 spoonFloor;
+        private Vector4 pressedSurface;
 
         internal bool Enabled { get; set; }
         // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
@@ -55,6 +57,9 @@ namespace Sealingwax.Prototype
         internal bool UseRimRounding { get; set; } = true;
         internal float RimWidth { get; set; } = DefaultRimWidth;
         internal float RimStrength { get; set; } = DefaultRimStrength;
+        internal float PressedSurfacePolish { get; set; } = DefaultPressedSurfacePolish;
+        internal bool PressedSurfacePolishActive => pressedSurface.w > 0f && cutParticleCount == 0
+            && PressedSurfacePolish > 0f;
         internal string Error { get; }
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
@@ -109,6 +114,13 @@ namespace Sealingwax.Prototype
             spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
         }
 
+        internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth)
+        {
+            pressedSurface = height.HasValue
+                ? new Vector4(offset, height.Value, Mathf.Tan(tilt), 0.5f * grooveWidth)
+                : Vector4.zero;
+        }
+
         internal void ClearSurfaceCoatings()
         {
             Powder = null;
@@ -136,6 +148,8 @@ namespace Sealingwax.Prototype
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
             pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
             pass.SpoonFloor = spoonFloor;
+            pass.PressedSurface = pressedSurface;
+            pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
