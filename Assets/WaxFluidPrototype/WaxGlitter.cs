@@ -32,6 +32,9 @@ namespace Sealingwax.Prototype
         internal const float DefaultDiffusion = 0.1f;
         internal const float DefaultStirringExchange = 8f;
         internal const float DefaultBrightness = 0.18f;
+        internal const float DefaultTransmissionDepth = 2.4f; // mm
+        internal const float MaxTransmissionDepth = 3.2f; // mm, covered by four interior taps
+        internal const float DefaultAuroraShift = 1f;
         internal const float ReferenceConcentration = 0.04f;
 
         internal static Vector3Int Units(WaxGlitterKind kind, float grams)

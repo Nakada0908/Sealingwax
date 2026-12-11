@@ -13,7 +13,7 @@
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
-StructuredBuffer<int3> _WaxGlitterUnits;
+RWStructuredBuffer<int3> _GlitterUnits;
 uint _ParticleCount;
 float3 _VolumeSize;
 float _VoxelSize;
@@ -42,22 +42,63 @@ RWByteAddressBuffer _VolumeDispatch;
 RWTexture3D<uint> _DensitySum;
 RWTexture3D<uint> _ColorWeightSum;
 RWTexture3D<uint> _RedWeightSum;
-RWTexture3D<uint> _GlitterWeightSum;
+RWStructuredBuffer<int> _GlitterSums; // Total, gold, silver and aurora. Each atomic targets a scalar.
+RWTexture3D<float4> _WaxGlitterVolume;
 Texture3D<uint> _DensityInput;
 Texture3D<uint> _ColorWeightInput;
 Texture3D<uint> _RedWeightInput;
-Texture3D<uint> _GlitterWeightInput;
 Texture3D<float4> _BlurInput;
 SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
 RWStructuredBuffer<float> _ColumnOutput;
 StructuredBuffer<float> _ColumnInput;
 
-// Even if all 16,338 live/cut particles land in one voxel, this scale fits in a uint.
+// Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
 groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
 groupshared float3 colorAndFill[256];
+
+#ifdef WAX_GLITTER
+uint3 GlitterSize()
+{
+    return ((uint3)_WaxGrid[1].xyz + 1u) / 2u;
+}
+
+uint GlitterIndex(uint3 voxel, uint3 size)
+{
+    return 4u * ((voxel.z * size.y + voxel.y) * size.x + voxel.x);
+}
+
+void SplatGlitter(float3 position, int3 units)
+{
+    float4 grid = _WaxGrid[0];
+    float3 center = (position - grid.xyz) / (2.0 * grid.w) - 0.5;
+    float radius = _SplatRadius / (2.0 * grid.w);
+    float inverseRadiusSquared = rcp(radius * radius);
+    uint3 size = GlitterSize();
+    int3 lo = max(0, (int3)ceil(center - radius));
+    int3 hi = min((int3)size - 1, (int3)floor(center + radius));
+    float3 concentration = saturate(units * _WaxGlitterParticleMassInverse);
+    for (int z = lo.z; z <= hi.z; z++)
+    for (int y = lo.y; y <= hi.y; y++)
+    for (int x = lo.x; x <= hi.x; x++)
+    {
+        int3 voxel = int3(x, y, z);
+        float3 delta = voxel - center;
+        float falloff = saturate(1.0 - dot(delta, delta) * inverseRadiusSquared);
+        int weight = (int)round(falloff * falloff * FixedScale);
+        if (weight == 0) continue;
+
+        uint index = GlitterIndex((uint3)voxel, size);
+        int3 weighted = (int3)round(weight * concentration);
+        InterlockedAdd(_GlitterSums[index], weight);
+        if (weighted.x > 0) InterlockedAdd(_GlitterSums[index + 1u], weighted.x);
+        if (weighted.y > 0) InterlockedAdd(_GlitterSums[index + 2u], weighted.y);
+        if (weighted.z > 0) InterlockedAdd(_GlitterSums[index + 3u], weighted.z);
+    }
+}
+#endif
 
 [numthreads(256, 1, 1)]
 void FindBounds(uint lane : SV_GroupIndex)
@@ -132,7 +173,15 @@ void ClearVoxel(uint3 voxel)
     _ColorWeightSum[voxel] = 0;
     _RedWeightSum[voxel] = 0;
 #ifdef WAX_GLITTER
-    _GlitterWeightSum[voxel] = 0;
+    uint3 size = GlitterSize();
+    if (all(voxel < size))
+    {
+        uint index = GlitterIndex(voxel, size);
+        _GlitterSums[index] = 0;
+        _GlitterSums[index + 1u] = 0;
+        _GlitterSums[index + 2u] = 0;
+        _GlitterSums[index + 3u] = 0;
+    }
 #endif
 }
 
@@ -160,10 +209,6 @@ void SplatParticle(uint id)
     int3 hi = (int3)floor(center + radius);
     float inverseRadiusSquared = rcp(radius * radius);
     float red = saturate(_WaxRedUnits[id] * _WaxColorUnitInverse);
-#ifdef WAX_GLITTER
-    int3 glitterUnits = _WaxGlitterUnits[id];
-    float glitter = saturate((glitterUnits.x + glitterUnits.y + glitterUnits.z) * _WaxGlitterParticleMassInverse);
-#endif
     for (int z = lo.z; z <= hi.z; z++)
     for (int y = lo.y; y <= hi.y; y++)
     for (int x = lo.x; x <= hi.x; x++)
@@ -183,11 +228,10 @@ void SplatParticle(uint id)
             InterlockedAdd(_DensitySum[voxel], (uint)round(densityScale * density));
         InterlockedAdd(_ColorWeightSum[voxel], colorWeight);
         InterlockedAdd(_RedWeightSum[voxel], (uint)round(colorWeight * red));
-#ifdef WAX_GLITTER
-        uint glitterWeight = (uint)round(colorWeight * glitter);
-        if (glitterWeight > 0) InterlockedAdd(_GlitterWeightSum[voxel], glitterWeight);
-#endif
     }
+#ifdef WAX_GLITTER
+    SplatGlitter(particle.xyz, _GlitterUnits[id]);
+#endif
 }
 
 [numthreads(128, 1, 1)]
@@ -222,11 +266,16 @@ void NormalizeVoxel(uint3 voxel)
     }
     float colorWeight = _ColorWeightInput.Load(address) / FixedScale;
     float redWeight = _RedWeightInput.Load(address) / FixedScale;
-    float glitter = 0.0;
+    _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, 0.0);
 #ifdef WAX_GLITTER
-    if (colorWeight > 0.0) glitter = _GlitterWeightInput.Load(address) / (FixedScale * colorWeight);
+    uint3 size = GlitterSize();
+    if (all(voxel < size))
+    {
+        uint index = GlitterIndex(voxel, size);
+        float3 weighted = float3(_GlitterSums[index + 1u], _GlitterSums[index + 2u], _GlitterSums[index + 3u]);
+        _WaxGlitterVolume[voxel] = float4(weighted / max(1, _GlitterSums[index]), 0.0);
+    }
 #endif
-    _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, glitter);
 }
 
 [numthreads(4, 4, 4)]
@@ -361,8 +410,7 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     float2 outerColors = 0.0;
     [branch]
     if (_BlurStrength > 0.0) filtered = FilterIsotropic(voxelCenter, size, center.rgb, stepAxis, outerColors);
-    // Glitter already has a particle-weighted footprint. Carry it through these passes unchanged.
-    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), center.a);
+    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), 0.0);
 }
 
 float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend, out float2 outerColors)
@@ -416,7 +464,7 @@ void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend)
         filtered = FilterIsotropic(voxelCenter, size, center.rgb, stepAxis, outerColors);
     else
         filtered = FilterBilateral(voxelCenter, size, center.rgb, stepAxis, rimBlend, outerColors);
-    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), center.a);
+    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), 0.0);
 }
 
 [numthreads(4, 4, 4)]

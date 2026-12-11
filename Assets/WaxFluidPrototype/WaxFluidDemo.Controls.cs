@@ -17,6 +17,9 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> colorDiffusionText = new();
         private readonly PanelText<float> colorStirringExchangeText = new();
         private readonly PanelText<float> addedGlitterAmountText = new();
+        private readonly PanelText<float> glitterBrightnessText = new();
+        private readonly PanelText<float> glitterTransmissionDepthText = new();
+        private readonly PanelText<float> glitterAuroraShiftText = new();
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -128,6 +131,23 @@ namespace Sealingwax.Prototype
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
             if (DrawButton(addedGlitterKind == kind ? selectedLabel : label, file, line)) addedGlitterKind = kind;
+        }
+
+        private void DrawGlitterReflectionControls()
+        {
+            float strength = densityRenderer.GlitterBrightness;
+            float depth = densityRenderer.GlitterTransmissionDepth;
+            float aurora = densityRenderer.GlitterAuroraShift;
+            strength = DrawTuningSlider(glitterBrightnessText.Get(strength, static v => $"ラメの反射の強さ {v:F2}"), strength, 0f, 1f);
+            depth = DrawTuningSlider(glitterTransmissionDepthText.Get(depth, static v => $"内部のラメが透ける深さ {v:F2} mm"),
+                depth, 0f, WaxGlitter.MaxTransmissionDepth);
+            aurora = DrawTuningSlider(glitterAuroraShiftText.Get(aurora, static v => $"オーロラの色変化 {v:F2}"), aurora, 0f, 1f);
+            if (strength == densityRenderer.GlitterBrightness && depth == densityRenderer.GlitterTransmissionDepth
+                && aurora == densityRenderer.GlitterAuroraShift) return;
+            densityRenderer.GlitterBrightness = strength;
+            densityRenderer.GlitterTransmissionDepth = depth;
+            densityRenderer.GlitterAuroraShift = aurora;
+            ResetMeasurements();
         }
 
         private bool PrepareBeadBatch()

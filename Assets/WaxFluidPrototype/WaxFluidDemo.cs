@@ -51,7 +51,10 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(0f, WaxGlitter.MaximumAddedGrams)] private float addedGlitterGrams = WaxGlitter.DefaultAddedGrams;
         [SerializeField, Min(0f)] private float glitterDiffusion = WaxGlitter.DefaultDiffusion;
         [SerializeField, Min(0f)] private float glitterStirringExchange = WaxGlitter.DefaultStirringExchange;
+        [Header("09-2 ラメの反射")]
         [SerializeField, Range(0f, 1f)] private float glitterBrightness = WaxGlitter.DefaultBrightness;
+        [SerializeField, Range(0f, WaxGlitter.MaxTransmissionDepth)] private float glitterTransmissionDepth = WaxGlitter.DefaultTransmissionDepth;
+        [SerializeField, Range(0f, 1f)] private float glitterAuroraShift = WaxGlitter.DefaultAuroraShift;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
@@ -141,7 +144,12 @@ namespace Sealingwax.Prototype
                 CreateParticleGeometry();
                 CreateBubbleDisplay();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
-                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid) { GlitterBrightness = glitterBrightness };
+                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid)
+                {
+                    GlitterBrightness = glitterBrightness,
+                    GlitterTransmissionDepth = glitterTransmissionDepth,
+                    GlitterAuroraShift = glitterAuroraShift
+                };
                 ResetMeasurements();
             }
             catch (Exception error)
