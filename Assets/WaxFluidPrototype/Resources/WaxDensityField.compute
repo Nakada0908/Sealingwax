@@ -2,8 +2,11 @@
 #pragma kernel ClearVolume
 #pragma kernel SplatParticles
 #pragma kernel NormalizeVolume
+#pragma kernel ProjectFootprint
+#pragma kernel BuildRimMask
 #pragma kernel BlurVolume
 #pragma kernel BlurVolumeBilateral
+#pragma kernel BlurVolumeBilateralRim
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
@@ -17,6 +20,9 @@ float3 _BlurAxis;
 float _BlurRadius;
 float _BlurStrength;
 float _BlurRangeScale;
+float _FootprintThreshold;
+float _RimWidth;
+float _RimStrength;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] world origin / voxel size, [1] active dimensions.
@@ -31,6 +37,8 @@ Texture3D<uint> _RedWeightInput;
 Texture3D<float4> _BlurInput;
 SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
+RWStructuredBuffer<float> _ColumnOutput;
+StructuredBuffer<float> _ColumnInput;
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in a uint.
 static const float FixedScale = 65536.0;
@@ -132,11 +140,90 @@ void NormalizeVolume(uint3 voxel : SV_DispatchThreadID)
     _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, 0.0);
 }
 
+uint ColumnIndex(uint2 column)
+{
+    return column.y * (uint)_VolumeSize.x + column.x;
+}
+
+[numthreads(8, 8, 1)]
+void ProjectFootprint(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+
+    // Any dense layer covers the column, including the wax below a recessed imprint.
+    float covered = 0.0;
+    [loop]
+    for (uint y = 0; y < size.y; y++)
+    {
+        if (_BlurInput.Load(int4(column.x, y, column.y, 0)).r >= _FootprintThreshold)
+        {
+            covered = 1.0;
+            break;
+        }
+    }
+    _ColumnOutput[ColumnIndex(column)] = covered;
+}
+
+[numthreads(8, 8, 1)]
+void BuildRimMask(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    int2 size = (int2)_WaxGrid[1].xz;
+    if (any(column >= (uint2)size)) return;
+
+    uint index = ColumnIndex(column);
+    if (_ColumnInput[index] == 0.0)
+    {
+        // Blur the low-density side of the silhouette as well.
+        _ColumnOutput[index] = 1.0;
+        return;
+    }
+
+    float width = max(1.0, _RimWidth / _WaxGrid[0].w);
+    float reach = width + 0.5;
+    float nearestSquared = reach * reach;
+    int radius = (int)floor(reach);
+    // Find the nearest air column in a bounded 2D neighborhood. The active grid has an air border.
+    int2 lo = max(0, (int2)column - radius);
+    int2 hi = min(size - 1, (int2)column + radius);
+    [loop]
+    for (int z = lo.y; z <= hi.y; z++)
+    {
+        int dz = z - (int)column.y;
+        [loop]
+        for (int x = lo.x; x <= hi.x; x++)
+        {
+            int dx = x - (int)column.x;
+            float distanceSquared = dx * dx + dz * dz;
+            if (distanceSquared < nearestSquared && _ColumnInput[ColumnIndex(uint2(x, z))] == 0.0)
+                nearestSquared = distanceSquared;
+        }
+    }
+    float distance = sqrt(nearestSquared) - 0.5; // Approximate the boundary between column centers.
+    _ColumnOutput[index] = 1.0 - smoothstep(0.5 * width, width, distance);
+}
+
 float3 ReadBlurInput(float3 voxelCenter, float3 size)
 {
     // Do not sample the unwritten part of the allocated volume.
     float3 uvw = clamp(voxelCenter, 0.5, size - 0.5) / _VolumeSize;
     return _BlurInput.SampleLevel(sampler_BlurInput, uvw, 0).rgb;
+}
+
+float3 FilterIsotropic(float3 voxelCenter, float3 size, float3 center, float3 stepAxis)
+{
+    // At the nominal voxel size and default radius: [1, 6, 15, 20, 15, 6, 1] / 64.
+    // Linear filtering combines the two inner taps on each side into one read.
+    float3 innerOffset = (1.0 + 6.0 / 21.0) * stepAxis;
+    float3 inner = ReadBlurInput(voxelCenter - innerOffset, size) + ReadBlurInput(voxelCenter + innerOffset, size);
+    float3 outerOffset = 3.0 * stepAxis;
+    float outer = ReadBlurInput(voxelCenter - outerOffset, size).r + ReadBlurInput(voxelCenter + outerOffset, size).r;
+    float density = (20.0 * center.r + 21.0 * inner.r + outer) / 64.0;
+    // Filter total and red weights together. Concentrate color weight closer to the center.
+    float2 colorWeights = 0.75 * center.gb + 0.125 * inner.gb;
+    return float3(density, colorWeights);
 }
 
 [numthreads(4, 4, 4)]
@@ -148,27 +235,12 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     float3 voxelCenter = float3(voxel) + 0.5;
     float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
     float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
-    // At the nominal voxel size and default radius: [1, 6, 15, 20, 15, 6, 1] / 64.
-    // Linear filtering combines the two inner taps on each side into one read.
-    float3 innerOffset = (1.0 + 6.0 / 21.0) * stepAxis;
-    float3 inner = ReadBlurInput(voxelCenter - innerOffset, size) + ReadBlurInput(voxelCenter + innerOffset, size);
-    float3 outerOffset = 3.0 * stepAxis;
-    float outer = ReadBlurInput(voxelCenter - outerOffset, size).r + ReadBlurInput(voxelCenter + outerOffset, size).r;
-    float density = (20.0 * center.r + 21.0 * inner.r + outer) / 64.0;
-    // Filter total and red weights together. Concentrate color weight closer to the center.
-    float2 colorWeights = 0.75 * center.gb + 0.125 * inner.gb;
-    _WaxDensityVolume[voxel] = float4(lerp(center, float3(density, colorWeights), _BlurStrength), 0.0);
+    float3 filtered = FilterIsotropic(voxelCenter, size, center, stepAxis);
+    _WaxDensityVolume[voxel] = float4(lerp(center, filtered, _BlurStrength), 0.0);
 }
 
-[numthreads(4, 4, 4)]
-void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
+float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend)
 {
-    float3 size = _WaxGrid[1].xyz;
-    if (any(voxel >= (uint3)size)) return;
-
-    float3 voxelCenter = float3(voxel) + 0.5;
-    float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
-    float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
     static const float SpatialWeights[4] = { 20.0, 15.0, 6.0, 1.0 };
     float densitySum = SpatialWeights[0] * center.r;
     float densityWeight = SpatialWeights[0];
@@ -182,7 +254,9 @@ void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
         if (tap == 0) continue;
         float3 neighbor = ReadBlurInput(voxelCenter + tap * stepAxis, size);
         float difference = neighbor.r - center.r;
-        float weight = SpatialWeights[abs(tap)] * exp(-_BlurRangeScale * difference * difference);
+        // Interpolate between bilateral and isotropic tap weights before normalization.
+        float rangeWeight = lerp(exp(-_BlurRangeScale * difference * difference), 1.0, rimBlend);
+        float weight = SpatialWeights[abs(tap)] * rangeWeight;
         densitySum += weight * neighbor.r;
         densityWeight += weight;
 
@@ -196,6 +270,35 @@ void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
         }
     }
 
-    float3 filtered = float3(densitySum / densityWeight, colorSum / colorWeight);
+    return float3(densitySum / densityWeight, colorSum / colorWeight);
+}
+
+void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend)
+{
+    float3 voxelCenter = float3(voxel) + 0.5;
+    float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
+    float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
+    float3 filtered;
+    [branch]
+    if (rimBlend >= 1.0)
+        filtered = FilterIsotropic(voxelCenter, size, center, stepAxis);
+    else
+        filtered = FilterBilateral(voxelCenter, size, center, stepAxis, rimBlend);
     _WaxDensityVolume[voxel] = float4(lerp(center, filtered, _BlurStrength), 0.0);
+}
+
+[numthreads(4, 4, 4)]
+void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+    WriteBilateralBlur(voxel, size, 0.0);
+}
+
+[numthreads(4, 4, 4)]
+void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+    WriteBilateralBlur(voxel, size, _ColumnInput[ColumnIndex(voxel.xz)] * _RimStrength);
 }

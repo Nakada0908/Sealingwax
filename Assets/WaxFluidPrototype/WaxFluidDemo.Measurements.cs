@@ -206,6 +206,7 @@ namespace Sealingwax.Prototype
                 string blurMode = densityRenderer.UseEdgePreservingBlur ? "bilateral" : "isotropic";
                 surfaceSettings = FormattableString.Invariant($"density_threshold={densityRenderer.DensityThreshold:F2} raymarch_steps={densityRenderer.RaymarchSteps} blur_strength={densityRenderer.BlurStrength:F2} blur_radius_mm={densityRenderer.BlurRadius:F3}\n");
                 surfaceSettings += FormattableString.Invariant($"blur_mode={blurMode} edge_preservation_strength={densityRenderer.EdgePreservationStrength:F2}\n");
+                surfaceSettings += FormattableString.Invariant($"rim_rounding={densityRenderer.UseRimRounding} rim_width_mm={densityRenderer.RimWidth:F2} rim_strength={densityRenderer.RimStrength:F2}\n");
             }
             else if (surfaceMode)
             {
