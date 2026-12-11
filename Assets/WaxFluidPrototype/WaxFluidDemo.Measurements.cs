@@ -215,6 +215,16 @@ namespace Sealingwax.Prototype
                 mode = "surface";
                 surfaceSettings = FormattableString.Invariant($"anisotropy={(ShowingCutBuffers ? 0f : surfaceRenderer.AnisotropyStrength):F2} curvature_iterations={surfaceRenderer.CurvatureIterations} depth_radius_scale={surfaceRenderer.DepthRadiusScale:F2} normal_step_px={surfaceRenderer.NormalStepPixels}\n");
             }
+            string powderSettings = FormattableString.Invariant($"powder_color_selection={powderColor} powder_radius_selection_mm={powderRadius:F2}");
+            if (densityRenderer.Powder is WaxPowderCoating powder)
+            {
+                bool visible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
+                powderSettings += FormattableString.Invariant($" powder_applied={powder.Color} powder_applied_radius_mm={powder.Radius:F2} powder_center_xz_mm=({powder.Center.x:F2},{powder.Center.y:F2}) powder_visible={visible}");
+            }
+            else
+            {
+                powderSettings += " powder_applied=none";
+            }
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
@@ -222,6 +232,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + surfaceSettings
+                + $"{powderSettings}\n"
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);

@@ -7,6 +7,43 @@ using UnityEngine.Rendering.Universal;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxPowderColor { Ivory, Gold, Blue }
+
+    internal readonly struct WaxPowderCoating
+    {
+        internal const float MinRadius = 2f;
+        internal const float MaxRadius = 20f;
+        internal const float DefaultRadius = 8f;
+        private const float EdgeWidth = 0.65f; // mm, feathered inside the selected radius.
+
+        internal readonly WaxPowderColor Color;
+        internal readonly Vector2 Center;
+        internal readonly float Radius;
+
+        internal WaxPowderCoating(WaxPowderColor color, Vector2 center, float radius)
+        {
+            Color = color;
+            Center = center;
+            Radius = Mathf.Clamp(radius, MinRadius, MaxRadius);
+        }
+
+        internal Vector4 Brush
+        {
+            get
+            {
+                float inner = Radius - EdgeWidth;
+                return new Vector4(Center.x, Center.y, inner * inner, Radius * Radius);
+            }
+        }
+
+        internal Vector4 Tint => Color switch
+        {
+            WaxPowderColor.Gold => new Vector4(0.87f, 0.58f, 0.20f, 0f),
+            WaxPowderColor.Blue => new Vector4(0.21f, 0.52f, 0.84f, 0f),
+            _ => new Vector4(0.87f, 0.81f, 0.68f, 0f)
+        };
+    }
+
     internal sealed class WaxDensityFieldRenderer : IDisposable
     {
         internal const float MinThreshold = 0.2f;
@@ -47,6 +84,7 @@ namespace Sealingwax.Prototype
         internal float GlitterBrightness { get; set; } = WaxGlitter.DefaultBrightness;
         internal float GlitterTransmissionDepth { get; set; } = WaxGlitter.DefaultTransmissionDepth;
         internal float GlitterAuroraShift { get; set; } = WaxGlitter.DefaultAuroraShift;
+        internal WaxPowderCoating? Powder { get; set; }
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -123,6 +161,7 @@ namespace Sealingwax.Prototype
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
             pass.SetGlitter(cutParticleCount > 0 ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
+            pass.SetPowder(cutParticleCount > 0 ? null : Powder);
             pass.SpoonFloor = spoonFloor;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
@@ -225,6 +264,12 @@ namespace Sealingwax.Prototype
                 properties.SetFloat("_GlitterBrightness", glitterUnits != null ? strength : 0f);
                 properties.SetFloat("_GlitterTransmissionDepth", Mathf.Clamp(transmissionDepth, 0f, WaxGlitter.MaxTransmissionDepth));
                 properties.SetFloat("_GlitterAuroraShift", Mathf.Clamp01(auroraShift));
+            }
+
+            internal void SetPowder(WaxPowderCoating? powder)
+            {
+                properties.SetVector("_PowderBrush", powder?.Brush ?? Vector4.zero);
+                properties.SetVector("_PowderTint", powder?.Tint ?? Vector4.zero);
             }
 
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,

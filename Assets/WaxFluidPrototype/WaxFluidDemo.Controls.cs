@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
-    // Operation panels for head release, melting, thermal settings and reheating.
+    // Operation panels for head release, powder, melting, thermal settings and reheating.
     public sealed partial class WaxFluidDemo
     {
         private readonly PanelText<float> releaseSpeedText = new();
@@ -20,6 +20,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterBrightnessText = new();
         private readonly PanelText<float> glitterTransmissionDepthText = new();
         private readonly PanelText<float> glitterAuroraShiftText = new();
+        private readonly PanelText<float> powderRadiusText = new();
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -54,6 +55,44 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = enabled;
             if (imprintMeasurement != null) DrawLabel(imprintMeasurement);
+        }
+
+        private bool CanApplyPowder => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
+            && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
+            && !ShowingCutBuffers && densityRenderer.Error == null;
+
+        private void DrawPowderControls()
+        {
+            DrawLabel("09-3 パウダー");
+            GUILayout.BeginHorizontal();
+            if (DrawButton(powderColor == WaxPowderColor.Ivory ? "象牙色（選択中）" : "象牙色")) powderColor = WaxPowderColor.Ivory;
+            if (DrawButton(powderColor == WaxPowderColor.Gold ? "金（選択中）" : "金")) powderColor = WaxPowderColor.Gold;
+            if (DrawButton(powderColor == WaxPowderColor.Blue ? "青（選択中）" : "青")) powderColor = WaxPowderColor.Blue;
+            GUILayout.EndHorizontal();
+            powderRadius = DrawTuningSlider(powderRadiusText.Get(powderRadius, static v => $"刻印の中心から 半径 {v:F1}mm"),
+                powderRadius, WaxPowderCoating.MinRadius, WaxPowderCoating.MaxRadius);
+
+            bool ready = CanApplyPowder;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && ready;
+            if (DrawButton(densityRenderer.Powder.HasValue ? "パウダーを塗り直す" : "パウダーを載せる"))
+            {
+                // Confirm the phase on demand because the panel's thermal summary can lag.
+                fluid.ReadThermalSummary();
+                if (CanApplyPowder)
+                {
+                    var center = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+                    densityRenderer.Powder = new WaxPowderCoating(powderColor, center, powderRadius);
+                    surfaceMode = useDensityRaymarch = true;
+                    showHead = false;
+                    UpdateTrialPresentation();
+                    ResetMeasurements();
+                }
+            }
+            GUI.enabled = enabled;
+            if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
+            else if (ShowingCutBuffers) DrawLabel("パウダーを載せるには「切り出し前」に戻してください。");
+            else if (!ready) DrawLabel("押印した蝋を冷やし、ヘッドを上げると塗れます。");
         }
 
         private void DrawMeltingControls()

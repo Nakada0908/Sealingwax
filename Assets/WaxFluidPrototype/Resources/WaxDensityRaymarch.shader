@@ -29,6 +29,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _GlitterReferenceInverse;
         float _GlitterTransmissionDepth;
         float _GlitterAuroraShift;
+        float4 _PowderBrush; // World XZ center (mm), inner and outer radii squared (mm^2).
+        float4 _PowderTint;
 
         struct RayVaryings
         {
@@ -253,6 +255,32 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     : lerp(violet, float3(1.0, 0.28, 0.42), 2.0 * hue - 1.0);
                 lighting.pixelRadius = max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
                 glitter = GlitterReflection(grid, size, hit, colorPosition, (interval.y - upper) * grid.w, lighting);
+            }
+
+            [branch]
+            if (_PowderBrush.w > 0.0)
+            {
+                // Evaluate the brush only at the resolved wax hit. Upward-facing surfaces
+                // catch powder from above, including the groove floor and sloping walls.
+                float3 worldHit = grid.xyz + hit * grid.w;
+                float2 brushOffset = worldHit.xz - _PowderBrush.xy;
+                float radiusSquared = dot(brushOffset, brushOffset);
+                float powder = (1.0 - smoothstep(_PowderBrush.z, _PowderBrush.w, radiusSquared))
+                    * smoothstep(0.0, 0.45, normal.y);
+                [branch]
+                if (powder > 0.0)
+                {
+                    const float GrainSize = 0.30; // mm
+                    float pixelDiameter = 2.0 * rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y);
+                    float grainWidth = GrainSize * max(0.25, saturate(dot(normal, view)));
+                    float grainVisibility = saturate(1.0 - pixelDiameter / grainWidth);
+                    float grain = FlakeRandom(floor(worldHit / GrainSize)).x - 0.5;
+                    float3 powderColor = _PowderTint.rgb * (1.0 + 0.32 * grain * grainVisibility);
+                    color = lerp(color, powderColor, 0.92 * powder);
+                    float sheen = 1.0 - 0.88 * powder;
+                    reflection *= sheen;
+                    glitter *= sheen;
+                }
             }
             return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);
         }
