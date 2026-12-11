@@ -2,6 +2,8 @@
 using System;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
@@ -114,6 +116,166 @@ namespace Sealingwax.Prototype
             var total = Vector3Int.zero;
             foreach (Vector3Int units in data) total += units;
             return total;
+        }
+    }
+
+    public static class WaxGlitterReflectionChecks
+    {
+        private const int ImageSize = 256;
+        private const int GridWidth = 13;
+        private const int GridLayers = 8;
+
+        [MenuItem("シーリングワックス/検証/09-2 ラメの反射と透け")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat), "検証には Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+
+            var cameraObject = new GameObject("ラメの反射 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(ImageSize, ImageSize, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            try
+            {
+                var camera = cameraObject.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.orthographic = true;
+                camera.orthographicSize = 5.5f;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 100f;
+                camera.cullingMask = 0;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.allowMSAA = false;
+                camera.targetTexture = target;
+                camera.GetUniversalAdditionalCameraData();
+                using var renderer = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                Require(renderer.Error == null, renderer.Error);
+                CheckRenderedFlakes(fluid, camera, target, renderer);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+            Debug.Log("09-2 金・銀・オーロラの反射、混在と蝋の内部のラメを確認しました。");
+        }
+
+        private static void CheckRenderedFlakes(WaxFluidSimulation fluid, Camera camera, RenderTexture target,
+            WaxDensityFieldRenderer renderer)
+        {
+            // Flat, stationary wax: compare the same central area away from the sides of the slab.
+            var positions = new Vector4[GridWidth * GridWidth * GridLayers];
+            var amounts = new Vector3Int[positions.Length];
+            int index = 0;
+            for (int y = 0; y < GridLayers; y++)
+            for (int z = 0; z < GridWidth; z++)
+            for (int x = 0; x < GridWidth; x++)
+            {
+                int middle = GridWidth / 2;
+                positions[index++] = new Vector4(x - middle, y, z - middle, 0f) * WaxFluidSimulation.Spacing;
+            }
+
+            LoadSlab();
+            Vector3[] frontBase = Capture(0f);
+            Vector3[] tiltedBase = Capture(50f);
+            Require(frontBase[frontBase.Length / 2].sqrMagnitude > 0.01f, "蝋の密度場が描画されません。");
+            foreach (WaxGlitterKind kind in new[] { WaxGlitterKind.Gold, WaxGlitterKind.Silver, WaxGlitterKind.Aurora })
+            {
+                Array.Fill(amounts, WaxGlitter.Units(kind, 0.01f * (float)WaxBeadMelting.GramsPerParticle));
+                LoadSlab();
+                Vector3[] front = Capture(0f, frontBase);
+                Vector3[] tilted = Capture(50f, tiltedBase);
+                var face = Summarize(front);
+                var oblique = Summarize(tilted);
+                int changed = 0;
+                for (int i = 0; i < front.Length; i++)
+                {
+                    if ((front[i] - tilted[i]).sqrMagnitude > 0.0001f) changed++;
+                }
+                Require(face.lit > 20 && oblique.lit > 20 && changed > 20, $"{kind} の反射が視点の移動で変化しません。");
+                if (kind == WaxGlitterKind.Gold)
+                    Require(face.warm > 20 && oblique.warm > 20, "金ラメの反射が黄色になりません。");
+                if (kind == WaxGlitterKind.Silver)
+                    Require(face.cool > 20 && oblique.cool > 20, "銀ラメの反射が青白くなりません。");
+                if (kind == WaxGlitterKind.Aurora)
+                    Require(face.color.y > oblique.color.y + 0.10f && oblique.color.x > face.color.x + 0.10f,
+                        "オーロラの反射色が視角で変わりません。");
+            }
+
+            var batch = new WaxBeadMelting();
+            Require(batch.AddBatch(new WaxGlitterBlend(WaxGlitterKind.Gold, 1f), WaxGlitterKind.Silver, WaxGlitter.DefaultAddedGrams),
+                "金ラメ入りの蝋に銀ラメを追加できません。");
+            for (int i = 0; i < amounts.Length; i++)
+            {
+                amounts[i] = batch.GlitterForPortion(i % WaxBeadMelting.BeadsPerBatch, i * 37 % WaxBeadMelting.ParticlesPerBead);
+            }
+            LoadSlab();
+            var mixed = Summarize(Capture(0f, frontBase));
+            Require(mixed.warm > 20 && mixed.cool > 20, "同じ蝋に含まれる金ラメと追加の銀ラメが同時に見えません。");
+
+            // Leave three clean particle layers over the glitter. The same top-view rays must
+            // only see the buried silver when interior transmission is enabled.
+            Vector3Int silver = WaxGlitter.Units(WaxGlitterKind.Silver, 0.04f * (float)WaxBeadMelting.GramsPerParticle);
+            for (int i = 0; i < amounts.Length; i++)
+                amounts[i] = positions[i].y <= (GridLayers - 4) * WaxFluidSimulation.Spacing ? silver : Vector3Int.zero;
+            LoadSlab();
+            renderer.GlitterTransmissionDepth = 0f;
+            var surfaceOnly = Summarize(Capture(0f, frontBase));
+            renderer.GlitterTransmissionDepth = WaxGlitter.DefaultTransmissionDepth;
+            var transmitted = Summarize(Capture(0f, frontBase));
+            Require(surfaceOnly.lit == 0 && transmitted.cool > 20, "蝋の内部に埋めた銀ラメが表面越しに見えません。");
+
+            void LoadSlab()
+            {
+                fluid.ResetMelting();
+                Require(fluid.TryAppendParticles(positions, positions.Length, glitter: amounts), "描画試験の粒子を生成できません。");
+            }
+
+            Vector3[] Capture(float angle, Vector3[] baseline = null)
+            {
+                Quaternion rotation = Quaternion.Euler(90f - angle, 0f, 0f);
+                Vector3 focus = Vector3.up * ((GridLayers - 1) * WaxFluidSimulation.Spacing);
+                camera.transform.SetPositionAndRotation(focus - rotation * Vector3.forward * 30f, rotation);
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "URP の検証カメラを描画できません。");
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                var readback = AsyncGPUReadback.Request(target);
+                readback.WaitForCompletion();
+                Require(!readback.hasError, "ラメの反射を GPU から読み取れません。");
+                var pixels = readback.GetData<Vector4>();
+                const int first = ImageSize * 3 / 8;
+                const int last = ImageSize * 5 / 8;
+                var result = new Vector3[(last - first) * (last - first)];
+                int i = 0;
+                for (int y = first; y < last; y++)
+                for (int x = first; x < last; x++)
+                {
+                    Vector3 rgb = pixels[y * ImageSize + x];
+                    result[i] = baseline == null ? rgb : rgb - baseline[i];
+                    i++;
+                }
+                return result;
+            }
+        }
+
+        private static (int lit, int warm, int cool, Vector3 color) Summarize(Vector3[] reflections)
+        {
+            int lit = 0;
+            int warm = 0;
+            int cool = 0;
+            Vector3 total = Vector3.zero;
+            foreach (Vector3 rgb in reflections)
+            {
+                if (Mathf.Max(rgb.x, Mathf.Max(rgb.y, rgb.z)) < 0.008f) continue;
+                lit++;
+                if (rgb.x > 2f * rgb.z) warm++;
+                if (rgb.z > 1.16f * rgb.x) cool++;
+                total += rgb;
+            }
+            return (lit, warm, cool, total / Mathf.Max(1e-5f, total.x + total.y + total.z));
         }
     }
 }

@@ -12,6 +12,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
 
         StructuredBuffer<float4> _WaxGrid;
         TEXTURE3D(_WaxDensityVolume);
+        TEXTURE3D(_WaxGlitterVolume);
         SAMPLER(sampler_WaxDensityVolume);
         float3 _InverseVolumeSize;
         float _DensityThreshold;
@@ -26,6 +27,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _WaxRelief;
         float _GlitterBrightness;
         float _GlitterReferenceInverse;
+        float _GlitterTransmissionDepth;
+        float _GlitterAuroraShift;
 
         struct RayVaryings
         {
@@ -49,6 +52,89 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
+        }
+
+        float3 ReadGlitter(float3 position, float3 size)
+        {
+            // The glitter grid shares the origin and spans two density voxels per texel.
+            float3 uvw = clamp(position, 1.0, 2.0 * ceil(0.5 * size) - 1.0) * _InverseVolumeSize;
+            return SAMPLE_TEXTURE3D_LOD(_WaxGlitterVolume, sampler_WaxDensityVolume, uvw, 0).rgb;
+        }
+
+        float3 FlakeRandom(float3 cell)
+        {
+            float3 hash = frac(cell * float3(0.1031, 0.1030, 0.0973));
+            hash += dot(hash, hash.yxz + 33.33);
+            return frac((hash.xxy + hash.yxx) * hash.zyx);
+        }
+
+        struct GlitterLighting
+        {
+            float3 view;
+            float3 normal;
+            float3 keyHalf;
+            float3 fillHalf;
+            float3 aurora;
+            float pixelRadius;
+        };
+
+        float3 FlakeReflection(float3 world, float3 fieldPosition, float3 size, float reach, GlitterLighting lighting)
+        {
+            const float CellSize = 0.65; // mm
+            const float FlakeRadius = 0.095; // mm
+            float3 lattice = world / CellSize;
+            float3 random = FlakeRandom(floor(lattice));
+            float3 offset = (frac(lattice) - lerp(0.23, 0.77, random)) * CellSize;
+            float alongRay = dot(offset, lighting.view);
+            float distanceToRay = length(offset - alongRay * lighting.view);
+            float coverage = saturate((FlakeRadius + lighting.pixelRadius - distanceToRay) / (2.0 * lighting.pixelRadius));
+            [branch]
+            if (coverage <= 0.0 || abs(alongRay) >= reach) return 0.0;
+
+            float3 amounts = ReadGlitter(fieldPosition, size);
+            float total = amounts.x + amounts.y + amounts.z;
+            // Each flake reflects one kind. Its odds follow the local mix, even when the kinds share a voxel.
+            float choice = total * frac(dot(random, float3(13.37, 7.17, 3.51)));
+            float3 tint = choice < amounts.x ? float3(1.0, 0.55, 0.12)
+                : choice < amounts.x + amounts.y ? float3(0.73, 0.88, 1.0) : lighting.aurora;
+
+            float3 flakeNormal = normalize(lighting.normal + 1.6 * (2.0 * random.zxy - 1.0));
+            float lobe = saturate(max(dot(flakeNormal, lighting.keyHalf), dot(flakeNormal, lighting.fillHalf) - 0.04));
+            lobe *= lobe;
+            lobe *= lobe;
+            lobe *= lobe;
+            return tint * (coverage * lobe * lobe * saturate(total * _GlitterReferenceInverse));
+        }
+
+        float3 GlitterReflection(float4 grid, float3 size, float3 hit, float3 colorPosition, float availableDepth,
+            GlitterLighting lighting)
+        {
+            const float SurfaceReach = 0.32; // mm on either side of the density crossing
+            float3 worldHit = grid.xyz + hit * grid.w;
+            float3 reflection = FlakeReflection(worldHit, colorPosition, size, SurfaceReach, lighting);
+
+            // Stop at the first sampled exit, so flakes across an air gap don't shine through the front layer.
+            // Five taps total including the surface. Interior light fades with its path through the wax.
+            const int InteriorTaps = 4;
+            float stride = (_GlitterTransmissionDepth - SurfaceReach) / InteriorTaps;
+            [branch]
+            if (stride > 0.0)
+            {
+                float transmission = 0.68;
+                float depth = SurfaceReach + 0.5 * stride;
+                [loop]
+                for (int tap = 0; tap < InteriorTaps; tap++)
+                {
+                    if (depth >= availableDepth) break;
+                    float3 interior = hit - lighting.view * (depth / grid.w);
+                    if (ReadField(interior, size).r < _DensityThreshold) break;
+                    float3 world = worldHit - lighting.view * depth;
+                    reflection += transmission * FlakeReflection(world, interior, size, 0.5 * stride, lighting);
+                    depth += stride;
+                    transmission *= 0.68;
+                }
+            }
+            return 4.0 * _GlitterBrightness * reflection;
         }
 
         float2 RayInterval(float3 origin, float3 direction, float3 size, float farLimit)
@@ -152,7 +238,22 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #if UNITY_REVERSED_Z
                 deviceDepth = 1.0 - deviceDepth;
             #endif
-            float glitter = _GlitterBrightness * saturate(field.a * _GlitterReferenceInverse);
+            float3 glitter = 0.0;
+            [branch]
+            if (_GlitterBrightness > 0.0)
+            {
+                GlitterLighting lighting;
+                lighting.view = view;
+                lighting.normal = normal;
+                lighting.keyHalf = normalize(view + light);
+                lighting.fillHalf = normalize(view + fill);
+                float hue = saturate(2.0 * grazing) * _GlitterAuroraShift;
+                float3 violet = float3(0.53, 0.25, 1.0);
+                lighting.aurora = hue < 0.5 ? lerp(float3(0.16, 1.0, 0.78), violet, 2.0 * hue)
+                    : lerp(violet, float3(1.0, 0.28, 0.42), 2.0 * hue - 1.0);
+                lighting.pixelRadius = max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
+                glitter = GlitterReflection(grid, size, hit, colorPosition, (interval.y - upper) * grid.w, lighting);
+            }
             return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);
         }
         ENDHLSL

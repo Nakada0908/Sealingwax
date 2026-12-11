@@ -405,6 +405,7 @@ namespace Sealingwax.Prototype
                 static v => $"色の平滑化 {v:F2}"), colorSmoothing, 0f, 1f);
             colorCutoff = DrawTuningSlider(raymarchColorCutoffText.Get(colorCutoff,
                 static v => $"色の切り捨て {v:F2}"), colorCutoff, 0f, 1f);
+            DrawGlitterReflectionControls();
             GUILayout.BeginHorizontal();
             if (DrawButton(edgePreserving ? "エッジ保持（等方に切替）" : "等方ぼかし（エッジ保持に切替）"))
                 edgePreserving = !edgePreserving;
