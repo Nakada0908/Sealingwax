@@ -21,9 +21,9 @@ namespace Sealingwax.Prototype
         private const float MaxStampOffset = 6f;
         private const float StampOffsetStep = 2f;
         private const float CloseViewSize = 20f;
-        // 仮: 蝋が温かいうちに混ぜられるよう、棒の角速度 (rad/s) を上げる。
+        // 仮: 棒の角速度 (rad/s)。既定は先端が約 18 mm/s で動く。
         private const float MinimumStirringSpeed = 1.5f;
-        internal const float DefaultStirringSpeed = 4.5f;
+        internal const float DefaultStirringSpeed = 2.25f;
         private const float MaximumStirringSpeed = 6f;
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。

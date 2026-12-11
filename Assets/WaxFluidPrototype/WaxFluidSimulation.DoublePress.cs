@@ -102,7 +102,8 @@ namespace Sealingwax.Prototype
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
             RedUnits.SetData(colors, 0, Count, count);
-            Array.Fill(thermalEmission, new Vector4(BackgroundTemperature, 1f, 0f, 0f), 0, count);
+            float temperature = Mathf.Min(BackgroundTemperature, TemperatureLimit);
+            Array.Fill(thermalEmission, new Vector4(temperature, 1f, 0f, 0f), 0, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
             ExpectedRedUnits += (long)color * count;
             BackgroundCount = count;

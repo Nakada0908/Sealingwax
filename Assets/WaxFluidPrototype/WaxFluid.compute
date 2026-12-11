@@ -63,6 +63,7 @@ float _InverseRestDensity;
 float _Step;
 float _Gravity;
 float _AmbientTemperature;
+float _TemperatureLimit;
 float _SpoonTemperature;
 float _HeadTemperature;
 float _BaseTemperature;
@@ -79,7 +80,6 @@ float _MaximumViscosity;
 float _SolidificationTemperature;
 float _RemeltingTemperature;
 int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 が境界)。
-float _ReheatTemperature;
 float _ReheatExchange;
 float _StampRadius;
 float _ReferencePressGap;
@@ -110,6 +110,7 @@ float3 _StirrerAxis;
 float _StirrerRadius;
 float _StirrerLength;
 float _StirrerDrag;
+float _SpoonCorrectionDamping;
 float _ColorDiffusion;
 float _ColorStirring;
 
@@ -216,10 +217,11 @@ void Predict(uint id : SV_DispatchThreadID)
         _Predicted[id] = fixedWax;
         return;
     }
+    float4 previous = _Positions[id];
     float3 velocity = _Velocities[id].xyz;
-    if (_SpoonActive && _StirrerActive && _Positions[id].w < 0.5)
+    if (_SpoonActive && _StirrerActive && previous.w < 0.5)
     {
-        float3 offset = _Positions[id].xyz - _StirrerPosition;
+        float3 offset = previous.xyz - _StirrerPosition;
         float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
         float distance = length(offset - along * _StirrerAxis);
         float influence = saturate(1.0 - distance / _StirrerRadius);
@@ -228,7 +230,7 @@ void Predict(uint id : SV_DispatchThreadID)
     velocity.y -= _Gravity * _Step;
     if (_StampActive && _HeadAdhesionLift > 0.0)
     {
-        float3 position = _Positions[id].xyz;
+        float3 position = previous.xyz;
         float2 xz = position.xz - float2(_StampOffset, 0.0);
         if (dot(xz, xz) < _StampRadius * _StampRadius)
         {
@@ -239,7 +241,13 @@ void Predict(uint id : SV_DispatchThreadID)
             velocity.y = lerp(velocity.y, _HeadAdhesionLift / _Step, contact);
         }
     }
-    _Predicted[id] = ProjectToContainer(float4(_Positions[id].xyz + _Step * velocity, _Positions[id].w));
+    float4 predicted = ProjectToContainer(float4(previous.xyz + _Step * velocity, previous.w));
+    _Predicted[id] = predicted;
+    if (_SpoonActive && !_PourEnabled && previous.w < 0.5 && _SpoonCorrectionDamping > 0.0)
+    {
+        // Save motion after boundary projection and before any PBF pressure or cohesion kicks.
+        _Velocities[id] = float4((predicted.xyz - previous.xyz) / _Step, 0.0);
+    }
 }
 
 [numthreads(64, 1, 1)]
@@ -353,7 +361,8 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         _Scratch[id] = 0.0;
         return;
     }
-    float3 position = _Predicted[id].xyz;
+    float4 particle = _Predicted[id];
+    float3 position = particle.xyz;
     float3 correction = 0.0;
     static const float referenceWeight = 0.91 * 0.91 * 0.91;
     float ownLambda = _Lambdas[id];
@@ -387,6 +396,12 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
 
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
+    if (_SpoonActive && !_PourEnabled && particle.w < 0.5)
+    {
+        // Relax each Jacobi update in the shallow pool. Opposing corrections can overshoot
+        // even with little velocity, especially when new melt crowds particles at the bowl floor.
+        correction *= lerp(1.0, 0.25, _SpoonCorrectionDamping);
+    }
     float limit = _StampRadius + _Radius;
     if (_StampActive && _MountedPartCount == 0 && _HeadLift <= 0.0
         && _StampHeight - abs(_StampSlope) * limit - _DomainMin.y < _ReferencePressGap)
@@ -445,10 +460,19 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
     if (id < (uint)_ParticleCount)
     {
         if (_ExchangeEnabled) _ColorDelta[id] = 0;
-        _Scratch[id] = _ThermalState[id].z > 0.5 ? 0.0
-            : float4((_Predicted[id].xyz - _Positions[id].xyz) / _Step, 0.0);
+        float4 previous = _Positions[id];
+        float4 predicted = _Predicted[id];
+        float3 velocity = 0.0;
+        if (_ThermalState[id].z < 0.5)
+        {
+            velocity = (predicted.xyz - previous.xyz) / _Step;
+            // Keep the corrected positions and damp only their velocity feedback in the level spoon.
+            if (_SpoonActive && !_PourEnabled && previous.w < 0.5 && _SpoonCorrectionDamping > 0.0)
+                velocity = lerp(velocity, _Velocities[id].xyz, _SpoonCorrectionDamping);
+        }
+        _Scratch[id] = float4(velocity, 0.0);
         // 最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
-        if (_SpoonActive && _Positions[id].w < 0.5 && _Predicted[id].w >= 0.5)
+        if (_SpoonActive && previous.w < 0.5 && predicted.w >= 0.5)
         {
             InterlockedAdd(_PourCount[0], 1);
         }
@@ -472,14 +496,14 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
         float contact = saturate(1.0 - max(0.0, local.y - SpoonFloor(local.xz)) / _ThermalContactRange);
         rate += contact * _SpoonExchange;
-        weightedTemperature += contact * _SpoonExchange * _SpoonTemperature;
+        weightedTemperature += contact * _SpoonExchange * min(_SpoonTemperature, _TemperatureLimit);
     }
     else
     {
         if (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
         {
             rate += _ReheatExchange;
-            weightedTemperature += _ReheatExchange * _ReheatTemperature;
+            weightedTemperature += _ReheatExchange * _TemperatureLimit;
         }
         float contact = saturate(1.0 - max(0.0, position.y - (_DomainMin.y + _Radius)) / _ThermalContactRange);
         rate += contact * _BaseExchange;
@@ -495,7 +519,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     }
     // 仮: 室温と接触物への熱交換を解析積分する。近傍粒子間の熱伝導はまだ扱わない。
     float target = weightedTemperature / rate;
-    float temperature = target + (_ThermalState[id].x - target) * exp(-rate * _Step);
+    float temperature = min(_TemperatureLimit, target + (_ThermalState[id].x - target) * exp(-rate * _Step));
     float solid = _ThermalState[id].z;
     if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;

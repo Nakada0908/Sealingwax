@@ -30,8 +30,9 @@ namespace Sealingwax.Prototype
                 Positions.SetData(pouredInitialPositions);
                 velocities.SetData(pouredInitialVelocities);
                 SetInitialColors(pouredInitialColors);
-                ThermalState.SetData(pouredInitialThermalState);
                 Array.Copy(pouredInitialThermalState, thermalReadback, Count);
+                for (int i = 0; i < Count; i++) thermalReadback[i].x = Mathf.Min(thermalReadback[i].x, TemperatureLimit);
+                ThermalState.SetData(thermalReadback, 0, 0, Count);
             }
             else
             {
@@ -209,6 +210,7 @@ namespace Sealingwax.Prototype
             {
                 return false;
             }
+            temperature = Mathf.Min(temperature, TemperatureLimit);
             for (int i = 0; i < count; i++)
             {
                 int color = colors != null ? colors[i] : (positions[i].x < 0f ? WaxParticleColor.Units : 0);

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -10,6 +11,11 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> stirringSpeedText = new();
         private readonly PanelText<float> spoonTiltText = new();
         private readonly PanelText<float> pourOffsetText = new();
+        private readonly PanelText<float> temperatureLimitText = new();
+        private readonly PanelText<float> heatingExchangeText = new();
+        private readonly PanelText<float> spoonDampingText = new();
+        private readonly PanelText<float> colorDiffusionText = new();
+        private readonly PanelText<float> colorStirringExchangeText = new();
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -78,9 +84,8 @@ namespace Sealingwax.Prototype
                 CycleStirringSpeed();
             }
             GUILayout.EndHorizontal();
-            DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F1} rad/s"));
+            DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F2} rad/s"));
             SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
-            DrawLabel("混ぜる時間で色の筋から均一へ（交換速度は仮）。");
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
             if (DrawButton("Q 傾き－"))
@@ -126,7 +131,47 @@ namespace Sealingwax.Prototype
             if (DrawButton(fluid.BaseKind == WaxBaseKind.SiliconeMat ? "シリコンマット（選択中）" : "シリコンマット"))
                 SelectBaseKind(WaxBaseKind.SiliconeMat);
             GUILayout.EndHorizontal();
-            DrawLabel("同じ初期状態の比較は選択後にリセット。");
+            float temperatureLimit = DrawTuningSlider(temperatureLimitText.Get(fluid.TemperatureLimit,
+                static v => $"温度上限 {v:F1}℃"), fluid.TemperatureLimit, WaxThermalModel.InitialWaxTemperature,
+                WaxThermalModel.MaximumTemperatureLimit);
+            if (temperatureLimit != fluid.TemperatureLimit)
+            {
+                fluid.SetTemperatureLimit(temperatureLimit);
+                beadMelting.TemperatureLimit = fluid.TemperatureLimit;
+                ResetMeasurements();
+            }
+            if (meltingMode)
+            {
+                float heating = DrawTuningSlider(heatingExchangeText.Get(beadMelting.HeatingExchange,
+                    static v => $"スプーン加熱速度 {v:F2}/秒"), beadMelting.HeatingExchange, 0.35f, 0.9f);
+                float damping = DrawTuningSlider(spoonDampingText.Get(fluid.SpoonCorrectionDamping,
+                    static v => $"粒子補正の減衰（水平時） {v:F2}"), fluid.SpoonCorrectionDamping, 0f, 1f);
+                if (heating != beadMelting.HeatingExchange || damping != fluid.SpoonCorrectionDamping)
+                {
+                    beadMelting.HeatingExchange = heating;
+                    fluid.SetSpoonCorrectionDamping(damping);
+                    ResetMeasurements();
+                }
+            }
+            float diffusion = DrawTuningSlider(colorDiffusionText.Get(fluid.ColorDiffusion,
+                static v => $"色の拡散 {v:F3}/秒"), fluid.ColorDiffusion, 0f, 0.10f);
+            float stirring = DrawTuningSlider(colorStirringExchangeText.Get(fluid.ColorStirringExchange,
+                static v => $"撹拌時の色交換（加算） {v:F2}/秒"), fluid.ColorStirringExchange, 0f, 12f);
+            if (diffusion != fluid.ColorDiffusion || stirring != fluid.ColorStirringExchange)
+            {
+                fluid.SetColorExchange(diffusion, stirring);
+                ResetMeasurements();
+            }
+        }
+
+        private float DrawTuningSlider(string label, float value, float minimum, float maximum,
+            [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        {
+            GUILayout.BeginHorizontal();
+            DrawLabel(label, useValueWidth: true, file: file, line: line);
+            value = GUILayout.HorizontalSlider(value, minimum, maximum);
+            GUILayout.EndHorizontal();
+            return value;
         }
 
         private void DrawSolidificationControls()

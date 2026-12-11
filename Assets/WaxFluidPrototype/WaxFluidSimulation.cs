@@ -27,6 +27,7 @@ namespace Sealingwax.Prototype
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;
         internal const float StirrerLength = 12f;
+        private const float DefaultSpoonCorrectionDamping = 0.65f;
         private const float StirrerDrag = 80f;
         private const float PourReadbackInterval = 0.2f;
         private const float Support = Spacing * 2f;
@@ -112,6 +113,10 @@ namespace Sealingwax.Prototype
         internal ComputeBuffer Viscosities => viscosity;
         internal WaxKind Kind { get; private set; } = WaxKind.Tenacious;
         internal WaxBaseKind BaseKind { get; private set; } = WaxBaseKind.Marble;
+        internal float TemperatureLimit { get; private set; } = WaxThermalModel.DefaultTemperatureLimit;
+        internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
+        internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
+        internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
         internal float Temperature { get; private set; } = WaxThermalModel.InitialWaxTemperature;
         internal float AverageViscosity { get; private set; }
         internal float PouredTemperature { get; private set; }
@@ -155,7 +160,27 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_BaseExchange", WaxThermalModel.BaseExchange(kind));
         }
 
+        internal void SetTemperatureLimit(float limit)
+        {
+            TemperatureLimit = Mathf.Clamp(limit, WaxThermalModel.InitialWaxTemperature, WaxThermalModel.MaximumTemperatureLimit);
+            solver.SetFloat("_TemperatureLimit", TemperatureLimit);
+        }
+
         internal void SetSpoonTemperature(float temperature) => solver.SetFloat("_SpoonTemperature", temperature);
+
+        internal void SetSpoonCorrectionDamping(float damping)
+        {
+            SpoonCorrectionDamping = Mathf.Clamp01(damping);
+            solver.SetFloat("_SpoonCorrectionDamping", SpoonCorrectionDamping);
+        }
+
+        internal void SetColorExchange(float diffusion, float stirring)
+        {
+            ColorDiffusion = Mathf.Max(0f, diffusion);
+            ColorStirringExchange = Mathf.Max(0f, stirring);
+            solver.SetFloat("_ColorDiffusion", ColorDiffusion);
+            solver.SetFloat("_ColorStirring", ColorStirringExchange);
+        }
 
         internal void SetReheating(int side)
         {
@@ -236,7 +261,8 @@ namespace Sealingwax.Prototype
 
             using var finishScope = FinishMarker.Auto();
             // Integer conservation guarantees a batch at either color extreme is uniform.
-            bool exchangeEnabled = ExpectedRedUnits > 0 && ExpectedRedUnits < (long)Count * WaxParticleColor.Units;
+            bool exchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f)
+                && ExpectedRedUnits > 0 && ExpectedRedUnits < (long)Count * WaxParticleColor.Units;
             solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
