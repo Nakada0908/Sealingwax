@@ -100,6 +100,10 @@ float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+float _TrappedAirStrength;
+float _TrappedAirPressureStart; // Local depth from the groove mouth to the start of the pressure ramp.
+static const int TrappedAirSectionCount = 5; // WaxTrappedAir.Sections.
+float4 _TrappedAirSections[TrappedAirSectionCount]; // x = normalized air volume.
 int _MountedPartCount;
 float _MountedPartShift;
 float _HeadLift;
@@ -480,12 +484,37 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     _Scratch[id] = float4(correction, 0.0);
 }
 
+float TrappedAirDisplacement(float3 position)
+{
+    float2 grooveXZ = position.xz - float2(_StampOffset, 0.0);
+    float sideGap = _GrooveWidth * 0.5 - abs(grooveXZ.x);
+    float localDepth = position.y - _StampHeight - _StampSlope * grooveXZ.x;
+    if (sideGap <= 0.0 || dot(grooveXZ, grooveXZ) >= _StampRadius * _StampRadius
+        || localDepth <= _TrappedAirPressureStart)
+        return 0.0;
+
+    float section = clamp((grooveXZ.y / (2.0 * _StampRadius) + 0.5) * TrappedAirSectionCount - 0.5,
+        0.0, (float)(TrappedAirSectionCount - 1));
+    int left = (int)section;
+    int right = min(left + 1, TrappedAirSectionCount - 1);
+    float volumeWeight = lerp(_TrappedAirSections[left].x, _TrappedAirSections[right].x, frac(section));
+    float depthWeight = smoothstep(0.0, _Spacing, localDepth - _TrappedAirPressureStart);
+    float sideWeight = smoothstep(0.0, 0.5 * _Spacing, sideGap);
+    // Bounded downward pressure correction per PBF iteration, followed by floor and head projection.
+    return 0.5 * _Spacing * saturate(_TrappedAirStrength * volumeWeight * depthWeight * sideWeight);
+}
+
 [numthreads(64, 1, 1)]
 void ApplyCorrection(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount && _ThermalState[id].z < 0.5)
     {
-        _Predicted[id] = ProjectToContainer(float4(_Predicted[id].xyz + _Scratch[id].xyz, _Predicted[id].w));
+        float4 particle = _Predicted[id];
+        particle.xyz += _Scratch[id].xyz;
+        [branch]
+        if (_TrappedAirStrength > 0.0)
+            particle.y -= TrappedAirDisplacement(particle.xyz);
+        _Predicted[id] = ProjectToContainer(particle);
     }
 }
 

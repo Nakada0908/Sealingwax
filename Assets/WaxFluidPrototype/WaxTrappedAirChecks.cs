@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         {
             CheckTrappedAir();
             WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証。
-            Debug.Log("06-1 溝に閉じ込められる空気の検証に合格しました。下面の封止、開放端・閉塞端、途中の逃げ道、床による封止、再開放、位置・体積、同量押印の有効充填差と区画の欠け、質量・色の保存、リセット、および既存の検証を確認済み。描画・操作はPCのUnityでも確認してください。");
+            Debug.Log("06-1 溝に閉じ込められる空気の検証に合格しました。下面の封止、開放端・閉塞端、途中の逃げ道、床による封止、再開放、位置・体積、同量押印の粒子のみ・有効充填率の差と区画の欠け、質量・色の保存、リセット、および既存の検証を確認済み。");
         }
 
         internal static void CheckTrappedAir()
@@ -27,16 +27,22 @@ namespace Sealingwax.Prototype
             using (var fluid = new WaxFluidSimulation())
             {
                 fluid.Initialize(shader);
-                float openFill = ComparePress(fluid, false);
-                float closedFill = ComparePress(fluid, true);
-                Debug.Log($"06-1 同量押印・仮：開放 {openFill:P1}／閉塞 {closedFill:P1}。ともに1.5g・赤0.6g・金0.9g。欠けは充填表示に反映する方式です。");
-                // 仮の合格値: 開放は95%以上、閉塞では20ポイント以上低くなること。
-                Require(openFill >= 0.95f, $"開放試験の十分量で溝が埋まりません（{openFill:P1}）。");
-                Require(closedFill <= openFill - 0.2f, $"同じ量の閉塞試験で欠けが増えません（開放{openFill:P1}／閉塞{closedFill:P1}）。");
+                var open = ComparePress(fluid, false);
+                var closed = ComparePress(fluid, true);
+                float effectiveGap = open.effective - closed.effective;
+                float rawGap = open.raw - closed.raw;
+                // 有効充填率の仮基準を維持し、粒子の配置だけでも20ポイント以上の差を確認する。
+                bool passed = open.effective >= 0.95f && effectiveGap >= 0.2f && rawGap >= 0.2f;
+                string comparison = $"06-1 同量押印・仮 {(passed ? "PASS" : "FAIL")}（1.5g、空気圧の強さ {fluid.TrappedAirPressureStrength:F2}）\n"
+                    + $"有効充填率 開放 {open.effective:P1}／閉塞 {closed.effective:P1}／差 {effectiveGap * 100f:F1}ポイント\n"
+                    + $"粒子のみ 開放 {open.raw:P1}／閉塞 {closed.raw:P1}／差 {rawGap * 100f:F1}ポイント\n"
+                    + "合格条件は開放の有効充填率95%以上、有効充填率と粒子のみの両方で閉塞が20ポイント以上低いこと。";
+                Debug.Log(comparison);
                 fluid.SetClosedGrooveEnds(false);
                 fluid.ResetMelting();
                 Require(!fluid.TrappedAir.HasSample && fluid.TrappedAir.AirVolume == 0f && !fluid.IsTrappedAirTrial,
                     "溶かす試験に閉じ込め空気や比較試験の履歴が残っています。");
+                Require(passed, comparison);
             }
         }
 
@@ -101,7 +107,7 @@ namespace Sealingwax.Prototype
         private static Vector4 World(Vector3 local, float height, float tilt, float offset)
             => new(local.x + offset, height + Mathf.Tan(tilt) * local.x + local.y, local.z, 1f);
 
-        private static float ComparePress(WaxFluidSimulation fluid, bool closed)
+        private static (float effective, float raw) ComparePress(WaxFluidSimulation fluid, bool closed)
         {
             fluid.SetWaxKind(WaxKind.Runny);
             fluid.SetBaseKind(WaxBaseKind.Marble);
@@ -119,7 +125,7 @@ namespace Sealingwax.Prototype
                 fluid.Step(true, height, 0f);
             }
             MeasureAndCheckPositions(fluid, height, "押し切り");
-            float fill = fluid.TrappedAir.FillFraction;
+            var fill = (fluid.TrappedAir.FillFraction, fluid.TrappedAir.RawFillFraction);
             if (closed)
             {
                 int missing = 0;
@@ -128,7 +134,7 @@ namespace Sealingwax.Prototype
                 Require(missing > 0 && fluid.TrappedAir.AirLocalCenter.y > WaxFluidSimulation.GrooveDepth * 0.5f,
                     "閉塞した溝の天井側に欠けの区画がありません。");
             }
-            CheckTotals(fluid);
+            CheckTotals(fluid, height);
             fluid.Reset();
             SameAll(initial, Positions(fluid), "同量比較のリセットで初期配置が変わりました。");
             Require(!fluid.TrappedAir.HasSample && fluid.TrappedAir.AirVolume == 0f,
@@ -157,7 +163,7 @@ namespace Sealingwax.Prototype
             Debug.Log(result);
         }
 
-        private static void CheckTotals(WaxFluidSimulation fluid)
+        private static void CheckTotals(WaxFluidSimulation fluid, float? stampHeight = null)
         {
             long red = fluid.ReadColorTotals();
             Require(fluid.Count == WaxBeadMelting.MaximumParticles && fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
@@ -170,10 +176,21 @@ namespace Sealingwax.Prototype
             fluid.RedUnits.GetData(colors, 0, 0, colors.Length);
             foreach (int color in colors)
                 Require(color >= 0 && color <= WaxParticleColor.Units, "空気の試験で色成分が範囲外です。");
+            const float clearanceTolerance = 0.001f; // 既存チェックと同じ許容差 (mm)。
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            const float headRadius = WaxFluidSimulation.StampRadius;
             foreach (Vector4 point in Positions(fluid))
+            {
                 Require(!float.IsNaN(point.sqrMagnitude) && !float.IsInfinity(point.sqrMagnitude)
-                    && point.y >= WaxFluidSimulation.ParticleRadius - 0.001f, // 仮: 既存チェックと同じ許容差 (mm)。
+                    && point.y >= radius - clearanceTolerance,
                     "空気の試験で非数または床抜けがあります。");
+                if (!stampHeight.HasValue) continue;
+                float radialSquared = point.x * point.x + point.z * point.z;
+                if (radialSquared >= (headRadius + radius) * (headRadius + radius)) continue;
+                bool groove = radialSquared < headRadius * headRadius && Mathf.Abs(point.x) < fluid.GrooveWidth * 0.5f;
+                float ceiling = stampHeight.Value - radius + (groove ? WaxFluidSimulation.GrooveDepth : 0f);
+                Require(point.y <= ceiling + clearanceTolerance, "空気の試験でヘッドを通り抜けた粒子があります。");
+            }
         }
     }
 }

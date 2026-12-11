@@ -281,6 +281,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StampHeight", stampHeight);
             solver.SetFloat("_StampSlope", Mathf.Tan(stampTiltRadians));
             solver.SetFloat("_StampOffset", stampOffset);
+            SetTrappedAirPressureForStep(active && !releasing);
             solver.SetFloat("_HeadLift", lift);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
             solver.SetInt("_MountedPartCount", MountedPartCount);

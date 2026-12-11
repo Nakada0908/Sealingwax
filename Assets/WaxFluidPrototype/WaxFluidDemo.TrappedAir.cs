@@ -8,6 +8,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(int section, float fill, float volume)>[] airSectionText =
             new PanelText<(int section, float fill, float volume)>[WaxTrappedAir.Sections];
         private readonly PanelText<(string open, string closed)> airComparisonText = new();
+        private readonly PanelText<float> airPressureText = new();
 
         private void StartTrappedAirTrial(bool closed)
         {
@@ -73,20 +74,28 @@ namespace Sealingwax.Prototype
                 || stampOffset != 0f || pressSpeedIndex != 1 || fluid.Kind != WaxKind.Runny
                 || fluid.BaseKind != WaxBaseKind.Marble || fluid.ReheatSide != 0) return;
             string record = $"有効 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
-                + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g";
+                + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／空気圧の強さ {fluid.TrappedAirPressureStrength:F2}／"
+                + $"{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g";
             if (fluid.ClosedGrooveEnds) lastClosedAirRecord = record;
             else lastOpenAirRecord = record;
-            Debug.Log($"[06-1 比較試験・仮] {(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}：{record}\n"
-                + "同じ1.5gの制御配置。空気の欠けは計測表示に反映し、粒子の位置・量・色は変更しません。", this);
+            Debug.Log($"[06-1 比較試験・仮] {(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}：{record}", this);
         }
 
         private void DrawTrappedAirControls(GUIStyle wrappedLabelStyle)
         {
-            DrawLabel("06-1 溝の空気（仮・計測表示方式）");
+            DrawLabel("06-1 溝の空気（仮）");
             if (DrawButton(fluid.ClosedGrooveEnds ? "空気の逃げ道：閉塞（切替・リセット）" : "空気の逃げ道：開放（切替・リセット）"))
             {
                 fluid.SetClosedGrooveEnds(!fluid.ClosedGrooveEnds);
                 ResetTrial();
+            }
+            float strength = fluid.TrappedAirPressureStrength;
+            float pressure = DrawTuningSlider(airPressureText.Get(strength,
+                static v => $"閉塞時の空気圧の強さ {v:F2}"), strength, 0f, 1f);
+            if (pressure != strength)
+            {
+                fluid.SetTrappedAirPressureStrength(pressure);
+                ResetMeasurements();
             }
             GUILayout.BeginHorizontal();
             if (DrawButton("開放試験を再生（1.5g）")) StartTrappedAirTrial(false);
@@ -121,7 +130,7 @@ namespace Sealingwax.Prototype
                     return $"区画{v.section + 1}（長手{start:F1}～{end:F1}mm）：{v.fill:P1}／空気 {v.volume:F1}mm³";
                 }), index: section);
             }
-            DrawLabel("両端のふたは計測モデル内の境界。空気区画を有効充填から除外し、粒子と表面形状は変更しません。", wrappedLabelStyle);
+            DrawLabel("閉塞して押している間は、採取済みの空気分布に沿って蝋が押し戻されます。有効充填率では空気区画を除きます。", wrappedLabelStyle);
             DrawLabel("閉鎖時の空気を半分に仮圧縮して保持。約0.2計算秒ごとの同期計測は負荷に含まれます。", wrappedLabelStyle);
             DrawLabel(airComparisonText.Get((lastOpenAirRecord, lastClosedAirRecord), static v =>
                 $"直近の同量比較・開放：{v.open ?? "未実施"}\n閉塞：{v.closed ?? "未実施"}"), wrappedLabelStyle);
