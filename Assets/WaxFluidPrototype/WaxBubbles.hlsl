@@ -58,6 +58,39 @@ bool TryEmitBubble(uint slot, out WaxBubble bubble)
     return true;
 }
 
+bool ConstrainBubbleToStamp(inout float3 position, float radius)
+{
+    if (!_StampActive) return false;
+    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    float footprint = _StampRadius + radius;
+    if (dot(stampXZ, stampXZ) >= footprint * footprint) return false;
+
+    // StampCeiling offsets the tilted face for a wax particle. Use the bubble's own
+    // sphere clearance, measured normal to that same face.
+    float clearance = radius * sqrt(1.0 + _StampSlope * _StampSlope);
+    float ceiling = StampCeiling(position) + _Radius - clearance;
+    float recess = StampRecess(stampXZ);
+    float grooveInset = _GrooveWidth * 0.5 - radius;
+    if (recess > 0.0 && position.y > ceiling - recess)
+    {
+        if (grooveInset > 0.0)
+        {
+            // A bubble rising into the recess must also fit between its walls and inside
+            // the rim. Slide it into that clearance so it stays with the wax in the groove.
+            stampXZ.x = clamp(stampXZ.x, -grooveInset, grooveInset);
+            stampXZ *= min(1.0, (_StampRadius - radius) / max(length(stampXZ), 0.0001));
+            position.xz = stampXZ + float2(_StampOffset, 0.0);
+            ceiling = StampCeiling(position) + _Radius - clearance;
+        }
+        else
+        {
+            ceiling -= recess;
+        }
+    }
+    position.y = min(position.y, ceiling);
+    return true;
+}
+
 [numthreads(64, 1, 1)]
 void UpdateBubbles(uint id : SV_DispatchThreadID)
 {
@@ -73,10 +106,15 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
     if (host < 0 || host >= _ParticleCount) return;
     float4 wax = _Predicted[host];
     float3 position = wax.xyz + bubble.offsetHost.xyz;
+    float radius = bubble.positionRadius.w;
     bubble.state.y = max(bubble.state.y, wax.w);
     if (_ThermalState[host].z > 0.5)
     {
-        // 固化時は追従先と相対位置・大きさを完全保持。温め直せば次の液体分岐で再流動する。
+        // Keep the frozen host and radius. Preserve the corrected offset across release
+        // if the head has displaced the bubble.
+        float3 unprojected = position;
+        ConstrainBubbleToStamp(position, radius);
+        if (any(position != unprojected)) bubble.offsetHost.xyz = position - wax.xyz;
         bubble.positionRadius.xyz = position;
         bubble.state.x = 2.0;
         bubble.state.z = 0.0;
@@ -84,15 +122,11 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
         return;
     }
     bubble.state.x = 1.0;
-    float radius = bubble.positionRadius.w;
     // 仮: 大きい泡ほど速く、粘い蝋ほどゆっくり浮く。上限・下限は発散を避ける試作用。
     float rise = _BubbleRiseSpeed * pow(radius / _BubbleMaximumRadius, 2.0)
         * clamp(0.42 / max(_Viscosity[host], 0.03), 0.2, 2.0);
     position.y += rise * _Step;
-    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-    bool underHead = _StampActive && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
-    float ceiling = StampCeiling(position) + _Radius;
-    if (underHead) position.y = min(position.y, ceiling - radius);
+    bool underHead = ConstrainBubbleToStamp(position, radius);
 
     int nearest = host;
     float nearestD2 = _Support * _Support;
@@ -125,13 +159,24 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
             neighbor = _Next[neighbor];
         }
     }
-    bool touchesHead = underHead && position.y + radius >= ceiling - 0.01; // 仮の接触許容(mm)。
-    bool exposed = !covered && !touchesHead
-        && position.y + radius >= _Predicted[nearest].y + _Radius;
+    float3 nearestWax = _Predicted[nearest].xyz;
+    if (_StampActive)
+    {
+        // Keep the centre in the local wax during pressing even if rise or advection
+        // outruns the final particle neighborhood. Check the head again after re-anchoring.
+        float3 fromWax = position - nearestWax;
+        float distanceSquared = dot(fromWax, fromWax);
+        if (distanceSquared > _Radius * _Radius)
+        {
+            position = nearestWax + fromWax * (_Radius * rsqrt(distanceSquared));
+            underHead = ConstrainBubbleToStamp(position, radius);
+        }
+    }
+    bool exposed = !covered && !underHead && position.y + radius >= nearestWax.y + _Radius;
     bubble.state.z = exposed ? bubble.state.z + _Step : 0.0;
     if (bubble.state.z >= _BubbleExposureSeconds) bubble.state.x = 3.0;
     bubble.positionRadius.xyz = position;
-    bubble.offsetHost = float4(position - _Predicted[nearest].xyz, nearest);
+    bubble.offsetHost = float4(position - nearestWax, nearest);
     _Bubbles[id] = bubble;
 }
 
