@@ -219,8 +219,20 @@ namespace Sealingwax.Prototype
                     return;
                 }
                 density.EnableDepthCapture();
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                ReportDepth(density.CapturedDepth, "レイマーチ");
+                foreach (var (strength, radius) in new[]
+                {
+                    (0f, WaxDensityFieldRenderer.DefaultBlurRadius),
+                    (0.5f, WaxDensityFieldRenderer.DefaultBlurRadius),
+                    (0.75f, WaxDensityFieldRenderer.DefaultBlurRadius),
+                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.DefaultBlurRadius),
+                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.MaxBlurRadius)
+                })
+                {
+                    density.BlurStrength = strength;
+                    density.BlurRadius = radius;
+                    RenderPipeline.SubmitRenderRequest(camera, request);
+                    ReportDepth(density.CapturedDepth, $"レイマーチ ぼかし強さ {strength:F2}／半径 {radius:F3} mm");
+                }
 
                 // Measure each rendered surface with the same section rules as the particle check.
                 void ReportDepth(RenderTexture depth, string method)

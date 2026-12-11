@@ -375,14 +375,31 @@ namespace Sealingwax.Prototype
 
         private void DrawRaymarchControls()
         {
+            float threshold = densityRenderer.DensityThreshold;
+            int steps = densityRenderer.RaymarchSteps;
+            float radius = densityRenderer.BlurRadius;
+            float strength = densityRenderer.BlurStrength;
+
             GUILayout.BeginHorizontal();
-            DrawLabel($"密度しきい値 {densityRenderer.DensityThreshold:F2}");
-            densityRenderer.DensityThreshold = GUILayout.HorizontalSlider(densityRenderer.DensityThreshold,
-                WaxDensityFieldRenderer.MinThreshold, WaxDensityFieldRenderer.MaxThreshold);
-            DrawLabel($"レイマーチ {densityRenderer.RaymarchSteps}ステップ");
-            densityRenderer.RaymarchSteps = Mathf.RoundToInt(GUILayout.HorizontalSlider(densityRenderer.RaymarchSteps,
-                WaxDensityFieldRenderer.MinSteps, WaxDensityFieldRenderer.MaxSteps));
+            DrawLabel($"密度しきい値 {threshold:F2}");
+            threshold = GUILayout.HorizontalSlider(threshold, WaxDensityFieldRenderer.MinThreshold, WaxDensityFieldRenderer.MaxThreshold);
+            DrawLabel($"レイマーチ {steps}ステップ");
+            steps = Mathf.RoundToInt(GUILayout.HorizontalSlider(steps, WaxDensityFieldRenderer.MinSteps, WaxDensityFieldRenderer.MaxSteps));
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawLabel($"密度ぼかし強さ {strength:F2}");
+            strength = GUILayout.HorizontalSlider(strength, 0f, 1f);
+            DrawLabel($"密度ぼかし半径 {radius:F3} mm");
+            radius = GUILayout.HorizontalSlider(radius, WaxDensityFieldRenderer.MinBlurRadius, WaxDensityFieldRenderer.MaxBlurRadius);
+            GUILayout.EndHorizontal();
+
+            if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
+                && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength) return;
+            densityRenderer.DensityThreshold = threshold;
+            densityRenderer.RaymarchSteps = steps;
+            densityRenderer.BlurRadius = radius;
+            densityRenderer.BlurStrength = strength;
+            ResetMeasurements();
         }
 
         private void DrawSplattingControls()

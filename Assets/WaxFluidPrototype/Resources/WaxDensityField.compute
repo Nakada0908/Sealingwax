@@ -2,6 +2,7 @@
 #pragma kernel ClearVolume
 #pragma kernel SplatParticles
 #pragma kernel NormalizeVolume
+#pragma kernel BlurVolume
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
@@ -11,6 +12,9 @@ float _VoxelSize;
 float _SplatRadius;
 float _InverseRestDensity;
 float _WaxColorUnitInverse;
+float3 _BlurAxis;
+float _BlurRadius;
+float _BlurStrength;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] world origin / voxel size, [1] active dimensions.
@@ -22,6 +26,8 @@ RWTexture3D<uint> _RedWeightSum;
 Texture3D<uint> _DensityInput;
 Texture3D<uint> _ColorWeightInput;
 Texture3D<uint> _RedWeightInput;
+Texture3D<float4> _BlurInput;
+SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in a uint.
@@ -56,17 +62,20 @@ void FindBounds(uint lane : SV_GroupIndex)
 
     if (lane == 0)
     {
-        lo = boundsMin[0] - _SplatRadius;
-        hi = boundsMax[0] + _SplatRadius;
-        float3 required = (hi - lo) / (_VolumeSize - 4.0);
+        float support = _SplatRadius + _BlurRadius;
+        lo = boundsMin[0] - support;
+        hi = boundsMax[0] + support;
+        // The extra cell on each side covers fractional blur taps while keeping a zero border.
+        float padding = _BlurRadius > 0.0 ? 2.0 : 1.0;
+        float3 required = (hi - lo) / (_VolumeSize - (padding + 3.0));
         // Coarsen in 0.125 mm increments for wide views. Align to a world-space lattice
         // so a moving AABB doesn't shift the samples over stationary wax.
         float voxel = max(_VoxelSize, ceil(max(required.x, max(required.y, required.z)) * 8.0) / 8.0);
-        float3 origin = (floor(lo / voxel) - 1.0) * voxel;
-        uint3 size = (uint3)ceil((hi - origin) / voxel) + 1;
+        float3 origin = (floor(lo / voxel) - padding) * voxel;
+        uint3 size = (uint3)ceil((hi - origin) / voxel) + (uint)padding;
         _GridOutput[0] = float4(origin, voxel);
         _GridOutput[1] = float4(size, 0.0);
-        // Both volume passes use 4x4x4 groups. Leave a zero border for filtering and normals.
+        // All volume passes use 4x4x4 groups.
         _VolumeDispatch.Store3(0, (size + 3) / 4);
     }
 }
@@ -119,4 +128,32 @@ void NormalizeVolume(uint3 voxel : SV_DispatchThreadID)
     float colorWeight = _ColorWeightInput.Load(address) / FixedScale;
     float redWeight = _RedWeightInput.Load(address) / FixedScale;
     _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, 0.0);
+}
+
+float3 ReadBlurInput(float3 voxelCenter, float3 size)
+{
+    // Do not sample the unwritten part of the allocated volume.
+    float3 uvw = clamp(voxelCenter, 0.5, size - 0.5) / _VolumeSize;
+    return _BlurInput.SampleLevel(sampler_BlurInput, uvw, 0).rgb;
+}
+
+[numthreads(4, 4, 4)]
+void BlurVolume(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+
+    float3 voxelCenter = float3(voxel) + 0.5;
+    float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
+    float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
+    // At the nominal voxel size and default radius: [1, 6, 15, 20, 15, 6, 1] / 64.
+    // Linear filtering combines the two inner taps on each side into one read.
+    float3 innerOffset = (1.0 + 6.0 / 21.0) * stepAxis;
+    float3 inner = ReadBlurInput(voxelCenter - innerOffset, size) + ReadBlurInput(voxelCenter + innerOffset, size);
+    float3 outerOffset = 3.0 * stepAxis;
+    float outer = ReadBlurInput(voxelCenter - outerOffset, size).r + ReadBlurInput(voxelCenter + outerOffset, size).r;
+    float density = (20.0 * center.r + 21.0 * inner.r + outer) / 64.0;
+    // Filter total and red weights together. Concentrate color weight closer to the center.
+    float2 colorWeights = 0.75 * center.gb + 0.125 * inner.gb;
+    _WaxDensityVolume[voxel] = float4(lerp(center, float3(density, colorWeights), _BlurStrength), 0.0);
 }
