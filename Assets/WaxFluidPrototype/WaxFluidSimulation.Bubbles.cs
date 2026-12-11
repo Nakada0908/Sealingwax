@@ -6,6 +6,8 @@ using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxFurnace { Candle, Electric }
+
     // WaxBubbles.hlsl / WaxBubbles.shader と同じ48バイト。識別番号はバッファの添字+1。
     [StructLayout(LayoutKind.Sequential)]
     internal struct WaxBubble
@@ -30,11 +32,16 @@ namespace Sealingwax.Prototype
         private const float RelativeParticleMass = (float)(WaxBeadMelting.GramsPerParticle / 0.001m);
         internal const float BubbleStirringRate = 0.12f * RelativeParticleMass;
         internal const float BubblePouringRate = 0.018f * RelativeParticleMass;
+        // 10-1: 仮の気泡耐性 +30% に対し、発生率をろうそく炉の70%にする。
+        internal const float ElectricFurnaceBubbleRateFactor = 0.70f;
         internal const float BubbleMinimumRadius = 0.18f;
         internal const float BubbleMaximumRadius = 0.50f;
         internal const float BubbleRiseSpeed = 0.35f;
         internal const float BubbleExposureSeconds = 0.6f; // 仮: 落下中の疎な粒子を即座に脱出扱いにしない猶予。
         internal int BubbleSeed { get; private set; } = 6202;
+        internal WaxFurnace Furnace { get; private set; } = WaxFurnace.Candle;
+        internal float EffectiveBubbleStirringRate { get; private set; }
+        internal float EffectiveBubblePouringRate { get; private set; }
         internal ComputeBuffer Bubbles { get; private set; }
         internal readonly WaxBubble[] BubbleSamples = new WaxBubble[BubbleCapacity];
         internal int MobileBubbleCount { get; private set; }
@@ -58,7 +65,7 @@ namespace Sealingwax.Prototype
             Bubbles = new ComputeBuffer(BubbleCapacity, Marshal.SizeOf<WaxBubble>());
             solver.SetInt("_BubbleCapacity", BubbleCapacity);
             SetBubbleSeed(BubbleSeed);
-            SetBubbleEmissionRates(BubbleStirringRate, BubblePouringRate);
+            SetFurnace(WaxFurnace.Candle);
             solver.SetFloat("_BubbleMinimumRadius", BubbleMinimumRadius);
             solver.SetFloat("_BubbleMaximumRadius", BubbleMaximumRadius);
             solver.SetFloat("_BubbleRiseSpeed", BubbleRiseSpeed);
@@ -70,7 +77,14 @@ namespace Sealingwax.Prototype
             moveSpoonBubbles = Bind("MoveSpoonBubbles", ("_Bubbles", Bubbles));
         }
 
-        // 発生時だけ参照する差し替え口。10-1の炉補正は未実装で、既存の泡には掛け直さない。
+        internal void SetFurnace(WaxFurnace furnace)
+        {
+            float factor = furnace == WaxFurnace.Electric ? ElectricFurnaceBubbleRateFactor : 1f;
+            SetBubbleEmissionRates(BubbleStirringRate * factor, BubblePouringRate * factor);
+            Furnace = furnace;
+        }
+
+        // 発生率の差し替え口。シェーダーでは TryEmitBubble の抽選だけが参照する。
         internal void SetBubbleEmissionRates(float stirringPerParticleSecond, float pouringPerParticle)
         {
             if (float.IsNaN(stirringPerParticleSecond) || float.IsInfinity(stirringPerParticleSecond) || stirringPerParticleSecond < 0f
@@ -78,6 +92,8 @@ namespace Sealingwax.Prototype
                 throw new ArgumentOutOfRangeException(nameof(stirringPerParticleSecond));
             solver.SetFloat("_BubbleStirringRate", stirringPerParticleSecond);
             solver.SetFloat("_BubblePouringRate", pouringPerParticle);
+            EffectiveBubbleStirringRate = stirringPerParticleSecond;
+            EffectiveBubblePouringRate = pouringPerParticle;
         }
 
         internal void SetBubbleSeed(int seed)
