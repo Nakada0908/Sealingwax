@@ -9,19 +9,24 @@ namespace Sealingwax.Prototype
         internal const int Capacity = 10;
         internal const int DefaultBeads = WaxBeadMelting.BeadsPerBatch;
         internal const int MaxBeads = Capacity + 1;
+        internal const decimal MixedCapacityGrams = 15m;
+        private const int MixedCapacityPortions = (int)(MixedCapacityGrams / WaxBeadMelting.GramsPerParticle);
 
         private readonly int[] sheets = new int[2];
         private long batchResiduePortions;
-        private long mixedPortions;
-        private long mixedRedUnits;
+        private int mixedPortions;
 
         internal int Count => sheets[0] + sheets[1];
         internal int CountOf(WaxThinSheetColor color) => sheets[(int)color];
         internal decimal BatchResidueGrams => batchResiduePortions * WaxBeadMelting.GramsPerParticle;
         internal decimal MixedGrams => mixedPortions * WaxBeadMelting.GramsPerParticle;
-        internal decimal MixedRedGrams => WaxParticleColor.Grams(mixedRedUnits);
+        // One red–gold color. Gold is the complement of this red fraction.
+        internal decimal MixedRedFraction { get; private set; }
+        internal decimal MixedRedGrams => decimal.Round(MixedGrams * MixedRedFraction, 20);
+        internal bool CanPrepareMixedBatch => mixedPortions >= WaxBeadMelting.MaximumParticles;
 
-        internal bool CanMake(int beads) => beads >= 1 && beads - 1 <= Capacity - Count;
+        internal bool CanMake(int beads) => beads >= 1 && beads - 1 <= Capacity - Count
+            && CanAddMixed(WaxBeadMelting.ParticlesPerBead);
 
         internal bool TryMake(WaxThinSheetColor color, int beads)
         {
@@ -41,11 +46,47 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        internal void AddSpoonPeel(int portions, long redUnits)
+        internal bool TryCollectSpoonPeel(WaxFluidSimulation fluid, out int portions)
         {
-            // Both red and its gold complement join the same mixed stock.
+            return fluid.TryCaptureSpoonPeel(out portions, out long redUnits, MixedCapacityPortions - mixedPortions)
+                && AddSpoonPeel(portions, redUnits);
+        }
+
+        internal bool AddSpoonPeel(int portions, long redUnits)
+            => portions > 0 && TryAddMixed(portions, redUnits / ((decimal)portions * WaxParticleColor.Units));
+
+        private static int SealReturnPortions(bool fluorineCoated) => fluorineCoated
+            ? WaxBeadMelting.MaximumParticles : WaxBeadMelting.MaximumParticles - WaxBeadMelting.ParticlesPerBead;
+
+        internal static decimal SealReturnGrams(bool fluorineCoated)
+            => SealReturnPortions(fluorineCoated) * WaxBeadMelting.GramsPerParticle;
+
+        internal decimal MeltUnsoldSeal(long sealRedUnits, bool fluorineCoated)
+        {
+            int portions = SealReturnPortions(fluorineCoated);
+            decimal sealColor = sealRedUnits / ((decimal)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units);
+            return TryAddMixed(portions, sealColor) ? portions * WaxBeadMelting.GramsPerParticle : 0m;
+        }
+
+        internal bool TryPrepareMixedBatch(WaxBeadMelting batch, WaxGlitterKind addedKind = WaxGlitterKind.None,
+            float addedGrams = 0f)
+        {
+            if (!CanPrepareMixedBatch) return false;
+            int redUnits = (int)decimal.Round(MixedRedFraction * WaxParticleColor.Units);
+            if (!batch.AddBatch(addedKind: addedKind, addedGrams: addedGrams, mixedRedUnits: redUnits)) return false;
+            mixedPortions -= WaxBeadMelting.MaximumParticles;
+            if (mixedPortions == 0) MixedRedFraction = 0m;
+            return true;
+        }
+
+        private bool CanAddMixed(int portions) => portions > 0 && portions <= MixedCapacityPortions - mixedPortions;
+
+        private bool TryAddMixed(int portions, decimal redFraction)
+        {
+            if (!CanAddMixed(portions)) return false;
+            MixedRedFraction = (MixedRedFraction * mixedPortions + redFraction * portions) / (mixedPortions + portions);
             mixedPortions += portions;
-            mixedRedUnits += redUnits;
+            return true;
         }
     }
 

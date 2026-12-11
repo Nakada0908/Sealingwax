@@ -76,6 +76,9 @@ namespace Sealingwax.Prototype
         [Header("10-1 炉")]
         [SerializeField] private bool electricFurnaceUnlocked = true;
         [SerializeField] private WaxFurnace furnace = WaxFurnace.Candle;
+        [Header("10-2 スプーン")]
+        [SerializeField] private bool fluorineSpoonUnlocked = true;
+        [SerializeField] private bool useFluorineSpoon;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
@@ -90,6 +93,7 @@ namespace Sealingwax.Prototype
         private float stirringSpeed = DefaultStirringSpeed;
         private float spoonTiltDegrees;
         private float pourOffset;
+        private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
         private Material trayMaterial;

@@ -22,6 +22,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterAuroraShiftText = new();
         private readonly PanelText<(int gold, int red)> thinSheetStockText = new();
         private readonly PanelText<(decimal residue, decimal mixed)> mixedStockText = new();
+        private readonly PanelText<decimal> sealMeltActionText = new();
+        private readonly PanelText<decimal> sealMeltResultText = new();
         private readonly PanelText<int> thinSheetBeadsText = new();
         private readonly PanelText<double> embossElapsedText = new();
         private string spoonPeelMessage;
@@ -73,6 +75,36 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private void DrawSpoonControls()
+        {
+            bool enabled = GUI.enabled;
+            GUILayout.BeginHorizontal();
+            if (DrawButton(FluorineSpoonSelected ? "普通のスプーン" : "普通のスプーン（選択中）"))
+                useFluorineSpoon = false;
+            GUI.enabled = enabled && fluorineSpoonUnlocked;
+            string label = !fluorineSpoonUnlocked ? "フッ素加工スプーン（未解放）"
+                : FluorineSpoonSelected ? "フッ素加工スプーン（選択中）" : "フッ素加工スプーン";
+            if (DrawButton(label)) useFluorineSpoon = true;
+            GUI.enabled = enabled;
+            GUILayout.EndHorizontal();
+            DrawMixedStock();
+            if (lastSealMeltReturnGrams is decimal returned)
+                DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
+                    ? "全量が混合ストックに収まらないため、封蝋を残しました。"
+                    : $"封蝋を溶かして {grams:F1}g を混合ストックに戻しました。"), wrappedLabelStyle);
+            if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
+        }
+
+        private void DrawUnsoldSealControls()
+        {
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && CanMeltUnsoldSeal;
+            if (DrawButton(sealMeltActionText.Get(WaxThinSheetStock.SealReturnGrams(FluorineSpoonSelected),
+                static grams => $"売れ残りの封蝋を溶かして再利用（{grams:F1}g 回収）"))) MeltUnsoldSeal();
+            GUI.enabled = enabled;
+            DrawLabel("1.5g の封蝋を押し切り、冷やしてヘッドを上げると再利用できます。", wrappedLabelStyle);
+        }
+
         private void DrawMeltingControls()
         {
             bool previousEnabled = GUI.enabled;
@@ -93,7 +125,8 @@ namespace Sealingwax.Prototype
             GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
             DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
-            DrawLabel("初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
+            DrawLabel(beadMelting.MixedRedUnits.HasValue ? "初期色：混合ストックの均一色"
+                : "ビーズの初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
@@ -103,6 +136,12 @@ namespace Sealingwax.Prototype
             DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
             GUILayout.EndHorizontal();
             if (DrawButton("ビーズを入れる（5粒）") && PrepareBeadBatch())
+            {
+                UpdateTrialPresentation();
+                ResetMeasurements();
+            }
+            GUI.enabled = previousEnabled && !beadMelting.HasBatch && thinSheetStock.CanPrepareMixedBatch;
+            if (DrawButton("混合ストックから仕込む（1.5g）") && PrepareBeadBatch(useMixedStock: true))
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
@@ -165,10 +204,8 @@ namespace Sealingwax.Prototype
         {
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && beadMelting.HasBatch && beadMelting.SolidGrams == 0m && !beadMelting.Heating;
-            if (DrawButton("スプーンの固化蝋をはがして混合へ")) CollectSpoonPeel();
+            if (DrawButton("道具でスプーンの固化蝋を削り取って混合へ")) CollectSpoonPeel();
             GUI.enabled = enabled;
-            DrawMixedStock();
-            if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage);
         }
 
         private void DrawThinSheetControls()
@@ -183,7 +220,6 @@ namespace Sealingwax.Prototype
             DrawLabel(thinSheetStockText.Get((thinSheetStock.CountOf(WaxThinSheetColor.Gold),
                 thinSheetStock.CountOf(WaxThinSheetColor.Red)), static v =>
                 $"ペラペラ在庫 {v.gold + v.red}/{WaxThinSheetStock.Capacity}枚（金 {v.gold}／赤 {v.red}）"));
-            DrawMixedStock();
             GUILayout.BeginHorizontal();
             if (DrawButton(thinSheetColor == WaxThinSheetColor.Gold ? "金（選択中）" : "金")) thinSheetColor = WaxThinSheetColor.Gold;
             if (DrawButton(thinSheetColor == WaxThinSheetColor.Red ? "赤（選択中）" : "赤")) thinSheetColor = WaxThinSheetColor.Red;
@@ -217,7 +253,7 @@ namespace Sealingwax.Prototype
         private void DrawMixedStock()
         {
             DrawLabel(mixedStockText.Get((thinSheetStock.BatchResidueGrams, thinSheetStock.MixedGrams), static v =>
-                $"混合ストック {v.mixed:F3}g（1回分の残り {WaxBeadMelting.GramsPerBead:F1}g／累計 {v.residue:F3}g）"), wrappedLabelStyle);
+                $"混合ストック {v.mixed:F3}/{WaxThinSheetStock.MixedCapacityGrams:F0}g（ペラペラ1回分の残り {WaxBeadMelting.GramsPerBead:F1}g／累計 {v.residue:F3}g）"), wrappedLabelStyle);
         }
 
         private void DrawAddedGlitterChoice(WaxGlitterKind kind, string label, string selectedLabel,
@@ -243,15 +279,18 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private bool PrepareBeadBatch()
+        private bool PrepareBeadBatch(bool useMixedStock = false)
         {
-            WaxGlitterBlend blend = fluid.Kind switch
+            WaxGlitterBlend blend = useMixedStock ? default : fluid.Kind switch
             {
                 WaxKind.Runny => runnyGlitter,
                 WaxKind.GlitterTenacious => glitterTenaciousBlend,
                 _ => tenaciousGlitter
             };
-            if (!beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams)) return false;
+            bool prepared = useMixedStock
+                ? thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams)
+                : beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams);
+            if (!prepared) return false;
             if (densityRenderer.Error == null && (blend.UnitsPerBead != Vector3Int.zero
                 || (addedGlitterKind != WaxGlitterKind.None && addedGlitterGrams > 0f)))
             {

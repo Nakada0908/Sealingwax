@@ -137,6 +137,7 @@ namespace Sealingwax.Prototype
                 GUILayout.EndHorizontal();
                 DrawThermalControls();
                 DrawSolidificationControls();
+                DrawSpoonControls();
                 if (meltingMode)
                 {
                     DrawMeltingControls();
@@ -178,6 +179,7 @@ namespace Sealingwax.Prototype
                     GUILayout.Space(4f);
                     DrawThinSheetControls();
                     DrawStampWorkControls();
+                    DrawUnsoldSealControls();
                     DrawSurfaceCoatingControls();
                     DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));
                     GUILayout.Space(4f);

@@ -159,12 +159,12 @@ namespace Sealingwax.Prototype
             return units;
         }
 
-        internal bool CapturePouredWax() => CapturePouredWax(false, out _, out _);
+        internal bool CapturePouredWax() => CapturePouredWax(false, 0, out _, out _);
 
-        internal bool TryCaptureSpoonPeel(out int portions, out long redUnits)
-            => CapturePouredWax(true, out portions, out redUnits);
+        internal bool TryCaptureSpoonPeel(out int portions, out long redUnits, int maxPeelPortions = int.MaxValue)
+            => CapturePouredWax(true, maxPeelPortions, out portions, out redUnits);
 
-        private bool CapturePouredWax(bool peelSpoon, out int peeledPortions, out long peeledRedUnits)
+        private bool CapturePouredWax(bool peelSpoon, int maxPeelPortions, out int peeledPortions, out long peeledRedUnits)
         {
             peeledPortions = 0;
             peeledRedUnits = 0;
@@ -209,7 +209,7 @@ namespace Sealingwax.Prototype
             }
             if (peelSpoon)
             {
-                if (residue == 0) return false;
+                if (residue == 0 || residue > maxPeelPortions) return false;
                 peeledPortions = residue;
                 peeledRedUnits = residueRedUnits;
             }
