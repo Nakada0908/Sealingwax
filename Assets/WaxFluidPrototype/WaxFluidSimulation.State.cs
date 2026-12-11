@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
         {
             ResetDoublePress();
             SetReheating(0);
+            SetEmbossHeating(false);
             if (usePresetAmount)
             {
                 IsSolidificationTrial = false;
@@ -64,6 +65,7 @@ namespace Sealingwax.Prototype
             }
             ResetDoublePress();
             SetReheating(0);
+            SetEmbossHeating(false);
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             spoonActive = true;
@@ -157,8 +159,15 @@ namespace Sealingwax.Prototype
             return units;
         }
 
-        internal bool CapturePouredWax()
+        internal bool CapturePouredWax() => CapturePouredWax(false, out _, out _);
+
+        internal bool TryCaptureSpoonPeel(out int portions, out long redUnits)
+            => CapturePouredWax(true, out portions, out redUnits);
+
+        private bool CapturePouredWax(bool peelSpoon, out int peeledPortions, out long peeledRedUnits)
         {
+            peeledPortions = 0;
+            peeledRedUnits = 0;
             if (!spoonActive || Count == 0)
             {
                 return false;
@@ -174,12 +183,21 @@ namespace Sealingwax.Prototype
             RedUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             int poured = 0;
+            int residue = 0;
+            long residueRedUnits = 0;
             var oldToNew = new int[Count];
             Array.Fill(oldToNew, -1);
             for (int i = 0; i < Count; i++)
             {
                 if (positions[i].w < 0.5f)
                 {
+                    if (peelSpoon)
+                    {
+                        // All wax still in the spoon must be solid before peeling it away.
+                        if (thermal[i].z < 0.5f) return false;
+                        residue++;
+                        residueRedUnits += colors[i];
+                    }
                     continue;
                 }
                 positions[poured] = positions[i];
@@ -189,10 +207,14 @@ namespace Sealingwax.Prototype
                 if (glitter != null) glitter[poured] = glitter[i];
                 thermal[poured++] = thermal[i];
             }
-            if (poured == 0)
+            if (peelSpoon)
             {
-                return false;
+                if (residue == 0) return false;
+                peeledPortions = residue;
+                peeledRedUnits = residueRedUnits;
             }
+            // A spoon peel can be collected from a batch that was never poured.
+            if (poured == 0) return peelSpoon;
             CapturePouredBubbles(oldToNew);
             Array.Resize(ref positions, poured);
             Array.Resize(ref speeds, poured);
@@ -207,6 +229,21 @@ namespace Sealingwax.Prototype
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             return true;
+        }
+
+        internal float ReadPouredMidpointX()
+        {
+            // One readback on placement to align the split with the actual pool, including an offset pour.
+            var positions = new Vector4[Count];
+            Positions.GetData(positions, 0, 0, Count);
+            float minimum = positions[0].x;
+            float maximum = minimum;
+            foreach (Vector4 position in positions)
+            {
+                minimum = Mathf.Min(minimum, position.x);
+                maximum = Mathf.Max(maximum, position.x);
+            }
+            return (minimum + maximum) * 0.5f;
         }
 
         private void ResetPourCount()

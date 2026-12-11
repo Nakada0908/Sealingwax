@@ -33,6 +33,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _PowderTint;
         float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (mm except slope).
         float4 _PenTint; // Ink RGB and squared stamp radius (zero disables the trace).
+        float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), red fraction, bonded flag.
 
         struct RayVaryings
         {
@@ -237,14 +238,37 @@ Shader "Sealingwax/Prototype Density Raymarch"
             red = lerp(red, lerp(composition.x, quantized, contrast), _ColorCutoff);
             float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, red);
 
-            eyeDepth = _ProjectionParams.y + upper * grid.w;
-            deviceDepth = saturate(upper * grid.w / clipRange);
+            float sheetDepth = 0.0;
+            [branch]
+            if (_ThinSheet.y > 0.0 && normal.y > 0.18)
+            {
+                // Extrude the local surface plane upward. Fade its thickness at the curved rim
+                // so the base remains visible on the side. Resolve the cap or its cut edge
+                // against the same plane, with no extra density taps or base-particle recoloring.
+                float thickness = _ThinSheet.y * smoothstep(0.18, 0.55, normal.y);
+                float capDepth = min(2.0 * thickness, thickness * normal.y / max(0.01, dot(normal, view)));
+                float fromEdge = grid.x + hit.x * grid.w - _ThinSheet.x;
+                bool cap = fromEdge + capDepth * view.x >= 0.0;
+                if (cap) sheetDepth = capDepth;
+                else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
+                if (sheetDepth > 0.0)
+                {
+                    color = lerp(_WaxGold.rgb, _WaxRed.rgb, _ThinSheet.z);
+                    // The opaque film shares the pressed relief and exposes its darker cut edge.
+                    relief *= cap ? 1.0 : 0.66;
+                    reflection *= cap ? lerp(0.75, 1.15, _ThinSheet.w) : 0.25;
+                }
+            }
+
+            float surfaceDistance = upper * grid.w - sheetDepth;
+            eyeDepth = _ProjectionParams.y + surfaceDistance;
+            deviceDepth = saturate(surfaceDistance / clipRange);
             #if UNITY_REVERSED_Z
                 deviceDepth = 1.0 - deviceDepth;
             #endif
             float3 glitter = 0.0;
             [branch]
-            if (_GlitterBrightness > 0.0)
+            if (_GlitterBrightness > 0.0 && sheetDepth <= 0.0)
             {
                 GlitterLighting lighting;
                 lighting.view = view;

@@ -5,8 +5,36 @@ namespace Sealingwax.Prototype
     // Trial transitions, tool settings and replay actions shared by keyboard and GUI.
     public sealed partial class WaxFluidDemo
     {
+        private bool CanPlaceThinSheet => thinSheetKitUnlocked && !meltingMode && fluid.HasPouredInitialState
+            && !fluid.IsTrappedAirTrial && !DoublePressActive && cutResult == null && fluid.Count > 0
+            && pressBeganAt < 0f && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0
+            && densityRenderer.Error == null && densityRenderer.ThinSheet == null && thinSheetStock.CountOf(thinSheetColor) > 0;
+
+        private void PlaceThinSheet()
+        {
+            float splitX = fluid.ReadPouredMidpointX();
+            if (!thinSheetStock.TryTake(thinSheetColor)) return;
+            densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColor, splitX, thinSheetThickness, embossHeatingSeconds);
+            ShowSurfaceCoatings();
+        }
+
+        private void CollectSpoonPeel()
+        {
+            if (!fluid.TryCaptureSpoonPeel(out int portions, out long redUnits))
+            {
+                spoonPeelMessage = "スプーンに残った蝋が固まるとはがせます。";
+                return;
+            }
+            thinSheetStock.AddSpoonPeel(portions, redUnits);
+            meltingMode = !fluid.HasPouredInitialState;
+            ResetTrial();
+        }
+
         private void TogglePress()
         {
+            WaxThinSheetPlacement sheet = densityRenderer.ThinSheet;
+            if (!pressed && sheet != null && !sheet.ReadyToPress) return;
+            bool keepEmbossTiming = !pressed && sheet != null && pressBeganAt < 0f;
             if (DoublePressActive)
             {
                 if (pressed)
@@ -52,7 +80,7 @@ namespace Sealingwax.Prototype
             paused = false;
             accumulator = 0f;
             showHead = true;
-            ResetMeasurements();
+            if (!keepEmbossTiming) ResetMeasurements();
         }
 
         private void TogglePause()
@@ -208,8 +236,10 @@ namespace Sealingwax.Prototype
         {
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
+            densityRenderer.ThinSheet = null;
             ClearCutResult();
             imprintMeasurement = null;
+            spoonPeelMessage = null;
             cutMissingCells = System.Array.Empty<Vector3>();
             cutImprintOffset = null;
             cutImprintHeight = null;

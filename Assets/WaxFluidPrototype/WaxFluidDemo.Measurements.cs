@@ -234,6 +234,16 @@ namespace Sealingwax.Prototype
             {
                 penSettings += " pen_applied=none";
             }
+            string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={thinSheetColor} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2}");
+            sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} thin_sheet_gold={thinSheetStock.CountOf(WaxThinSheetColor.Gold)} thin_sheet_red={thinSheetStock.CountOf(WaxThinSheetColor.Red)} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_red_g={thinSheetStock.MixedRedGrams:F3} thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
+            if (densityRenderer.ThinSheet is WaxThinSheetPlacement sheet)
+            {
+                sheetSettings += FormattableString.Invariant($" thin_sheet_placed={sheet.Color} thin_sheet_visible={coatingsVisible} thin_sheet_split_x_mm={sheet.SplitX:F2} thin_sheet_thickness_mm={sheet.Thickness:F2} emboss_duration_s={sheet.HeatingSeconds:F2} emboss_elapsed_s={sheet.ElapsedSeconds:F2} emboss_heating={sheet.IsHeating} emboss_ready={sheet.ReadyToPress}");
+            }
+            else
+            {
+                sheetSettings += " thin_sheet_placed=none";
+            }
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
@@ -241,7 +251,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + surfaceSettings
-                + $"{powderSettings}\n{penSettings}\n"
+                + $"{powderSettings}\n{penSettings}\n{sheetSettings}\n"
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);

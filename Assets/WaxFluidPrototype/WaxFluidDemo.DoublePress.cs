@@ -66,6 +66,7 @@ namespace Sealingwax.Prototype
             if (!fluid.TryMountPart(cutResult, RaisedStampHeight, target)) return;
 
             densityRenderer.ClearSurfaceCoatings();
+            densityRenderer.ThinSheet = null;
             secondPressHeight = target;
             stampTiltDegrees = tilt;
             stampOffset = center;
