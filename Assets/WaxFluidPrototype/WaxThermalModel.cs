@@ -18,9 +18,16 @@ namespace Sealingwax.Prototype
         internal const float ViscosityTemperatureScale = 20f;
         internal const float MinimumViscosity = 0.03f;
         internal const float MaximumViscosity = 0.94f;
-        internal const float AirExchange = 0.035f;
+        // The original ambient loss is kept for spoon wax and for active reheating.
+        internal const float LegacyAirExchange = 0.035f;
+        internal const float DefaultAirCooling = 0.40f;
+        internal const float DefaultBulkCooling = 0.24f;
+        internal const float DefaultMarbleExchange = 0.70f;
+        internal const float DefaultSiliconeMatExchange = 0.09f;
+        internal const float DefaultHeadExchange = 0.80f;
+        internal const float MinimumCoolingRate = 0.01f;
+        internal const float MaximumCoolingRate = 2f;
         internal const float SpoonExchange = 1f;
-        internal const float HeadExchange = 0.8f;
         internal const float DefaultSpoonHeatingExchange = 0.6f;
         internal const float SpoonCoolingExchange = 0.2f;
         // 仮: 50℃以下で固定、60℃以上で再流動。中間温度では直前の相を保ち、ちらつきを防ぐ。
@@ -33,7 +40,6 @@ namespace Sealingwax.Prototype
         internal const float StampReadyMinimum = 55f;
 
         internal static float ReferenceViscosity(WaxKind kind) => kind == WaxKind.Runny ? 0.16f : 0.60f;
-        internal static float BaseExchange(WaxBaseKind kind) => kind == WaxBaseKind.Marble ? 0.7f : 0.09f;
 
         // 仮: μ(T) = clamp(μ80 × exp((80 - T) / 20), 0.03, 0.94)。GPU と同じ式。
         internal static float ViscosityAt(float temperature, WaxKind kind) => (float)Math.Max(MinimumViscosity,
@@ -43,8 +49,8 @@ namespace Sealingwax.Prototype
         // 同時に接する室温・接触物への Newton 冷却を解析積分し、固定ステップでも行き過ぎない。
         internal static float Exchange(float temperature, float contactTemperature, float contactRate, float seconds)
         {
-            float totalRate = AirExchange + contactRate;
-            float target = (AmbientTemperature * AirExchange + contactTemperature * contactRate) / totalRate;
+            float totalRate = LegacyAirExchange + contactRate;
+            float target = (AmbientTemperature * LegacyAirExchange + contactTemperature * contactRate) / totalRate;
             return target + (temperature - target) * (float)Math.Exp(-totalRate * seconds);
         }
     }

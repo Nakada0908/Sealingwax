@@ -13,6 +13,11 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> pourOffsetText = new();
         private readonly PanelText<float> temperatureLimitText = new();
         private readonly PanelText<float> heatingExchangeText = new();
+        private readonly PanelText<float> airCoolingText = new();
+        private readonly PanelText<float> bulkCoolingText = new();
+        private readonly PanelText<float> marbleCoolingText = new();
+        private readonly PanelText<float> siliconeCoolingText = new();
+        private readonly PanelText<float> headCoolingText = new();
         private readonly PanelText<float> spoonDampingText = new();
         private readonly PanelText<float> colorDiffusionText = new();
         private readonly PanelText<float> colorStirringExchangeText = new();
@@ -329,6 +334,7 @@ namespace Sealingwax.Prototype
                 beadMelting.TemperatureLimit = fluid.TemperatureLimit;
                 ResetMeasurements();
             }
+            DrawCoolingControls();
             if (meltingMode)
             {
                 float heating = DrawTuningSlider(heatingExchangeText.Get(beadMelting.HeatingExchange,
@@ -351,6 +357,26 @@ namespace Sealingwax.Prototype
                 fluid.SetColorExchange(diffusion, stirring);
                 ResetMeasurements();
             }
+        }
+
+        private void DrawCoolingControls()
+        {
+            const float minimum = WaxThermalModel.MinimumCoolingRate;
+            const float maximum = WaxThermalModel.MaximumCoolingRate;
+            float air = DrawTuningSlider(airCoolingText.Get(fluid.AirCooling,
+                static v => $"外気に触れる蝋の冷却 {v:F2}/秒"), fluid.AirCooling, fluid.BulkCooling, maximum);
+            float bulk = DrawTuningSlider(bulkCoolingText.Get(fluid.BulkCooling,
+                static v => $"蝋の内部の冷却 {v:F2}/秒"), fluid.BulkCooling, minimum, air);
+            float marble = DrawTuningSlider(marbleCoolingText.Get(fluid.MarbleExchange,
+                static v => $"大理石との接触冷却 {v:F2}/秒"), fluid.MarbleExchange, 0f, maximum);
+            float silicone = DrawTuningSlider(siliconeCoolingText.Get(fluid.SiliconeMatExchange,
+                static v => $"シリコンマットとの接触冷却 {v:F2}/秒"), fluid.SiliconeMatExchange, 0f, maximum);
+            float head = DrawTuningSlider(headCoolingText.Get(fluid.HeadExchange,
+                static v => $"ヘッドとの接触冷却 {v:F2}/秒"), fluid.HeadExchange, 0f, maximum);
+            if (air == fluid.AirCooling && bulk == fluid.BulkCooling && marble == fluid.MarbleExchange
+                && silicone == fluid.SiliconeMatExchange && head == fluid.HeadExchange) return;
+            fluid.SetCoolingRates(air, bulk, marble, silicone, head);
+            ResetMeasurements();
         }
 
         private float DrawTuningSlider(string label, float value, float minimum, float maximum,

@@ -34,7 +34,7 @@ static const uint ExchangeDeltasPerParticle = 4;
 RWStructuredBuffer<int> _ExchangeDeltas;
 RWStructuredBuffer<float> _ColorWeights;
 RWStructuredBuffer<int3> _GlitterUnits;
-// x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 予約。
+// x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
 
@@ -72,10 +72,14 @@ float _TemperatureLimit;
 float _SpoonTemperature;
 float _HeadTemperature;
 float _BaseTemperature;
-float _AirExchange;
+float _LegacyAirExchange;
+float _AirCooling;
+float _BulkCooling;
 float _SpoonExchange;
 float _HeadExchange;
 float _BaseExchange;
+float _ReheatHeadExchange;
+float _ReheatBaseExchange;
 float _ThermalContactRange;
 float _ReferenceViscosity;
 float _ViscosityReferenceTemperature;
@@ -177,6 +181,14 @@ float StampCeiling(float3 position)
 {
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
     return _StampHeight + _StampSlope * stampXZ.x - _Radius + StampRecess(stampXZ);
+}
+
+float StampThermalGap(float3 position)
+{
+    float2 xz = position.xz - float2(_StampOffset, 0.0);
+    float limit = _StampRadius + _Radius;
+    return _StampActive && dot(xz, xz) < limit * limit
+        ? max(0.0, StampCeiling(position) - position.y) : _ThermalContactRange;
 }
 
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
@@ -520,7 +532,8 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     // 力学計算の前に熱と相を確定し、この固定ステップの全パスで同じ相を参照する。
     float3 position = _Positions[id].xyz;
     bool contained = _SpoonActive && _Positions[id].w < 0.5;
-    float rate = _AirExchange;
+    float4 thermal = _ThermalState[id];
+    float rate = _LegacyAirExchange;
     float weightedTemperature = _AmbientTemperature * rate;
     if (contained)
     {
@@ -531,31 +544,37 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     }
     else
     {
-        if ((_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
-            || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y))
+        bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
+            || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
+        float trayGap = max(0.0, position.y - (_DomainMin.y + _Radius));
+        if (reheating)
         {
             rate += _ReheatExchange;
             weightedTemperature += _ReheatExchange * _TemperatureLimit;
         }
-        float contact = saturate(1.0 - max(0.0, position.y - (_DomainMin.y + _Radius)) / _ThermalContactRange);
-        rate += contact * _BaseExchange;
-        weightedTemperature += contact * _BaseExchange * _BaseTemperature;
-        float2 xz = position.xz - float2(_StampOffset, 0.0);
-        float limit = _StampRadius + _Radius;
-        if (_StampActive && dot(xz, xz) < limit * limit)
+        else
         {
-            contact = saturate(1.0 - max(0.0, StampCeiling(position) - position.y) / _ThermalContactRange);
-            rate += contact * _HeadExchange;
-            weightedTemperature += contact * _HeadExchange * _HeadTemperature;
+            // The previous viscosity pass measured exposure at these positions. Fresh particles
+            // use bulk cooling for one step while the solver builds their neighborhood.
+            rate = lerp(_BulkCooling, _AirCooling, thermal.w);
+            weightedTemperature = _AmbientTemperature * rate;
         }
+        float trayRate = saturate(1.0 - trayGap / _ThermalContactRange)
+            * (reheating ? _ReheatBaseExchange : _BaseExchange);
+        rate += trayRate;
+        weightedTemperature += trayRate * _BaseTemperature;
+        float headRate = saturate(1.0 - StampThermalGap(position) / _ThermalContactRange)
+            * (reheating ? _ReheatHeadExchange : _HeadExchange);
+        rate += headRate;
+        weightedTemperature += headRate * _HeadTemperature;
     }
     // 仮: 室温と接触物への熱交換を解析積分する。近傍粒子間の熱伝導はまだ扱わない。
     float target = weightedTemperature / rate;
-    float temperature = min(_TemperatureLimit, target + (_ThermalState[id].x - target) * exp(-rate * _Step));
-    float solid = _ThermalState[id].z;
+    float temperature = min(_TemperatureLimit, target + (thermal.x - target) * exp(-rate * _Step));
+    float solid = thermal.z;
     if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;
-    _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, 0.0);
+    _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, thermal.w);
     // 仮の無次元粘度。相は別成分で管理し、粒子の量・色を変更しない。
     _Viscosity[id] = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - temperature)
         / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
@@ -569,17 +588,19 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         return;
     }
 
-    if (_ThermalState[id].z > 0.5)
+    float4 thermal = _ThermalState[id];
+    if (thermal.z > 0.5)
     {
         _Velocities[id] = 0.0;
         return;
     }
-    // 熱パスは移動前なので、注ぎ分類だけ最終位置に追従させる。
-    _ThermalState[id].y = _SpoonActive && _Predicted[id].w < 0.5 ? 0.0 : 1.0;
     float3 position = _Predicted[id].xyz;
     float3 velocity = _Scratch[id].xyz;
     float3 exchange = 0.0;
     float neighborWeightSum = 0.0;
+    float3 positiveReach = 0.0;
+    float3 negativeReach = 0.0;
+    bool contained = _SpoonActive && _Predicted[id].w < 0.5;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -598,20 +619,42 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
                 float weight = Weight(d2);
                 exchange += weight * (_Scratch[neighbor].xyz - velocity);
                 neighborWeightSum += weight;
+                if (!contained)
+                {
+                    float3 towardNeighbor = -weight * offset;
+                    positiveReach += max(towardNeighbor, 0.0);
+                    negativeReach += max(-towardNeighbor, 0.0);
+                }
             }
             neighbor = _Next[neighbor];
         }
     }
 
+    float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
+    float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
+    thermal.y = contained ? 0.0 : 1.0;
+    if (!contained)
+    {
+        // Use the PBF neighbor weights to measure support on each side of the particle.
+        // At rest the reach is about 0.24 spacings per side. A compact free surface can
+        // still have full total density, so use the directions with missing neighbors.
+        float scale = rcp(max(1.0, neighborWeightSum) * _Spacing);
+        float3 openPositive = 1.0 - smoothstep(0.08, 0.20, positiveReach * scale);
+        float3 openNegative = 1.0 - smoothstep(0.08, 0.20, negativeReach * scale);
+        // The tray and head cover only the corresponding vertical opening. The rim can
+        // still cool in air at a contact edge and then use the existing solid constraints.
+        openNegative.y *= saturate((position.y - floor) / _Spacing);
+        openPositive.y *= saturate(StampThermalGap(position) / _Spacing);
+        float3 exposureByAxis = max(openPositive, openNegative);
+        thermal.w = max(exposureByAxis.x, max(exposureByAxis.y, exposureByAxis.z));
+    }
+    _ThermalState[id] = thermal;
     if (_ExchangeEnabled) _ColorWeights[id] = neighborWeightSum;
     float viscosity = _Viscosity[id];
     // 仮: 既存の減衰を μ=0.42 の基準とし、粘度に応じて連続的に変える。
     // XSPH だけでは一様な流れに差が出にくいため、既存の流動抵抗にも同じ係数を使う。
     velocity = (velocity + viscosity * exchange / (1.0 + neighborWeightSum))
         * pow(float3(0.78, 0.92, 0.78), viscosity / 0.42);
-    bool contained = _SpoonActive && _Predicted[id].w < 0.5;
-    float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
-    float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
     if (contactPosition.y < floor + 0.001)
     {
         float3 normal = contained

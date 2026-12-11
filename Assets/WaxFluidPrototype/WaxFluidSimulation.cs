@@ -112,12 +112,17 @@ namespace Sealingwax.Prototype
         internal ComputeBuffer GlitterUnits { get; private set; }
         internal bool HasGlitter { get; private set; }
         internal ComputeBuffer SurfaceAnisotropy { get; private set; }
-        // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 予約。表示は同一バッファを非同期計測。
+        // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
         internal WaxKind Kind { get; private set; } = WaxKind.Tenacious;
         internal WaxBaseKind BaseKind { get; private set; } = WaxBaseKind.Marble;
         internal float TemperatureLimit { get; private set; } = WaxThermalModel.DefaultTemperatureLimit;
+        internal float AirCooling { get; private set; } = WaxThermalModel.DefaultAirCooling;
+        internal float BulkCooling { get; private set; } = WaxThermalModel.DefaultBulkCooling;
+        internal float MarbleExchange { get; private set; } = WaxThermalModel.DefaultMarbleExchange;
+        internal float SiliconeMatExchange { get; private set; } = WaxThermalModel.DefaultSiliconeMatExchange;
+        internal float HeadExchange { get; private set; } = WaxThermalModel.DefaultHeadExchange;
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
@@ -164,7 +169,23 @@ namespace Sealingwax.Prototype
         internal void SetBaseKind(WaxBaseKind kind)
         {
             BaseKind = kind;
-            solver.SetFloat("_BaseExchange", WaxThermalModel.BaseExchange(kind));
+            solver.SetFloat("_BaseExchange", kind == WaxBaseKind.Marble ? MarbleExchange : SiliconeMatExchange);
+            solver.SetFloat("_ReheatBaseExchange", kind == WaxBaseKind.Marble
+                ? WaxThermalModel.DefaultMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange);
+        }
+
+        internal void SetCoolingRates(float air, float bulk, float marble, float siliconeMat, float head)
+        {
+            const float maximum = WaxThermalModel.MaximumCoolingRate;
+            AirCooling = Mathf.Clamp(air, WaxThermalModel.MinimumCoolingRate, maximum);
+            BulkCooling = Mathf.Clamp(bulk, WaxThermalModel.MinimumCoolingRate, AirCooling);
+            MarbleExchange = Mathf.Clamp(marble, 0f, maximum);
+            SiliconeMatExchange = Mathf.Clamp(siliconeMat, 0f, maximum);
+            HeadExchange = Mathf.Clamp(head, 0f, maximum);
+            solver.SetFloat("_AirCooling", AirCooling);
+            solver.SetFloat("_BulkCooling", BulkCooling);
+            solver.SetFloat("_HeadExchange", HeadExchange);
+            SetBaseKind(BaseKind);
         }
 
         internal void SetTemperatureLimit(float limit)
