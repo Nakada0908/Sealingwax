@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -8,6 +9,10 @@ namespace Sealingwax.Prototype
 {
     public static class WaxBubbleChecks
     {
+        internal const float FullBatchTemperature = 80f;
+        internal const float FullBatchStirringSpeed = 3f;
+        internal const int FullBatchStirringSteps = 480;
+
         [MenuItem("シーリングワックス/検証/06-2 注ぐ前からある気泡")]
         public static void Run()
         {
@@ -226,15 +231,8 @@ namespace Sealingwax.Prototype
             try
             {
                 fluid.ResetMelting();
-                fluid.SetSpoonTemperature(80f);
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
-                for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
-                    Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, 80f), "1.5gの液体を生成できません。");
-                for (int step = 0; step < 480; step++)
-                {
-                    stage.StepStirrer(true, 3f);
-                    fluid.Step(false, 28f, 0f);
-                }
+                PrepareFullBatchForPour(fluid, stage);
                 CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
                 fluid.SetSpoonPose(75f, 0f);
                 Steps(fluid, 900);
@@ -293,6 +291,18 @@ namespace Sealingwax.Prototype
                     "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
             }
             finally { UnityEngine.Object.DestroyImmediate(parent); }
+        }
+
+        internal static void PrepareFullBatchForPour(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        {
+            fluid.SetSpoonTemperature(FullBatchTemperature);
+            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, FullBatchTemperature), "1.5gの液体を生成できません。");
+            for (int step = 0; step < FullBatchStirringSteps; step++)
+            {
+                stage.StepStirrer(true, FullBatchStirringSpeed);
+                fluid.Step(false, 28f, 0f);
+            }
         }
 
         private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, float temperature = 80f)
@@ -371,6 +381,86 @@ namespace Sealingwax.Prototype
                 + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
                     * WaxFluidSimulation.SpoonCurvature * x * x);
             return new Vector4(x, y, 0f, 0f);
+        }
+    }
+
+    public static class WaxElectricFurnaceChecks
+    {
+        private const int FirstSeed = 6202;
+        private const int SeedCount = 8;
+        // 10-1 前の 06-2 既定値。炉の選択経路を経由せずに基準を再計測する。
+        private const float LegacyStirringRate = 0.12f * 0.30f;
+        private const float LegacyPouringRate = 0.018f * 0.30f;
+        private const double MinimumElectricRatio = 0.55;
+        private const double MaximumElectricRatio = 0.85;
+        // 近傍リストの並び順による GPU 計算のばらつきを許容する。
+        private const double CandleCountTolerance = 0.15;
+
+        [MenuItem("シーリングワックス/検証/10-1 電気炉の気泡補正")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, "10-1 の検証に必要なシェーダーを使用できません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            fluid.SetWaxKind(WaxKind.Runny); // 06-2 の 1.5g 検証が使う物性。
+            var parent = new GameObject("10-1 気泡検証用") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+                fluid.SetBubbleEmissionRates(LegacyStirringRate, LegacyPouringRate);
+                var baseline = MeasureBeforePour(fluid, stage);
+                fluid.SetFurnace(WaxFurnace.Electric);
+                const float expectedFactor = 0.70f;
+                bool electricRatesMatch = fluid.EffectiveBubbleStirringRate == LegacyStirringRate * expectedFactor
+                    && fluid.EffectiveBubblePouringRate == LegacyPouringRate * expectedFactor;
+                var electric = MeasureBeforePour(fluid, stage);
+                fluid.SetFurnace(WaxFurnace.Candle);
+                bool candleRatesMatch = fluid.EffectiveBubbleStirringRate == LegacyStirringRate
+                    && fluid.EffectiveBubblePouringRate == LegacyPouringRate;
+                var candle = MeasureBeforePour(fluid, stage);
+
+                Debug.Log($"[10-1] 注ぐ直前の残存数（括弧内は脱出を含む発生数）。1.5g、{WaxBubbleChecks.FullBatchTemperature:F0}℃、"
+                    + $"撹拌 {WaxBubbleChecks.FullBatchStirringSpeed:F1}rad/s × {WaxBubbleChecks.FullBatchStirringSteps}ステップ。");
+                for (int i = 0; i < SeedCount; i++)
+                    Debug.Log($"[10-1] seed={FirstSeed + i} 06-2基準={baseline[i].present} ({baseline[i].born})　"
+                        + $"ろうそく炉={candle[i].present} ({candle[i].born})　電気炉={electric[i].present} ({electric[i].born})");
+
+                double baselineAverage = baseline.Average(count => count.present);
+                double candleAverage = candle.Average(count => count.present);
+                double electricAverage = electric.Average(count => count.present);
+                double candleRatio = candleAverage / baselineAverage;
+                double electricRatio = electricAverage / candleAverage;
+                bool candlePass = candleRatesMatch && Math.Abs(candleRatio - 1.0) <= CandleCountTolerance;
+                bool electricPass = electricRatesMatch && electricRatio >= MinimumElectricRatio && electricRatio <= MaximumElectricRatio;
+                bool belowCapacity = baseline.Concat(candle).Concat(electric).All(count => count.born < WaxFluidSimulation.BubbleCapacity);
+                string result = $"[10-1] 残存数の平均 06-2基準={baselineAverage:F2}　ろうそく炉={candleAverage:F2}　電気炉={electricAverage:F2}\n"
+                    + $"ろうそく炉/06-2基準={candleRatio:F3}（1.00±{CandleCountTolerance:F2}、発生率一致={candleRatesMatch}）{(candlePass ? "PASS" : "FAIL")}\n"
+                    + $"電気炉/ろうそく炉={electricRatio:F3}（目標 {expectedFactor:F2}、許容 {MinimumElectricRatio:F2}–{MaximumElectricRatio:F2}、発生率一致={electricRatesMatch}）{(electricPass ? "PASS" : "FAIL")}\n"
+                    + $"発生記録が上限未満={(belowCapacity ? "PASS" : "FAIL")}";
+                Require(candlePass && electricPass && belowCapacity, result);
+                Debug.Log(result);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(parent); }
+        }
+
+        private static (int present, int born)[] MeasureBeforePour(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        {
+            var counts = new (int present, int born)[SeedCount];
+            for (int i = 0; i < counts.Length; i++)
+            {
+                fluid.ResetMelting();
+                stage.ResetTools();
+                fluid.SetBubbleSeed(FirstSeed + i);
+                WaxBubbleChecks.PrepareFullBatchForPour(fluid, stage);
+                Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m && fluid.ReadPouredCount() == 0,
+                    "10-1 の注ぎ前計測には、水平なスプーン内に 1.5g の蝋が必要です。");
+                fluid.ReadBubbles();
+                counts[i] = (fluid.MobileBubbleCount + fluid.FrozenBubbleCount, fluid.BornBubbleCount);
+            }
+            return counts;
         }
     }
 }

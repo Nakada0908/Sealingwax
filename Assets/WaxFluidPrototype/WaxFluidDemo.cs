@@ -73,6 +73,9 @@ namespace Sealingwax.Prototype
         private float thinSheetThickness = WaxThinSheetPlacement.DefaultThickness;
         [SerializeField, Range(WaxThinSheetPlacement.MinHeatingSeconds, WaxThinSheetPlacement.MaxHeatingSeconds)]
         private float embossHeatingSeconds = WaxThinSheetPlacement.DefaultHeatingSeconds;
+        [Header("10-1 炉")]
+        [SerializeField] private bool electricFurnaceUnlocked = true;
+        [SerializeField] private WaxFurnace furnace = WaxFurnace.Candle;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
@@ -155,6 +158,7 @@ namespace Sealingwax.Prototype
 
                 fluid = new WaxFluidSimulation();
                 fluid.Initialize(fluidShader);
+                fluid.SetFurnace(SelectedFurnace);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
@@ -189,6 +193,7 @@ namespace Sealingwax.Prototype
             // Record completed frame intervals before applying this frame's inputs.
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
+            ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             HandleKeyboard();
             if (!paused)
             {

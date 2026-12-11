@@ -62,11 +62,38 @@ namespace Sealingwax.Prototype
             if (imprintMeasurement != null) DrawLabel(imprintMeasurement);
         }
 
+        private WaxFurnace SelectedFurnace => electricFurnaceUnlocked && furnace == WaxFurnace.Electric
+            ? WaxFurnace.Electric : WaxFurnace.Candle;
+
+        private void ApplyFurnaceSelection()
+        {
+            WaxFurnace selected = SelectedFurnace;
+            if (fluid.Furnace == selected) return;
+            fluid.SetFurnace(selected);
+            ResetMeasurements();
+        }
+
         private void DrawMeltingControls()
         {
+            bool previousEnabled = GUI.enabled;
+            GUILayout.BeginHorizontal();
+            if (DrawButton(fluid.Furnace == WaxFurnace.Candle ? "ろうそく炉（選択中）" : "ろうそく炉"))
+            {
+                furnace = WaxFurnace.Candle;
+                ApplyFurnaceSelection();
+            }
+            GUI.enabled = previousEnabled && electricFurnaceUnlocked;
+            string electricLabel = !electricFurnaceUnlocked ? "電気炉（未解放）"
+                : fluid.Furnace == WaxFurnace.Electric ? "電気炉（選択中）" : "電気炉";
+            if (DrawButton(electricLabel))
+            {
+                furnace = WaxFurnace.Electric;
+                ApplyFurnaceSelection();
+            }
+            GUI.enabled = previousEnabled;
+            GUILayout.EndHorizontal();
             DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
             DrawLabel("初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
-            bool previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
