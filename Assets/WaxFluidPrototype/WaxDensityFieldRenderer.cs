@@ -18,6 +18,10 @@ namespace Sealingwax.Prototype
         internal const float DefaultBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultEdgePreservationStrength = 0.25f;
+        internal const float MinRimWidth = WaxFluidSimulation.Spacing;
+        internal const float MaxRimWidth = WaxFluidSimulation.Spacing * 4f;
+        internal const float DefaultRimWidth = WaxFluidSimulation.Spacing * 2f;
+        internal const float DefaultRimStrength = 1f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private readonly Camera camera;
@@ -35,6 +39,9 @@ namespace Sealingwax.Prototype
         internal float BlurStrength { get; set; } = DefaultBlurStrength;
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
+        internal bool UseRimRounding { get; set; } = true;
+        internal float RimWidth { get; set; } = DefaultRimWidth;
+        internal float RimStrength { get; set; } = DefaultRimStrength;
         internal string Error { get; }
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
@@ -95,7 +102,7 @@ namespace Sealingwax.Prototype
 
             pass.ParticleCount = count;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
-                UseEdgePreservingBlur, EdgePreservationStrength);
+                UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
         }
 
@@ -126,14 +133,20 @@ namespace Sealingwax.Prototype
             private readonly int clearKernel;
             private readonly int splatKernel;
             private readonly int normalizeKernel;
+            private readonly int footprintKernel;
+            private readonly int rimMaskKernel;
             private readonly int blurKernel;
             private readonly int bilateralBlurKernel;
+            private readonly int rimBlurKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
             private int activeBlurKernel;
             private float blurRadius;
             private float blurStrength;
             private float blurRangeScale;
+            private float footprintThreshold;
+            private float rimWidth;
+            private float rimStrength;
 
             internal int ParticleCount { get; set; }
 #if UNITY_EDITOR
@@ -150,8 +163,11 @@ namespace Sealingwax.Prototype
                 clearKernel = compute.FindKernel("ClearVolume");
                 splatKernel = compute.FindKernel("SplatParticles");
                 normalizeKernel = compute.FindKernel("NormalizeVolume");
+                footprintKernel = compute.FindKernel("ProjectFootprint");
+                rimMaskKernel = compute.FindKernel("BuildRimMask");
                 blurKernel = compute.FindKernel("BlurVolume");
                 bilateralBlurKernel = compute.FindKernel("BlurVolumeBilateral");
+                rimBlurKernel = compute.FindKernel("BlurVolumeBilateralRim");
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 requiresIntermediateTexture = true;
@@ -164,15 +180,22 @@ namespace Sealingwax.Prototype
             }
 
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
-                bool useEdgePreservingBlur, float edgePreservationStrength)
+                bool useEdgePreservingBlur, float edgePreservationStrength, float width, float roundingStrength)
             {
-                properties.SetFloat("_DensityThreshold", Mathf.Clamp(threshold, MinThreshold, MaxThreshold));
+                threshold = Mathf.Clamp(threshold, MinThreshold, MaxThreshold);
+                properties.SetFloat("_DensityThreshold", threshold);
                 properties.SetFloat("_RaymarchSteps", Mathf.Clamp(steps, MinSteps, MaxSteps));
                 blurStrength = Mathf.Clamp01(strength);
                 blurRadius = blurStrength > 0f ? Mathf.Clamp(radius, MinBlurRadius, MaxBlurRadius) : 0f;
                 activeBlurKernel = useEdgePreservingBlur ? bilateralBlurKernel : blurKernel;
                 // Scale the Gaussian exponent. Zero gives unit range weights at every tap.
                 blurRangeScale = Mathf.Clamp01(edgePreservationStrength) * (0.5f / (MinRangeSigma * MinRangeSigma));
+                rimStrength = Mathf.Clamp01(roundingStrength);
+                if (useEdgePreservingBlur && blurStrength > 0f && blurRangeScale > 0f && rimStrength > 0f)
+                    activeBlurKernel = rimBlurKernel;
+                // Include thin wax below the rendered iso-surface when projecting the footprint.
+                footprintThreshold = threshold * 0.75f;
+                rimWidth = Mathf.Clamp(width, MinRimWidth, MaxRimWidth);
             }
 
             private sealed class FieldData
@@ -197,12 +220,26 @@ namespace Sealingwax.Prototype
                 internal int Kernel;
                 internal BufferHandle Grid;
                 internal BufferHandle DispatchArgs;
+                internal BufferHandle RimMask;
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
                 internal Vector4 Axis;
                 internal float Radius;
                 internal float Strength;
                 internal float RangeScale;
+                internal float RimStrength;
+            }
+
+            private sealed class RimData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal BufferHandle Grid;
+                internal BufferHandle Input;
+                internal BufferHandle Output;
+                internal TextureHandle Volume;
+                internal float FootprintThreshold;
+                internal float Width;
             }
 
             private sealed class DrawData
@@ -316,11 +353,12 @@ namespace Sealingwax.Prototype
 
                 if (blurStrength > 0f)
                 {
+                    BufferHandle rimMask = activeBlurKernel == rimBlurKernel ? AddRimMaskPasses(graph, grid, volume) : default;
                     // Each axis reads a complete field and writes the other texture.
                     TextureHandle filtered = CreateVolume(graph, "Wax smoothed density and color", VolumeFormat, FilterMode.Bilinear);
-                    AddBlurPass(graph, "Wax density: blur X", grid, dispatch, volume, filtered, Vector3.right);
-                    AddBlurPass(graph, "Wax density: blur Y", grid, dispatch, filtered, volume, Vector3.up);
-                    AddBlurPass(graph, "Wax density: blur Z", grid, dispatch, volume, filtered, Vector3.forward);
+                    AddBlurPass(graph, "Wax density: blur X", grid, dispatch, rimMask, volume, filtered, Vector3.right);
+                    AddBlurPass(graph, "Wax density: blur Y", grid, dispatch, rimMask, filtered, volume, Vector3.up);
+                    AddBlurPass(graph, "Wax density: blur Z", grid, dispatch, rimMask, volume, filtered, Vector3.forward);
                     volume = filtered;
                 }
 
@@ -370,7 +408,64 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            private void AddBlurPass(RenderGraph graph, string name, BufferHandle grid, BufferHandle dispatch,
+            private BufferHandle AddRimMaskPasses(RenderGraph graph, BufferHandle grid, TextureHandle volume)
+            {
+                BufferHandle footprint = graph.CreateBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(float))
+                    { name = "Wax projected footprint" });
+                BufferHandle rimMask = graph.CreateBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(float))
+                    { name = "Wax rim blend mask" });
+
+                using (var builder = graph.AddComputePass<RimData>("Wax density: project footprint", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = footprintKernel;
+                    data.Grid = grid;
+                    data.Output = footprint;
+                    data.Volume = volume;
+                    data.FootprintThreshold = footprintThreshold;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(footprint, AccessFlags.WriteAll);
+                    builder.UseTexture(volume, AccessFlags.Read);
+                    builder.SetRenderFunc(static (RimData rim, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        cmd.SetComputeFloatParam(rim.Compute, "_FootprintThreshold", rim.FootprintThreshold);
+                        cmd.SetComputeTextureParam(rim.Compute, rim.Kernel, "_BlurInput", rim.Volume);
+                        DispatchColumns(cmd, rim);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<RimData>("Wax density: build rim mask", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = rimMaskKernel;
+                    data.Grid = grid;
+                    data.Input = footprint;
+                    data.Output = rimMask;
+                    data.Width = rimWidth;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(footprint, AccessFlags.Read);
+                    builder.UseBuffer(rimMask, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (RimData rim, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        cmd.SetComputeFloatParam(rim.Compute, "_RimWidth", rim.Width);
+                        cmd.SetComputeBufferParam(rim.Compute, rim.Kernel, "_ColumnInput", (GraphicsBuffer)rim.Input);
+                        DispatchColumns(cmd, rim);
+                    });
+                }
+                return rimMask;
+            }
+
+            private static void DispatchColumns(ComputeCommandBuffer cmd, RimData rim)
+            {
+                cmd.SetComputeVectorParam(rim.Compute, "_VolumeSize", new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                cmd.SetComputeBufferParam(rim.Compute, rim.Kernel, "_WaxGrid", (GraphicsBuffer)rim.Grid);
+                cmd.SetComputeBufferParam(rim.Compute, rim.Kernel, "_ColumnOutput", (GraphicsBuffer)rim.Output);
+                cmd.DispatchCompute(rim.Compute, rim.Kernel, (VolumeWidth + 7) / 8, (VolumeDepth + 7) / 8, 1);
+            }
+
+            private void AddBlurPass(RenderGraph graph, string name, BufferHandle grid, BufferHandle dispatch, BufferHandle rimMask,
                 TextureHandle source, TextureHandle destination, Vector4 axis)
             {
                 using var builder = graph.AddComputePass<BlurData>(name, out var data);
@@ -378,14 +473,17 @@ namespace Sealingwax.Prototype
                 data.Kernel = activeBlurKernel;
                 data.Grid = grid;
                 data.DispatchArgs = dispatch;
+                data.RimMask = rimMask;
                 data.Source = source;
                 data.Destination = destination;
                 data.Axis = axis;
                 data.Radius = blurRadius;
                 data.Strength = blurStrength;
                 data.RangeScale = blurRangeScale;
+                data.RimStrength = rimStrength;
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(dispatch, AccessFlags.Read);
+                if (rimMask.IsValid()) builder.UseBuffer(rimMask, AccessFlags.Read);
                 builder.UseTexture(source, AccessFlags.Read);
                 builder.UseTexture(destination, AccessFlags.WriteAll);
                 builder.SetRenderFunc(static (BlurData blur, ComputeGraphContext context) =>
@@ -396,6 +494,11 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurRadius", blur.Radius);
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurStrength", blur.Strength);
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurRangeScale", blur.RangeScale);
+                    if (blur.RimMask.IsValid())
+                    {
+                        cmd.SetComputeFloatParam(blur.Compute, "_RimStrength", blur.RimStrength);
+                        cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, "_ColumnInput", (GraphicsBuffer)blur.RimMask);
+                    }
                     cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, "_WaxGrid", (GraphicsBuffer)blur.Grid);
                     cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, "_BlurInput", blur.Source);
                     cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, "_WaxDensityVolume", blur.Destination);

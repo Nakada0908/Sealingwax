@@ -381,6 +381,9 @@ namespace Sealingwax.Prototype
             float strength = densityRenderer.BlurStrength;
             bool edgePreserving = densityRenderer.UseEdgePreservingBlur;
             float edgeStrength = densityRenderer.EdgePreservationStrength;
+            bool rimRounding = densityRenderer.UseRimRounding;
+            float rimWidth = densityRenderer.RimWidth;
+            float rimStrength = densityRenderer.RimStrength;
 
             GUILayout.BeginHorizontal();
             DrawLabel($"密度しきい値 {threshold:F2}");
@@ -403,17 +406,33 @@ namespace Sealingwax.Prototype
             edgeStrength = GUILayout.HorizontalSlider(edgeStrength, 0f, 1f);
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            GUI.enabled = enabled && edgePreserving && edgeStrength > 0f && strength > 0f;
+            if (DrawButton(rimRounding ? "ふちの平滑化 オン" : "ふちの平滑化 オフ"))
+                rimRounding = !rimRounding;
+            GUI.enabled &= rimRounding;
+            DrawLabel($"ふち幅 {rimWidth:F2} mm");
+            rimWidth = GUILayout.HorizontalSlider(rimWidth, WaxDensityFieldRenderer.MinRimWidth, WaxDensityFieldRenderer.MaxRimWidth);
+            DrawLabel($"ふちの強さ {rimStrength:F2}");
+            rimStrength = GUILayout.HorizontalSlider(rimStrength, 0f, 1f);
+            GUI.enabled = enabled;
+            GUILayout.EndHorizontal();
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
                 && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength
                 && edgePreserving == densityRenderer.UseEdgePreservingBlur
-                && edgeStrength == densityRenderer.EdgePreservationStrength) return;
+                && edgeStrength == densityRenderer.EdgePreservationStrength
+                && rimRounding == densityRenderer.UseRimRounding && rimWidth == densityRenderer.RimWidth
+                && rimStrength == densityRenderer.RimStrength) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
             densityRenderer.BlurStrength = strength;
             densityRenderer.UseEdgePreservingBlur = edgePreserving;
             densityRenderer.EdgePreservationStrength = edgeStrength;
+            densityRenderer.UseRimRounding = rimRounding;
+            densityRenderer.RimWidth = rimWidth;
+            densityRenderer.RimStrength = rimStrength;
             ResetMeasurements();
         }
 

@@ -234,12 +234,18 @@ namespace Sealingwax.Prototype
 
                 // Compare range weighting on the same taps, at the same blur strength and radius.
                 density.UseEdgePreservingBlur = true;
+                density.UseRimRounding = false;
                 foreach (float edgeStrength in new[] { 0f, WaxDensityFieldRenderer.DefaultEdgePreservationStrength })
                 {
                     density.EdgePreservationStrength = edgeStrength;
                     string method = edgeStrength > 0f ? $"エッジ保持オン {edgeStrength:F2}" : "エッジ保持オフ（範囲重みなし）";
                     ReportDensityDepth(WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.DefaultBlurRadius, method);
                 }
+
+                density.UseRimRounding = true;
+                density.EdgePreservationStrength = WaxDensityFieldRenderer.DefaultEdgePreservationStrength;
+                ReportDensityDepth(WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.DefaultBlurRadius,
+                    $"ふち平滑化オン／幅 {density.RimWidth:F2} mm／強さ {density.RimStrength:F2}");
 
                 void ReportDensityDepth(float strength, float radius, string method)
                 {
