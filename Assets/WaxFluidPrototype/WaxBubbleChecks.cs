@@ -12,38 +12,55 @@ namespace Sealingwax.Prototype
         internal const float FullBatchTemperature = 80f;
         internal const float FullBatchStirringSpeed = 3f;
         internal const int FullBatchStirringSteps = 480;
+        internal const int FirstSeed = 6202;
+        internal const int SeedCount = 8;
 
         [MenuItem("シーリングワックス/検証/06-2 注ぐ前からある気泡")]
         public static void Run()
         {
-            CheckBubbles();
+            var shader = LoadShaders();
+            using (var fluid = new WaxFluidSimulation())
+            {
+                fluid.Initialize(shader);
+                CheckBubbles(fluid);
+            }
             // 06-1の既存の充填差の合格値は留保中なので変更せず、そのメニューも独立して残す。
             WaxHeadReleaseChecks.Run(); // 03-1～05-3 の既存回帰検証（03-2・04-2を含む）。
-            Debug.Log("06-2 注ぐ前からある気泡のGPU検証に合格しました。確率発生・速さと乱数の差、静止・固化時の発生停止、流れと浮上・追従先の変更、表面脱出、ヘッドによる脱出抑制、部分注ぎと番号の引き継ぎ、固化した印影での位置・直径の保持、再融解、1.5gと赤0.6g・金0.9gの保存、リセットおよび03-1～05-3を確認済み。透視描画・GUIと負荷はPCのUnityで確認してください。");
+            Debug.Log("06-2 注ぐ前からある気泡のGPU検証に合格しました。注ぎ前の基準数、ヘッド下の保持、自由表面での終了、"
+                + "部分注ぎと番号の引き継ぎ、固化・再融解、質量・色の保存、リセットおよび03-1～05-3を確認済み。");
         }
 
         internal static void CheckBubbles()
+        {
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(LoadShaders());
+            CheckBubbles(fluid);
+        }
+
+        private static ComputeShader LoadShaders()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             var display = Resources.Load<Shader>("WaxBubbles");
             Require(shader != null && display != null && display.isSupported && !ShaderUtil.ShaderHasError(display),
                 "気泡の検証に必要なシェーダーを使用できません。");
-            using (var fluid = new WaxFluidSimulation())
-            {
-                fluid.Initialize(shader);
-                CheckEmission(fluid);
-                CheckAdvectionAndEscape(fluid);
-                CheckPartialPour(fluid);
-                CheckFrozenAndRemelt(fluid);
-                CheckFullBatch(fluid);
-                fluid.Reset(true, true);
-                Require(fluid.BornBubbleCount == 0, "従来の押印配置に気泡が残っています。");
-                fluid.ResetSolidificationTrial();
-                Require(fluid.BornBubbleCount == 0, "05-2の単色試験に前回の気泡が残っています。");
-                fluid.ResetTrappedAirTrial(true);
-                Require(fluid.BornBubbleCount == 0, "06-1の比較試験に前回の気泡が残っています。");
-            }
+            return shader;
+        }
+
+        private static void CheckBubbles(WaxFluidSimulation fluid)
+        {
+            CheckEmission(fluid);
+            CheckHeadContainment(fluid);
+            CheckAdvectionAndEscape(fluid);
+            CheckPartialPour(fluid);
+            CheckFrozenAndRemelt(fluid);
+            CheckFullBatch(fluid);
+            fluid.Reset(true, true);
+            Require(fluid.BornBubbleCount == 0, "従来の押印配置に気泡が残っています。");
+            fluid.ResetSolidificationTrial();
+            Require(fluid.BornBubbleCount == 0, "05-2の単色試験に前回の気泡が残っています。");
+            fluid.ResetTrappedAirTrial(true);
+            Require(fluid.BornBubbleCount == 0, "06-1の比較試験に前回の気泡が残っています。");
         }
 
         private static void CheckEmission(WaxFluidSimulation fluid)
@@ -62,7 +79,7 @@ namespace Sealingwax.Prototype
             int slowTotal = 0;
             int fastTotal = 0;
             bool seedDifference = false;
-            for (int seed = 6202; seed < 6210; seed++)
+            for (int seed = FirstSeed; seed < FirstSeed + SeedCount; seed++)
             {
                 var gentle = EmitControlled(fluid, seed, 12f);
                 var fast = EmitControlled(fluid, seed, 24f);
@@ -170,6 +187,104 @@ namespace Sealingwax.Prototype
                 "ヘッドを通り抜けて気泡が外気に抜けました。");
         }
 
+        private static void CheckHeadContainment(WaxFluidSimulation fluid)
+        {
+            const float tolerance = 0.001f; // mm
+            const float waxRadius = WaxFluidSimulation.ParticleRadius;
+            const float headRadius = WaxFluidSimulation.StampRadius;
+            var sites = new[] {
+                new Vector2(-6f, -6f), new Vector2(0f, 0f), new Vector2(1.22f, 4f),
+                new Vector2(headRadius + 0.1f, 0f), new Vector2(6f, 0f), new Vector2(headRadius + 4f, 0f)
+            };
+            int freeSurface = sites.Length - 1;
+            bool allPass = true;
+            Debug.Log("[06-2] PASS 条件（各シード） ヘッド侵入・蝋の外・脱出が各0個、ヘッド下に移動4個・固化1個を保持、"
+                + "自由表面で1個終了。小穴の生成数は計測対象外（気泡の記録は蝋表面を変更しない）。");
+            for (int seed = FirstSeed; seed < FirstSeed + SeedCount; seed++)
+            {
+                var random = new System.Random(seed);
+                float tilt = (seed == FirstSeed ? 0f : seed % 2 == 0 ? 8f : -8f) * Mathf.Deg2Rad;
+                float slope = Mathf.Tan(tilt);
+                float offset = seed % 2 == 0 ? 2f : -4f;
+                float height = WaxFluidSimulation.ReferencePressGap + Mathf.Abs(slope) * (headRadius + waxRadius);
+                var points = new Vector4[sites.Length];
+                var thermal = new Vector4[sites.Length];
+                for (int i = 0; i < sites.Length; i++)
+                {
+                    Vector2 site = sites[i];
+                    float face = height + slope * site.x;
+                    if (i == 1 || i == 2) face += WaxFluidSimulation.GrooveDepth;
+                    float y = i >= 4 ? waxRadius : face - waxRadius;
+                    points[i] = new Vector4(site.x + offset, y, site.y, 1f);
+                    thermal[i] = new Vector4(i == 0 ? 25f : 80f, 1f, i == 0 ? 1f : 0f, 0f);
+                }
+                Prepare(fluid, points);
+                fluid.SetBubbleSeed(seed);
+                fluid.SetGrooveWidth(WaxFluidSimulation.DefaultGrooveWidth);
+                for (int i = 0; i < sites.Length; i++)
+                {
+                    float radius = Mathf.Lerp(0.42f, WaxFluidSimulation.BubbleMaximumRadius, (float)random.NextDouble());
+                    // Contact in the flat, groove, groove wall and rim cases. Also probe a
+                    // detached rise candidate under the head and an exposed surface beyond it.
+                    var displacement = new Vector3(i == 2 ? 0.16f : 0f, i == 4 ? 0.85f : 0.25f, 0f);
+                    Seed(fluid, i, i, displacement, radius, clear: i == 0);
+                }
+
+                var throughHead = new bool[sites.Length];
+                var outsideWax = new bool[sites.Length];
+                var escaped = new bool[sites.Length];
+                var wax = new Vector4[sites.Length];
+                float currentHeight = height + 0.5f;
+                bool surfaceEnded = false;
+                for (int step = 0; step < 120; step++)
+                {
+                    currentHeight = Mathf.MoveTowards(currentHeight, height, 22f * WaxFluidSimulation.StepSeconds);
+                    fluid.Positions.SetData(points);
+                    fluid.ThermalState.SetData(thermal);
+                    fluid.Step(true, currentHeight, tilt, offset);
+                    fluid.ReadBubbles();
+                    fluid.Positions.GetData(wax, 0, 0, wax.Length);
+                    for (int i = 0; i < sites.Length; i++)
+                    {
+                        WaxBubble bubble = fluid.BubbleSamples[i];
+                        if (bubble.Phase == 0) continue;
+                        Vector4 sphere = bubble.PositionRadius;
+                        float radius = sphere.w;
+                        float localX = sphere.x - offset;
+                        float radialDistance = new Vector2(localX, sphere.z).magnitude;
+                        bool underHead = radialDistance < headRadius + radius - tolerance;
+                        bool inGroove = Mathf.Abs(localX) + radius <= fluid.GrooveWidth * 0.5f + tolerance
+                            && radialDistance + radius <= headRadius + tolerance;
+                        float ceiling = currentHeight + slope * localX + (inGroove ? WaxFluidSimulation.GrooveDepth : 0f);
+                        throughHead[i] |= underHead && sphere.y + radius * Mathf.Sqrt(1f + slope * slope) > ceiling + tolerance;
+                        float waxEnvelope = waxRadius + tolerance;
+                        bool nearWax = wax.Any(p => ((Vector3)p - (Vector3)sphere).sqrMagnitude <= waxEnvelope * waxEnvelope);
+                        outsideWax[i] |= !nearWax;
+                        if (bubble.Phase != 3) continue;
+                        bool atFreeSurface = i == freeSurface && !underHead && nearWax
+                            && sphere.y + radius >= wax[i].y + waxRadius - tolerance;
+                        surfaceEnded |= atFreeSurface;
+                        escaped[i] |= !atFreeSurface;
+                    }
+                }
+                int retained = fluid.BubbleSamples.Take(freeSurface).Count(bubble => bubble.Phase == 1 || bubble.Phase == 2);
+                int blockedViolations = throughHead.Count(value => value);
+                int outsideViolations = outsideWax.Count(value => value);
+                int escapeViolations = 0;
+                for (int i = 0; i < sites.Length; i++)
+                    if (escaped[i] || throughHead[i] || outsideWax[i]) escapeViolations++;
+                bool pass = blockedViolations == 0 && outsideViolations == 0 && escapeViolations == 0
+                    && retained == freeSurface && fluid.MobileBubbleCount == 4 && fluid.FrozenBubbleCount == 1
+                    && fluid.EscapedBubbleCount == 1 && surfaceEnded;
+                Debug.Log($"[06-2] seed={seed} ヘッド侵入={blockedViolations} 蝋の外={outsideViolations} "
+                    + $"脱出={escapeViolations} 保持={retained}（移動={fluid.MobileBubbleCount} 固化={fluid.FrozenBubbleCount}） "
+                    + $"自由表面で終了={(surfaceEnded ? 1 : 0)} {(pass ? "PASS" : "FAIL")}");
+                allPass &= pass;
+            }
+            fluid.SetBubbleSeed(FirstSeed);
+            Require(allPass, "06-2 ヘッド下の気泡保持が合格条件を満たしません。シード別のログを確認してください。");
+        }
+
         private static void CheckPartialPour(WaxFluidSimulation fluid)
         {
             // スプーン内の粒子0を除去すると、注いだ粒子1は粒子0へ詰め直される。
@@ -232,6 +347,10 @@ namespace Sealingwax.Prototype
             {
                 fluid.ResetMelting();
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+                CheckBeforePourBaseline(fluid, stage);
+                fluid.ResetMelting();
+                stage.ResetTools();
+                fluid.SetBubbleSeed(FirstSeed);
                 PrepareFullBatchForPour(fluid, stage);
                 CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
                 fluid.SetSpoonPose(75f, 0f);
@@ -291,6 +410,36 @@ namespace Sealingwax.Prototype
                     "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
             }
             finally { UnityEngine.Object.DestroyImmediate(parent); }
+        }
+
+        private static void CheckBeforePourBaseline(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        {
+            const double tolerance = WaxElectricFurnaceChecks.CandleCountTolerance;
+            fluid.SetBubbleEmissionRates(WaxElectricFurnaceChecks.LegacyStirringRate, WaxElectricFurnaceChecks.LegacyPouringRate);
+            var baseline = WaxElectricFurnaceChecks.MeasureBeforePour(fluid, stage);
+            fluid.SetFurnace(WaxFurnace.Candle);
+            var candle = WaxElectricFurnaceChecks.MeasureBeforePour(fluid, stage);
+            for (int i = 0; i < SeedCount; i++)
+            {
+                Debug.Log($"[06-2] seed={FirstSeed + i} 注ぎ前 旧率基準={baseline[i].present}（発生 {baseline[i].born}） "
+                    + $"ろうそく炉={candle[i].present}（発生 {candle[i].born}）");
+            }
+            double baselinePresent = baseline.Average(count => count.present);
+            double candlePresent = candle.Average(count => count.present);
+            double baselineBorn = baseline.Average(count => count.born);
+            double candleBorn = candle.Average(count => count.born);
+            bool ratesMatch = fluid.EffectiveBubbleStirringRate == WaxElectricFurnaceChecks.LegacyStirringRate
+                && fluid.EffectiveBubblePouringRate == WaxElectricFurnaceChecks.LegacyPouringRate;
+            bool belowCapacity = baseline.Concat(candle).All(count => count.born < WaxFluidSimulation.BubbleCapacity);
+            bool pass = ratesMatch && belowCapacity && baselinePresent > 0.0
+                && Math.Abs(candlePresent - baselinePresent) <= baselinePresent * tolerance
+                && Math.Abs(candleBorn - baselineBorn) <= baselineBorn * tolerance;
+            string result = $"[06-2] 注ぎ前の平均 旧率基準 {baselinePresent:F2}（発生 {baselineBorn:F2}）、"
+                + $"ろうそく炉 {candlePresent:F2}（発生 {candleBorn:F2}）。"
+                + $"PASS 条件 基準の残存数 > 0、残存・発生の平均差が各 {tolerance:P0} 以内、発生率一致・記録上限未満。"
+                + $" 発生率一致={ratesMatch} 記録上限未満={belowCapacity} {(pass ? "PASS" : "FAIL")}";
+            Debug.Log(result);
+            Require(pass, result);
         }
 
         internal static void PrepareFullBatchForPour(WaxFluidSimulation fluid, WaxMeltingStage stage)
@@ -386,15 +535,15 @@ namespace Sealingwax.Prototype
 
     public static class WaxElectricFurnaceChecks
     {
-        private const int FirstSeed = 6202;
-        private const int SeedCount = 8;
+        private const int FirstSeed = WaxBubbleChecks.FirstSeed;
+        private const int SeedCount = WaxBubbleChecks.SeedCount;
         // 10-1 前の 06-2 既定値。炉の選択経路を経由せずに基準を再計測する。
-        private const float LegacyStirringRate = 0.12f * 0.30f;
-        private const float LegacyPouringRate = 0.018f * 0.30f;
+        internal const float LegacyStirringRate = 0.12f * 0.30f;
+        internal const float LegacyPouringRate = 0.018f * 0.30f;
         private const double MinimumElectricRatio = 0.55;
         private const double MaximumElectricRatio = 0.85;
         // 近傍リストの並び順による GPU 計算のばらつきを許容する。
-        private const double CandleCountTolerance = 0.15;
+        internal const double CandleCountTolerance = 0.15;
 
         [MenuItem("シーリングワックス/検証/10-1 電気炉の気泡補正")]
         public static void Run()
@@ -446,7 +595,7 @@ namespace Sealingwax.Prototype
             finally { UnityEngine.Object.DestroyImmediate(parent); }
         }
 
-        private static (int present, int born)[] MeasureBeforePour(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        internal static (int present, int born)[] MeasureBeforePour(WaxFluidSimulation fluid, WaxMeltingStage stage)
         {
             var counts = new (int present, int born)[SeedCount];
             for (int i = 0; i < counts.Length; i++)
