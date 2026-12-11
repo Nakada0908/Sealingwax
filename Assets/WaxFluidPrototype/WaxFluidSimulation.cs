@@ -142,6 +142,7 @@ namespace Sealingwax.Prototype
         internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
         internal int PouredCount { get; private set; }
         internal bool HasPouredInitialState => pouredInitialPositions != null;
+        internal bool SpoonActive => spoonActive;
         internal Matrix4x4 SpoonToWorld { get; private set; } = Matrix4x4.identity;
         internal Quaternion SpoonRotation { get; private set; } = Quaternion.identity;
 
