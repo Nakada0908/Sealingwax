@@ -63,9 +63,9 @@ namespace Sealingwax.Prototype
             // 仮: ヘッドと土台は大きな熱容量を持つ室温の熱浴として近似する。
             solver.SetFloat("_HeadTemperature", WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_BaseTemperature", WaxThermalModel.AmbientTemperature);
-            solver.SetFloat("_AirExchange", WaxThermalModel.AirExchange);
+            solver.SetFloat("_LegacyAirExchange", WaxThermalModel.LegacyAirExchange);
             solver.SetFloat("_SpoonExchange", WaxThermalModel.SpoonExchange);
-            solver.SetFloat("_HeadExchange", WaxThermalModel.HeadExchange);
+            solver.SetFloat("_ReheatHeadExchange", WaxThermalModel.DefaultHeadExchange);
             // 05-1 の接触判定幅 (mm) は解像度変更前の物理距離を維持する。
             solver.SetFloat("_ThermalContactRange", PreviousSpacing);
             solver.SetFloat("_ViscosityReferenceTemperature", WaxThermalModel.ReferenceTemperature);
@@ -77,7 +77,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ReheatExchange", WaxThermalModel.ReheatExchange);
             SetTemperatureLimit(TemperatureLimit);
             SetWaxKind(Kind);
-            SetBaseKind(BaseKind);
+            SetCoolingRates(AirCooling, BulkCooling, MarbleExchange, SiliconeMatExchange, HeadExchange);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_StampRadius", StampRadius);
             solver.SetFloat("_ReferencePressGap", ReferencePressGap);

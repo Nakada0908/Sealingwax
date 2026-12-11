@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -28,6 +29,275 @@ namespace Sealingwax.Prototype
             CheckTemperatureLimit(fluid);
             CheckCoolingWindow(fluid);
             CheckBatchConservation(fluid);
+        }
+
+        [MenuItem("シーリングワックス/検証/05-1 熱モデル（外側から冷える）")]
+        public static void RunCooling()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            bool surface = CheckSurfaceCooling(fluid);
+            bool contacts = CheckCoolingContacts(fluid);
+            var (time, shape) = CheckPouredSealCooling(fluid);
+            Require(surface && contacts && time && shape, "05-1 熱モデルの検証に失敗しました。各計測値を確認してください。");
+        }
+
+        private static bool CheckSurfaceCooling(WaxFluidSimulation fluid)
+        {
+            const int side = 5;
+            const int layer = side * side;
+            const int center = layer / 2;
+            const int bulk = 2 * layer + center;
+            const int surface = 4 * layer + center;
+            const float spacing = WaxFluidSimulation.Spacing;
+            var positions = new Vector4[side * layer];
+            int index = 0;
+            // No tray/head contact during the two sampled steps. Same wax, temperature and motion input.
+            for (int y = 0; y < side; y++)
+            for (int z = -2; z <= 2; z++)
+            for (int x = -2; x <= 2; x++)
+                positions[index++] = new Vector4(x * spacing, 8f + y * spacing, z * spacing, 1f);
+
+            PrepareCoolingWax(fluid, positions);
+            fluid.Step(false, 28f, 0f); // Populate the exposure from the final neighborhood.
+            var first = new Vector4[fluid.Count];
+            var second = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(first, 0, 0, first.Length);
+            fluid.Step(false, 28f, 0f);
+            fluid.ThermalState.GetData(second, 0, 0, second.Length);
+            float surfaceRate = MeasuredCoolingRate(first[surface].x, second[surface].x);
+            float bulkRate = MeasuredCoolingRate(first[bulk].x, second[bulk].x);
+            bool pass = first[surface].w >= 0.75f && first[bulk].w <= 0.25f
+                && surfaceRate >= bulkRate + 0.07f
+                && Mathf.Abs(surfaceRate - Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[surface].w)) <= 0.005f
+                && Mathf.Abs(bulkRate - Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[bulk].w)) <= 0.005f;
+            ReportCoolingCheck(pass, $"表面と内部 / 露出 {first[surface].w:F3}・{first[bulk].w:F3}"
+                + $"、冷却 {surfaceRate:F3}・{bulkRate:F3}/秒（表面が 0.07/秒以上速く、各計算値との差 0.005/秒以内）");
+            return pass;
+        }
+
+        private static bool CheckCoolingContacts(WaxFluidSimulation fluid)
+        {
+            float air = ProbeCoolingRate(fluid, WaxBaseKind.Marble, 8f);
+            float marble = ProbeCoolingRate(fluid, WaxBaseKind.Marble, WaxFluidSimulation.ParticleRadius);
+            float silicone = ProbeCoolingRate(fluid, WaxBaseKind.SiliconeMat, WaxFluidSimulation.ParticleRadius);
+            float head = ProbeCoolingRate(fluid, WaxBaseKind.Marble, 8f, touchHead: true);
+            bool pass = Mathf.Abs(air - fluid.AirCooling) <= 0.005f
+                && Mathf.Abs(marble - (air + fluid.MarbleExchange)) <= 0.005f
+                && Mathf.Abs(silicone - (air + fluid.SiliconeMatExchange)) <= 0.005f
+                && Mathf.Abs(head - (air + fluid.HeadExchange)) <= 0.005f
+                && air < silicone && silicone < marble && marble < head;
+            ReportCoolingCheck(pass, $"接触 / 外気 {air:F3}、シリコンマット {silicone:F3}、大理石 {marble:F3}、ヘッド {head:F3}/秒"
+                + "（この順に増加、外気と接触の計算値との差 0.005/秒以内）");
+            return pass;
+        }
+
+        private static float ProbeCoolingRate(WaxFluidSimulation fluid, WaxBaseKind substrate, float height,
+            bool touchHead = false)
+        {
+            fluid.SetBaseKind(substrate);
+            PrepareCoolingWax(fluid, new[] { new Vector4(6f, height, 0f, 1f) });
+            fluid.Step(false, 28f, 0f);
+            float before = ReadTemperature(fluid);
+            // x = 6 mm is outside the groove. Measure one step from exact contact with the underside.
+            float headHeight = touchHead ? Positions(fluid)[0].y + WaxFluidSimulation.ParticleRadius : 28f;
+            fluid.Step(touchHead, headHeight, 0f);
+            return MeasuredCoolingRate(before, ReadTemperature(fluid));
+        }
+
+        private static float MeasuredCoolingRate(float before, float after)
+        {
+            const float ambient = WaxThermalModel.AmbientTemperature;
+            return -Mathf.Log((after - ambient) / (before - ambient)) / WaxFluidSimulation.StepSeconds;
+        }
+
+        private static (bool time, bool shape) CheckPouredSealCooling(WaxFluidSimulation fluid)
+        {
+            var positions = new List<Vector4>();
+            int[] radii = { 6, 7, 7, 6, 5 };
+            for (int y = 0; y < radii.Length; y++)
+            {
+                int radius = radii[y];
+                for (int z = -radius; z <= radius; z++)
+                for (int x = -radius; x <= radius; x++)
+                    if (x * x + z * z <= radius * radius)
+                        positions.Add(new Vector4(x * WaxFluidSimulation.Spacing,
+                            WaxFluidSimulation.ParticleRadius + (y + 1) * WaxFluidSimulation.Spacing,
+                            z * WaxFluidSimulation.Spacing, 1f));
+            }
+
+            fluid.SetBaseKind(WaxBaseKind.SiliconeMat);
+            SetSealCoolingRates(fluid, WaxThermalModel.LegacyAirExchange, WaxThermalModel.LegacyAirExchange);
+            PrepareCoolingWax(fluid, positions.ToArray());
+            for (int step = 0; step < 30; step++) fluid.Step(false, 28f, 0f);
+            // Both runs start at 80°C and zero velocity from this identical settled footprint.
+            Vector4[] start = Positions(fluid);
+            var thermal = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            var surface = new List<int>();
+            var bulk = new List<int>();
+            for (int i = 0; i < start.Length; i++)
+            {
+                if (start[i].y <= WaxFluidSimulation.ParticleRadius + WaxFluidSimulation.PreviousSpacing) continue;
+                if (thermal[i].w >= 0.67f) surface.Add(i);
+                if (thermal[i].w <= 0.25f) bulk.Add(i);
+            }
+            Require(surface.Count >= 10 && bulk.Count >= 10, "注いだ蝋の表面・内部を十分に採取できません。");
+
+            var before = MeasureSealCooling(fluid, start, surface, bulk, measureShape: false);
+            SetSealCoolingRates(fluid, WaxThermalModel.DefaultAirCooling, WaxThermalModel.DefaultBulkCooling);
+            var after = MeasureSealCooling(fluid, start, surface, bulk, measureShape: true);
+            bool timePass = Faster(before.SurfaceTime, after.SurfaceTime) && Faster(before.BulkTime, after.BulkTime)
+                && Faster(before.FullTime, after.FullTime) && after.SurfaceTime + 0.1f <= after.BulkTime;
+            ReportCoolingCheck(timePass, $"80℃→50℃ / 旧→新：表面 {before.SurfaceTime:F2}→{after.SurfaceTime:F2}秒 (50%/{surface.Count}粒子)、"
+                + $"内部 {before.BulkTime:F2}→{after.BulkTime:F2}秒 (50%/{bulk.Count}粒子)、全体 {before.FullTime:F2}→{after.FullTime:F2}秒 (100%/{start.Length}粒子)。"
+                + "旧は外気・内部とも 0.035/秒、同じシリコン台で GPU を実行。0.10秒刻みで全時間が20%以上短縮し、表面が内部より0.10秒以上先行。");
+
+            var initial = MeasureFootprint(start);
+            bool shapePass = after.FrozenRimDirections >= 12 && after.LiquidBulkAtShell >= 0.5f
+                && after.FixedRimTravel <= 0.001f
+                && Mathf.Abs(after.ShellRadius - initial.radius) <= 0.10f * initial.radius
+                && after.ShellRoundness >= Mathf.Max(0.85f, initial.roundness - 0.10f)
+                && Mathf.Abs(after.HeldRadius - after.ShellRadius) <= 0.03f * after.ShellRadius
+                && after.HeldRoundness >= Mathf.Max(0.85f, after.ShellRoundness - 0.03f);
+            ReportCoolingCheck(shapePass, $"丸み / 固化前→外殻固化 {after.ShellTime:F2}秒→0.50秒後："
+                + $"平均半径 {initial.radius:F3}→{after.ShellRadius:F3}→{after.HeldRadius:F3}mm、"
+                + $"丸さ（最小/最大半径）{initial.roundness:F3}→{after.ShellRoundness:F3}→{after.HeldRoundness:F3}、"
+                + $"固化した方向 {after.FrozenRimDirections}/16、内部の液体 {after.LiquidBulkAtShell:P1}、固定縁の最大移動 {after.FixedRimTravel:F4}mm。"
+                + "合格は12方向以上、内部の液体50%以上、縁の移動0.001mm以内、丸さ0.85以上。"
+                + "外殻固化まで半径の変化10%・丸さの低下0.10以内、その後の0.50秒間は3%・0.03以内。");
+            return (timePass, shapePass);
+        }
+
+        private sealed class SealCoolingMeasurement
+        {
+            internal float SurfaceTime = float.NaN;
+            internal float BulkTime = float.NaN;
+            internal float FullTime = float.NaN;
+            internal float ShellTime = float.NaN;
+            internal int FrozenRimDirections;
+            internal float LiquidBulkAtShell;
+            internal float ShellRadius;
+            internal float ShellRoundness;
+            internal float HeldRadius;
+            internal float HeldRoundness;
+            internal float FixedRimTravel;
+        }
+
+        private static SealCoolingMeasurement MeasureSealCooling(WaxFluidSimulation fluid, Vector4[] start,
+            List<int> surface, List<int> bulk, bool measureShape)
+        {
+            PrepareCoolingWax(fluid, start);
+            int sampleSteps = Mathf.RoundToInt(0.1f / WaxFluidSimulation.StepSeconds);
+            int holdSteps = 5 * sampleSteps;
+            int limitSteps = 240 * sampleSteps;
+            var result = new SealCoolingMeasurement();
+            var thermal = new Vector4[fluid.Count];
+            var fixedRim = new List<int>();
+            Vector4[] shell = null;
+            int shellStep = 0;
+            for (int step = sampleSteps; step <= limitSteps; step += sampleSteps)
+            {
+                for (int i = 0; i < sampleSteps; i++) fluid.Step(false, 28f, 0f);
+                fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+                float time = step * WaxFluidSimulation.StepSeconds;
+                int coldBulk = CountSolid(thermal, bulk);
+                if (float.IsNaN(result.SurfaceTime) && CountSolid(thermal, surface) * 2 >= surface.Count)
+                    result.SurfaceTime = time;
+                if (float.IsNaN(result.BulkTime) && coldBulk * 2 >= bulk.Count) result.BulkTime = time;
+                if (float.IsNaN(result.FullTime) && Array.TrueForAll(thermal, IsSolid)) result.FullTime = time;
+
+                if (measureShape && shell == null)
+                {
+                    Vector4[] current = Positions(fluid);
+                    var footprint = MeasureFootprint(current);
+                    fixedRim.Clear();
+                    foreach (int id in footprint.rim)
+                        if (IsSolid(thermal[id])) fixedRim.Add(id);
+                    if (fixedRim.Count >= 12)
+                    {
+                        shell = current;
+                        shellStep = step;
+                        result.ShellTime = time;
+                        result.ShellRadius = footprint.radius;
+                        result.ShellRoundness = footprint.roundness;
+                        result.FrozenRimDirections = fixedRim.Count;
+                        result.LiquidBulkAtShell = 1f - coldBulk / (float)bulk.Count;
+                    }
+                }
+                if (shell != null && step == shellStep + holdSteps)
+                {
+                    Vector4[] held = Positions(fluid);
+                    var footprint = MeasureFootprint(held);
+                    result.HeldRadius = footprint.radius;
+                    result.HeldRoundness = footprint.roundness;
+                    foreach (int id in fixedRim)
+                        result.FixedRimTravel = Mathf.Max(result.FixedRimTravel, Vector3.Distance(shell[id], held[id]));
+                }
+                if (!float.IsNaN(result.FullTime) && (!measureShape || (shell != null && step >= shellStep + holdSteps))) break;
+            }
+            return result;
+        }
+
+        private static (float radius, float roundness, int[] rim) MeasureFootprint(Vector4[] positions)
+        {
+            Vector2 center = Vector2.zero;
+            foreach (Vector4 position in positions) center += new Vector2(position.x, position.z);
+            center /= positions.Length;
+            var rim = new int[16];
+            float sum = 0f;
+            float minimum = float.PositiveInfinity;
+            float maximum = 0f;
+            for (int i = 0; i < rim.Length; i++)
+            {
+                float angle = 2f * Mathf.PI * i / rim.Length;
+                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float extent = float.NegativeInfinity;
+                for (int id = 0; id < positions.Length; id++)
+                {
+                    float projection = Vector2.Dot(new Vector2(positions[id].x, positions[id].z) - center, direction);
+                    if (projection <= extent) continue;
+                    extent = projection;
+                    rim[i] = id;
+                }
+                sum += extent;
+                minimum = Mathf.Min(minimum, extent);
+                maximum = Mathf.Max(maximum, extent);
+            }
+            return (sum / rim.Length, minimum / maximum, rim);
+        }
+
+        private static bool Faster(float before, float after) => after <= 0.8f * before;
+
+        private static bool IsSolid(Vector4 thermal) => thermal.z > 0.5f && thermal.x <= WaxThermalModel.SolidificationTemperature;
+
+        private static int CountSolid(Vector4[] thermal, List<int> cohort)
+        {
+            int count = 0;
+            foreach (int id in cohort)
+                if (IsSolid(thermal[id])) count++;
+            return count;
+        }
+
+        private static void SetSealCoolingRates(WaxFluidSimulation fluid, float air, float bulk) => fluid.SetCoolingRates(
+            air, bulk, WaxThermalModel.DefaultMarbleExchange, WaxThermalModel.DefaultSiliconeMatExchange, WaxThermalModel.DefaultHeadExchange);
+
+        private static void PrepareCoolingWax(WaxFluidSimulation fluid, Vector4[] positions)
+        {
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(positions, positions.Length, new int[positions.Length]) && fluid.CapturePouredWax(),
+                "冷却検証用の蝋を準備できません。");
+            fluid.Reset();
+        }
+
+        private static void ReportCoolingCheck(bool pass, string measurements)
+        {
+            string message = $"[05-1 熱モデル] {(pass ? "PASS" : "FAIL")} {measurements}";
+            if (pass) Debug.Log(message);
+            else Debug.LogError(message);
         }
 
         private static void CheckViscosityAndFlow(WaxFluidSimulation fluid)
