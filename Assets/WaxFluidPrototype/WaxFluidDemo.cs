@@ -120,8 +120,8 @@ namespace Sealingwax.Prototype
         private bool topView;
         private bool closeView;
         private bool lowAmount;
-        private bool surfaceMode;
-        private bool useDensityRaymarch;
+        private bool surfaceMode = true;
+        private bool useDensityRaymarch = true;
         private bool captureAtFullPress;
         private Vector2Int measuredResolution;
         private float measuredRenderScale;
@@ -267,12 +267,10 @@ namespace Sealingwax.Prototype
             if (pressed && fullPressAt < 0f && stampHeight <= minimumStampHeight) fullPressAt = simulatedTime;
             if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
             {
-                // Log the preceding running frames, then freeze the exact endpoint, before another step.
+                // Record the full-press endpoint before the next simulation step.
                 DumpMeasurement("press-complete; preceding running frames");
                 RecordTrappedAirTrial();
                 captureAtFullPress = false;
-                paused = true;
-                showHead = false;
                 ResetMeasurements();
             }
         }
