@@ -17,6 +17,11 @@ float _SplatRadius;
 float _InverseRestDensity;
 float _WaxColorUnitInverse;
 float _ColorSmoothing;
+float _ColorCutoff;
+float _ColorFilterOffset;
+float4 _SpoonFloor; // World position of the bottom, and requested surface blend.
+float4 _SpoonShape; // Curvature, volume per particle, meniscus width, inverse batch count.
+float _DensityThreshold;
 float3 _BlurAxis;
 float _BlurRadius;
 float _BlurStrength;
@@ -26,7 +31,7 @@ float _RimWidth;
 float _RimStrength;
 
 RWStructuredBuffer<float4> _GridOutput;
-StructuredBuffer<float4> _WaxGrid; // [0] world origin / voxel size, [1] active dimensions.
+StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
 RWByteAddressBuffer _VolumeDispatch;
 
 RWTexture3D<uint> _DensitySum;
@@ -45,21 +50,26 @@ StructuredBuffer<float> _ColumnInput;
 static const float FixedScale = 65536.0;
 groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
+groupshared float3 colorAndFill[256];
 
 [numthreads(256, 1, 1)]
 void FindBounds(uint lane : SV_GroupIndex)
 {
     float3 lo = 1e20;
     float3 hi = -1e20;
+    float3 totals = 0.0;
     // One group reduces the active prefix, including spoon particles and shifted cut copies.
     for (uint i = lane; i < _ParticleCount; i += 256)
     {
-        float3 position = _WaxPositions[i].xyz;
-        lo = min(lo, position);
-        hi = max(hi, position);
+        float4 particle = _WaxPositions[i];
+        lo = min(lo, particle.xyz);
+        hi = max(hi, particle.xyz);
+        float red = _WaxRedUnits[i] * _WaxColorUnitInverse;
+        totals += float3(red, red * red, particle.w < 0.5 ? 1.0 : 0.0);
     }
     boundsMin[lane] = lo;
     boundsMax[lane] = hi;
+    colorAndFill[lane] = totals;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128; stride > 0; stride >>= 1)
     {
@@ -67,17 +77,33 @@ void FindBounds(uint lane : SV_GroupIndex)
         {
             boundsMin[lane] = min(boundsMin[lane], boundsMin[lane + stride]);
             boundsMax[lane] = max(boundsMax[lane], boundsMax[lane + stride]);
+            colorAndFill[lane] += colorAndFill[lane + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
 
     if (lane == 0)
     {
-        float support = _SplatRadius + _BlurRadius;
+        float spread = max(_BlurRadius, _ColorCutoff > 0.0 ? _ColorFilterOffset : 0.0);
+        float support = _SplatRadius + spread;
         lo = boundsMin[0] - support;
         hi = boundsMax[0] + support;
+        float meanRed = colorAndFill[0].x / _ParticleCount;
+        float variance = max(0.0, colorAndFill[0].y / _ParticleCount - meanRed * meanRed);
+        float contrast = smoothstep(0.025, 0.12, sqrt(variance));
+        float contained = colorAndFill[0].z;
+        // Very small remnants still use their particle surface. The level pool uses a
+        // paraboloid's volume, V = pi * h^2 / (2 * curvature), to set its free surface.
+        float spoonBlend = _SpoonFloor.w * smoothstep(0.05, 0.20, contained * _SpoonShape.w);
+        float level = sqrt(2.0 * _SpoonShape.x * _SpoonShape.y * contained / 3.14159265);
+        if (spoonBlend > 0.0)
+        {
+            float radius = sqrt(level / _SpoonShape.x);
+            lo = min(lo, _SpoonFloor.xyz - float3(radius, 0.0, radius) - support);
+            hi = max(hi, _SpoonFloor.xyz + float3(radius, level, radius) + support);
+        }
         // The extra cell on each side covers fractional blur taps while keeping a zero border.
-        float padding = _BlurRadius > 0.0 ? 2.0 : 1.0;
+        float padding = spread > 0.0 ? 2.0 : 1.0;
         float3 required = (hi - lo) / (_VolumeSize - (padding + 3.0));
         // Coarsen in 0.125 mm increments for wide views. Align to a world-space lattice
         // so a moving AABB doesn't shift the samples over stationary wax.
@@ -86,6 +112,7 @@ void FindBounds(uint lane : SV_GroupIndex)
         uint3 size = (uint3)ceil((hi - origin) / voxel) + (uint)padding;
         _GridOutput[0] = float4(origin, voxel);
         _GridOutput[1] = float4(size, 0.0);
+        _GridOutput[2] = float4(meanRed, contrast, level, spoonBlend);
         // All volume passes use 4x4x4 groups.
         _VolumeDispatch.Store3(0, (size + 3) / 4);
     }
@@ -105,7 +132,9 @@ void SplatParticles(uint id : SV_DispatchThreadID)
 {
     if (id >= _ParticleCount) return;
     float4 grid = _WaxGrid[0];
-    float3 center = (_WaxPositions[id].xyz - grid.xyz) / grid.w - 0.5;
+    float4 particle = _WaxPositions[id];
+    float3 center = (particle.xyz - grid.xyz) / grid.w - 0.5;
+    float densityScale = particle.w < 0.5 ? 1.0 - _WaxGrid[2].w : 1.0;
     float radius = _SplatRadius / grid.w;
     int3 lo = (int3)ceil(center - radius);
     int3 hi = (int3)floor(center + radius);
@@ -126,7 +155,8 @@ void SplatParticles(uint id : SV_DispatchThreadID)
         float narrowWeight = density * (0.0625 + 0.9375 * weight);
         float broadWeight = falloff * falloff * FixedScale;
         uint colorWeight = max(1u, (uint)round(lerp(narrowWeight, broadWeight, _ColorSmoothing)));
-        InterlockedAdd(_DensitySum[voxel], density);
+        if (densityScale > 0.0)
+            InterlockedAdd(_DensitySum[voxel], (uint)round(densityScale * density));
         InterlockedAdd(_ColorWeightSum[voxel], colorWeight);
         InterlockedAdd(_RedWeightSum[voxel], (uint)round(colorWeight * red));
     }
@@ -138,6 +168,19 @@ void NormalizeVolume(uint3 voxel : SV_DispatchThreadID)
     if (any(voxel >= (uint3)_WaxGrid[1].xyz)) return;
     int4 address = int4(voxel, 0);
     float density = _DensityInput.Load(address) * (_InverseRestDensity / FixedScale);
+    float4 composition = _WaxGrid[2];
+    if (composition.w > 0.0)
+    {
+        float4 grid = _WaxGrid[0];
+        float3 local = (float3(voxel) + 0.5) * grid.w + (grid.xyz - _SpoonFloor.xyz);
+        float bowlHeight = _SpoonShape.x * dot(local.xz, local.xz);
+        float aboveBowl = (local.y - bowlHeight) * rsqrt(1.0 + 4.0 * _SpoonShape.x * bowlHeight);
+        float belowSurface = composition.z - local.y;
+        float radius = _SpoonShape.z;
+        float edgeBlend = saturate(1.0 - abs(aboveBowl - belowSurface) / radius);
+        float inside = min(aboveBowl, belowSurface) - 0.25 * radius * edgeBlend * edgeBlend;
+        density += composition.w * (2.0 * _DensityThreshold) * smoothstep(-grid.w, grid.w, inside);
+    }
     float colorWeight = _ColorWeightInput.Load(address) / FixedScale;
     float redWeight = _RedWeightInput.Load(address) / FixedScale;
     _WaxDensityVolume[voxel] = float4(density, colorWeight, redWeight, 0.0);
@@ -215,18 +258,39 @@ float3 ReadBlurInput(float3 voxelCenter, float3 size)
     return _BlurInput.SampleLevel(sampler_BlurInput, uvw, 0).rgb;
 }
 
-float3 FilterIsotropic(float3 voxelCenter, float3 size, float3 center, float3 stepAxis)
+float3 FilterIsotropic(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, out float2 outerColors)
 {
     // At the nominal voxel size and default radius: [1, 6, 15, 20, 15, 6, 1] / 64.
     // Linear filtering combines the two inner taps on each side into one read.
     float3 innerOffset = (1.0 + 6.0 / 21.0) * stepAxis;
     float3 inner = ReadBlurInput(voxelCenter - innerOffset, size) + ReadBlurInput(voxelCenter + innerOffset, size);
     float3 outerOffset = 3.0 * stepAxis;
-    float outer = ReadBlurInput(voxelCenter - outerOffset, size).r + ReadBlurInput(voxelCenter + outerOffset, size).r;
-    float density = (20.0 * center.r + 21.0 * inner.r + outer) / 64.0;
+    float3 outer = ReadBlurInput(voxelCenter - outerOffset, size) + ReadBlurInput(voxelCenter + outerOffset, size);
+    outerColors = outer.gb;
+    float density = (20.0 * center.r + 21.0 * inner.r + outer.r) / 64.0;
     // Filter total and red weights together. Concentrate color weight closer to the center.
     float2 colorWeights = 0.75 * center.gb + 0.125 * inner.gb;
     return float3(density, colorWeights);
+}
+
+float4 BlendBlur(float3 voxelCenter, float3 size, float3 center, float3 filtered, float2 outerColors)
+{
+    float3 result = lerp(center, filtered, _BlurStrength);
+    // Filter the two masses before taking their ratio. The spatial footprint of this
+    // filter is in millimeters and independent of the density and relief controls.
+    [branch]
+    if (_ColorCutoff > 0.0)
+    {
+        // The default color footprint shares the density filter's outer taps.
+        [branch]
+        if (_ColorFilterOffset != _BlurRadius)
+        {
+            float3 offset = _BlurAxis * (_ColorFilterOffset / _WaxGrid[0].w);
+            outerColors = ReadBlurInput(voxelCenter - offset, size).gb + ReadBlurInput(voxelCenter + offset, size).gb;
+        }
+        result.gb = lerp(result.gb, 0.5 * center.gb + 0.25 * outerColors, _ColorCutoff);
+    }
+    return float4(result, 0.0);
 }
 
 [numthreads(4, 4, 4)]
@@ -238,17 +302,21 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     float3 voxelCenter = float3(voxel) + 0.5;
     float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
     float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
-    float3 filtered = FilterIsotropic(voxelCenter, size, center, stepAxis);
-    _WaxDensityVolume[voxel] = float4(lerp(center, filtered, _BlurStrength), 0.0);
+    float3 filtered = center;
+    float2 outerColors = 0.0;
+    [branch]
+    if (_BlurStrength > 0.0) filtered = FilterIsotropic(voxelCenter, size, center, stepAxis, outerColors);
+    _WaxDensityVolume[voxel] = BlendBlur(voxelCenter, size, center, filtered, outerColors);
 }
 
-float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend)
+float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend, out float2 outerColors)
 {
     static const float SpatialWeights[4] = { 20.0, 15.0, 6.0, 1.0 };
     float densitySum = SpatialWeights[0] * center.r;
     float densityWeight = SpatialWeights[0];
     float2 colorSum = 0.75 * center.gb;
     float colorWeight = 0.75;
+    outerColors = 0.0;
 
     // Read each tap separately so its density difference is measured before weighting.
     [unroll]
@@ -271,6 +339,10 @@ float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 st
             colorSum += colorTapWeight * neighbor.gb;
             colorWeight += colorTapWeight;
         }
+        else
+        {
+            outerColors += neighbor.gb;
+        }
     }
 
     return float3(densitySum / densityWeight, colorSum / colorWeight);
@@ -282,12 +354,13 @@ void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend)
     float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
     float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
     float3 filtered;
+    float2 outerColors;
     [branch]
     if (rimBlend >= 1.0)
-        filtered = FilterIsotropic(voxelCenter, size, center, stepAxis);
+        filtered = FilterIsotropic(voxelCenter, size, center, stepAxis, outerColors);
     else
-        filtered = FilterBilateral(voxelCenter, size, center, stepAxis, rimBlend);
-    _WaxDensityVolume[voxel] = float4(lerp(center, filtered, _BlurStrength), 0.0);
+        filtered = FilterBilateral(voxelCenter, size, center, stepAxis, rimBlend, outerColors);
+    _WaxDensityVolume[voxel] = BlendBlur(voxelCenter, size, center, filtered, outerColors);
 }
 
 [numthreads(4, 4, 4)]

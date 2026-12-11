@@ -16,6 +16,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float3 _InverseVolumeSize;
         float _DensityThreshold;
         float _RaymarchSteps;
+        float _ColorCutoff;
+        float4 _SpoonFloor;
+        float _SpoonCurvature;
         float4 _WaxRed;
         float4 _WaxGold;
         float _WaxGloss;
@@ -114,8 +117,32 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float relief = lerp(0.78, saturate(0.78 + 1.25 * (reliefLight - 0.78)), _WaxRelief);
             float3 reflection = float3(1.0, 0.91, 0.78) * (0.50 * streak)
                 + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
-            float2 weights = ReadField(hit, size).gb;
-            float red = saturate(weights.y / max(weights.x, 1e-6));
+            float4 composition = _WaxGrid[2];
+            float3 colorPosition = hit - normal * (0.375 * _ColorCutoff / grid.w);
+            [branch]
+            if (composition.w > 0.0)
+            {
+                float3 local = hit * grid.w + (grid.xyz - _SpoonFloor.xyz);
+                float bowlHeight = _SpoonCurvature * dot(local.xz, local.xz);
+                float spoonSurface = composition.w * smoothstep(-0.40, 0.15, local.y - bowlHeight);
+                // Sample the advected color just below the reconstructed free surface.
+                float colorDepth = clamp(local.y - bowlHeight - 0.5, 0.0, 0.75);
+                colorPosition.y -= spoonSurface * (colorDepth / grid.w);
+                // A nearby light gives even the flat part of the pool a visible highlight.
+                float3 softbox = normalize(float3(-11.0, 26.0, 17.0) - local);
+                float highlight = saturate(dot(reflected, softbox));
+                float3 liquidReflection = float3(1.0, 0.93, 0.82) * (0.56 * pow(highlight, 16.0)
+                    + 0.18 * pow(highlight, 4.0)) + float3(0.69, 0.82, 1.0) * (0.16 * fresnel);
+                relief = lerp(relief, 0.90 + 0.10 * diffuse, spoonSurface);
+                reflection = lerp(reflection, liquidReflection, spoonSurface);
+            }
+            float2 weights = ReadField(colorPosition, size).gb;
+            float red = weights.x > 1e-5 ? saturate(weights.y / weights.x) : composition.x;
+            // Preserve the actual mixture once the fractions converge. A locally distinct
+            // ribbon can still survive when it accounts for little of the whole batch.
+            float contrast = max(composition.y, smoothstep(0.06, 0.18, abs(red - composition.x)));
+            float quantized = smoothstep(0.42, 0.58, red);
+            red = lerp(red, lerp(composition.x, quantized, contrast), _ColorCutoff);
             float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, red);
 
             eyeDepth = _ProjectionParams.y + upper * grid.w;

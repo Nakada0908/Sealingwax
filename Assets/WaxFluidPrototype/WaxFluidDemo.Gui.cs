@@ -19,6 +19,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(float center, float edge)> gapText = new();
         private readonly PanelText<(float temperature, float solid, float viscosity)> closeTemperatureText = new();
         private readonly PanelText<float> raymarchColorSmoothingText = new();
+        private readonly PanelText<float> raymarchColorCutoffText = new();
         private static readonly string ParticleSpacingText =
             $"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm";
 
@@ -386,6 +387,7 @@ namespace Sealingwax.Prototype
             float rimWidth = densityRenderer.RimWidth;
             float rimStrength = densityRenderer.RimStrength;
             float colorSmoothing = densityRenderer.ColorSmoothing;
+            float colorCutoff = densityRenderer.ColorCutoff;
 
             GUILayout.BeginHorizontal();
             DrawLabel($"密度しきい値 {threshold:F2}");
@@ -401,6 +403,8 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             colorSmoothing = DrawTuningSlider(raymarchColorSmoothingText.Get(colorSmoothing,
                 static v => $"色の平滑化 {v:F2}"), colorSmoothing, 0f, 1f);
+            colorCutoff = DrawTuningSlider(raymarchColorCutoffText.Get(colorCutoff,
+                static v => $"色の切り捨て {v:F2}"), colorCutoff, 0f, 1f);
             GUILayout.BeginHorizontal();
             if (DrawButton(edgePreserving ? "エッジ保持（等方に切替）" : "等方ぼかし（エッジ保持に切替）"))
                 edgePreserving = !edgePreserving;
@@ -427,7 +431,8 @@ namespace Sealingwax.Prototype
                 && edgePreserving == densityRenderer.UseEdgePreservingBlur
                 && edgeStrength == densityRenderer.EdgePreservationStrength
                 && rimRounding == densityRenderer.UseRimRounding && rimWidth == densityRenderer.RimWidth
-                && rimStrength == densityRenderer.RimStrength && colorSmoothing == densityRenderer.ColorSmoothing) return;
+                && rimStrength == densityRenderer.RimStrength && colorSmoothing == densityRenderer.ColorSmoothing
+                && colorCutoff == densityRenderer.ColorCutoff) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
@@ -438,6 +443,7 @@ namespace Sealingwax.Prototype
             densityRenderer.RimWidth = rimWidth;
             densityRenderer.RimStrength = rimStrength;
             densityRenderer.ColorSmoothing = colorSmoothing;
+            densityRenderer.ColorCutoff = colorCutoff;
             ResetMeasurements();
         }
 

@@ -13,7 +13,20 @@ namespace Sealingwax.Prototype
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
             if (densityRenderer.Enabled)
+            {
                 densityRenderer.SetFinish(surfaceRenderer.Gloss, surfaceRenderer.Rim, surfaceRenderer.Relief);
+                float spoonStrength = 0f;
+                if (meltingMode && spoonTiltDegrees == 0f)
+                {
+                    float meltFraction = fluid.Count / (float)WaxBeadMelting.MaximumParticles;
+                    float melted = Mathf.InverseLerp(0.85f, 1f, meltFraction);
+                    float warm = Mathf.InverseLerp(WaxThermalModel.MeltingTemperature,
+                        WaxThermalModel.MeltingTemperature + 5f, beadMelting.Temperature);
+                    spoonStrength = Mathf.SmoothStep(0f, 1f, Mathf.Min(melted, warm));
+                }
+                Vector3 spoonFloor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * WaxFluidSimulation.SpoonBaseHeight);
+                densityRenderer.SetLevelSpoon(spoonFloor, spoonStrength);
+            }
         }
 
         private void CreateStage()
