@@ -225,6 +225,16 @@ namespace Sealingwax.Prototype
             {
                 powderSettings += " powder_applied=none";
             }
+            string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_pattern_selection={penPattern} pen_height_tolerance_mm={penHeightTolerance:F2}");
+            if (densityRenderer.Pen is WaxPenCoating pen)
+            {
+                bool visible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
+                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={visible}");
+            }
+            else
+            {
+                penSettings += " pen_applied=none";
+            }
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
@@ -232,7 +242,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + surfaceSettings
-                + $"{powderSettings}\n"
+                + $"{powderSettings}\n{penSettings}\n"
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);

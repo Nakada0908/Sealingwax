@@ -59,6 +59,11 @@ namespace Sealingwax.Prototype
         [SerializeField] private WaxPowderColor powderColor = WaxPowderColor.Ivory;
         [SerializeField, Range(WaxPowderCoating.MinRadius, WaxPowderCoating.MaxRadius)]
         private float powderRadius = WaxPowderCoating.DefaultRadius;
+        [Header("09-4 ペンで柄をなぞる")]
+        [SerializeField] private WaxPenColor penColor = WaxPenColor.Gold;
+        [SerializeField] private WaxPenPattern penPattern = WaxPenPattern.StraightGroove;
+        [SerializeField, Range(WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance)]
+        private float penHeightTolerance = WaxPenCoating.DefaultHeightTolerance;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;

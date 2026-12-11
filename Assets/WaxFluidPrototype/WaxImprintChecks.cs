@@ -20,14 +20,16 @@ namespace Sealingwax.Prototype
         internal readonly float MeanHeight;
         internal readonly float MaxHeight;
         internal readonly float MeanWidth;
+        internal readonly float? RaisedTop; // Particle height after removing the stamp slope.
         internal bool Detected => RaisedSections >= 3;
 
-        private WaxImprintProfile(int raisedSections, float meanHeight, float maxHeight, float meanWidth)
+        private WaxImprintProfile(int raisedSections, float meanHeight, float maxHeight, float meanWidth, float? raisedTop)
         {
             RaisedSections = raisedSections;
             MeanHeight = meanHeight;
             MaxHeight = maxHeight;
             MeanWidth = meanWidth;
+            RaisedTop = raisedTop;
         }
 
         internal string Summary => $"{(Detected ? "凸部あり" : "凸部を確認できず")} "
@@ -88,6 +90,7 @@ namespace Sealingwax.Prototype
 
             int raisedSections = 0;
             float heightTotal = 0f, maxHeight = 0f, widthTotal = 0f;
+            float? raisedTop = null;
             for (int section = 0; section < SectionCount; section++)
             {
                 int index = section * bins;
@@ -111,12 +114,13 @@ namespace Sealingwax.Prototype
                 // above both shoulders. A stray high particle cannot pass a 3 mm groove.
                 if (longestRun * 2 < grooveBins) continue;
                 raisedSections++;
+                raisedTop = Mathf.Max(raisedTop ?? float.NegativeInfinity, shoulder + height);
                 heightTotal += height;
                 widthTotal += raisedWidth;
             }
 
             float divisor = Mathf.Max(1, raisedSections);
-            return new WaxImprintProfile(raisedSections, heightTotal / divisor, maxHeight, widthTotal / divisor);
+            return new WaxImprintProfile(raisedSections, heightTotal / divisor, maxHeight, widthTotal / divisor, raisedTop);
         }
     }
 
