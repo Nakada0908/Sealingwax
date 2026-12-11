@@ -18,6 +18,8 @@ namespace Sealingwax.Prototype
         internal const float DefaultBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultColorSmoothing = 1f;
+        internal const float DefaultColorCutoff = 1f;
+        internal const float ColorFilterOffset = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultEdgePreservationStrength = 0.25f;
         internal const float MinRimWidth = WaxFluidSimulation.Spacing;
         internal const float MaxRimWidth = WaxFluidSimulation.Spacing * 4f;
@@ -30,6 +32,7 @@ namespace Sealingwax.Prototype
         private readonly Material material;
         private readonly DensityPass pass;
         private int cutParticleCount;
+        private Vector4 spoonFloor;
 
         internal bool Enabled { get; set; }
         // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
@@ -39,6 +42,7 @@ namespace Sealingwax.Prototype
         internal float BlurRadius { get; set; } = DefaultBlurRadius;
         internal float BlurStrength { get; set; } = DefaultBlurStrength;
         internal float ColorSmoothing { get; set; } = DefaultColorSmoothing;
+        internal float ColorCutoff { get; set; } = DefaultColorCutoff;
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -91,6 +95,11 @@ namespace Sealingwax.Prototype
             material.SetFloat("_WaxRelief", relief);
         }
 
+        internal void SetLevelSpoon(Vector3 floor, float strength)
+        {
+            spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
+        }
+
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
@@ -104,6 +113,8 @@ namespace Sealingwax.Prototype
 
             pass.ParticleCount = count;
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
+            pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
+            pass.SpoonFloor = spoonFloor;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -127,6 +138,10 @@ namespace Sealingwax.Prototype
             // Keep the 2.7 mm splat support diameter below the 3 mm groove width.
             private const float SplatRadius = WaxFluidSimulation.Spacing * 1.8f;
             private const float MinRangeSigma = 0.125f; // In normalized density units, at full edge strength.
+            private const float SpoonMeniscusWidth = 0.65f; // mm
+            private static readonly Vector4 SpoonShape = new(WaxFluidSimulation.SpoonCurvature,
+                WaxFluidSimulation.Spacing * WaxFluidSimulation.Spacing * WaxFluidSimulation.Spacing,
+                SpoonMeniscusWidth, 1f / WaxBeadMelting.MaximumParticles);
             private static readonly float InverseRestDensity = 1f / CalculateRestDensity();
 
             private readonly ComputeShader compute;
@@ -150,9 +165,12 @@ namespace Sealingwax.Prototype
             private float footprintThreshold;
             private float rimWidth;
             private float rimStrength;
+            private float densityThreshold;
 
             internal int ParticleCount { get; set; }
             internal float ColorSmoothing { get; set; }
+            internal float ColorCutoff { get; set; }
+            internal Vector4 SpoonFloor { get; set; }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -186,19 +204,22 @@ namespace Sealingwax.Prototype
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
                 bool useEdgePreservingBlur, float edgePreservationStrength, float width, float roundingStrength)
             {
-                threshold = Mathf.Clamp(threshold, MinThreshold, MaxThreshold);
-                properties.SetFloat("_DensityThreshold", threshold);
+                densityThreshold = Mathf.Clamp(threshold, MinThreshold, MaxThreshold);
+                properties.SetFloat("_DensityThreshold", densityThreshold);
                 properties.SetFloat("_RaymarchSteps", Mathf.Clamp(steps, MinSteps, MaxSteps));
+                properties.SetFloat("_ColorCutoff", ColorCutoff);
+                properties.SetVector("_SpoonFloor", SpoonFloor);
+                properties.SetFloat("_SpoonCurvature", SpoonShape.x);
                 blurStrength = Mathf.Clamp01(strength);
                 blurRadius = blurStrength > 0f ? Mathf.Clamp(radius, MinBlurRadius, MaxBlurRadius) : 0f;
-                activeBlurKernel = useEdgePreservingBlur ? bilateralBlurKernel : blurKernel;
+                activeBlurKernel = useEdgePreservingBlur && blurStrength > 0f ? bilateralBlurKernel : blurKernel;
                 // Scale the Gaussian exponent. Zero gives unit range weights at every tap.
                 blurRangeScale = Mathf.Clamp01(edgePreservationStrength) * (0.5f / (MinRangeSigma * MinRangeSigma));
                 rimStrength = Mathf.Clamp01(roundingStrength);
                 if (useEdgePreservingBlur && blurStrength > 0f && blurRangeScale > 0f && rimStrength > 0f)
                     activeBlurKernel = rimBlurKernel;
                 // Include thin wax below the rendered iso-surface when projecting the footprint.
-                footprintThreshold = threshold * 0.75f;
+                footprintThreshold = densityThreshold * 0.75f;
                 rimWidth = Mathf.Clamp(width, MinRimWidth, MaxRimWidth);
             }
 
@@ -209,6 +230,9 @@ namespace Sealingwax.Prototype
                 internal int Count;
                 internal float BlurRadius;
                 internal float ColorSmoothing;
+                internal float ColorCutoff;
+                internal float DensityThreshold;
+                internal Vector4 SpoonFloor;
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer RedUnits;
                 internal BufferHandle Grid;
@@ -233,6 +257,7 @@ namespace Sealingwax.Prototype
                 internal float Strength;
                 internal float RangeScale;
                 internal float RimStrength;
+                internal float ColorCutoff;
             }
 
             private sealed class RimData
@@ -258,7 +283,7 @@ namespace Sealingwax.Prototype
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
-                BufferHandle grid = graph.CreateBuffer(new BufferDesc(2, sizeof(float) * 4) { name = "Wax density grid" });
+                BufferHandle grid = graph.CreateBuffer(new BufferDesc(3, sizeof(float) * 4) { name = "Wax density grid" });
                 BufferHandle dispatch = graph.CreateBuffer(new BufferDesc(3, sizeof(uint),
                     GraphicsBuffer.Target.Raw | GraphicsBuffer.Target.IndirectArguments) { name = "Wax density volume dispatch" });
                 TextureHandle density = CreateVolume(graph, "Wax density sum", GraphicsFormat.R32_UInt, FilterMode.Point);
@@ -272,7 +297,10 @@ namespace Sealingwax.Prototype
                     data.Kernel = boundsKernel;
                     data.Count = ParticleCount;
                     data.BlurRadius = blurRadius;
+                    data.ColorCutoff = ColorCutoff;
+                    data.SpoonFloor = SpoonFloor;
                     data.Positions = positions;
+                    data.RedUnits = redUnits;
                     data.Grid = grid;
                     data.DispatchArgs = dispatch;
                     builder.UseBuffer(grid, AccessFlags.WriteAll);
@@ -285,8 +313,14 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeFloatParam(field.Compute, "_VoxelSize", VoxelSize);
                         cmd.SetComputeFloatParam(field.Compute, "_SplatRadius", SplatRadius);
                         cmd.SetComputeFloatParam(field.Compute, "_BlurRadius", field.BlurRadius);
+                        cmd.SetComputeFloatParam(field.Compute, "_ColorCutoff", field.ColorCutoff);
+                        cmd.SetComputeFloatParam(field.Compute, "_ColorFilterOffset", ColorFilterOffset);
+                        cmd.SetComputeFloatParam(field.Compute, "_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
+                        cmd.SetComputeVectorParam(field.Compute, "_SpoonFloor", field.SpoonFloor);
+                        cmd.SetComputeVectorParam(field.Compute, "_SpoonShape", SpoonShape);
                         // Solver buffers are written before camera rendering on the same GPU queue.
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxRedUnits", field.RedUnits);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_GridOutput", (GraphicsBuffer)field.Grid);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_VolumeDispatch", (GraphicsBuffer)field.DispatchArgs);
                         cmd.DispatchCompute(field.Compute, field.Kernel, 1, 1, 1);
@@ -339,6 +373,8 @@ namespace Sealingwax.Prototype
                     SetVolumeData(data, normalizeKernel, grid, density, colorWeight, redWeight);
                     data.DispatchArgs = dispatch;
                     data.Volume = volume;
+                    data.DensityThreshold = densityThreshold;
+                    data.SpoonFloor = SpoonFloor;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(dispatch, AccessFlags.Read);
                     builder.UseTexture(density, AccessFlags.Read);
@@ -349,6 +385,9 @@ namespace Sealingwax.Prototype
                     {
                         var cmd = context.cmd;
                         cmd.SetComputeFloatParam(field.Compute, "_InverseRestDensity", InverseRestDensity);
+                        cmd.SetComputeFloatParam(field.Compute, "_DensityThreshold", field.DensityThreshold);
+                        cmd.SetComputeVectorParam(field.Compute, "_SpoonFloor", field.SpoonFloor);
+                        cmd.SetComputeVectorParam(field.Compute, "_SpoonShape", SpoonShape);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxGrid", (GraphicsBuffer)field.Grid);
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_DensityInput", field.Density);
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_ColorWeightInput", field.ColorWeight);
@@ -358,7 +397,7 @@ namespace Sealingwax.Prototype
                     });
                 }
 
-                if (blurStrength > 0f)
+                if (blurStrength > 0f || ColorCutoff > 0f)
                 {
                     BufferHandle rimMask = activeBlurKernel == rimBlurKernel ? AddRimMaskPasses(graph, grid, volume) : default;
                     // Each axis reads a complete field and writes the other texture.
@@ -488,6 +527,7 @@ namespace Sealingwax.Prototype
                 data.Strength = blurStrength;
                 data.RangeScale = blurRangeScale;
                 data.RimStrength = rimStrength;
+                data.ColorCutoff = ColorCutoff;
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(dispatch, AccessFlags.Read);
                 if (rimMask.IsValid()) builder.UseBuffer(rimMask, AccessFlags.Read);
@@ -501,6 +541,8 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurRadius", blur.Radius);
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurStrength", blur.Strength);
                     cmd.SetComputeFloatParam(blur.Compute, "_BlurRangeScale", blur.RangeScale);
+                    cmd.SetComputeFloatParam(blur.Compute, "_ColorCutoff", blur.ColorCutoff);
+                    cmd.SetComputeFloatParam(blur.Compute, "_ColorFilterOffset", ColorFilterOffset);
                     if (blur.RimMask.IsValid())
                     {
                         cmd.SetComputeFloatParam(blur.Compute, "_RimStrength", blur.RimStrength);
