@@ -13,6 +13,10 @@ namespace Sealingwax.Prototype
         internal const float MaxThreshold = 0.8f;
         internal const int MinSteps = 32;
         internal const int MaxSteps = 128;
+        internal const float MinBlurRadius = WaxFluidSimulation.Spacing * 0.5f;
+        internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
+        internal const float DefaultBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
+        internal const float DefaultBlurStrength = 1f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private readonly Camera camera;
@@ -26,6 +30,8 @@ namespace Sealingwax.Prototype
         internal float DensityThreshold { get; set; } = 0.5f;
         // 64 steps cover 12 mm at half-voxel spacing, including typical oblique views of the thin imprint.
         internal int RaymarchSteps { get; set; } = 64;
+        internal float BlurRadius { get; set; } = DefaultBlurRadius;
+        internal float BlurStrength { get; set; } = DefaultBlurStrength;
         internal string Error { get; }
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
@@ -85,7 +91,7 @@ namespace Sealingwax.Prototype
             if (count == 0) return;
 
             pass.ParticleCount = count;
-            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps);
+            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
         }
 
@@ -104,8 +110,7 @@ namespace Sealingwax.Prototype
             private const int VolumeHeight = 96;
             private const int VolumeDepth = 128;
             private const float VoxelSize = WaxFluidSimulation.Spacing * 0.5f;
-            // Overlap neighboring caps to smooth particle-scale bumps. The 2.7 mm support
-            // diameter is smaller than the 3 mm groove, leaving room for both shoulders.
+            // Keep the 2.7 mm splat support diameter below the 3 mm groove width.
             private const float SplatRadius = WaxFluidSimulation.Spacing * 1.8f;
             private static readonly float InverseRestDensity = 1f / CalculateRestDensity();
 
@@ -116,8 +121,11 @@ namespace Sealingwax.Prototype
             private readonly int clearKernel;
             private readonly int splatKernel;
             private readonly int normalizeKernel;
+            private readonly int blurKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
+            private float blurRadius;
+            private float blurStrength;
 
             internal int ParticleCount { get; set; }
 #if UNITY_EDITOR
@@ -134,6 +142,7 @@ namespace Sealingwax.Prototype
                 clearKernel = compute.FindKernel("ClearVolume");
                 splatKernel = compute.FindKernel("SplatParticles");
                 normalizeKernel = compute.FindKernel("NormalizeVolume");
+                blurKernel = compute.FindKernel("BlurVolume");
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 requiresIntermediateTexture = true;
@@ -145,10 +154,12 @@ namespace Sealingwax.Prototype
                 redUnits = particleRedUnits;
             }
 
-            internal void SetRaymarchSettings(float threshold, int steps)
+            internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength)
             {
                 properties.SetFloat("_DensityThreshold", Mathf.Clamp(threshold, MinThreshold, MaxThreshold));
                 properties.SetFloat("_RaymarchSteps", Mathf.Clamp(steps, MinSteps, MaxSteps));
+                blurStrength = Mathf.Clamp01(strength);
+                blurRadius = blurStrength > 0f ? Mathf.Clamp(radius, MinBlurRadius, MaxBlurRadius) : 0f;
             }
 
             private sealed class FieldData
@@ -156,6 +167,7 @@ namespace Sealingwax.Prototype
                 internal ComputeShader Compute;
                 internal int Kernel;
                 internal int Count;
+                internal float BlurRadius;
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer RedUnits;
                 internal BufferHandle Grid;
@@ -164,6 +176,18 @@ namespace Sealingwax.Prototype
                 internal TextureHandle ColorWeight;
                 internal TextureHandle RedWeight;
                 internal TextureHandle Volume;
+            }
+
+            private sealed class BlurData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal BufferHandle Grid;
+                internal BufferHandle DispatchArgs;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal Vector4 Axis;
+                internal float Strength;
             }
 
             private sealed class DrawData
@@ -183,13 +207,14 @@ namespace Sealingwax.Prototype
                 TextureHandle density = CreateVolume(graph, "Wax density sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle colorWeight = CreateVolume(graph, "Wax color weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle redWeight = CreateVolume(graph, "Wax red weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
-                TextureHandle volume = CreateVolume(graph, "Wax filtered density and color", VolumeFormat, FilterMode.Bilinear);
+                TextureHandle volume = CreateVolume(graph, "Wax density and color", VolumeFormat, FilterMode.Bilinear);
 
                 using (var builder = graph.AddComputePass<FieldData>("Wax density: particle bounds", out var data))
                 {
                     data.Compute = compute;
                     data.Kernel = boundsKernel;
                     data.Count = ParticleCount;
+                    data.BlurRadius = blurRadius;
                     data.Positions = positions;
                     data.Grid = grid;
                     data.DispatchArgs = dispatch;
@@ -202,6 +227,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeVectorParam(field.Compute, "_VolumeSize", new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                         cmd.SetComputeFloatParam(field.Compute, "_VoxelSize", VoxelSize);
                         cmd.SetComputeFloatParam(field.Compute, "_SplatRadius", SplatRadius);
+                        cmd.SetComputeFloatParam(field.Compute, "_BlurRadius", field.BlurRadius);
                         // Solver buffers are written before camera rendering on the same GPU queue.
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_GridOutput", (GraphicsBuffer)field.Grid);
@@ -273,6 +299,16 @@ namespace Sealingwax.Prototype
                     });
                 }
 
+                if (blurStrength > 0f)
+                {
+                    // Each axis reads a complete field and writes the other texture.
+                    TextureHandle filtered = CreateVolume(graph, "Wax smoothed density and color", VolumeFormat, FilterMode.Bilinear);
+                    AddBlurPass(graph, "Wax density: blur X", grid, dispatch, volume, filtered, Vector3.right);
+                    AddBlurPass(graph, "Wax density: blur Y", grid, dispatch, filtered, volume, Vector3.up);
+                    AddBlurPass(graph, "Wax density: blur Z", grid, dispatch, volume, filtered, Vector3.forward);
+                    volume = filtered;
+                }
+
                 var resources = frameData.Get<UniversalResourceData>();
 #if UNITY_EDITOR
                 TextureHandle capture = default;
@@ -317,6 +353,34 @@ namespace Sealingwax.Prototype
                             MeshTopology.Triangles, 3, 1, draw.Properties);
                     });
                 }
+            }
+
+            private void AddBlurPass(RenderGraph graph, string name, BufferHandle grid, BufferHandle dispatch,
+                TextureHandle source, TextureHandle destination, Vector4 axis)
+            {
+                using var builder = graph.AddComputePass<BlurData>(name, out var data);
+                data.Compute = compute;
+                data.Kernel = blurKernel;
+                data.Grid = grid;
+                data.DispatchArgs = dispatch;
+                data.Source = source;
+                data.Destination = destination;
+                data.Axis = axis;
+                data.Strength = blurStrength;
+                builder.UseBuffer(grid, AccessFlags.Read);
+                builder.UseBuffer(dispatch, AccessFlags.Read);
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.SetRenderFunc(static (BlurData blur, ComputeGraphContext context) =>
+                {
+                    var cmd = context.cmd;
+                    cmd.SetComputeVectorParam(blur.Compute, "_BlurAxis", blur.Axis);
+                    cmd.SetComputeFloatParam(blur.Compute, "_BlurStrength", blur.Strength);
+                    cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, "_WaxGrid", (GraphicsBuffer)blur.Grid);
+                    cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, "_BlurInput", blur.Source);
+                    cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, "_WaxDensityVolume", blur.Destination);
+                    cmd.DispatchCompute(blur.Compute, blur.Kernel, (GraphicsBuffer)blur.DispatchArgs, 0);
+                });
             }
 
             private static TextureHandle CreateVolume(RenderGraph graph, string name, GraphicsFormat format, FilterMode filter)
