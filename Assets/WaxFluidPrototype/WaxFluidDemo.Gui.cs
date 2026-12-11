@@ -294,7 +294,7 @@ namespace Sealingwax.Prototype
                     ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
                     : DoublePressActive
                         ? "二度押しは固化までヘッドを下げたまま冷却します。R：最初の押印に戻す。"
-                        : "押し切ると自動停止・ヘッド非表示。冷やすボタンで待ち、上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
+                        : "押し切った後はヘッドを下げたまま冷却が進みます。上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
                 if (!meltingMode)
                 {
                     DrawLabel("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
