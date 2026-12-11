@@ -3,6 +3,7 @@
 #pragma kernel SplatParticles
 #pragma kernel NormalizeVolume
 #pragma kernel BlurVolume
+#pragma kernel BlurVolumeBilateral
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
@@ -15,6 +16,7 @@ float _WaxColorUnitInverse;
 float3 _BlurAxis;
 float _BlurRadius;
 float _BlurStrength;
+float _BlurRangeScale;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] world origin / voxel size, [1] active dimensions.
@@ -156,4 +158,44 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     // Filter total and red weights together. Concentrate color weight closer to the center.
     float2 colorWeights = 0.75 * center.gb + 0.125 * inner.gb;
     _WaxDensityVolume[voxel] = float4(lerp(center, float3(density, colorWeights), _BlurStrength), 0.0);
+}
+
+[numthreads(4, 4, 4)]
+void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+
+    float3 voxelCenter = float3(voxel) + 0.5;
+    float3 center = _BlurInput.Load(int4(voxel, 0)).rgb;
+    float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
+    static const float SpatialWeights[4] = { 20.0, 15.0, 6.0, 1.0 };
+    float densitySum = SpatialWeights[0] * center.r;
+    float densityWeight = SpatialWeights[0];
+    float2 colorSum = 0.75 * center.gb;
+    float colorWeight = 0.75;
+
+    // Read each tap separately so its density difference is measured before weighting.
+    [unroll]
+    for (int tap = -3; tap <= 3; tap++)
+    {
+        if (tap == 0) continue;
+        float3 neighbor = ReadBlurInput(voxelCenter + tap * stepAxis, size);
+        float difference = neighbor.r - center.r;
+        float weight = SpatialWeights[abs(tap)] * exp(-_BlurRangeScale * difference * difference);
+        densitySum += weight * neighbor.r;
+        densityWeight += weight;
+
+        // Keep the narrower color footprint for thin red/gold streaks. Apply the same
+        // density gate to both weights so color from across a relief edge contributes less.
+        if (abs(tap) < 3)
+        {
+            float colorTapWeight = weight * (0.125 / 21.0);
+            colorSum += colorTapWeight * neighbor.gb;
+            colorWeight += colorTapWeight;
+        }
+    }
+
+    float3 filtered = float3(densitySum / densityWeight, colorSum / colorWeight);
+    _WaxDensityVolume[voxel] = float4(lerp(center, filtered, _BlurStrength), 0.0);
 }

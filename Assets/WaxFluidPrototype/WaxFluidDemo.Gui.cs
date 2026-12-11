@@ -379,6 +379,8 @@ namespace Sealingwax.Prototype
             int steps = densityRenderer.RaymarchSteps;
             float radius = densityRenderer.BlurRadius;
             float strength = densityRenderer.BlurStrength;
+            bool edgePreserving = densityRenderer.UseEdgePreservingBlur;
+            float edgeStrength = densityRenderer.EdgePreservationStrength;
 
             GUILayout.BeginHorizontal();
             DrawLabel($"密度しきい値 {threshold:F2}");
@@ -392,13 +394,26 @@ namespace Sealingwax.Prototype
             DrawLabel($"密度ぼかし半径 {radius:F3} mm");
             radius = GUILayout.HorizontalSlider(radius, WaxDensityFieldRenderer.MinBlurRadius, WaxDensityFieldRenderer.MaxBlurRadius);
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (DrawButton(edgePreserving ? "エッジ保持（等方に切替）" : "等方ぼかし（エッジ保持に切替）"))
+                edgePreserving = !edgePreserving;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && edgePreserving;
+            DrawLabel($"エッジ保持の強さ {edgeStrength:F2}");
+            edgeStrength = GUILayout.HorizontalSlider(edgeStrength, 0f, 1f);
+            GUI.enabled = enabled;
+            GUILayout.EndHorizontal();
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
-                && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength) return;
+                && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength
+                && edgePreserving == densityRenderer.UseEdgePreservingBlur
+                && edgeStrength == densityRenderer.EdgePreservationStrength) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
             densityRenderer.BlurStrength = strength;
+            densityRenderer.UseEdgePreservingBlur = edgePreserving;
+            densityRenderer.EdgePreservationStrength = edgeStrength;
             ResetMeasurements();
         }
 
