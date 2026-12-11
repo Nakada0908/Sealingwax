@@ -65,10 +65,11 @@ namespace Sealingwax.Prototype
             if (pressed)
             {
                 // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
-                fluid.ReadThermalSummary();
+                fluid.ReadThermalSummary(!DoublePressActive);
+                lastReleaseSolidification = (fluid.SolidFraction, fluid.HeadContactSolidFraction, ReleaseThreshold);
                 string wait = fullPressAt >= 0f ? $"押し切り後 {simulatedTime - fullPressAt:F3}秒" : "押し途中";
                 lastReleaseRecord = $"{wait}／押し始めから {simulatedTime - pressBeganAt:F3}秒\n"
-                    + $"固化 {fluid.SolidFraction:P1}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
+                    + $"{ReleaseSolidification}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
                     + $"{HeadReleaseSettings}";
                 Debug.Log($"[05-3 離型開始の記録]\n{lastReleaseRecord}", this);
                 if (fullPressAt >= 0f)

@@ -133,6 +133,8 @@ namespace Sealingwax.Prototype
             if (thermalReadbackPending)
             {
                 if (!thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();
+                if (headContactReadbackPose.HasValue && !headContactReadbackRequest.done)
+                    headContactReadbackRequest.WaitForCompletion();
                 thermalReadbackPending = false;
             }
             if (colorReadbackPending)

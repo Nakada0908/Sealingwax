@@ -8,7 +8,11 @@ namespace Sealingwax.Prototype
     // Measurement/status labels, sampling conditions and console records.
     public sealed partial class WaxFluidDemo
     {
-        private string ReleaseReadiness => fluid.CanReleaseHead ? "離型の目安：形と色を保持" : "離型の目安：液体が残り、崩れる可能性あり";
+        private string ReleaseReadiness => fluid.CanReleaseHead ? "離型の目安：到達" : "離型の目安：未到達";
+        private float ReleaseThreshold => DoublePressActive ? 1f : fluid.HeadReleaseSolidFraction;
+        private (float total, float? contact, float threshold)? lastReleaseSolidification;
+        private string ReleaseSolidification => $"全体固化 {fluid.SolidFraction:P1}（目安 {ReleaseThreshold:P0}）／"
+            + $"ヘッド接触層の固化 {fluid.HeadContactSolidFraction?.ToString("P1") ?? "—"}";
 
         private string HeadReleaseSettings => $"{(fluid.Kind == WaxKind.Runny ? "サラサラな蝋" : "粘り強い蝋")}／"
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
@@ -63,10 +67,14 @@ namespace Sealingwax.Prototype
                     static v => $"押し始めから {v.elapsed:F2}秒／"
                         + (v.wait < 0f ? "押し途中" : $"押し切り後の待ち時間 {v.wait:F2}秒"))
                 : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
-            DrawLabel(ReleaseReadiness, wrappedLabelStyle);
+            if (pressed)
+            {
+                DrawLabel(ReleaseReadiness, wrappedLabelStyle);
+                DrawLabel(ReleaseSolidification, wrappedLabelStyle);
+            }
             if (!compact)
             {
-                DrawLabel("目安は全粒子の固化。操作は制限しません。秒数は一時停止を除く計算時間です。", wrappedLabelStyle);
+                DrawLabel("目安は全体固化率とヘッド接触層の完全固化です。100%設定は全粒子で判定します。", wrappedLabelStyle);
                 DrawLabel("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
                 DrawLabel("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
                 DrawLabel(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);
@@ -192,6 +200,10 @@ namespace Sealingwax.Prototype
                     + $"有効充填率 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
                     + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／局所重心 {fluid.TrappedAir.AirLocalCenter}", this);
             }
+            fluid.ReadThermalSummary(pressed && !meltingMode && !DoublePressActive);
+            string releaseCriterion = ReleaseThreshold >= 1f ? "all_particles" : "total_and_head_contact_layer";
+            string contactFraction = DumpFraction(fluid.HeadContactSolidFraction);
+            var lastRelease = lastReleaseSolidification;
             var timing = frameWindow.Summarize();
             float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
                 * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
@@ -252,6 +264,8 @@ namespace Sealingwax.Prototype
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
                 + FormattableString.Invariant($"air_cooling_per_s={fluid.AirCooling:F3} bulk_cooling_per_s={fluid.BulkCooling:F3} base_kind={fluid.BaseKind} marble_contact_per_s={fluid.MarbleExchange:F3} silicone_mat_contact_per_s={fluid.SiliconeMatExchange:F3} head_contact_per_s={fluid.HeadExchange:F3}\n")
+                + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
+                + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"
                 + FormattableString.Invariant($"groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
                 + FormattableString.Invariant($"furnace={fluid.Furnace} electric_furnace_unlocked={electricFurnaceUnlocked} bubble_stirring_rate_per_particle_s={fluid.EffectiveBubbleStirringRate:F6} bubble_pouring_rate_per_particle={fluid.EffectiveBubblePouringRate:F6}\n")
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
@@ -263,5 +277,8 @@ namespace Sealingwax.Prototype
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);
         }
+
+        private static string DumpFraction(float? value) => value.HasValue
+            ? FormattableString.Invariant($"{value.Value:F4}") : "n/a";
     }
 }
