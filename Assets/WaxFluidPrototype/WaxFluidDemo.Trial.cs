@@ -20,13 +20,32 @@ namespace Sealingwax.Prototype
 
         private void CollectSpoonPeel()
         {
-            if (!fluid.TryCaptureSpoonPeel(out int portions, out long redUnits))
+            if (!thinSheetStock.TryCollectSpoonPeel(fluid, out int portions))
             {
-                spoonPeelMessage = "スプーンに残った蝋が固まるとはがせます。";
+                spoonPeelMessage = "スプーンに残った蝋がすべて固まり、混合ストックに収まると削り取れます。";
                 return;
             }
-            thinSheetStock.AddSpoonPeel(portions, redUnits);
             meltingMode = !fluid.HasPouredInitialState;
+            ResetTrial();
+            spoonPeelMessage = $"削り取った蝋 {portions * WaxBeadMelting.GramsPerParticle:F3}g を混合ストックに入れました。";
+        }
+
+        private bool FluorineSpoonSelected => fluorineSpoonUnlocked && useFluorineSpoon;
+
+        private bool CanMeltUnsoldSeal => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
+            && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
+            && !DoublePressActive && cutResult == null && fluid.Count == WaxBeadMelting.MaximumParticles;
+
+        private void MeltUnsoldSeal()
+        {
+            fluid.ReadThermalSummary();
+            if (!CanMeltUnsoldSeal) return;
+            decimal returned = thinSheetStock.MeltUnsoldSeal(fluid.ReadColorTotals(), FluorineSpoonSelected);
+            lastSealMeltReturnGrams = returned;
+            if (returned == 0m) return;
+
+            // Consume the finished seal and leave the spoon empty for the next preparation.
+            meltingMode = true;
             ResetTrial();
         }
 

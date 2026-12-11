@@ -11,7 +11,7 @@ namespace Sealingwax.Prototype
         private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
         private readonly GameObject root;
-        private readonly GameObject[] beads = new GameObject[WaxBeadMelting.BeadsPerBatch];
+        private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] particleOffsets;
@@ -22,6 +22,8 @@ namespace Sealingwax.Prototype
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
         private readonly Material goldBeadMaterial;
+        private readonly MaterialPropertyBlock mixedBeadProperties = new();
+        private int? displayedMixedRedUnits;
         private readonly Mesh spoonMesh;
         private readonly Transform stirrer;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
@@ -66,8 +68,8 @@ namespace Sealingwax.Prototype
                 beadNormals[bead] = new Vector3(-2f * WaxFluidSimulation.SpoonCurvature * x, 1f,
                     -2f * WaxFluidSimulation.SpoonCurvature * z).normalized;
                 beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere,
-                    WaxParticleColor.BeadRedUnits(bead) > 0 ? beadMaterial : goldBeadMaterial);
-                beads[bead].SetActive(false);
+                    WaxParticleColor.BeadRedUnits(bead) > 0 ? beadMaterial : goldBeadMaterial).GetComponent<MeshRenderer>();
+                beads[bead].gameObject.SetActive(false);
             }
             particleOffsets = CreateParticleOffsets();
             root.SetActive(false);
@@ -83,10 +85,19 @@ namespace Sealingwax.Prototype
             root.transform.localPosition = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero);
             root.transform.localRotation = fluid.SpoonRotation;
             stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
+            if (displayedMixedRedUnits != melting.MixedRedUnits)
+            {
+                displayedMixedRedUnits = melting.MixedRedUnits;
+                if (displayedMixedRedUnits is int redUnits)
+                    mixedBeadProperties.SetColor("_BaseColor", Color.Lerp(WaxParticleColor.Gold, WaxParticleColor.Red,
+                        redUnits / (float)WaxParticleColor.Units));
+                foreach (MeshRenderer bead in beads)
+                    bead.SetPropertyBlock(displayedMixedRedUnits.HasValue ? mixedBeadProperties : null);
+            }
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
-                beads[bead].SetActive(remaining > 0);
+                beads[bead].gameObject.SetActive(remaining > 0);
                 // 仮の見た目: 残った固形分に体積を比例させ、消えた分だけ球を縮める。
                 float fraction = remaining / (float)WaxBeadMelting.ParticlesPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
@@ -132,7 +143,7 @@ namespace Sealingwax.Prototype
                     + (particleOffsets[first + i].y - firstLayer);
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
-                emissionColors[i] = WaxParticleColor.BeadRedUnits(bead);
+                emissionColors[i] = batch?.RedUnitsForBead(bead) ?? WaxParticleColor.BeadRedUnits(bead);
                 if (batch != null) emissionGlitter[i] = batch.GlitterForPortion(bead, first + i);
             }
             return fluid.TryAppendParticles(emission, count, emissionColors, temperature,

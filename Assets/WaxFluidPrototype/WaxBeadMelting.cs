@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
         internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
         internal const decimal GramsPerBead = 0.3m; // 実測値。
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
+        internal const decimal BatchGrams = BeadsPerBatch * GramsPerBead;
 
         // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
@@ -32,7 +33,10 @@ namespace Sealingwax.Prototype
         internal float HeatingExchange { get; set; } = WaxThermalModel.DefaultSpoonHeatingExchange;
         internal float Temperature { get; private set; } = AmbientTemperature;
         internal float SpoonTemperature { get; private set; } = AmbientTemperature;
-        internal decimal InputGrams => HasBatch ? BeadsPerBatch * GramsPerBead : 0m;
+        internal int? MixedRedUnits { get; private set; }
+        internal long InputRedUnits => !HasBatch ? 0L : MixedRedUnits is int redUnits
+            ? (long)redUnits * MaximumParticles : WaxParticleColor.BatchRedUnits;
+        internal decimal InputGrams => HasBatch ? BatchGrams : 0m;
         internal decimal SolidGrams
         {
             get
@@ -47,15 +51,17 @@ namespace Sealingwax.Prototype
         }
 
         internal int RemainingParticles(int bead) => remaining[bead];
+        internal int RedUnitsForBead(int bead) => MixedRedUnits ?? WaxParticleColor.BeadRedUnits(bead);
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
-            float addedGrams = 0f)
+            float addedGrams = 0f, int? mixedRedUnits = null)
         {
             if (HasBatch)
             {
                 return false;
             }
             HasBatch = true;
+            MixedRedUnits = mixedRedUnits;
             builtInGlitterPerBead = blend.UnitsPerBead;
             Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
             for (int bead = 0; bead < BeadsPerBatch; bead++)
@@ -77,6 +83,7 @@ namespace Sealingwax.Prototype
         internal void Reset()
         {
             HasBatch = false;
+            MixedRedUnits = null;
             Heating = false;
             Temperature = AmbientTemperature;
             SpoonTemperature = AmbientTemperature;
