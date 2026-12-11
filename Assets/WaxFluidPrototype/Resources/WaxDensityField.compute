@@ -10,6 +10,9 @@
 #pragma kernel BlurVolume
 #pragma kernel BlurVolumeBilateral
 #pragma kernel BlurVolumeBilateralRim
+#pragma kernel ProjectPressedShoulders
+#pragma kernel FitPressedShoulders
+#pragma kernel PolishPressedSurface
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
@@ -35,6 +38,9 @@ float _FootprintThreshold;
 float _RimWidth;
 float _RimStrength;
 float _PenRimWidth;
+float4 _PressedSurface; // Stamp X offset, center height, X slope, half groove width (mm).
+float _StampRadius;
+float _PressedSurfacePolish;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
@@ -53,12 +59,18 @@ SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
 RWStructuredBuffer<float> _WaxFootprint;
 RWByteAddressBuffer _WaxEdgeDistances;
+RWStructuredBuffer<float4> _WaxShoulders; // Height above the stamp plane, highest dense voxel Y, blend weight.
+RWStructuredBuffer<float> _WaxPressedPlane; // Fitted height offset from the stamp plane in mm.
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
 groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
 groupshared float3 colorAndFill[256];
+groupshared float2 shoulderSums[256];
+
+static const float ShoulderGuard = 1.5; // mm next to the groove and the pressed/unpressed boundary
+static const float ShoulderFeather = 0.75; // mm
 
 #ifdef WAX_GLITTER
 uint3 GlitterSize()
@@ -322,6 +334,11 @@ float RimWidthInVoxels()
     return max(1.0, _RimWidth / _WaxGrid[0].w);
 }
 
+float ShoulderRimGuard()
+{
+    return max(ShoulderGuard, _RimWidth);
+}
+
 [numthreads(8, 8, 1)]
 void BuildRimMask(uint3 id : SV_DispatchThreadID)
 {
@@ -342,6 +359,8 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
     // Leave an extra voxel at the inner edge for the raymarch's bilinear lookup.
     if (_PenRimWidth > 0.0)
         width = max(width, _PenRimWidth / _WaxGrid[0].w + 1.0);
+    if (_PressedSurfacePolish > 0.0)
+        width = max(width, (ShoulderRimGuard() + ShoulderFeather) / _WaxGrid[0].w);
     float reach = width + 0.5;
     float nearestSquared = reach * reach;
     int radius = (int)floor(reach);
@@ -494,4 +513,106 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
     // Blur the air side of the silhouette as well.
     float rimBlend = 1.0 - smoothstep(0.5 * width, width, distance);
     WriteBilateralBlur(voxel, size, rimBlend * _RimStrength);
+}
+
+float StampLocalX(float gridX, float4 grid)
+{
+    return grid.x - _PressedSurface.x + gridX * grid.w;
+}
+
+float StampPlaneY(float localX)
+{
+    return _PressedSurface.y + _PressedSurface.z * localX;
+}
+
+[numthreads(8, 8, 1)]
+void ProjectPressedShoulders(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+
+    uint index = ColumnIndex(column);
+    _WaxShoulders[index] = 0.0;
+    float4 grid = _WaxGrid[0];
+    float localX = StampLocalX(column.x + 0.5, grid);
+    float worldZ = grid.z + (column.y + 0.5) * grid.w;
+    float radialInset = _StampRadius - length(float2(localX, worldZ));
+    float grooveInset = abs(localX) - _PressedSurface.w;
+    float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
+    float inset = min(min(grooveInset, radialInset) - ShoulderGuard, edgeDistance - ShoulderRimGuard());
+    float weight = smoothstep(0.0, ShoulderFeather, inset);
+    if (weight <= 0.0) return;
+
+    // Use the topmost wax crossing. Leave holes, isolated thin layers, and wax
+    // well above or below the head's contact plane out of the fit.
+    float planeY = StampPlaneY(localX);
+    float above = _BlurInput.Load(int4(column.x, size.y - 1u, column.y, 0)).r;
+    if (above >= _DensityThreshold) return;
+    [loop]
+    for (int y = (int)size.y - 2; y >= 1; y--)
+    {
+        float worldY = grid.y + (y + 0.5) * grid.w;
+        if (worldY + grid.w <= planeY - 0.70) break;
+        float below = _BlurInput.Load(int4(column.x, y, column.y, 0)).r;
+        if (below >= _DensityThreshold)
+        {
+            if (_BlurInput.Load(int4(column.x, y - 1, column.y, 0)).r < _DensityThreshold) return;
+            float height = worldY + grid.w * (below - _DensityThreshold) / (below - above);
+            float heightOffset = height - planeY;
+            weight *= 1.0 - smoothstep(0.40, 0.70, abs(heightOffset));
+            _WaxShoulders[index] = float4(heightOffset, y, weight, 0.0);
+            return;
+        }
+        above = below;
+    }
+}
+
+[numthreads(32, 8, 1)]
+void FitPressedShoulders(uint3 localId : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
+    uint2 size = (uint2)_WaxGrid[1].xz;
+    float2 totals = 0.0;
+    for (uint z = localId.y; z < size.y; z += 8u)
+    for (uint x = localId.x; x < size.x; x += 32u)
+    {
+        float4 shoulder = _WaxShoulders[ColumnIndex(uint2(x, z))];
+        totals += float2(shoulder.x * shoulder.z, shoulder.z);
+    }
+    shoulderSums[lane] = totals;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride) shoulderSums[lane] += shoulderSums[lane + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane == 0u)
+        _WaxPressedPlane[0] = shoulderSums[0].x / max(1e-5, shoulderSums[0].y);
+}
+
+[numthreads(4, 4, 4)]
+void PolishPressedSurface(uint3 voxel : SV_DispatchThreadID)
+{
+    if (any(voxel >= (uint3)_WaxGrid[1].xyz)) return;
+
+    float4 field = _BlurInput.Load(int4(voxel, 0));
+    float4 shoulder = _WaxShoulders[ColumnIndex(voxel.xz)];
+    float layer = (float)voxel.y - shoulder.y;
+    [branch]
+    if (shoulder.z > 0.0 && layer >= -1.0 && layer <= 2.0)
+    {
+        float offset = _WaxPressedPlane[0];
+        // Keep real dents and underfilled patches. At full weight the same linear
+        // density ramp crosses the fitted plane in every neighboring column.
+        float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.18, 0.45, abs(shoulder.x - offset)));
+        float4 grid = _WaxGrid[0];
+        // Keep the corrected crossing between the outer two samples of this band.
+        float travel = 0.95 * grid.w;
+        float targetOffset = shoulder.x + clamp(offset - shoulder.x, -travel, travel);
+        float targetY = StampPlaneY(StampLocalX(voxel.x + 0.5, grid)) + targetOffset;
+        float worldY = grid.y + (voxel.y + 0.5) * grid.w;
+        field.r = lerp(field.r, max(0.0, _DensityThreshold + 0.8 * (targetY - worldY)), weight);
+        field.a = weight; // The raymarch can interpolate the polished threshold crossing.
+    }
+    _WaxDensityVolume[voxel] = field;
 }

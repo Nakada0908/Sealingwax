@@ -4,6 +4,8 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        private readonly PanelText<float> pressedSurfacePolishText = new();
+
         private void DrawCloseViewControls()
         {
             const float width = 640f;
@@ -71,6 +73,7 @@ namespace Sealingwax.Prototype
             float rimStrength = densityRenderer.RimStrength;
             float colorSmoothing = densityRenderer.ColorSmoothing;
             float colorCutoff = densityRenderer.ColorCutoff;
+            float pressedSurfacePolish = densityRenderer.PressedSurfacePolish;
 
             GUILayout.BeginHorizontal();
             DrawLabel($"密度しきい値 {threshold:F2}");
@@ -110,13 +113,18 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
 
+            if (!meltingMode)
+                pressedSurfacePolish = DrawTuningSlider(pressedSurfacePolishText.Get(pressedSurfacePolish,
+                    static v => $"押印面の平滑化 {v:F2}"), pressedSurfacePolish, 0f, 1f);
+
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
                 && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength
                 && edgePreserving == densityRenderer.UseEdgePreservingBlur
                 && edgeStrength == densityRenderer.EdgePreservationStrength
                 && rimRounding == densityRenderer.UseRimRounding && rimWidth == densityRenderer.RimWidth
                 && rimStrength == densityRenderer.RimStrength && colorSmoothing == densityRenderer.ColorSmoothing
-                && colorCutoff == densityRenderer.ColorCutoff) return;
+                && colorCutoff == densityRenderer.ColorCutoff
+                && pressedSurfacePolish == densityRenderer.PressedSurfacePolish) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
@@ -128,6 +136,7 @@ namespace Sealingwax.Prototype
             densityRenderer.RimStrength = rimStrength;
             densityRenderer.ColorSmoothing = colorSmoothing;
             densityRenderer.ColorCutoff = colorCutoff;
+            densityRenderer.PressedSurfacePolish = pressedSurfacePolish;
             ResetMeasurements();
         }
 

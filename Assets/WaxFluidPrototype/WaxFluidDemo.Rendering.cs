@@ -26,6 +26,10 @@ namespace Sealingwax.Prototype
                 }
                 Vector3 spoonFloor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * WaxFluidSimulation.SpoonBaseHeight);
                 densityRenderer.SetLevelSpoon(spoonFloor, spoonStrength);
+                bool releasedImprint = !meltingMode && !DoublePressActive && !pressed && !releasing
+                    && fullPressAt >= 0f && fluid.ReheatSide == 0;
+                densityRenderer.SetPressedSurface(releasedImprint ? cutImprintHeight : null,
+                    cutImprintTilt * Mathf.Deg2Rad, cutImprintOffset ?? stampOffset, fluid.GrooveWidth);
             }
         }
 

@@ -39,6 +39,9 @@ namespace Sealingwax.Prototype
             private readonly int blurKernel;
             private readonly int bilateralBlurKernel;
             private readonly int rimBlurKernel;
+            private readonly int projectShouldersKernel;
+            private readonly int fitShouldersKernel;
+            private readonly int polishSurfaceKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
             private ComputeBuffer glitterUnits;
@@ -56,6 +59,8 @@ namespace Sealingwax.Prototype
             internal float ColorSmoothing { get; set; }
             internal float ColorCutoff { get; set; }
             internal Vector4 SpoonFloor { get; set; }
+            internal Vector4 PressedSurface { get; set; }
+            internal float PressedSurfacePolish { get; set; }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -78,6 +83,9 @@ namespace Sealingwax.Prototype
                 blurKernel = compute.FindKernel("BlurVolume");
                 bilateralBlurKernel = compute.FindKernel("BlurVolumeBilateral");
                 rimBlurKernel = compute.FindKernel("BlurVolumeBilateralRim");
+                projectShouldersKernel = compute.FindKernel("ProjectPressedShoulders");
+                fitShouldersKernel = compute.FindKernel("FitPressedShoulders");
+                polishSurfaceKernel = compute.FindKernel("PolishPressedSurface");
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 properties.SetFloat("_PenRimWidth", PenRimWidth);
@@ -186,6 +194,24 @@ namespace Sealingwax.Prototype
                 internal float FootprintThreshold;
                 internal float RimWidth;
                 internal float PenRimWidth;
+                internal float PressedSurfacePolish;
+            }
+
+            private sealed class PolishData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal BufferHandle Grid;
+                internal BufferHandle EdgeDistances;
+                internal BufferHandle Shoulders;
+                internal BufferHandle Plane;
+                internal BufferHandle DispatchArgs;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal Vector4 PressedSurface;
+                internal float Strength;
+                internal float DensityThreshold;
+                internal float RimWidth;
             }
 
             private sealed class DrawData
@@ -346,7 +372,10 @@ namespace Sealingwax.Prototype
                 }
 
                 bool roundRim = activeBlurKernel == rimBlurKernel;
-                BufferHandle edgeDistances = roundRim || traceRim ? AddEdgeDistancePasses(graph, grid, volume) : default;
+                bool polishSurface = PressedSurfacePolish > 0f;
+                BufferHandle edgeDistances = roundRim || traceRim || polishSurface
+                    ? AddEdgeDistancePasses(graph, grid, volume) : default;
+                TextureHandle scratch = default;
                 if (blurStrength > 0f || ColorCutoff > 0f)
                 {
                     BufferHandle blurDistances = roundRim ? edgeDistances : default;
@@ -355,7 +384,15 @@ namespace Sealingwax.Prototype
                     AddBlurPass(graph, "Wax density: blur X", grid, dispatch, blurDistances, volume, filtered, Vector3.right);
                     AddBlurPass(graph, "Wax density: blur Y", grid, dispatch, blurDistances, filtered, volume, Vector3.up);
                     AddBlurPass(graph, "Wax density: blur Z", grid, dispatch, blurDistances, volume, filtered, Vector3.forward);
+                    scratch = volume;
                     volume = filtered;
+                }
+                if (polishSurface)
+                {
+                    if (!scratch.IsValid())
+                        scratch = CreateVolume(graph, "Wax polished density", VolumeFormat, FilterMode.Bilinear);
+                    AddPressedSurfacePasses(graph, grid, dispatch, edgeDistances, volume, scratch);
+                    volume = scratch;
                 }
 
                 var resources = frameData.Get<UniversalResourceData>();
@@ -449,6 +486,7 @@ namespace Sealingwax.Prototype
                     data.EdgeDistances = edgeDistances;
                     data.RimWidth = rimWidth;
                     data.PenRimWidth = traceRim ? PenRimWidth : 0f;
+                    data.PressedSurfacePolish = PressedSurfacePolish;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(footprint, AccessFlags.Read);
                     builder.UseBuffer(edgeDistances, AccessFlags.WriteAll);
@@ -457,12 +495,109 @@ namespace Sealingwax.Prototype
                         var cmd = context.cmd;
                         cmd.SetComputeFloatParam(rim.Compute, "_RimWidth", rim.RimWidth);
                         cmd.SetComputeFloatParam(rim.Compute, "_PenRimWidth", rim.PenRimWidth);
+                        cmd.SetComputeFloatParam(rim.Compute, "_PressedSurfacePolish", rim.PressedSurfacePolish);
                         cmd.SetComputeBufferParam(rim.Compute, rim.Kernel, "_WaxFootprint", (GraphicsBuffer)rim.Footprint);
                         cmd.SetComputeBufferParam(rim.Compute, rim.Kernel, "_WaxEdgeDistances", (GraphicsBuffer)rim.EdgeDistances);
                         DispatchColumns(cmd, rim);
                     });
                 }
                 return edgeDistances;
+            }
+
+            private void AddPressedSurfacePasses(RenderGraph graph, BufferHandle grid, BufferHandle dispatch,
+                BufferHandle edgeDistances, TextureHandle source, TextureHandle destination)
+            {
+                var shoulders = graph.CreateBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(float) * 4)
+                    { name = "Wax pressed shoulder heights" });
+                var plane = graph.CreateBuffer(new BufferDesc(1, sizeof(float)) { name = "Wax fitted shoulder height" });
+
+                using (var builder = graph.AddComputePass<PolishData>("Wax density: project pressed shoulders", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = projectShouldersKernel;
+                    data.Grid = grid;
+                    data.EdgeDistances = edgeDistances;
+                    data.Shoulders = shoulders;
+                    data.Source = source;
+                    data.PressedSurface = PressedSurface;
+                    data.DensityThreshold = densityThreshold;
+                    data.RimWidth = rimWidth;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(edgeDistances, AccessFlags.Read);
+                    builder.UseBuffer(shoulders, AccessFlags.WriteAll);
+                    builder.UseTexture(source, AccessFlags.Read);
+                    builder.SetRenderFunc(static (PolishData polish, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        BindShoulders(cmd, polish);
+                        cmd.SetComputeFloatParam(polish.Compute, "_RimWidth", polish.RimWidth);
+                        cmd.SetComputeFloatParam(polish.Compute, "_StampRadius", WaxFluidSimulation.StampRadius);
+                        cmd.SetComputeVectorParam(polish.Compute, "_PressedSurface", polish.PressedSurface);
+                        cmd.SetComputeFloatParam(polish.Compute, "_DensityThreshold", polish.DensityThreshold);
+                        cmd.SetComputeBufferParam(polish.Compute, polish.Kernel, "_WaxEdgeDistances", (GraphicsBuffer)polish.EdgeDistances);
+                        cmd.SetComputeTextureParam(polish.Compute, polish.Kernel, "_BlurInput", polish.Source);
+                        cmd.DispatchCompute(polish.Compute, polish.Kernel, (VolumeWidth + 7) / 8, (VolumeDepth + 7) / 8, 1);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<PolishData>("Wax density: fit pressed shoulders", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = fitShouldersKernel;
+                    data.Grid = grid;
+                    data.Shoulders = shoulders;
+                    data.Plane = plane;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(shoulders, AccessFlags.Read);
+                    builder.UseBuffer(plane, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (PolishData polish, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        BindShoulders(cmd, polish);
+                        cmd.SetComputeBufferParam(polish.Compute, polish.Kernel, "_WaxPressedPlane", (GraphicsBuffer)polish.Plane);
+                        cmd.DispatchCompute(polish.Compute, polish.Kernel, 1, 1, 1);
+                    });
+                }
+
+                using (var builder = graph.AddComputePass<PolishData>("Wax density: polish pressed surface", out var data))
+                {
+                    data.Compute = compute;
+                    data.Kernel = polishSurfaceKernel;
+                    data.Grid = grid;
+                    data.Shoulders = shoulders;
+                    data.Plane = plane;
+                    data.DispatchArgs = dispatch;
+                    data.Source = source;
+                    data.Destination = destination;
+                    data.PressedSurface = PressedSurface;
+                    data.Strength = PressedSurfacePolish;
+                    data.DensityThreshold = densityThreshold;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(shoulders, AccessFlags.Read);
+                    builder.UseBuffer(plane, AccessFlags.Read);
+                    builder.UseBuffer(dispatch, AccessFlags.Read);
+                    builder.UseTexture(source, AccessFlags.Read);
+                    builder.UseTexture(destination, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (PolishData polish, ComputeGraphContext context) =>
+                    {
+                        var cmd = context.cmd;
+                        BindShoulders(cmd, polish);
+                        cmd.SetComputeVectorParam(polish.Compute, "_PressedSurface", polish.PressedSurface);
+                        cmd.SetComputeFloatParam(polish.Compute, "_PressedSurfacePolish", polish.Strength);
+                        cmd.SetComputeFloatParam(polish.Compute, "_DensityThreshold", polish.DensityThreshold);
+                        cmd.SetComputeBufferParam(polish.Compute, polish.Kernel, "_WaxPressedPlane", (GraphicsBuffer)polish.Plane);
+                        cmd.SetComputeTextureParam(polish.Compute, polish.Kernel, "_BlurInput", polish.Source);
+                        cmd.SetComputeTextureParam(polish.Compute, polish.Kernel, "_WaxDensityVolume", polish.Destination);
+                        cmd.DispatchCompute(polish.Compute, polish.Kernel, (GraphicsBuffer)polish.DispatchArgs, 0);
+                    });
+                }
+            }
+
+            private static void BindShoulders(ComputeCommandBuffer cmd, PolishData polish)
+            {
+                cmd.SetComputeVectorParam(polish.Compute, "_VolumeSize", new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                cmd.SetComputeBufferParam(polish.Compute, polish.Kernel, "_WaxGrid", (GraphicsBuffer)polish.Grid);
+                cmd.SetComputeBufferParam(polish.Compute, polish.Kernel, "_WaxShoulders", (GraphicsBuffer)polish.Shoulders);
             }
 
             private static void DispatchColumns(ComputeCommandBuffer cmd, RimData rim)
