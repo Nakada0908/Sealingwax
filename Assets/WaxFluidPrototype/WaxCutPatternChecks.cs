@@ -30,7 +30,7 @@ namespace Sealingwax.Prototype
             float tilt = degrees * Mathf.Deg2Rad;
             float width = WaxFluidSimulation.DefaultGrooveWidth;
             var grid = new WaxTrappedAir();
-            grid.Sample(Array.Empty<Vector4>(), 0, width, false, height, tilt, center);
+            grid.Sample(Array.Empty<Vector4>(), width, false, height, tilt, center);
             var points = new List<Vector4>
             {
                 new(center, height + 0.4f, 0f, 1f), // 帯内の盛り上がり

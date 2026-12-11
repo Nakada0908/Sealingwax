@@ -57,11 +57,11 @@ namespace Sealingwax.Prototype
             AirLocalCenter = Vector3.zero;
         }
 
-        internal void Sample(Vector4[] particles, int count, float grooveWidth, bool closedEnds,
+        internal void Sample(ReadOnlySpan<Vector4> particles, float grooveWidth, bool closedEnds,
             float height, float tilt, float offset)
         {
             if (localPoints.Length == 0 || width != grooveWidth) BuildGrid(grooveWidth);
-            IndexCoverage(particles, count);
+            IndexCoverage(particles);
             Array.Clear(visited, 0, visited.Length);
             Array.Clear(nextTrapped, 0, nextTrapped.Length);
             float slope = Mathf.Tan(tilt);
@@ -160,13 +160,13 @@ namespace Sealingwax.Prototype
 
         private static int CoverageBin(float z) => Mathf.FloorToInt((z - CoverageZOrigin) / WaxCoverageRadius);
 
-        private void IndexCoverage(Vector4[] particles, int count)
+        private void IndexCoverage(ReadOnlySpan<Vector4> particles)
         {
             // All groove samples lie within the head radius in z. Particles outside
             // this padded interval cannot pass the existing 3D coverage test.
             Array.Fill(coverageHeads, -1);
-            if (coverageNext.Length < count) Array.Resize(ref coverageNext, count);
-            for (int i = 0; i < count; i++)
+            if (coverageNext.Length < particles.Length) Array.Resize(ref coverageNext, particles.Length);
+            for (int i = 0; i < particles.Length; i++)
             {
                 int bin = CoverageBin(particles[i].z);
                 if (bin < 0 || bin >= coverageHeads.Length) continue;
@@ -175,7 +175,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private bool Covered(Vector4[] particles, Vector3 point)
+        private bool Covered(ReadOnlySpan<Vector4> particles, Vector3 point)
         {
             const float radiusSquared = WaxCoverageRadius * WaxCoverageRadius;
             int first = Mathf.Max(0, CoverageBin(point.z - WaxCoverageRadius));

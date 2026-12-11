@@ -35,8 +35,9 @@ namespace Sealingwax.Prototype
                 return;
             }
             if (airPositionReadback == null) airPositionReadback = new Vector4[Capacity];
+            // Both measurement paths sample a read-only view of the CPU snapshot of Positions.
             using (AirReadbackWait.Auto()) Positions.GetData(airPositionReadback, 0, 0, Count);
-            TrappedAir.Sample(airPositionReadback, Count, GrooveWidth, ClosedGrooveEnds, height, tilt, offset);
+            TrappedAir.Sample(airPositionReadback.AsSpan(0, Count), GrooveWidth, ClosedGrooveEnds, height, tilt, offset);
         }
 
         internal bool UpdateOpenAirMeasurement(bool stampActive, bool sampleDue, float height, float tilt, float offset)
@@ -53,7 +54,8 @@ namespace Sealingwax.Prototype
                     }
                     var pose = airReadbackSample;
                     airReadback.GetData<Vector4>().CopyTo(airPositionReadback);
-                    TrappedAir.Sample(airPositionReadback, pose.count, GrooveWidth, false, pose.height, pose.tilt, pose.offset);
+                    TrappedAir.Sample(airPositionReadback.AsSpan(0, pose.count), GrooveWidth, false,
+                        pose.height, pose.tilt, pose.offset);
                 }
             }
 
