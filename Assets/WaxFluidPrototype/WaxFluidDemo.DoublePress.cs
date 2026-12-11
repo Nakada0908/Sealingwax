@@ -65,8 +65,7 @@ namespace Sealingwax.Prototype
             float target = referenceHeight + WaxFluidSimulation.BackingGap;
             if (!fluid.TryMountPart(cutResult, RaisedStampHeight, target)) return;
 
-            densityRenderer.Powder = null;
-            densityRenderer.Pen = null;
+            densityRenderer.ClearSurfaceCoatings();
             secondPressHeight = target;
             stampTiltDegrees = tilt;
             stampOffset = center;
