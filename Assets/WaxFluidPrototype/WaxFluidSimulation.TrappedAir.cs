@@ -9,9 +9,12 @@ namespace Sealingwax.Prototype
     {
         private static readonly ProfilerMarker AirReadbackWait = new("Wax fluid: sync readback (groove air)");
 
+        internal const float DefaultTrappedAirPressureStrength = 0.35f;
         internal readonly WaxTrappedAir TrappedAir = new();
         internal bool ClosedGrooveEnds { get; private set; }
         internal bool IsTrappedAirTrial { get; private set; }
+        internal float TrappedAirPressureStrength { get; private set; } = DefaultTrappedAirPressureStrength;
+        private readonly Vector4[] trappedAirSections = new Vector4[WaxTrappedAir.Sections];
         private Vector4[] airPositionReadback;
         private AsyncGPUReadbackRequest airReadback;
         private bool airReadbackPending;
@@ -23,6 +26,30 @@ namespace Sealingwax.Prototype
             ClosedGrooveEnds = closed;
             airReadbackVersion = -1;
             TrappedAir.Reset();
+        }
+
+        internal void SetTrappedAirPressureStrength(float strength)
+            => TrappedAirPressureStrength = Mathf.Clamp01(strength);
+
+        private void SetTrappedAirPressureForStep(bool pressing)
+        {
+            float strength = pressing && ClosedGrooveEnds && TrappedAir.AirVolume > 0f
+                ? TrappedAirPressureStrength : 0f;
+            solver.SetFloat("_TrappedAirStrength", strength);
+            if (strength <= 0f) return;
+
+            // 旧方式は同じPBFで押し、深さ2層・半分に仮圧縮した小さな空気領域のうち、
+            // 粒子と重なるセルだけを有効充填率から引く。1.5gの実測は開放約90%／閉塞88.4%（差約1.6ポイント）。
+            // 採取済みの体積を天井1層分で正規化し、ヘッド局所の長手方向の圧力分布にする。
+            float sectionLayerVolume = TrappedAir.TotalVolume / (WaxTrappedAir.Sections * WaxTrappedAir.DepthSamples);
+            for (int i = 0; i < trappedAirSections.Length; i++)
+                trappedAirSections[i].x = Mathf.Clamp01(TrappedAir.SectionAir(i) / sectionLayerVolume);
+            solver.SetVectorArray("_TrappedAirSections", trappedAirSections);
+
+            // 粒子中心が空気層の下面に届く手前から、1粒子間隔かけて圧力を立ち上げる。
+            float airHalfLayer = 0.5f * GrooveDepth / WaxTrappedAir.DepthSamples;
+            solver.SetFloat("_TrappedAirPressureStart",
+                TrappedAir.AirLocalCenter.y - airHalfLayer - WaxTrappedAir.WaxCoverageRadius - Spacing);
         }
 
         // 比較試験・閉塞・押し切り時など、測定の瞬間を固定する同期読み戻し。
