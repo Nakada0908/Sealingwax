@@ -16,6 +16,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> spoonDampingText = new();
         private readonly PanelText<float> colorDiffusionText = new();
         private readonly PanelText<float> colorStirringExchangeText = new();
+        private readonly PanelText<float> addedGlitterAmountText = new();
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -58,7 +59,14 @@ namespace Sealingwax.Prototype
             DrawLabel("初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
             bool previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
-            if (DrawButton("ビーズを入れる（5粒）") && beadMelting.AddBatch())
+            DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
+            GUILayout.BeginHorizontal();
+            DrawAddedGlitterChoice(WaxGlitterKind.None, "なし", "なし（選択中）");
+            DrawAddedGlitterChoice(WaxGlitterKind.Gold, "金", "金（選択中）");
+            DrawAddedGlitterChoice(WaxGlitterKind.Silver, "銀", "銀（選択中）");
+            DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
+            GUILayout.EndHorizontal();
+            if (DrawButton("ビーズを入れる（5粒）") && PrepareBeadBatch())
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
@@ -116,15 +124,44 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
         }
 
+        private void DrawAddedGlitterChoice(WaxGlitterKind kind, string label, string selectedLabel,
+            [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        {
+            if (DrawButton(addedGlitterKind == kind ? selectedLabel : label, file, line)) addedGlitterKind = kind;
+        }
+
+        private bool PrepareBeadBatch()
+        {
+            WaxGlitterBlend blend = fluid.Kind switch
+            {
+                WaxKind.Runny => runnyGlitter,
+                WaxKind.GlitterTenacious => glitterTenaciousBlend,
+                _ => tenaciousGlitter
+            };
+            if (!beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams)) return false;
+            if (densityRenderer.Error == null && (blend.UnitsPerBead != Vector3Int.zero
+                || (addedGlitterKind != WaxGlitterKind.None && addedGlitterGrams > 0f)))
+            {
+                useDensityRaymarch = true;
+                surfaceMode = true;
+            }
+            return true;
+        }
+
         private void DrawThermalControls()
         {
             DrawLabel("05-1 温度と粘度（すべて仮設定）");
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && (!meltingMode || !beadMelting.HasBatch);
             GUILayout.BeginHorizontal();
             if (DrawButton(fluid.Kind == WaxKind.Runny ? "サラサラな蝋（選択中）" : "サラサラな蝋"))
                 SelectWaxKind(WaxKind.Runny);
             if (DrawButton(fluid.Kind == WaxKind.Tenacious ? "粘り強い蝋（選択中）" : "粘り強い蝋"))
                 SelectWaxKind(WaxKind.Tenacious);
             GUILayout.EndHorizontal();
+            if (DrawButton(fluid.Kind == WaxKind.GlitterTenacious ? "ラメ入りの粘り強い蝋（選択中）" : "ラメ入りの粘り強い蝋"))
+                SelectWaxKind(WaxKind.GlitterTenacious);
+            GUI.enabled = enabled;
             GUILayout.BeginHorizontal();
             if (DrawButton(fluid.BaseKind == WaxBaseKind.Marble ? "大理石（選択中）" : "大理石"))
                 SelectBaseKind(WaxBaseKind.Marble);

@@ -24,6 +24,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _WaxGloss;
         float _WaxRim;
         float _WaxRelief;
+        float _GlitterBrightness;
+        float _GlitterReferenceInverse;
 
         struct RayVaryings
         {
@@ -42,11 +44,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return output;
         }
 
-        float3 ReadField(float3 position, float3 size)
+        float4 ReadField(float3 position, float3 size)
         {
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
-            return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0).rgb;
+            return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
         }
 
         float2 RayInterval(float3 origin, float3 direction, float3 size, float farLimit)
@@ -136,8 +138,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 relief = lerp(relief, 0.90 + 0.10 * diffuse, spoonSurface);
                 reflection = lerp(reflection, liquidReflection, spoonSurface);
             }
-            float2 weights = ReadField(colorPosition, size).gb;
-            float red = weights.x > 1e-5 ? saturate(weights.y / weights.x) : composition.x;
+            float4 field = ReadField(colorPosition, size);
+            float red = field.g > 1e-5 ? saturate(field.b / field.g) : composition.x;
             // Preserve the actual mixture once the fractions converge. A locally distinct
             // ribbon can still survive when it accounts for little of the whole batch.
             float contrast = max(composition.y, smoothstep(0.06, 0.18, abs(red - composition.x)));
@@ -150,7 +152,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #if UNITY_REVERSED_Z
                 deviceDepth = 1.0 - deviceDepth;
             #endif
-            return half4(color * relief + _WaxGloss * reflection, 1.0);
+            float glitter = _GlitterBrightness * saturate(field.a * _GlitterReferenceInverse);
+            return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);
         }
         ENDHLSL
 

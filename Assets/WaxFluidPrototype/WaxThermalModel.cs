@@ -2,7 +2,7 @@ using System;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxKind { Runny, Tenacious }
+    internal enum WaxKind { Runny, Tenacious, GlitterTenacious }
     internal enum WaxBaseKind { Marble, SiliconeMat }
 
     // 05-1～05-2 の仮の熱・粘度・固化設定。実測の材料定数ではない。

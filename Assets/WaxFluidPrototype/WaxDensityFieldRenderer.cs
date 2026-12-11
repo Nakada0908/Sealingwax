@@ -32,6 +32,7 @@ namespace Sealingwax.Prototype
         private readonly Material material;
         private readonly DensityPass pass;
         private int cutParticleCount;
+        private ComputeBuffer cutGlitterUnits;
         private Vector4 spoonFloor;
 
         internal bool Enabled { get; set; }
@@ -43,6 +44,7 @@ namespace Sealingwax.Prototype
         internal float BlurStrength { get; set; } = DefaultBlurStrength;
         internal float ColorSmoothing { get; set; } = DefaultColorSmoothing;
         internal float ColorCutoff { get; set; } = DefaultColorCutoff;
+        internal float GlitterBrightness { get; set; } = WaxGlitter.DefaultBrightness;
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -81,9 +83,11 @@ namespace Sealingwax.Prototype
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
 
-        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount)
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount,
+            ComputeBuffer glitterUnits = null)
         {
             cutParticleCount = cutCount;
+            cutGlitterUnits = glitterUnits;
             pass?.SetParticleBuffers(positions, redUnits);
         }
 
@@ -114,6 +118,8 @@ namespace Sealingwax.Prototype
             pass.ParticleCount = count;
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
+            ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
+            pass.SetGlitter(cutParticleCount > 0 ? cutGlitterUnits : liveGlitter, GlitterBrightness);
             pass.SpoonFloor = spoonFloor;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
@@ -151,6 +157,9 @@ namespace Sealingwax.Prototype
             private readonly int clearKernel;
             private readonly int splatKernel;
             private readonly int normalizeKernel;
+            private readonly int clearGlitterKernel;
+            private readonly int splatGlitterKernel;
+            private readonly int normalizeGlitterKernel;
             private readonly int footprintKernel;
             private readonly int rimMaskKernel;
             private readonly int blurKernel;
@@ -158,6 +167,7 @@ namespace Sealingwax.Prototype
             private readonly int rimBlurKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
+            private ComputeBuffer glitterUnits;
             private int activeBlurKernel;
             private float blurRadius;
             private float blurStrength;
@@ -185,12 +195,16 @@ namespace Sealingwax.Prototype
                 clearKernel = compute.FindKernel("ClearVolume");
                 splatKernel = compute.FindKernel("SplatParticles");
                 normalizeKernel = compute.FindKernel("NormalizeVolume");
+                clearGlitterKernel = compute.FindKernel("ClearGlitterVolume");
+                splatGlitterKernel = compute.FindKernel("SplatGlitterParticles");
+                normalizeGlitterKernel = compute.FindKernel("NormalizeGlitterVolume");
                 footprintKernel = compute.FindKernel("ProjectFootprint");
                 rimMaskKernel = compute.FindKernel("BuildRimMask");
                 blurKernel = compute.FindKernel("BlurVolume");
                 bilateralBlurKernel = compute.FindKernel("BlurVolumeBilateral");
                 rimBlurKernel = compute.FindKernel("BlurVolumeBilateralRim");
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
+                properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 requiresIntermediateTexture = true;
             }
@@ -199,6 +213,13 @@ namespace Sealingwax.Prototype
             {
                 positions = particlePositions;
                 redUnits = particleRedUnits;
+            }
+
+            internal void SetGlitter(ComputeBuffer units, float strength)
+            {
+                strength = Mathf.Clamp01(strength);
+                glitterUnits = strength > 0f ? units : null;
+                properties.SetFloat("_GlitterBrightness", glitterUnits != null ? strength : 0f);
             }
 
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
@@ -235,11 +256,13 @@ namespace Sealingwax.Prototype
                 internal Vector4 SpoonFloor;
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer RedUnits;
+                internal ComputeBuffer GlitterUnits;
                 internal BufferHandle Grid;
                 internal BufferHandle DispatchArgs;
                 internal TextureHandle Density;
                 internal TextureHandle ColorWeight;
                 internal TextureHandle RedWeight;
+                internal TextureHandle GlitterWeight;
                 internal TextureHandle Volume;
             }
 
@@ -289,6 +312,9 @@ namespace Sealingwax.Prototype
                 TextureHandle density = CreateVolume(graph, "Wax density sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle colorWeight = CreateVolume(graph, "Wax color weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle redWeight = CreateVolume(graph, "Wax red weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
+                bool hasGlitter = glitterUnits != null;
+                TextureHandle glitterWeight = hasGlitter
+                    ? CreateVolume(graph, "Wax glitter weight sum", GraphicsFormat.R32_UInt, FilterMode.Point) : default;
                 TextureHandle volume = CreateVolume(graph, "Wax density and color", VolumeFormat, FilterMode.Bilinear);
 
                 using (var builder = graph.AddComputePass<FieldData>("Wax density: particle bounds", out var data))
@@ -329,13 +355,15 @@ namespace Sealingwax.Prototype
 
                 using (var builder = graph.AddComputePass<FieldData>("Wax density: clear active volume", out var data))
                 {
-                    SetVolumeData(data, clearKernel, grid, density, colorWeight, redWeight);
+                    SetVolumeData(data, hasGlitter ? clearGlitterKernel : clearKernel,
+                        grid, density, colorWeight, redWeight, glitterWeight);
                     data.DispatchArgs = dispatch;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(dispatch, AccessFlags.Read);
                     builder.UseTexture(density, AccessFlags.WriteAll);
                     builder.UseTexture(colorWeight, AccessFlags.WriteAll);
                     builder.UseTexture(redWeight, AccessFlags.WriteAll);
+                    if (hasGlitter) builder.UseTexture(glitterWeight, AccessFlags.WriteAll);
                     builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
                     {
                         BindSums(context.cmd, field);
@@ -345,7 +373,8 @@ namespace Sealingwax.Prototype
 
                 using (var builder = graph.AddComputePass<FieldData>("Wax density: splat particles", out var data))
                 {
-                    SetVolumeData(data, splatKernel, grid, density, colorWeight, redWeight);
+                    SetVolumeData(data, hasGlitter ? splatGlitterKernel : splatKernel,
+                        grid, density, colorWeight, redWeight, glitterWeight);
                     data.Count = ParticleCount;
                     data.ColorSmoothing = ColorSmoothing;
                     data.Positions = positions;
@@ -354,6 +383,7 @@ namespace Sealingwax.Prototype
                     builder.UseTexture(density, AccessFlags.ReadWrite);
                     builder.UseTexture(colorWeight, AccessFlags.ReadWrite);
                     builder.UseTexture(redWeight, AccessFlags.ReadWrite);
+                    if (hasGlitter) builder.UseTexture(glitterWeight, AccessFlags.ReadWrite);
                     builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
                     {
                         var cmd = context.cmd;
@@ -364,13 +394,19 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeFloatParam(field.Compute, "_ColorSmoothing", field.ColorSmoothing);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxRedUnits", field.RedUnits);
+                        if (field.GlitterUnits != null)
+                        {
+                            cmd.SetComputeFloatParam(field.Compute, "_WaxGlitterParticleMassInverse", WaxGlitter.ParticleMassInverse);
+                            cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxGlitterUnits", field.GlitterUnits);
+                        }
                         cmd.DispatchCompute(field.Compute, field.Kernel, (field.Count + 127) / 128, 1, 1);
                     });
                 }
 
                 using (var builder = graph.AddComputePass<FieldData>("Wax density: normalize volume", out var data))
                 {
-                    SetVolumeData(data, normalizeKernel, grid, density, colorWeight, redWeight);
+                    SetVolumeData(data, hasGlitter ? normalizeGlitterKernel : normalizeKernel,
+                        grid, density, colorWeight, redWeight, glitterWeight);
                     data.DispatchArgs = dispatch;
                     data.Volume = volume;
                     data.DensityThreshold = densityThreshold;
@@ -380,6 +416,7 @@ namespace Sealingwax.Prototype
                     builder.UseTexture(density, AccessFlags.Read);
                     builder.UseTexture(colorWeight, AccessFlags.Read);
                     builder.UseTexture(redWeight, AccessFlags.Read);
+                    if (hasGlitter) builder.UseTexture(glitterWeight, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.WriteAll);
                     builder.SetRenderFunc(static (FieldData field, ComputeGraphContext context) =>
                     {
@@ -392,6 +429,8 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_DensityInput", field.Density);
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_ColorWeightInput", field.ColorWeight);
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_RedWeightInput", field.RedWeight);
+                        if (field.GlitterUnits != null)
+                            cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_GlitterWeightInput", field.GlitterWeight);
                         cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_WaxDensityVolume", field.Volume);
                         cmd.DispatchCompute(field.Compute, field.Kernel, (GraphicsBuffer)field.DispatchArgs, 0);
                     });
@@ -570,7 +609,7 @@ namespace Sealingwax.Prototype
             }
 
             private void SetVolumeData(FieldData data, int kernel, BufferHandle grid, TextureHandle density,
-                TextureHandle colorWeight, TextureHandle redWeight)
+                TextureHandle colorWeight, TextureHandle redWeight, TextureHandle glitterWeight)
             {
                 data.Compute = compute;
                 data.Kernel = kernel;
@@ -578,6 +617,8 @@ namespace Sealingwax.Prototype
                 data.Density = density;
                 data.ColorWeight = colorWeight;
                 data.RedWeight = redWeight;
+                data.GlitterUnits = glitterUnits;
+                data.GlitterWeight = glitterWeight;
             }
 
             private static void BindSums(ComputeCommandBuffer cmd, FieldData field)
@@ -586,6 +627,8 @@ namespace Sealingwax.Prototype
                 cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_DensitySum", field.Density);
                 cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_ColorWeightSum", field.ColorWeight);
                 cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_RedWeightSum", field.RedWeight);
+                if (field.GlitterUnits != null)
+                    cmd.SetComputeTextureParam(field.Compute, field.Kernel, "_GlitterWeightSum", field.GlitterWeight);
             }
 
             private static float CalculateRestDensity()

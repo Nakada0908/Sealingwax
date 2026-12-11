@@ -15,6 +15,7 @@ namespace Sealingwax.Prototype
         private string cutMessage;
         private ComputeBuffer cutPositions;
         private ComputeBuffer cutColors;
+        private ComputeBuffer cutGlitter;
         private ComputeBuffer cutBubbles;
         private int cutDrawCount;
         private int cutBubbleDrawCount;
@@ -82,6 +83,7 @@ namespace Sealingwax.Prototype
                 bool together = view == CutView.Together;
                 var positions = new Vector4[cutResult.PartCount + (together ? cutResult.Positions.Length : 0)];
                 var colors = new int[positions.Length];
+                var glitter = cutResult.GlitterUnits != null ? new Vector3Int[positions.Length] : null;
                 var bubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity * (together ? 2 : 1)];
                 cutDrawCount = cutBubbleDrawCount = 0;
                 float partShift = 0f;
@@ -91,13 +93,18 @@ namespace Sealingwax.Prototype
                     foreach (Vector4 position in cutResult.Positions) originalRight = Mathf.Max(originalRight, position.x);
                     // 仮: 左右の粒子表面の間を3mm空ける。移動するのは描画用のコピーだけ。
                     partShift = originalRight - cutResult.PartBounds.min.x + 2f * VisualRadius + 3f;
-                    AppendCutDisplay(false, -partShift * 0.5f, positions, colors, bubbles);
+                    AppendCutDisplay(false, -partShift * 0.5f, positions, colors, glitter, bubbles);
                     partShift *= 0.5f;
                 }
-                AppendCutDisplay(true, partShift, positions, colors, bubbles);
+                AppendCutDisplay(true, partShift, positions, colors, glitter, bubbles);
                 cutDrawBounds.Expand(2f * VisualRadius);
                 cutPositions.SetData(positions);
                 cutColors.SetData(colors);
+                if (glitter != null)
+                {
+                    cutGlitter ??= new ComputeBuffer(fluid.Capacity * 2, WaxGlitter.BufferStride);
+                    cutGlitter.SetData(glitter);
+                }
                 if (cutBubbleDrawCount > 0) cutBubbles.SetData(bubbles, 0, 0, cutBubbleDrawCount);
             }
             BindCutDisplay();
@@ -105,7 +112,8 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, int[] colors, WaxBubble[] bubbles)
+        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, int[] colors,
+            Vector3Int[] glitter, WaxBubble[] bubbles)
         {
             for (int i = 0; i < cutResult.Positions.Length; i++)
             {
@@ -115,6 +123,7 @@ namespace Sealingwax.Prototype
                 if (cutDrawCount == 0) cutDrawBounds = new Bounds(position, Vector3.zero);
                 else cutDrawBounds.Encapsulate((Vector3)position);
                 colors[cutDrawCount] = cutResult.RedUnits[i];
+                if (glitter != null) glitter[cutDrawCount] = cutResult.GlitterUnits[i];
                 positions[cutDrawCount++] = position;
             }
             foreach (WaxBubble original in cutResult.Bubbles)
@@ -136,7 +145,8 @@ namespace Sealingwax.Prototype
             particleProperties.SetBuffer("_WaxRedUnits", colors);
             bubbleProperties?.SetBuffer("_Bubbles", ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
             surfaceRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
-            densityRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
+            densityRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0,
+                ShowingCutBuffers && cutResult.GlitterUnits != null ? cutGlitter : null);
         }
 
         private void ClearCutResult()

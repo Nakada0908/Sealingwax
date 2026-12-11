@@ -31,6 +31,9 @@ RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int> _RedUnits;
 RWStructuredBuffer<int> _ColorDelta;
 RWStructuredBuffer<float> _ColorWeights;
+StructuredBuffer<int3> _GlitterInput; // Read-only alias for the exchange kernel's UAV budget.
+RWStructuredBuffer<int3> _GlitterUnits;
+RWStructuredBuffer<int3> _GlitterDelta;
 // x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 予約。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
@@ -50,6 +53,8 @@ int _CellCount;
 int _ParticleCapacity;
 int _PreviousGridCount;
 int _ExchangeEnabled;
+int _ColorExchangeEnabled;
+int _GlitterExchangeEnabled;
 int3 _GridSize;
 float3 _DomainMin;
 float3 _DomainMax;
@@ -113,6 +118,8 @@ float _StirrerDrag;
 float _SpoonCorrectionDamping;
 float _ColorDiffusion;
 float _ColorStirring;
+float _GlitterDiffusion;
+float _GlitterStirring;
 
 static const float PI = 3.14159265359;
 
@@ -459,7 +466,8 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount)
     {
-        if (_ExchangeEnabled) _ColorDelta[id] = 0;
+        if (_ColorExchangeEnabled) _ColorDelta[id] = 0;
+        if (_GlitterExchangeEnabled) _GlitterDelta[id] = 0;
         float4 previous = _Positions[id];
         float4 predicted = _Predicted[id];
         float3 velocity = 0.0;
@@ -593,9 +601,9 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
 }
 
 // -----------------------------------------------------------------------------
-// Conservative integer color exchange. CalculateVelocity clears the deltas
+// Conservative integer color and glitter exchange. CalculateVelocity clears the deltas
 // and ApplyViscosity provides the final neighbor weights for liquid particles.
-float ColorStirringInfluence(uint id)
+float StirringInfluence(uint id)
 {
     if (!_SpoonActive || !_StirrerActive || _Predicted[id].w >= 0.5)
         return 0.0;
@@ -610,9 +618,13 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
     if (id >= (uint)_ParticleCount || _ThermalState[id].z > 0.5)
         return;
     float3 position = _Predicted[id].xyz;
-    int red = _RedUnits[id];
+    int red = 0;
+    int3 glitter = 0;
+    if (_ColorExchangeEnabled) red = _RedUnits[id];
+    [branch]
+    if (_GlitterExchangeEnabled) glitter = _GlitterInput[id];
     float weightSum = _ColorWeights[id];
-    float stirring = ColorStirringInfluence(id);
+    float stirring = StirringInfluence(id);
     float stirSpeed = _SpoonActive && _StirrerActive ? saturate(length(_StirrerVelocity) / 24.0) : 0.0;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
@@ -625,11 +637,14 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
         while (neighbor >= 0)
         {
             // Visit each unordered pair once and apply exactly opposite integer deltas.
-            // 固化部の色も保持する。液体同士では従来の対称整数交換を継続する。
+            // 固化部では色もラメも保持する。
             if (neighbor > (int)id && _ThermalState[neighbor].z < 0.5)
             {
-                int difference = _RedUnits[neighbor] - red;
-                if (difference == 0)
+                int difference = _ColorExchangeEnabled ? _RedUnits[neighbor] - red : 0;
+                int3 glitterDifference = 0;
+                [branch]
+                if (_GlitterExchangeEnabled) glitterDifference = _GlitterInput[neighbor] - glitter;
+                if (difference == 0 && !any(glitterDifference))
                 {
                     neighbor = _Next[neighbor];
                     continue;
@@ -640,16 +655,41 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                 {
                     // 仮: 棒の移動速度 24 mm/s で撹拌時の交換速度を最大にする。
                     float agitation = stirSpeed > 0.0
-                        ? max(stirring, ColorStirringInfluence(neighbor)) * stirSpeed : 0.0;
-                    float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
-                        * weight / max(1.0, max(weightSum, _ColorWeights[neighbor]));
+                        ? max(stirring, StirringInfluence(neighbor)) * stirSpeed : 0.0;
+                    float denominator = max(1.0, max(weightSum, _ColorWeights[neighbor]));
                     // Truncate towards zero. The symmetric denominator bounds each row sum by one,
-                    // so red stays within its initial range without a clamp or float atomics.
-                    int transfer = (int)(difference * fraction);
-                    if (transfer != 0)
+                    // so each component stays within its initial range without clamping.
+                    if (difference != 0)
                     {
-                        InterlockedAdd(_ColorDelta[id], transfer);
-                        InterlockedAdd(_ColorDelta[neighbor], -transfer);
+                        float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
+                            * weight / denominator;
+                        int transfer = (int)(difference * fraction);
+                        if (transfer != 0)
+                        {
+                            InterlockedAdd(_ColorDelta[id], transfer);
+                            InterlockedAdd(_ColorDelta[neighbor], -transfer);
+                        }
+                    }
+                    if (any(glitterDifference))
+                    {
+                        float fraction = saturate((_GlitterDiffusion + _GlitterStirring * agitation) * _Step)
+                            * weight / denominator;
+                        int3 transfer = (int3)(glitterDifference * fraction);
+                        if (transfer.x != 0)
+                        {
+                            InterlockedAdd(_GlitterDelta[id].x, transfer.x);
+                            InterlockedAdd(_GlitterDelta[neighbor].x, -transfer.x);
+                        }
+                        if (transfer.y != 0)
+                        {
+                            InterlockedAdd(_GlitterDelta[id].y, transfer.y);
+                            InterlockedAdd(_GlitterDelta[neighbor].y, -transfer.y);
+                        }
+                        if (transfer.z != 0)
+                        {
+                            InterlockedAdd(_GlitterDelta[id].z, transfer.z);
+                            InterlockedAdd(_GlitterDelta[neighbor].z, -transfer.z);
+                        }
                     }
                 }
             }
@@ -663,10 +703,15 @@ void CommitParticles(uint id : SV_DispatchThreadID)
 {
     if (id < (uint)_ParticleCount)
     {
-        if (_ExchangeEnabled)
+        if (_ColorExchangeEnabled)
         {
             int delta = _ColorDelta[id];
             if (delta != 0) _RedUnits[id] += delta;
+        }
+        if (_GlitterExchangeEnabled)
+        {
+            int3 delta = _GlitterDelta[id];
+            if (any(delta)) _GlitterUnits[id] += delta;
         }
         // The bubble pass has already seen both old and final positions.
         _Positions[id] = _Predicted[id];

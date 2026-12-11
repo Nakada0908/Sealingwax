@@ -44,11 +44,21 @@ namespace Sealingwax.Prototype
         [SerializeField] private Shader particleShader = null;
         [SerializeField] private Shader litShader = null;
 
+        [Header("09-1 ラメ")]
+        [SerializeField] private WaxGlitterBlend runnyGlitter;
+        [SerializeField] private WaxGlitterBlend tenaciousGlitter;
+        [SerializeField] private WaxGlitterBlend glitterTenaciousBlend = new(WaxGlitterKind.Gold, 1f);
+        [SerializeField, Range(0f, WaxGlitter.MaximumAddedGrams)] private float addedGlitterGrams = WaxGlitter.DefaultAddedGrams;
+        [SerializeField, Min(0f)] private float glitterDiffusion = WaxGlitter.DefaultDiffusion;
+        [SerializeField, Min(0f)] private float glitterStirringExchange = WaxGlitter.DefaultStirringExchange;
+        [SerializeField, Range(0f, 1f)] private float glitterBrightness = WaxGlitter.DefaultBrightness;
+
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
         private WaxDensityFieldRenderer densityRenderer;
         private WaxMeltingStage meltingStage;
         private readonly WaxBeadMelting beadMelting = new();
+        private WaxGlitterKind addedGlitterKind;
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;
         private bool stirring;
@@ -123,13 +133,15 @@ namespace Sealingwax.Prototype
 
                 fluid = new WaxFluidSimulation();
                 fluid.Initialize(fluidShader);
+                fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
-                emitMeltedParticles = (bead, first, count) => meltingStage.Emit(bead, first, count, beadMelting.Temperature);
+                emitMeltedParticles = (bead, first, count) =>
+                    meltingStage.Emit(bead, first, count, beadMelting.Temperature, beadMelting);
                 CreateParticleGeometry();
                 CreateBubbleDisplay();
                 surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
-                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid);
+                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid) { GlitterBrightness = glitterBrightness };
                 ResetMeasurements();
             }
             catch (Exception error)

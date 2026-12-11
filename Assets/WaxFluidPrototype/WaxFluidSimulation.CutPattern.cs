@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
     {
         internal readonly Vector4[] Positions;
         internal readonly int[] RedUnits;
+        internal readonly Vector3Int[] GlitterUnits;
         internal readonly Vector4[] ThermalState;
         internal readonly WaxBubble[] Bubbles;
         internal readonly bool[] InPart;
@@ -18,12 +19,13 @@ namespace Sealingwax.Prototype
         internal readonly int BubbleCount;
         internal readonly Bounds PartBounds;
 
-        internal WaxCutResult(Vector4[] positions, int[] redUnits, Vector4[] thermalState,
+        internal WaxCutResult(Vector4[] positions, int[] redUnits, Vector3Int[] glitterUnits, Vector4[] thermalState,
             WaxBubble[] bubbles, WaxCutPattern pattern, float centerX, float grooveWidth,
             IReadOnlyList<Vector3> missingCells)
         {
             Positions = positions;
             RedUnits = redUnits;
+            GlitterUnits = glitterUnits;
             ThermalState = thermalState;
             Bubbles = bubbles;
             InPart = new bool[positions.Length];
@@ -78,7 +80,8 @@ namespace Sealingwax.Prototype
             RedUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             Bubbles.GetData(bubbles);
-            var result = new WaxCutResult(positions, colors, thermal, bubbles, pattern, centerX, grooveWidth, missingCells);
+            var result = new WaxCutResult(positions, colors, CaptureGlitter(), thermal, bubbles,
+                pattern, centerX, grooveWidth, missingCells);
             return result.PartCount > 0 ? result : null;
         }
 
