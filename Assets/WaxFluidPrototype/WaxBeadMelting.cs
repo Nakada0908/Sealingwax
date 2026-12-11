@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
@@ -16,9 +17,14 @@ namespace Sealingwax.Prototype
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
         internal const float MeltingTemperature = WaxThermalModel.MeltingTemperature;
         private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
+        // The loose dose is already in the spoon at preparation. The first 20% of
+        // each bead, emitted at the bowl floor, picks up its share as wax melts.
+        private const int PortionsPickingUpAddedGlitter = ParticlesPerBead / 5;
 
         private readonly int[] remaining = new int[BeadsPerBatch];
         private readonly float[] meltCredit = new float[BeadsPerBatch];
+        private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[BeadsPerBatch];
+        private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }
         internal bool Heating { get; set; }
@@ -42,18 +48,30 @@ namespace Sealingwax.Prototype
 
         internal int RemainingParticles(int bead) => remaining[bead];
 
-        internal bool AddBatch()
+        internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
+            float addedGrams = 0f)
         {
             if (HasBatch)
             {
                 return false;
             }
             HasBatch = true;
+            builtInGlitterPerBead = blend.UnitsPerBead;
+            Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
             for (int bead = 0; bead < BeadsPerBatch; bead++)
             {
                 remaining[bead] = ParticlesPerBead;
+                addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, BeadsPerBatch);
             }
             return true;
+        }
+
+        internal Vector3Int GlitterForPortion(int bead, int portion)
+        {
+            Vector3Int units = WaxGlitter.Portion(builtInGlitterPerBead, portion, ParticlesPerBead);
+            if (portion < PortionsPickingUpAddedGlitter)
+                units += WaxGlitter.Portion(addedGlitterByBead[bead], portion, PortionsPickingUpAddedGlitter);
+            return units;
         }
 
         internal void Reset()
@@ -64,6 +82,8 @@ namespace Sealingwax.Prototype
             SpoonTemperature = AmbientTemperature;
             Array.Clear(remaining, 0, remaining.Length);
             Array.Clear(meltCredit, 0, meltCredit.Length);
+            Array.Clear(addedGlitterByBead, 0, addedGlitterByBead.Length);
+            builtInGlitterPerBead = Vector3Int.zero;
         }
 
         // emit(bead, first portion, count) commits particles to the actual solver before solid is removed.

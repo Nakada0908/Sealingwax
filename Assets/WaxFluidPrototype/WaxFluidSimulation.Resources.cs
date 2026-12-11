@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
             Capacity = WaxBeadMelting.MaximumParticles + BackgroundParticles;
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new int[Capacity];
+            zeroGlitter = new Vector3Int[Capacity];
             thermalReadback = new Vector4[Capacity];
             thermalEmission = new Vector4[Capacity];
 
@@ -36,8 +37,10 @@ namespace Sealingwax.Prototype
             next = new ComputeBuffer(Capacity * 2, sizeof(int));
             pourCount = new ComputeBuffer(1, sizeof(int));
             RedUnits = new ComputeBuffer(Capacity, sizeof(int));
-            colorDelta = new ComputeBuffer(Capacity, sizeof(int));
+            const int exchangeDeltasPerParticle = 4; // Red, gold, silver, aurora, as in WaxFluid.compute.
+            exchangeDeltas = new ComputeBuffer(Capacity * exchangeDeltasPerParticle, sizeof(int));
             colorWeights = new ComputeBuffer(Capacity, sizeof(float));
+            GlitterUnits = new ComputeBuffer(Capacity, WaxGlitter.BufferStride);
             ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 4);
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
 
@@ -90,6 +93,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StirrerDrag", StirrerDrag);
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
+            SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_ThermalState", ThermalState));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
@@ -98,16 +102,17 @@ namespace Sealingwax.Prototype
             applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted),
                 ("_Scratch", scratch), ("_Velocities", velocities), ("_ThermalState", ThermalState),
-                ("_PourCount", pourCount), ("_ColorDelta", colorDelta));
+                ("_PourCount", pourCount), ("_ExchangeDeltas", exchangeDeltas));
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
-                ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta), ("_ColorWeights", colorWeights), ("_ThermalState", ThermalState));
-            commitParticles = Bind("CommitParticles", ("_RedUnits", RedUnits), ("_ColorDelta", colorDelta),
-                ("_Positions", Positions), ("_Predicted", predicted));
+                ("_RedUnits", RedUnits), ("_ExchangeDeltas", exchangeDeltas), ("_ColorWeights", colorWeights),
+                ("_ThermalState", ThermalState), ("_GlitterUnits", GlitterUnits));
+            commitParticles = Bind("CommitParticles", ("_RedUnits", RedUnits), ("_ExchangeDeltas", exchangeDeltas),
+                ("_Positions", Positions), ("_Predicted", predicted), ("_GlitterUnits", GlitterUnits));
             calculateSurfaceAnisotropy = Bind("CalculateSurfaceAnisotropy", ("_Positions", Positions),
                 ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
             InitializeBubbles();
@@ -153,8 +158,9 @@ namespace Sealingwax.Prototype
             next?.Release();
             pourCount?.Release();
             RedUnits?.Release();
-            colorDelta?.Release();
+            exchangeDeltas?.Release();
             colorWeights?.Release();
+            GlitterUnits?.Release();
             ThermalState?.Release();
             viscosity?.Release();
 

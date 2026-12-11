@@ -26,6 +26,7 @@ namespace Sealingwax.Prototype
             // 端材は切り出し時の記録に残す。作業中のバッファにはヘッドへ移す部分だけ入れる。
             var positions = new Vector4[cut.PartCount];
             var colors = new int[cut.PartCount];
+            var glitter = cut.GlitterUnits != null ? new Vector3Int[cut.PartCount] : null;
             var thermal = new Vector4[cut.PartCount];
             var oldToNew = new int[cut.Positions.Length];
             Array.Fill(oldToNew, -1);
@@ -44,6 +45,7 @@ namespace Sealingwax.Prototype
                 position.w = 1f;
                 positions[count] = position;
                 colors[count] = cut.RedUnits[i];
+                if (glitter != null) glitter[count] = cut.GlitterUnits[i];
                 thermal[count++] = cut.ThermalState[i];
             }
 
@@ -66,6 +68,7 @@ namespace Sealingwax.Prototype
             Positions.SetData(positions);
             velocities.SetData(zeroVelocities, 0, 0, count);
             SetInitialColors(colors);
+            SetInitialGlitter(glitter);
             ThermalState.SetData(thermal);
             ReadThermalSummary();
             ResetBubbles(bubbles);
@@ -102,6 +105,7 @@ namespace Sealingwax.Prototype
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
             RedUnits.SetData(colors, 0, Count, count);
+            GlitterUnits.SetData(zeroGlitter, 0, Count, count);
             float temperature = Mathf.Min(BackgroundTemperature, TemperatureLimit);
             Array.Fill(thermalEmission, new Vector4(temperature, 1f, 0f, 0f), 0, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);

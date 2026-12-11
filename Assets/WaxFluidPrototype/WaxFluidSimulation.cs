@@ -49,8 +49,10 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cellHeads;
         private ComputeBuffer next;
         private ComputeBuffer pourCount;
-        private ComputeBuffer colorDelta;
+        private ComputeBuffer exchangeDeltas;
         private ComputeBuffer colorWeights;
+        private Vector3Int[] zeroGlitter;
+        private Vector3Int[] pouredInitialGlitter;
         // Separate thermal buffers never participate in particle counts or integer color exchange.
         private ComputeBuffer viscosity;
         private Vector4[] thermalReadback;
@@ -107,6 +109,8 @@ namespace Sealingwax.Prototype
 
         internal ComputeBuffer Positions { get; private set; }
         internal ComputeBuffer RedUnits { get; private set; }
+        internal ComputeBuffer GlitterUnits { get; private set; }
+        internal bool HasGlitter { get; private set; }
         internal ComputeBuffer SurfaceAnisotropy { get; private set; }
         // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 予約。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
@@ -117,6 +121,8 @@ namespace Sealingwax.Prototype
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
+        private float glitterDiffusion = WaxGlitter.DefaultDiffusion;
+        private float glitterStirringExchange = WaxGlitter.DefaultStirringExchange;
         internal float Temperature { get; private set; } = WaxThermalModel.InitialWaxTemperature;
         internal float AverageViscosity { get; private set; }
         internal float PouredTemperature { get; private set; }
@@ -180,6 +186,14 @@ namespace Sealingwax.Prototype
             ColorStirringExchange = Mathf.Max(0f, stirring);
             solver.SetFloat("_ColorDiffusion", ColorDiffusion);
             solver.SetFloat("_ColorStirring", ColorStirringExchange);
+        }
+
+        internal void SetGlitterExchange(float diffusion, float stirring)
+        {
+            glitterDiffusion = Mathf.Max(0f, diffusion);
+            glitterStirringExchange = Mathf.Max(0f, stirring);
+            solver.SetFloat("_GlitterDiffusion", glitterDiffusion);
+            solver.SetFloat("_GlitterStirring", glitterStirringExchange);
         }
 
         internal void SetReheating(int side)
@@ -261,9 +275,13 @@ namespace Sealingwax.Prototype
 
             using var finishScope = FinishMarker.Auto();
             // Integer conservation guarantees a batch at either color extreme is uniform.
-            bool exchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f)
+            bool colorExchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f)
                 && ExpectedRedUnits > 0 && ExpectedRedUnits < (long)Count * WaxParticleColor.Units;
+            bool glitterExchangeEnabled = HasGlitter && (glitterDiffusion > 0f || glitterStirringExchange > 0f);
+            bool exchangeEnabled = colorExchangeEnabled || glitterExchangeEnabled;
             solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);
+            solver.SetInt("_ColorExchangeEnabled", colorExchangeEnabled ? 1 : 0);
+            solver.SetInt("_GlitterExchangeEnabled", glitterExchangeEnabled ? 1 : 0);
             RebuildGrid();
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。

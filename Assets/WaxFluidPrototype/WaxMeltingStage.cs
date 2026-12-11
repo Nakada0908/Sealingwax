@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         private readonly Vector3[] particleOffsets;
         private readonly Vector4[] emission = new Vector4[WaxBeadMelting.ParticlesPerBead];
         private readonly int[] emissionColors = new int[WaxBeadMelting.ParticlesPerBead];
+        private readonly Vector3Int[] emissionGlitter = new Vector3Int[WaxBeadMelting.ParticlesPerBead];
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
@@ -116,7 +117,7 @@ namespace Sealingwax.Prototype
         private static Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
             Floor(StirringOrbitRadius) + WaxFluidSimulation.ParticleRadius, Mathf.Sin(phase) * StirringOrbitRadius);
 
-        internal bool Emit(int bead, int first, int count, float temperature)
+        internal bool Emit(int bead, int first, int count, float temperature, WaxBeadMelting batch = null)
         {
             Vector3 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
             float firstLayer = particleOffsets[first].y;
@@ -132,8 +133,10 @@ namespace Sealingwax.Prototype
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = WaxParticleColor.BeadRedUnits(bead);
+                if (batch != null) emissionGlitter[i] = batch.GlitterForPortion(bead, first + i);
             }
-            return fluid.TryAppendParticles(emission, count, emissionColors, temperature);
+            return fluid.TryAppendParticles(emission, count, emissionColors, temperature,
+                batch != null ? emissionGlitter : null);
         }
 
         public void Dispose()

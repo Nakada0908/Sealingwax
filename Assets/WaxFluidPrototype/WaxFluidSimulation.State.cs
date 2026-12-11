@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
                 pouredInitialPositions = null;
                 pouredInitialVelocities = null;
                 pouredInitialColors = null;
+                pouredInitialGlitter = null;
                 pouredInitialThermalState = null;
                 pouredInitialBubbles = null;
             }
@@ -30,6 +31,7 @@ namespace Sealingwax.Prototype
                 Positions.SetData(pouredInitialPositions);
                 velocities.SetData(pouredInitialVelocities);
                 SetInitialColors(pouredInitialColors);
+                SetInitialGlitter(pouredInitialGlitter);
                 Array.Copy(pouredInitialThermalState, thermalReadback, Count);
                 for (int i = 0; i < Count; i++) thermalReadback[i].x = Mathf.Min(thermalReadback[i].x, TemperatureLimit);
                 ThermalState.SetData(thermalReadback, 0, 0, Count);
@@ -46,6 +48,7 @@ namespace Sealingwax.Prototype
                     colors[i] = initialPositions[i].x < 0f ? WaxParticleColor.Units : 0;
                 }
                 SetInitialColors(colors);
+                SetInitialGlitter(null);
                 SetInitialTemperature(WaxThermalModel.InitialWaxTemperature);
             }
             SummarizeThermalState(Count);
@@ -69,9 +72,11 @@ namespace Sealingwax.Prototype
             pouredInitialPositions = null;
             pouredInitialVelocities = null;
             pouredInitialColors = null;
+            pouredInitialGlitter = null;
             pouredInitialThermalState = null;
             pouredInitialBubbles = null;
             SetActiveCount(0);
+            HasGlitter = false;
             ExpectedRedUnits = 0;
             ColorErrorUnits = 0;
             nextColorReadbackTime = 0f;
@@ -87,6 +92,7 @@ namespace Sealingwax.Prototype
         internal void ResetSolidificationTrial()
         {
             pouredInitialBubbles = null;
+            pouredInitialGlitter = null;
             const int layers = 6;
             int perLayer = (WaxBeadMelting.MaximumParticles + layers - 1) / layers;
             var candidates = new System.Collections.Generic.List<Vector3>();
@@ -137,6 +143,20 @@ namespace Sealingwax.Prototype
             nextColorReadbackTime = 0f;
         }
 
+        private void SetInitialGlitter(Vector3Int[] units)
+        {
+            GlitterUnits.SetData(units ?? zeroGlitter, 0, 0, Count);
+            HasGlitter = units != null && Array.Exists(units, static amount => amount != Vector3Int.zero);
+        }
+
+        private Vector3Int[] CaptureGlitter()
+        {
+            if (!HasGlitter) return null;
+            var units = new Vector3Int[Count];
+            GlitterUnits.GetData(units, 0, 0, Count);
+            return units;
+        }
+
         internal bool CapturePouredWax()
         {
             if (!spoonActive || Count == 0)
@@ -147,6 +167,7 @@ namespace Sealingwax.Prototype
             var positions = new Vector4[Count];
             var speeds = new Vector4[Count];
             var colors = new int[Count];
+            var glitter = CaptureGlitter();
             var thermal = new Vector4[Count];
             Positions.GetData(positions, 0, 0, Count);
             velocities.GetData(speeds, 0, 0, Count);
@@ -165,6 +186,7 @@ namespace Sealingwax.Prototype
                 oldToNew[i] = poured;
                 speeds[poured] = speeds[i];
                 colors[poured] = colors[i];
+                if (glitter != null) glitter[poured] = glitter[i];
                 thermal[poured++] = thermal[i];
             }
             if (poured == 0)
@@ -175,10 +197,12 @@ namespace Sealingwax.Prototype
             Array.Resize(ref positions, poured);
             Array.Resize(ref speeds, poured);
             Array.Resize(ref colors, poured);
+            if (glitter != null) Array.Resize(ref glitter, poured);
             Array.Resize(ref thermal, poured);
             pouredInitialPositions = positions;
             pouredInitialVelocities = speeds;
             pouredInitialColors = colors;
+            pouredInitialGlitter = glitter;
             pouredInitialThermalState = thermal;
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
@@ -199,18 +223,19 @@ namespace Sealingwax.Prototype
         }
 
         internal bool TryAppendParticles(Vector4[] positions, int count, int[] colors = null,
-            float temperature = WaxThermalModel.InitialWaxTemperature)
+            float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
                 || count > zeroVelocities.Length || float.IsNaN(temperature) || float.IsInfinity(temperature))
             {
                 return false;
             }
-            if (colors != null && count > colors.Length)
+            if ((colors != null && count > colors.Length) || (glitter != null && count > glitter.Length))
             {
                 return false;
             }
             temperature = Mathf.Min(temperature, TemperatureLimit);
+            bool containsGlitter = false;
             for (int i = 0; i < count; i++)
             {
                 int color = colors != null ? colors[i] : (positions[i].x < 0f ? WaxParticleColor.Units : 0);
@@ -219,6 +244,12 @@ namespace Sealingwax.Prototype
                     return false;
                 }
                 colorReadback[i] = color;
+                if (glitter != null)
+                {
+                    Vector3Int units = glitter[i];
+                    if (units.x < 0 || units.y < 0 || units.z < 0) return false;
+                    containsGlitter |= units != Vector3Int.zero;
+                }
                 thermalEmission[i] = new Vector4(temperature, positions[i].w,
                     temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
             }
@@ -227,12 +258,14 @@ namespace Sealingwax.Prototype
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
             RedUnits.SetData(colorReadback, 0, Count, count);
+            GlitterUnits.SetData(glitter ?? zeroGlitter, 0, Count, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
             for (int i = 0; i < count; i++)
             {
                 ExpectedRedUnits += colorReadback[i];
             }
             SetActiveCount(Count + count);
+            HasGlitter |= containsGlitter;
             return true;
         }
 

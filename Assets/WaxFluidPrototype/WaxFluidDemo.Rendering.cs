@@ -209,8 +209,9 @@ namespace Sealingwax.Prototype
             densityRenderer = null;
             cutPositions?.Release();
             cutColors?.Release();
+            cutGlitter?.Release();
             cutBubbles?.Release();
-            cutPositions = cutColors = cutBubbles = null;
+            cutPositions = cutColors = cutGlitter = cutBubbles = null;
             fluid?.Dispose();
             fluid = null;
             sphereVertices?.Dispose();
