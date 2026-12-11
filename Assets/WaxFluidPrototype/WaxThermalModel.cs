@@ -20,8 +20,8 @@ namespace Sealingwax.Prototype
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
         internal const float LegacyAirExchange = 0.035f;
-        internal const float DefaultAirCooling = 0.40f;
-        internal const float DefaultBulkCooling = 0.24f;
+        internal const float DefaultAirCooling = 0.22f;
+        internal const float DefaultBulkCooling = 0.10f;
         internal const float DefaultMarbleExchange = 0.70f;
         internal const float DefaultSiliconeMatExchange = 0.09f;
         internal const float DefaultHeadExchange = 0.80f;
