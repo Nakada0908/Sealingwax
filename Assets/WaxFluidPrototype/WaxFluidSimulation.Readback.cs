@@ -10,23 +10,48 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker ThermalReadbackWait = new("Wax fluid: sync readback (temperature)");
         private static readonly ProfilerMarker PourReadbackWait = new("Wax fluid: sync readback (poured count)");
         private static readonly ProfilerMarker ColorReadbackWait = new("Wax fluid: sync readback (color totals)");
+        private AsyncGPUReadbackRequest headContactReadbackRequest;
+        private Vector4[] headContactPositions;
+        private (float height, float slope, float offset, float width)? headContactReadbackPose;
+        private (float height, float slope, float offset, float width)? headContactPose;
+        private int headContactVersion;
+
+        private (float height, float slope, float offset, float width)? CurrentHeadContactPose =>
+            previousStampActive && !wasReleasing
+                ? (previousStampHeight, previousStampSlope, previousStampOffset, GrooveWidth) : null;
+
+        private bool HasHeadContactSample => headContactVersion == stateVersion && thermalSummaryCount == Count
+            && headContactPose.HasValue && headContactPose == CurrentHeadContactPose;
+        internal int HeadContactCount { get; private set; }
+        internal int HeadContactSolidCount { get; private set; }
+        internal float? HeadContactSolidFraction => HasHeadContactSample && HeadContactCount > 0
+            ? HeadContactSolidCount / (float)HeadContactCount : null;
 
         // Like color totals, sample the active prefix without synchronizing the running GPU each frame.
-        internal void UpdateThermalSummary()
+        internal void UpdateThermalSummary(bool measureHeadContact = false)
         {
             if (thermalReadbackPending)
             {
-                if (!thermalReadbackRequest.done) return;
+                if (!thermalReadbackRequest.done || (headContactReadbackPose.HasValue && !headContactReadbackRequest.done))
+                    return;
                 if (thermalReadbackVersion == stateVersion)
                 {
-                    if (thermalReadbackRequest.hasError)
+                    if (thermalReadbackRequest.hasError
+                        || (headContactReadbackPose.HasValue && headContactReadbackRequest.hasError))
                     {
-                        ReadThermalSummary();
+                        ReadThermalSummary(measureHeadContact);
                     }
                     else
                     {
                         thermalReadbackRequest.GetData<Vector4>().CopyTo(thermalReadback);
                         SummarizeThermalState(thermalReadbackCount);
+                        headContactPose = null;
+                        if (measureHeadContact && headContactReadbackPose.HasValue
+                            && headContactReadbackPose == CurrentHeadContactPose)
+                        {
+                            headContactReadbackRequest.GetData<Vector4>().CopyTo(headContactPositions);
+                            SummarizeHeadContact(thermalReadbackCount, headContactReadbackPose.Value);
+                        }
                     }
                 }
                 thermalReadbackPending = false;
@@ -39,21 +64,62 @@ namespace Sealingwax.Prototype
                 thermalReadbackCount = Count;
                 thermalReadbackVersion = stateVersion;
                 thermalReadbackRequest = AsyncGPUReadback.Request(ThermalState);
+                headContactReadbackPose = measureHeadContact ? CurrentHeadContactPose : null;
+                if (headContactReadbackPose.HasValue)
+                {
+                    // Queue the pose, positions and phase data at the same solver step.
+                    headContactPositions ??= new Vector4[Capacity];
+                    headContactReadbackRequest = AsyncGPUReadback.Request(Positions);
+                }
                 thermalReadbackPending = true;
             }
             else
             {
-                ReadThermalSummary();
+                ReadThermalSummary(measureHeadContact);
             }
         }
 
-        internal void ReadThermalSummary()
+        internal void ReadThermalSummary(bool measureHeadContact = false)
         {
+            // A pending, older async sample must not replace the synchronous release snapshot.
+            thermalReadbackVersion = -1;
+            headContactPose = null;
             if (Count > 0)
             {
-                using (ThermalReadbackWait.Auto()) ThermalState.GetData(thermalReadback, 0, 0, Count);
+                using var scope = ThermalReadbackWait.Auto();
+                ThermalState.GetData(thermalReadback, 0, 0, Count);
+                var pose = measureHeadContact ? CurrentHeadContactPose : null;
+                if (pose.HasValue)
+                {
+                    headContactPositions ??= new Vector4[Capacity];
+                    Positions.GetData(headContactPositions, 0, 0, Count);
+                    SummarizeHeadContact(Count, pose.Value);
+                }
             }
             SummarizeThermalState(Count);
+        }
+
+        private void SummarizeHeadContact(int count, (float height, float slope, float offset, float width) pose)
+        {
+            headContactPose = pose;
+            headContactVersion = stateVersion;
+            HeadContactCount = HeadContactSolidCount = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (!IsInHeadContactLayer(headContactPositions[i], pose.height, pose.slope, pose.offset, pose.width))
+                    continue;
+                HeadContactCount++;
+                if (thermalReadback[i].z > 0.5f) HeadContactSolidCount++;
+            }
+        }
+
+        private static bool IsInHeadContactLayer(Vector4 position, float height, float slope, float offset, float width)
+        {
+            // Match Predict's adhesion footprint, including the recessed groove ceiling.
+            float x = position.x - offset;
+            if (x * x + position.z * position.z >= StampRadius * StampRadius) return false;
+            float ceiling = height + slope * x - ParticleRadius + (Mathf.Abs(x) < width * 0.5f ? GrooveDepth : 0f);
+            return Mathf.Abs(ceiling - position.y) < HeadAdhesionRange;
         }
 
         private void SummarizeThermalState(int count)

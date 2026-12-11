@@ -5,8 +5,21 @@ using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
+    internal sealed partial class WaxFluidSimulation
+    {
+        internal ComputeBuffer ReleaseCheckVelocities => velocities;
+    }
+
     public static class WaxHeadReleaseChecks
     {
+        private const float SweepHeight = WaxFluidSimulation.ReferencePressGap;
+        private const float SweepSpeed = 22f;
+        private const int SweepSampleSteps = 6; // 0.05 seconds after reaching full pressure.
+        private const int MaximumWaitSteps = 40 * 120;
+        private const int DragObservationSteps = 12; // Observe another 0.10 s after adhesion cuts off.
+        private const float MinimumReliefRetention = 0.90f;
+        private const float MaximumReliefChange = 0.25f; // mm
+
         [MenuItem("シーリングワックス/検証/05-3 ヘッドを外す")]
         public static void Run()
         {
@@ -25,11 +38,13 @@ namespace Sealingwax.Prototype
                     CheckEarlyAndColdImprint(fluid, speed);
                 }
                 CheckCoolingTimes(fluid);
+                CheckReleaseSweep(fluid);
                 CheckBatchConservation(fluid);
                 CheckReset(fluid);
             }
             WaxSolidificationChecks.Run(); // 05-2 → 05-1 → 04-2 → 04-1 → 03-2 → 03-1 の回帰検証。
-            Debug.Log("05-3 ヘッドを外すのGPU検証に合格しました。3段階の速度、傾き・位置ずらし、液体だけの付着、早い離型の凹凸・色位置の変化、冷えた凹凸と粒子ごとの色の完全保持、設定別の冷却時間、1.5g・赤0.6g・金0.9gの保存、リセット、および既存の検証を確認済み。実際の印影・筋と描画負荷はPCの試験シーンでも確認してください。");
+            Debug.Log("05-3 GPU検証 PASS：離型基準の比較、3段階の速度、傾き・位置ずらし、液体だけの付着、"
+                + "固化部の位置と色、冷却時間、質量と色の保存、リセット、既存の回帰検証。");
         }
 
         private static void CheckLiquidContact(WaxFluidSimulation fluid, float speed, float degrees, float offset)
@@ -49,6 +64,9 @@ namespace Sealingwax.Prototype
             // 最後の1粒だけ固化。固液共存中でも固化部は引きずられない。
             fluid.ThermalState.SetData(new[] { new Vector4(25f, 1f, 1f, 0f) }, 0, 3, 1);
             fluid.Step(true, height, tilt, offset);
+            fluid.ReadThermalSummary(true);
+            Require(fluid.HeadContactCount == 3 && fluid.HeadContactSolidCount == 1,
+                "接触層の計測が下面・溝・ヘッドの円形範囲と一致しません。");
             float raised = height + speed * WaxFluidSimulation.StepSeconds;
             fluid.Step(true, raised, tilt, offset);
             Vector4[] withoutAdhesion = Positions(fluid);
@@ -142,15 +160,15 @@ namespace Sealingwax.Prototype
                 height = Mathf.MoveTowards(height, 2.3f, speed * WaxFluidSimulation.StepSeconds);
                 fluid.Step(true, height, 0f);
             }
-            fluid.ReadThermalSummary();
-            Require(!fluid.CanReleaseHead, "冷却前から全粒子が固化しています。");
+            fluid.ReadThermalSummary(true);
+            Require(!fluid.CanReleaseHead, "冷却前から離型可になっています。");
             float wait = 0f;
             // 仮の検証上限40秒・計測刻み0.5秒。表示の目安と同じ判定を使う。
             for (int sample = 0; sample < 80 && !fluid.CanReleaseHead; sample++)
             {
                 for (int step = 0; step < 60; step++) fluid.Step(true, height, 0f);
                 wait += 60 * WaxFluidSimulation.StepSeconds;
-                fluid.ReadThermalSummary();
+                fluid.ReadThermalSummary(true);
             }
             Require(fluid.CanReleaseHead && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
                 "自然冷却後に離型の目安に達しません。");
@@ -201,11 +219,153 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private static void CheckReleaseSweep(WaxFluidSimulation fluid)
+        {
+            fluid.ResetSolidificationTrial();
+            Vector4[] points = Positions(fluid);
+            var colors = new int[points.Length];
+            for (int i = 0; i < colors.Length; i++)
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+
+            float threshold = WaxFluidSimulation.DefaultHeadReleaseSolidFraction;
+            Debug.Log($"05-3 比較条件：1.5g、初温80℃、水平、隙間 {SweepHeight:F1}mm、"
+                + $"上昇 {SweepSpeed:F0}mm/s、待ち時間刻み {SweepSampleSteps * WaxFluidSimulation.StepSeconds:F2}秒。"
+                + $"離型 PASS：3断面以上で凸部あり、断面数を保持、高さ保持率 {MinimumReliefRetention:P0} 以上、"
+                + $"高さ変化 {MaximumReliefChange:F2}mm 以下、接触液体なし、液体上昇と付着あり／なしの差がそれぞれ "
+                + $"{WaxFluidSimulation.HeadAdhesionTravel:F1}mm 以下。");
+
+            bool allPassed = true;
+            foreach (WaxKind wax in new[] { WaxKind.Tenacious, WaxKind.Runny })
+            foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
+            {
+                bool hotFailed = true;
+                if (wax == WaxKind.Tenacious)
+                {
+                    hotFailed = !MeasureRelease(fluid, points, colors, wax, substrate, 0f, false, "冷却前").clean;
+                    MeasureRelease(fluid, points, colors, wax, substrate, 0.50f, false, "全体50%");
+                    MeasureRelease(fluid, points, colors, wax, substrate, 0.75f, false, "全体75%");
+                    MeasureRelease(fluid, points, colors, wax, substrate, 0f, true, "接触層のみ");
+                }
+                MeasureRelease(fluid, points, colors, wax, substrate, threshold - 0.01f, true, "既定値の1ポイント下");
+                var early = MeasureRelease(fluid, points, colors, wax, substrate, threshold, true, "既定値");
+                var fullySolid = MeasureRelease(fluid, points, colors, wax, substrate, 1f, true, "全体100%");
+                float saved = fullySolid.wait - early.wait;
+                bool passed = hotFailed && early.clean && fullySolid.clean && saved > 0f;
+                allPassed &= passed;
+                Debug.Log($"05-3 {wax}/{substrate} {(passed ? "PASS" : "FAIL")}："
+                    + $"待ち時間 {early.wait:F2}秒（新基準）／{fullySolid.wait:F2}秒（100%）／短縮 {saved:F2}秒。");
+            }
+            fluid.SetHeadReleaseSolidFraction(threshold);
+            Require(allPassed, "冷却前・既定値・100%の離型判定、または待ち時間の短縮が期待と異なります。");
+        }
+
+        private static (float wait, bool clean) MeasureRelease(WaxFluidSimulation fluid, Vector4[] points, int[] colors,
+            WaxKind wax, WaxBaseKind substrate, float target, bool useReleaseCriterion, string label)
+        {
+            Prepare(fluid, points, colors, WaxThermalModel.InitialWaxTemperature);
+            fluid.SetWaxKind(wax);
+            fluid.SetBaseKind(substrate);
+            fluid.Step(true, SweepHeight, 0f);
+            fluid.SetHeadReleaseSolidFraction(target);
+            int waitSteps = 0;
+            while (true)
+            {
+                fluid.ReadThermalSummary(true);
+                if (useReleaseCriterion ? fluid.CanReleaseHead : fluid.SolidFraction >= target) break;
+                Require(waitSteps < MaximumWaitSteps, $"05-3 {wax}/{substrate} {label} FAIL：40秒以内に基準未到達。");
+                for (int step = 0; step < SweepSampleSteps; step++) fluid.Step(true, SweepHeight, 0f);
+                waitSteps += SweepSampleSteps;
+            }
+
+            float wait = waitSteps * WaxFluidSimulation.StepSeconds;
+            float solid = fluid.SolidFraction;
+            int contact = fluid.HeadContactCount;
+            int solidContact = fluid.HeadContactSolidCount;
+            if (useReleaseCriterion && solid < 1f)
+            {
+                fluid.SetHeadReleaseSolidFraction(1f);
+                Require(!fluid.CanReleaseHead, "100%設定で未固化の蝋が離型可になっています。");
+                fluid.SetHeadReleaseSolidFraction(target);
+            }
+            var before = WaxImprintProfile.Read(fluid, 0f, 0f);
+            Vector4[] start = Positions(fluid);
+            int[] startColors = Colors(fluid);
+            var thermal = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            if (target == 0f && !useReleaseCriterion)
+                Require(!fluid.CanReleaseHead && solid == 0f, "冷却前の押印が離型可になっています。");
+            var speeds = new Vector4[fluid.Count];
+            fluid.ReleaseCheckVelocities.GetData(speeds, 0, 0, speeds.Length);
+
+            int observedSteps = Mathf.CeilToInt(WaxFluidSimulation.HeadAdhesionTravel
+                / (SweepSpeed * WaxFluidSimulation.StepSeconds)) + DragObservationSteps;
+            var positions = new Vector4[fluid.Count];
+            var liftTrace = new float[observedSteps * fluid.Count];
+            float rise = 0f;
+            float height = SweepHeight;
+            for (int step = 0; height < WaxFluidDemo.RaisedStampHeight; step++)
+            {
+                height = LiftStep(fluid, height, SweepSpeed, true);
+                if (step >= observedSteps) continue;
+                fluid.Positions.GetData(positions, 0, 0, positions.Length);
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    float verticalRise = positions[i].y - start[i].y;
+                    liftTrace[step * positions.Length + i] = verticalRise;
+                    if (thermal[i].z < 0.5f) rise = Mathf.Max(rise, verticalRise);
+                }
+            }
+            for (int step = 0; step < 120; step++) fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            var after = WaxImprintProfile.Read(fluid, 0f, 0f);
+            var final = Positions(fluid);
+            var finalColors = Colors(fluid);
+            for (int i = 0; i < final.Length; i++)
+            {
+                if (thermal[i].z < 0.5f) continue;
+                Same(start[i], final[i], "離型時に固化していた粒子が移動しました。");
+                Require(startColors[i] == finalColors[i], "離型時に固化していた粒子の色が変わりました。");
+            }
+            CheckBatchTotals(fluid);
+
+            float drag = 0f;
+            if (solid < 1f)
+            {
+                // Replay from the same particle state. With open groove ends and this gap,
+                // the releasing flag only affects adhesion during upward motion in this trial.
+                fluid.Reset();
+                fluid.Positions.SetData(start);
+                fluid.ReleaseCheckVelocities.SetData(speeds);
+                fluid.ThermalState.SetData(thermal);
+                fluid.RedUnits.SetData(startColors);
+                height = SweepHeight;
+                for (int step = 0; step < observedSteps; step++)
+                {
+                    height = LiftStep(fluid, height, SweepSpeed, false);
+                    fluid.Positions.GetData(positions, 0, 0, positions.Length);
+                    for (int i = 0; i < positions.Length; i++)
+                        if (thermal[i].z < 0.5f)
+                            drag = Mathf.Max(drag, liftTrace[step * positions.Length + i] - (positions[i].y - start[i].y));
+                }
+            }
+
+            float retained = before.MeanHeight > 0f ? after.MeanHeight / before.MeanHeight : 0f;
+            bool clean = before.Detected && after.RaisedSections >= before.RaisedSections
+                && retained >= MinimumReliefRetention && Mathf.Abs(after.MeanHeight - before.MeanHeight) <= MaximumReliefChange
+                && contact > 0 && solidContact == contact
+                && rise <= WaxFluidSimulation.HeadAdhesionTravel && drag <= WaxFluidSimulation.HeadAdhesionTravel;
+            Debug.Log($"05-3 {wax}/{substrate} {label}：離型 {(clean ? "PASS" : "FAIL")}／待ち {wait:F3}秒／固化 {solid:P2}、"
+                + $"接触層 {solidContact}/{contact}／凸部 {before.MeanHeight:F3}→{after.MeanHeight:F3}mm（{retained:P1}、"
+                + $"{before.RaisedSections}→{after.RaisedSections}断面）／液体の最大上昇 {rise:F3}mm／付着による上昇差 {drag:F3}mm。");
+            return (wait, clean);
+        }
+
         private static void CheckReset(WaxFluidSimulation fluid)
         {
             fluid.ResetMelting();
-            fluid.ReadThermalSummary();
+            fluid.SetHeadReleaseSolidFraction(0f);
+            fluid.ReadThermalSummary(true);
             Require(!fluid.CanReleaseHead && fluid.Count == 0, "空のスプーンが離型可になっています。");
+            fluid.SetHeadReleaseSolidFraction(WaxFluidSimulation.DefaultHeadReleaseSolidFraction);
             // 仮のリセット試験: 既存の2.3 mmの隙間から0.1 / 0.2 mmだけ上げる。
             var point = new[] { new Vector4(6f, 2.3f - WaxFluidSimulation.ParticleRadius, 0f, 1f) };
             Prepare(fluid, point, new[] { WaxParticleColor.Units }, 80f);
@@ -230,11 +390,14 @@ namespace Sealingwax.Prototype
 
         private static void Lift(WaxFluidSimulation fluid, float height, float speed)
         {
-            while (height < 28f)
-            {
-                height = Mathf.MoveTowards(height, 28f, speed * WaxFluidSimulation.StepSeconds);
-                fluid.Step(height < 28f, height, 0f, 0f, true);
-            }
+            while (height < WaxFluidDemo.RaisedStampHeight) height = LiftStep(fluid, height, speed, true);
+        }
+
+        private static float LiftStep(WaxFluidSimulation fluid, float height, float speed, bool releasing)
+        {
+            height = Mathf.MoveTowards(height, WaxFluidDemo.RaisedStampHeight, speed * WaxFluidSimulation.StepSeconds);
+            fluid.Step(height < WaxFluidDemo.RaisedStampHeight, height, 0f, 0f, releasing);
+            return height;
         }
 
         private static float Relief(Vector4[] points) => points[1].y - (points[0].y + points[2].y) * 0.5f;

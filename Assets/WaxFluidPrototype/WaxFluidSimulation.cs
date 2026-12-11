@@ -88,6 +88,8 @@ namespace Sealingwax.Prototype
         private bool previousStampActive;
         private bool wasReleasing;
         private float previousStampHeight;
+        private float previousStampSlope;
+        private float previousStampOffset;
         private float headReleaseTravel;
         private int particleGroups;
         private int previousGridCount;
@@ -134,8 +136,15 @@ namespace Sealingwax.Prototype
         internal int ThermalPouredCount { get; private set; }
         internal int SolidCount { get; private set; }
         internal float SolidFraction => Count > 0 ? SolidCount / (float)Count : 0f;
-        // 仮の保守的な離型目安は固化100%。05-2 の固定位置・色をそのまま保持できる。
-        internal bool CanReleaseHead => Count > 0 && SolidCount == Count;
+        // In the 1.5 g sweep, 97% with solid contact lost a relief section for Runny on silicone.
+        // 98% kept all five sections in both waxes on both substrates and saved 0.20–0.75 s.
+        internal const float DefaultHeadReleaseSolidFraction = 0.98f;
+        internal float HeadReleaseSolidFraction { get; private set; } = DefaultHeadReleaseSolidFraction;
+        // A partial-solid release requires a sample at the current 05-3 head pose.
+        internal bool CanReleaseHead => Count > 0 && (SolidCount == Count || (HeadReleaseSolidFraction < 1f
+            && SolidFraction >= HeadReleaseSolidFraction && HeadContactSolidFraction == 1f));
+
+        internal void SetHeadReleaseSolidFraction(float fraction) => HeadReleaseSolidFraction = Mathf.Clamp01(fraction);
         internal int ReheatSide { get; private set; }
         internal bool IsSolidificationTrial { get; private set; }
         internal long ExpectedRedUnits { get; private set; }
@@ -270,6 +279,8 @@ namespace Sealingwax.Prototype
             float adhesionLift = Mathf.Min(lift, Mathf.Max(0f, HeadAdhesionTravel - headReleaseTravel));
             headReleaseTravel += lift;
             previousStampHeight = stampHeight;
+            previousStampSlope = Mathf.Tan(stampTiltRadians);
+            previousStampOffset = stampOffset;
             previousStampActive = active;
             wasReleasing = releasing;
             if (Count == 0)
@@ -279,7 +290,7 @@ namespace Sealingwax.Prototype
             using var stepScope = StepMarker.Auto();
             solver.SetInt("_StampActive", active ? 1 : 0);
             solver.SetFloat("_StampHeight", stampHeight);
-            solver.SetFloat("_StampSlope", Mathf.Tan(stampTiltRadians));
+            solver.SetFloat("_StampSlope", previousStampSlope);
             solver.SetFloat("_StampOffset", stampOffset);
             SetTrappedAirPressureForStep(active && !releasing);
             solver.SetFloat("_HeadLift", lift);

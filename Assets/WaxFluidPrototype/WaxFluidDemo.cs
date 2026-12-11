@@ -220,7 +220,7 @@ namespace Sealingwax.Prototype
                 fluid.UpdatePouredCount();
             }
             fluid.UpdateColorTotals();
-            fluid.UpdateThermalSummary();
+            fluid.UpdateThermalSummary(pressed && fullPressAt >= 0f && !DoublePressActive);
             fluid.UpdateBubbleSummary();
             UpdateTrappedAirMeasurements();
             Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);

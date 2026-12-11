@@ -7,6 +7,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private readonly PanelText<float> releaseSpeedText = new();
+        private readonly PanelText<float> releaseThresholdText = new();
         private readonly PanelText<(double time, bool paused)> meltingElapsedText = new();
         private readonly PanelText<float> stirringSpeedText = new();
         private readonly PanelText<float> spoonTiltText = new();
@@ -58,6 +59,9 @@ namespace Sealingwax.Prototype
                 releaseSpeedIndex = (releaseSpeedIndex + 1) % PressSpeeds.Length;
                 ResetMeasurements();
             }
+            float threshold = DrawTuningSlider(releaseThresholdText.Get(fluid.HeadReleaseSolidFraction,
+                static v => $"離型に必要な全体固化率 {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
+            fluid.SetHeadReleaseSolidFraction(Mathf.Round(threshold * 100f) / 100f);
             GUI.enabled = enabled && !pressed && !releasing && fullPressAt >= 0f && fluid.CanReleaseHead;
             if (DrawButton("固まった刻印の凹凸を計測"))
             {
