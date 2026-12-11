@@ -15,7 +15,6 @@ namespace Sealingwax.Prototype
         // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
         internal const float MeltingTemperature = WaxThermalModel.MeltingTemperature;
-        internal const float HeaterTemperature = WaxThermalModel.HeaterTemperature;
         private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
 
         private readonly int[] remaining = new int[BeadsPerBatch];
@@ -23,6 +22,8 @@ namespace Sealingwax.Prototype
 
         internal bool HasBatch { get; private set; }
         internal bool Heating { get; set; }
+        internal float TemperatureLimit { get; set; } = WaxThermalModel.DefaultTemperatureLimit;
+        internal float HeatingExchange { get; set; } = WaxThermalModel.DefaultSpoonHeatingExchange;
         internal float Temperature { get; private set; } = AmbientTemperature;
         internal float SpoonTemperature { get; private set; } = AmbientTemperature;
         internal decimal InputGrams => HasBatch ? BeadsPerBatch * GramsPerBead : 0m;
@@ -73,10 +74,12 @@ namespace Sealingwax.Prototype
                 return;
             }
             // 仮: ヒーター→スプーン→ビーズ。スプーンを加熱・冷却してから接触熱を伝える。
-            float target = Heating ? HeaterTemperature : AmbientTemperature;
-            float rate = Heating ? WaxThermalModel.SpoonHeatingExchange : WaxThermalModel.SpoonCoolingExchange;
-            SpoonTemperature = target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds);
-            Temperature = WaxThermalModel.Exchange(Temperature, SpoonTemperature, WaxThermalModel.SpoonExchange, seconds);
+            float target = Heating ? TemperatureLimit : AmbientTemperature;
+            float rate = Heating ? HeatingExchange : WaxThermalModel.SpoonCoolingExchange;
+            SpoonTemperature = Math.Min(TemperatureLimit,
+                target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds));
+            Temperature = Math.Min(TemperatureLimit,
+                WaxThermalModel.Exchange(Temperature, SpoonTemperature, WaxThermalModel.SpoonExchange, seconds));
             // 仮: 加熱を止めると融解も止める。液体の再凝固は後続タスクで扱う。
             if (!HasBatch || !Heating || Temperature < MeltingTemperature)
             {

@@ -11,8 +11,9 @@ namespace Sealingwax.Prototype
         // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
         internal const float AmbientTemperature = 25f;
         internal const float MeltingTemperature = 60f;
-        internal const float HeaterTemperature = 100f;
         internal const float InitialWaxTemperature = 80f;
+        internal const float DefaultTemperatureLimit = 85f;
+        internal const float MaximumTemperatureLimit = 100f;
         internal const float ReferenceTemperature = 80f;
         internal const float ViscosityTemperatureScale = 20f;
         internal const float MinimumViscosity = 0.03f;
@@ -20,13 +21,12 @@ namespace Sealingwax.Prototype
         internal const float AirExchange = 0.035f;
         internal const float SpoonExchange = 1f;
         internal const float HeadExchange = 0.8f;
-        internal const float SpoonHeatingExchange = 0.9f;
+        internal const float DefaultSpoonHeatingExchange = 0.6f;
         internal const float SpoonCoolingExchange = 0.2f;
         // 仮: 50℃以下で固定、60℃以上で再流動。中間温度では直前の相を保ち、ちらつきを防ぐ。
         internal const float SolidificationTemperature = 50f;
         internal const float RemeltingTemperature = MeltingTemperature;
-        // 仮: 片面ヒーターの温度 (℃) と熱交換速度 (/秒)。直接照射する半分だけに適用する。
-        internal const float ReheatTemperature = 100f;
+        // 仮: 片面ヒーターの熱交換速度 (/秒)。直接照射する半分だけに適用する。
         internal const float ReheatExchange = 3f;
         // 仮の押印温度帯。操作を制限せず、固化判定にも使わない。
         internal const float StampReadyMaximum = 75f;

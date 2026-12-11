@@ -23,7 +23,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(float spoon, float beads)> spoonTemperatureText = new();
         private readonly PanelText<(float temperature, float viscosity)> waxTemperatureText = new();
         private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
-        private readonly PanelText<int> reheatText = new();
+        private readonly PanelText<(int side, float limit)> reheatText = new();
         private readonly PanelText<(float temperature, string readiness)> pouredTemperatureText = new();
         private readonly PanelText<(decimal input, decimal solid, int count, int poured, int solidCount, float temperature, bool heating, bool paused)> meltingMassText = new();
         private readonly PanelText<(long red, long total, long error)> colorTotalsText = new();
@@ -87,8 +87,8 @@ namespace Sealingwax.Prototype
             DrawLabel(solidificationText.Get((fluid.SolidCount, fluid.Count, fluid.SolidFraction),
                 static v => $"固化 {v.solid:N0}／{v.count:N0} 粒子（{v.fraction:P1}）"));
             DrawLabel(ThermalThresholdsText);
-            DrawLabel(reheatText.Get(fluid.ReheatSide, static side =>
-                $"片面温め直し：{(side == 0 ? "切" : side < 0 ? "左半分" : "右半分")}／熱源 {WaxThermalModel.ReheatTemperature:F0}℃（仮）"));
+            DrawLabel(reheatText.Get((fluid.ReheatSide, fluid.TemperatureLimit), static v =>
+                $"片面温め直し：{(v.side == 0 ? "切" : v.side < 0 ? "左半分" : "右半分")}／熱源 {v.limit:F1}℃（仮）"));
             DrawLabel("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。\n"
                 + "ヘッドは位置指定の試験です。固化部の反力・破断は扱わず、重なる場合があります。\n"
                 + "粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
@@ -182,7 +182,7 @@ namespace Sealingwax.Prototype
                 decimal poured = pouredCount * WaxBeadMelting.GramsPerParticle;
                 Debug.Log($"[WaxFluid 03-2] {reason}\n"
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
-                    + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F1}rad/s\n")
+                    + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F2}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
             }
             else
@@ -204,7 +204,7 @@ namespace Sealingwax.Prototype
             {
                 mode = "raymarch";
                 string blurMode = densityRenderer.UseEdgePreservingBlur ? "bilateral" : "isotropic";
-                surfaceSettings = FormattableString.Invariant($"density_threshold={densityRenderer.DensityThreshold:F2} raymarch_steps={densityRenderer.RaymarchSteps} blur_strength={densityRenderer.BlurStrength:F2} blur_radius_mm={densityRenderer.BlurRadius:F3}\n");
+                surfaceSettings = FormattableString.Invariant($"density_threshold={densityRenderer.DensityThreshold:F2} raymarch_steps={densityRenderer.RaymarchSteps} blur_strength={densityRenderer.BlurStrength:F2} blur_radius_mm={densityRenderer.BlurRadius:F3} color_smoothing={densityRenderer.ColorSmoothing:F2}\n");
                 surfaceSettings += FormattableString.Invariant($"blur_mode={blurMode} edge_preservation_strength={densityRenderer.EdgePreservationStrength:F2}\n");
                 surfaceSettings += FormattableString.Invariant($"rim_rounding={densityRenderer.UseRimRounding} rim_width_mm={densityRenderer.RimWidth:F2} rim_strength={densityRenderer.RimStrength:F2}\n");
             }
@@ -215,6 +215,7 @@ namespace Sealingwax.Prototype
             }
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
+                + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F0} stamp_offset_mm={stampOffset:F0} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")

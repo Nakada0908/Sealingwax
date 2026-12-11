@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
+        internal const float DefaultColorSmoothing = 1f;
         internal const float DefaultEdgePreservationStrength = 0.25f;
         internal const float MinRimWidth = WaxFluidSimulation.Spacing;
         internal const float MaxRimWidth = WaxFluidSimulation.Spacing * 4f;
@@ -37,6 +38,7 @@ namespace Sealingwax.Prototype
         internal int RaymarchSteps { get; set; } = 64;
         internal float BlurRadius { get; set; } = DefaultBlurRadius;
         internal float BlurStrength { get; set; } = DefaultBlurStrength;
+        internal float ColorSmoothing { get; set; } = DefaultColorSmoothing;
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -101,6 +103,7 @@ namespace Sealingwax.Prototype
             if (count == 0) return;
 
             pass.ParticleCount = count;
+            pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -149,6 +152,7 @@ namespace Sealingwax.Prototype
             private float rimStrength;
 
             internal int ParticleCount { get; set; }
+            internal float ColorSmoothing { get; set; }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -204,6 +208,7 @@ namespace Sealingwax.Prototype
                 internal int Kernel;
                 internal int Count;
                 internal float BlurRadius;
+                internal float ColorSmoothing;
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer RedUnits;
                 internal BufferHandle Grid;
@@ -308,6 +313,7 @@ namespace Sealingwax.Prototype
                 {
                     SetVolumeData(data, splatKernel, grid, density, colorWeight, redWeight);
                     data.Count = ParticleCount;
+                    data.ColorSmoothing = ColorSmoothing;
                     data.Positions = positions;
                     data.RedUnits = redUnits;
                     builder.UseBuffer(grid, AccessFlags.Read);
@@ -321,6 +327,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeIntParam(field.Compute, "_ParticleCount", field.Count);
                         cmd.SetComputeFloatParam(field.Compute, "_SplatRadius", SplatRadius);
                         cmd.SetComputeFloatParam(field.Compute, "_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
+                        cmd.SetComputeFloatParam(field.Compute, "_ColorSmoothing", field.ColorSmoothing);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxPositions", field.Positions);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, "_WaxRedUnits", field.RedUnits);
                         cmd.DispatchCompute(field.Compute, field.Kernel, (field.Count + 127) / 128, 1, 1);

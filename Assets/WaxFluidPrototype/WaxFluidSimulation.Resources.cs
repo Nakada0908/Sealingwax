@@ -71,8 +71,8 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_MaximumViscosity", WaxThermalModel.MaximumViscosity);
             solver.SetFloat("_SolidificationTemperature", WaxThermalModel.SolidificationTemperature);
             solver.SetFloat("_RemeltingTemperature", WaxThermalModel.RemeltingTemperature);
-            solver.SetFloat("_ReheatTemperature", WaxThermalModel.ReheatTemperature);
             solver.SetFloat("_ReheatExchange", WaxThermalModel.ReheatExchange);
+            SetTemperatureLimit(TemperatureLimit);
             SetWaxKind(Kind);
             SetBaseKind(BaseKind);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
@@ -88,16 +88,17 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StirrerRadius", StirrerRadius);
             solver.SetFloat("_StirrerLength", StirrerLength);
             solver.SetFloat("_StirrerDrag", StirrerDrag);
-            // 仮: 静止時は筋を残す弱い拡散 (/秒)、動く棒の近くでの追加交換速度 (/秒)。
-            solver.SetFloat("_ColorDiffusion", 0.02f);
-            solver.SetFloat("_ColorStirring", 12f);
+            SetSpoonCorrectionDamping(SpoonCorrectionDamping);
+            SetColorExchange(ColorDiffusion, ColorStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_ThermalState", ThermalState));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
             applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
-            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState), ("_PourCount", pourCount), ("_ColorDelta", colorDelta));
+            calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted),
+                ("_Scratch", scratch), ("_Velocities", velocities), ("_ThermalState", ThermalState),
+                ("_PourCount", pourCount), ("_ColorDelta", colorDelta));
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),

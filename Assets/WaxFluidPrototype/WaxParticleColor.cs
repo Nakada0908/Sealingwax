@@ -8,6 +8,9 @@ namespace Sealingwax.Prototype
         // 24 fraction bits also let the very weak idle diffusion exchange sub-visible amounts.
         // Individual values are exactly representable as floats; CPU totals use long.
         internal const int Units = 1 << 24;
+        // 仮: 静止時の拡散と、棒の付近で加算する交換速度 (/秒)。
+        internal const float DefaultDiffusion = 0.005f;
+        internal const float DefaultStirringExchange = 6f;
         // 仮: 表示・検証の許容差 (g)。交換自体は整数の加減算で総量を厳密に保存する。
         internal const decimal ToleranceGrams = 0.000001m;
         // 仮の表示色（赤／金）。

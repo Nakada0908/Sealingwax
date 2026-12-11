@@ -16,6 +16,7 @@ float _VoxelSize;
 float _SplatRadius;
 float _InverseRestDensity;
 float _WaxColorUnitInverse;
+float _ColorSmoothing;
 float3 _BlurAxis;
 float _BlurRadius;
 float _BlurStrength;
@@ -120,9 +121,11 @@ void SplatParticles(uint id : SV_DispatchThreadID)
         float weight = falloff * falloff * falloff;
         uint density = (uint)round(weight * FixedScale);
         if (density == 0) continue;
-        // Square most of the kernel for a narrower color footprint. The small broad
-        // component keeps color defined on the outer surface of an isolated particle.
-        uint colorWeight = max(1u, (uint)round(density * (0.0625 + 0.9375 * weight)));
+        // Blend more neighbors' colors within the same support, including at the surface.
+        // Total and red weights use the same kernel; the density used for relief stays separate.
+        float narrowWeight = density * (0.0625 + 0.9375 * weight);
+        float broadWeight = falloff * falloff * FixedScale;
+        uint colorWeight = max(1u, (uint)round(lerp(narrowWeight, broadWeight, _ColorSmoothing)));
         InterlockedAdd(_DensitySum[voxel], density);
         InterlockedAdd(_ColorWeightSum[voxel], colorWeight);
         InterlockedAdd(_RedWeightSum[voxel], (uint)round(colorWeight * red));

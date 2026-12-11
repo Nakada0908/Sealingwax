@@ -14,7 +14,7 @@ namespace Sealingwax.Prototype
             // Existing menus form a regression chain: 04-2 → 04-1 → 03-2 → 03-1.
             WaxParticleColorChecks.RunMarbleSurface();
             CheckTemperatureAndViscosity();
-            Debug.Log("05-1 温度と粘度の検証に合格しました。GPUの温度・粘度式、同温度での流動差、スプーン・土台・ヘッドの接触、土台ごとの押印温度帯までの時間、温度の引き継ぎと再実行、全設定の1.5g・赤0.6g・金0.9g、および03-1～04-2を確認済み。広がり方と押印形状の差は試験シーンでも確認してください。");
+            Debug.Log("05-1 温度と粘度の検証に合格しました。加熱時の温度上限、GPUの温度・粘度式、同温度での流動差、スプーン・土台・ヘッドの接触、土台ごとの押印温度帯までの時間、温度の引き継ぎと再実行、全設定の1.5g・赤0.6g・金0.9g、および03-1～04-2を確認済み。広がり方と押印形状の差は試験シーンでも確認してください。");
         }
 
         internal static void CheckTemperatureAndViscosity()
@@ -25,6 +25,7 @@ namespace Sealingwax.Prototype
             fluid.Initialize(shader);
             CheckViscosityAndFlow(fluid);
             CheckContacts(fluid);
+            CheckTemperatureLimit(fluid);
             CheckCoolingWindow(fluid);
             CheckBatchConservation(fluid);
         }
@@ -95,6 +96,32 @@ namespace Sealingwax.Prototype
             Require(marble.begin < silicone.begin && marble.end - marble.begin < silicone.end - silicone.begin,
                 "大理石とシリコンマットで押せるまでの時間・押印温度帯の長さが変わりません。");
             Debug.Log($"05-1 仮の単粒子接触試験：大理石の押印目安 {marble.begin:F3}～{marble.end:F3}秒、シリコンマット {silicone.begin:F3}～{silicone.end:F3}秒。実物の秒数ではありません。");
+        }
+
+        private static void CheckTemperatureLimit(WaxFluidSimulation fluid)
+        {
+            const float lowerLimit = WaxThermalModel.InitialWaxTemperature;
+            var beads = new WaxBeadMelting { Heating = true };
+            for (int step = 0; step < 3600; step++) beads.Step(WaxFluidSimulation.StepSeconds, null);
+            Require(beads.Temperature > WaxBeadMelting.MeltingTemperature
+                && beads.Temperature <= WaxThermalModel.DefaultTemperatureLimit
+                && beads.SpoonTemperature <= WaxThermalModel.DefaultTemperatureLimit,
+                "加熱を続けるとビーズかスプーンが温度上限を外れます。");
+            beads.TemperatureLimit = lowerLimit;
+            beads.Step(WaxFluidSimulation.StepSeconds, null);
+            Require(beads.Temperature <= lowerLimit && beads.SpoonTemperature <= lowerLimit,
+                "加熱中に上限を下げてもビーズやスプーンの温度に反映されません。");
+
+            fluid.ResetMelting();
+            var position = new Vector4(0f, WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius, 0f, 0f);
+            Require(fluid.TryAppendParticles(new[] { position }, 1, null, 120f)
+                && ReadTemperature(fluid) == WaxThermalModel.DefaultTemperatureLimit,
+                "液体の投入時に既定の温度上限が反映されません。");
+            fluid.SetSpoonTemperature(120f);
+            fluid.SetTemperatureLimit(lowerLimit);
+            fluid.Step(false, 28f, 0f);
+            Require(ReadTemperature(fluid) <= lowerLimit, "液体の熱更新に新しい上限が反映されません。");
+            fluid.SetTemperatureLimit(WaxThermalModel.DefaultTemperatureLimit);
         }
 
         private static (float begin, float end) CoolingWindow(WaxFluidSimulation fluid, WaxBaseKind kind)
