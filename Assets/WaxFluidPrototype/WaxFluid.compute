@@ -620,7 +620,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;
     _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, thermal.w);
-    // 仮の無次元粘度。相は別成分で管理し、粒子の量・色を変更しない。
+    // 仮の無次元粘度。基準粘度と温度スケールは蝋の種類ごとに設定する。
     _Viscosity[id] = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - temperature)
         / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
 }

@@ -171,6 +171,7 @@ namespace Sealingwax.Prototype
         {
             Kind = kind;
             solver.SetFloat("_ReferenceViscosity", WaxThermalModel.ReferenceViscosity(kind));
+            solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale(kind));
             // Recompute from the last sample as well when switching while paused.
             SummarizeThermalState(thermalSummaryCount);
         }

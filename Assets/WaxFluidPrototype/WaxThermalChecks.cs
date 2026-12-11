@@ -29,6 +29,7 @@ namespace Sealingwax.Prototype
             CheckTemperatureLimit(fluid);
             CheckCoolingWindow(fluid);
             CheckBatchConservation(fluid);
+            CheckViscosityCurve(fluid);
         }
 
         [MenuItem("シーリングワックス/検証/05-1 熱モデル（外側から冷える）")]
@@ -314,6 +315,28 @@ namespace Sealingwax.Prototype
             float coldTravel = StirAndRelease(fluid, WaxKind.Runny, 55f, out _, out float coldViscosity);
             Require(coldViscosity > runnyViscosity && coldTravel < runnyTravel,
                 "同じ蝋を冷やしても粘度と流れにくさが増しません。");
+        }
+
+        private static void CheckViscosityCurve(WaxFluidSimulation fluid)
+        {
+            foreach (WaxKind kind in new[] { WaxKind.Tenacious, WaxKind.GlitterTenacious, WaxKind.Runny })
+            {
+                bool runny = kind == WaxKind.Runny;
+                CheckViscositySample(fluid, kind, 74f, runny ? 0.216f : 0.697f);
+                CheckViscositySample(fluid, kind, 72.5f, runny ? 0.233f : 0.724f);
+            }
+        }
+
+        private static void CheckViscositySample(WaxFluidSimulation fluid, WaxKind kind, float target, float expected)
+        {
+            float modeled = WaxThermalModel.ViscosityAt(target, kind);
+            float travel = StirAndRelease(fluid, kind, target, out float temperature, out float measured);
+            bool pass = Mathf.Abs(modeled - expected) < 0.0005f;
+            string report = $"[05-1 粘度曲線] {(pass ? "PASS" : "FAIL")} {kind} / "
+                + $"CPU {target:F1}℃ μ={modeled:F6}（期待値 {expected:F3}）、"
+                + $"GPU {temperature:F3}℃ μ={measured:F6}、撹拌後の移動 {travel:F4}mm";
+            Require(pass, report);
+            Debug.Log(report);
         }
 
         private static float StirAndRelease(WaxFluidSimulation fluid, WaxKind kind, float temperature,

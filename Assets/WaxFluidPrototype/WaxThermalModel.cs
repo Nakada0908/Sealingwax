@@ -15,7 +15,8 @@ namespace Sealingwax.Prototype
         internal const float DefaultTemperatureLimit = 85f;
         internal const float MaximumTemperatureLimit = 100f;
         internal const float ReferenceTemperature = 80f;
-        internal const float ViscosityTemperatureScale = 20f;
+        private const float RunnyViscosityTemperatureScale = 20f;
+        private const float TenaciousViscosityTemperatureScale = 40f;
         internal const float MinimumViscosity = 0.03f;
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
@@ -41,10 +42,13 @@ namespace Sealingwax.Prototype
 
         internal static float ReferenceViscosity(WaxKind kind) => kind == WaxKind.Runny ? 0.16f : 0.60f;
 
-        // 仮: μ(T) = clamp(μ80 × exp((80 - T) / 20), 0.03, 0.94)。GPU と同じ式。
+        internal static float ViscosityTemperatureScale(WaxKind kind) => kind == WaxKind.Runny
+            ? RunnyViscosityTemperatureScale : TenaciousViscosityTemperatureScale;
+
+        // 仮: μ(T) = clamp(μ80 × exp((80 - T) / scale), 0.03, 0.94)。GPU と同じ式。
         internal static float ViscosityAt(float temperature, WaxKind kind) => (float)Math.Max(MinimumViscosity,
             Math.Min(MaximumViscosity, ReferenceViscosity(kind)
-                * Math.Exp((ReferenceTemperature - temperature) / ViscosityTemperatureScale)));
+                * Math.Exp((ReferenceTemperature - temperature) / ViscosityTemperatureScale(kind))));
 
         // 同時に接する室温・接触物への Newton 冷却を解析積分し、固定ステップでも行き過ぎない。
         internal static float Exchange(float temperature, float contactTemperature, float contactRate, float seconds)

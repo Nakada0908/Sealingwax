@@ -70,7 +70,6 @@ namespace Sealingwax.Prototype
             // 05-1 の接触判定幅 (mm) は解像度変更前の物理距離を維持する。
             solver.SetFloat("_ThermalContactRange", PreviousSpacing);
             solver.SetFloat("_ViscosityReferenceTemperature", WaxThermalModel.ReferenceTemperature);
-            solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale);
             solver.SetFloat("_MinimumViscosity", WaxThermalModel.MinimumViscosity);
             solver.SetFloat("_MaximumViscosity", WaxThermalModel.MaximumViscosity);
             solver.SetFloat("_SolidificationTemperature", WaxThermalModel.SolidificationTemperature);
