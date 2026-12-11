@@ -176,6 +176,7 @@ namespace Sealingwax.Prototype
                         DrawLabel("十分／少量を選ぶと従来の試験に戻ります。");
                     }
                     GUILayout.Space(4f);
+                    DrawThinSheetControls();
                     DrawStampWorkControls();
                     DrawSurfaceCoatingControls();
                     DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));

@@ -49,6 +49,7 @@ namespace Sealingwax.Prototype
         internal float GlitterAuroraShift { get; set; } = WaxGlitter.DefaultAuroraShift;
         internal WaxPowderCoating? Powder { get; set; }
         internal WaxPenCoating? Pen { get; set; }
+        internal WaxThinSheetPlacement ThinSheet { get; set; }
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -133,6 +134,7 @@ namespace Sealingwax.Prototype
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
+            pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
             pass.SpoonFloor = spoonFloor;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);

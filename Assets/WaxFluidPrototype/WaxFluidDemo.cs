@@ -64,12 +64,21 @@ namespace Sealingwax.Prototype
         [SerializeField] private WaxPenPattern penPattern = WaxPenPattern.StraightGroove;
         [SerializeField, Range(WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance)]
         private float penHeightTolerance = WaxPenCoating.DefaultHeightTolerance;
+        [Header("09-5 ペラペラとエンボスヒーター")]
+        [SerializeField] private bool thinSheetKitUnlocked = true;
+        [SerializeField] private WaxThinSheetColor thinSheetColor = WaxThinSheetColor.Gold;
+        [SerializeField, Range(1, WaxThinSheetStock.MaxBeads)] private int thinSheetBeads = WaxThinSheetStock.DefaultBeads;
+        [SerializeField, Range(WaxThinSheetPlacement.MinThickness, WaxThinSheetPlacement.MaxThickness)]
+        private float thinSheetThickness = WaxThinSheetPlacement.DefaultThickness;
+        [SerializeField, Range(WaxThinSheetPlacement.MinHeatingSeconds, WaxThinSheetPlacement.MaxHeatingSeconds)]
+        private float embossHeatingSeconds = WaxThinSheetPlacement.DefaultHeatingSeconds;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
         private WaxDensityFieldRenderer densityRenderer;
         private WaxMeltingStage meltingStage;
         private readonly WaxBeadMelting beadMelting = new();
+        private readonly WaxThinSheetStock thinSheetStock = new();
         private WaxGlitterKind addedGlitterKind;
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;
@@ -254,6 +263,7 @@ namespace Sealingwax.Prototype
             // A tilt change while pressed must not push the underside through the floor.
             stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
             fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset, releasing);
+            densityRenderer.ThinSheet?.AdvanceHeating(fluid);
             simulatedTime += WaxFluidSimulation.StepSeconds;
             if (releasing && stampHeight >= RaisedStampHeight)
             {

@@ -202,6 +202,11 @@ namespace Sealingwax.Prototype
             solver.SetInt("_ReheatSide", ReheatSide);
         }
 
+        internal void SetEmbossHeating(bool active, float splitX = 0f)
+        {
+            solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
+        }
+
         internal void SetSpoonPose(float tiltDegrees, float offset)
         {
             Matrix4x4 previous = SpoonToWorld;

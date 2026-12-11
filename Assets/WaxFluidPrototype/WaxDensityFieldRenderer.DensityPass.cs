@@ -103,6 +103,11 @@ namespace Sealingwax.Prototype
                 (pen?.ShaderVectors ?? default).ApplyTo(properties, "_PenTrace", "_PenTint");
             }
 
+            internal void SetThinSheet(WaxThinSheetPlacement sheet)
+            {
+                properties.SetVector("_ThinSheet", sheet?.ShaderShape ?? Vector4.zero);
+            }
+
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
                 bool useEdgePreservingBlur, float edgePreservationStrength, float width, float roundingStrength)
             {
