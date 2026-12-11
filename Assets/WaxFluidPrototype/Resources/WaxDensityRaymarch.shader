@@ -31,6 +31,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _GlitterAuroraShift;
         float4 _PowderBrush; // World XZ center (mm), inner and outer radii squared (mm^2).
         float4 _PowderTint;
+        float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (mm except slope).
+        float4 _PenTint; // Ink RGB and squared stamp radius (zero disables the trace).
 
         struct RayVaryings
         {
@@ -280,6 +282,23 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float sheen = 1.0 - 0.88 * powder;
                     reflection *= sheen;
                     glitter *= sheen;
+                }
+            }
+            [branch]
+            if (_PenTint.w > 0.0)
+            {
+                // The recess in the head leaves a raised stripe. Use the first wax hit so a
+                // missing section has no ink and any deeper wax exposed by a chip stays bare.
+                float3 worldHit = grid.xyz + hit * grid.w;
+                float2 localXZ = worldHit.xz - float2(_PenTrace.x, 0.0);
+                float height = worldHit.y - _PenTrace.y * localXZ.x;
+                if (abs(localXZ.x) < _PenTrace.w && dot(localXZ, localXZ) < _PenTint.w && height >= _PenTrace.z)
+                {
+                    // The pen touches the crest, with reduced contact on sloping edges.
+                    float facing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
+                    float ink = smoothstep(0.8, 0.95, facing);
+                    color = lerp(color, _PenTint.rgb, ink);
+                    glitter *= 1.0 - ink;
                 }
             }
             return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);

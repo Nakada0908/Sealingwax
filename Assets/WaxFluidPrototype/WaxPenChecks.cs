@@ -1,0 +1,184 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    public static class WaxPenChecks
+    {
+        private const int Size = 256;
+        private const float HalfSize = 15f;
+        private const float CameraY = 32f;
+        private const float StampOffset = 2.25f;
+        private const float Tilt = 8f * Mathf.Deg2Rad;
+        private const float Bottom = 1f;
+        private const int RaisedLayers = 7;
+        private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
+        private const float ThroughChipZ = 6.75f;
+        private const float ShallowChipZ = 9.75f;
+
+        [MenuItem("シーリングワックス/検証/09-4 ペンのなぞり")]
+        public static void Run()
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
+                "検証には Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            LoadImprint(fluid);
+
+            var cameraObject = new GameObject("ペン検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            try
+            {
+                var camera = cameraObject.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.orthographic = true;
+                camera.orthographicSize = HalfSize;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 100f;
+                camera.cullingMask = 0;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.allowMSAA = false;
+                camera.targetTexture = target;
+                camera.transform.SetPositionAndRotation(new Vector3(StampOffset, CameraY, 0f), Quaternion.Euler(90f, 0f, 0f));
+                camera.GetUniversalAdditionalCameraData();
+
+                using var renderer = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                Require(renderer.Error == null, renderer.Error);
+                renderer.EnableDepthCapture();
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "URP の検証カメラを描画できません。");
+
+                // Deliberately set the head above the measured crest to exercise the relief measurement.
+                float stampHeight = Top + WaxFluidSimulation.Spacing + WaxFluidSimulation.ParticleRadius - WaxFluidSimulation.GrooveDepth;
+                var pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
+                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
+                Require(Mathf.Abs(pen.MinimumHeight - (Top - WaxPenCoating.DefaultHeightTolerance)) < 0.01f,
+                    "凹凸の断面から傾いた凸部の高さを取得できません。");
+
+                var bare = Capture();
+                renderer.Pen = pen;
+                CheckTrace(pen, bare, Capture());
+                renderer.Pen = null;
+                renderer.Powder = new WaxPowderCoating(WaxPowderColor.Ivory, new Vector2(StampOffset, 0f), 11f);
+                var powder = Capture();
+                int grooveCenter = Size * (Size / 2) + Size / 2;
+                Require(ColorChanged(bare.Color[grooveCenter], powder.Color[grooveCenter]),
+                    "併用検証で溝にパウダーが付きません。");
+                renderer.Pen = pen;
+                CheckTrace(pen, powder, Capture());
+
+                (Vector4[] Color, Vector2[] Depth) Capture()
+                {
+                    RenderPipeline.SubmitRenderRequest(camera, request);
+                    return (ReadPixels<Vector4>(target), ReadPixels<Vector2>(renderer.CapturedDepth));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+            Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
+        }
+
+        private static void LoadImprint(WaxFluidSimulation fluid)
+        {
+            // A tilted stripe interrupted by a 3 mm trench, shallow chips and holes.
+            // The high surface at the sides and beyond the stamp tests the pattern mask.
+            var positions = new List<Vector4>();
+            const float spacing = WaxFluidSimulation.Spacing;
+            float slope = Mathf.Tan(Tilt);
+            for (int z = -19; z <= 19; z++)
+            for (int x = -10; x <= 10; x++)
+            {
+                float localX = x * spacing;
+                float worldZ = z * spacing;
+                var chipOffset = new Vector2(localX, Mathf.Abs(worldZ) - ThroughChipZ);
+                if (chipOffset.sqrMagnitude < 1.8f * 1.8f) continue;
+                bool crest = Mathf.Abs(localX) < 1.5f && Mathf.Abs(worldZ) >= 1.5f;
+                int layers = crest || Mathf.Abs(localX) >= 4.5f ? RaisedLayers : RaisedLayers - 3;
+                chipOffset.y = Mathf.Abs(worldZ) - ShallowChipZ;
+                if (crest && chipOffset.sqrMagnitude < 1.4f * 1.4f) layers -= 2;
+                for (int y = 0; y < layers; y++)
+                    positions.Add(new Vector4(StampOffset + localX, Bottom + y * spacing + slope * localX, worldZ, 1f));
+            }
+            var colors = new int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.Units);
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
+                "溝と欠けのある検証用の蝋を生成できません。");
+            fluid.ReadThermalSummary();
+            Require(fluid.CanReleaseHead, "検証用の蝋が固まっていません。");
+        }
+
+        private static T[] ReadPixels<T>(RenderTexture texture) where T : struct
+        {
+            Require(texture != null && texture.width == Size && texture.height == Size, "検証用の描画先が見つかりません。");
+            var readback = AsyncGPUReadback.Request(texture);
+            readback.WaitForCompletion();
+            Require(!readback.hasError, "ペン検証の画像を GPU から読み取れません。");
+            return readback.GetData<T>().ToArray();
+        }
+
+        private static bool ColorChanged(Vector4 before, Vector4 after)
+        {
+            const float tolerance = 0.002f;
+            Vector3 delta = after - before;
+            return delta.sqrMagnitude > tolerance * tolerance;
+        }
+
+        private static void CheckTrace(WaxPenCoating pen, (Vector4[] Color, Vector2[] Depth) before,
+            (Vector4[] Color, Vector2[] Depth) after)
+        {
+            const float pixelSize = 2f * HalfSize / Size;
+            const float depthTolerance = 0.02f;
+            float slope = Mathf.Tan(Tilt);
+            int paintedCrest = 0, groove = 0, throughChip = 0, shallowChip = 0, outsidePattern = 0, outsideStamp = 0;
+            for (int z = 0; z < Size; z++)
+            for (int x = 0; x < Size; x++)
+            {
+                int index = z * Size + x;
+                float localX = (x + 0.5f) * pixelSize - HalfSize;
+                float localZ = (z + 0.5f) * pixelSize - HalfSize;
+                float absX = Mathf.Abs(localX);
+                float absZ = Mathf.Abs(localZ);
+                float depth = before.Depth[index].x;
+                bool hasWax = depth > 0f;
+                float height = CameraY - depth - slope * localX;
+                bool changed = ColorChanged(before.Color[index], after.Color[index]);
+                bool inside = absX < pen.Width * 0.5f && localX * localX + localZ * localZ
+                    < WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius;
+                Require(Mathf.Abs(depth - after.Depth[index].x) < 0.001f, "ペンでなぞると蝋の表面深度が変わりました。");
+                Require(!changed || (hasWax && inside && height >= pen.MinimumHeight - depthTolerance),
+                    "柄の範囲外、または盛り上がっていない箇所にペンの色が付きました。");
+
+                if (absX > 5.2f && absX < 6f && absZ < 4f && hasWax && height >= pen.MinimumHeight)
+                {
+                    Require(!changed, "柄の外にある高い蝋にペンの色が付きました。");
+                    outsidePattern++;
+                }
+                if (absX >= 0.35f) continue;
+                if (absZ > 3f && absZ < 4.25f && hasWax && changed && after.Color[index].z > after.Color[index].x + 0.15f)
+                    paintedCrest++;
+                if (absZ < 0.4f && hasWax && height < Top - 1f && !changed) groove++;
+                if (Mathf.Abs(absZ - ThroughChipZ) < 0.4f && !hasWax && !changed) throughChip++;
+                if (Mathf.Abs(absZ - ShallowChipZ) < 0.4f && hasWax && height < Top - 0.8f && !changed) shallowChip++;
+                if (absZ > 12.75f && absZ < 13.5f && hasWax && height >= pen.MinimumHeight && !changed) outsideStamp++;
+            }
+            Require(paintedCrest > 50 && groove > 20 && throughChip > 20 && shallowChip > 20
+                && outsidePattern > 100 && outsideStamp > 20,
+                $"描画を確認できません。青い凸部 {paintedCrest}／溝 {groove}／穴 {throughChip}／浅い欠け {shallowChip}／柄の外 {outsidePattern}／ヘッドの外 {outsideStamp}");
+        }
+    }
+}
+#endif
