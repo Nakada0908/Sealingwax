@@ -17,14 +17,88 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
+            CheckSceneDoublePress(fluid);
             CheckDoublePress(fluid);
             Debug.Log("07-2 合格：ヘッドへの固定、背景の充填、二色の接続、離型時の位置、質量・赤・金の保存。");
+        }
+
+        private static void CheckSceneDoublePress(WaxFluidSimulation fluid)
+        {
+            const float raised = WaxFluidDemo.RaisedStampHeight;
+            const float firstHeight = WaxFluidSimulation.RimPressGap;
+            const float secondHeight = firstHeight + WaxFluidSimulation.BackingGap;
+            const float tolerance = 0.001f;
+            const float permittedTravel = WaxFluidSimulation.Spacing + tolerance;
+            const float permittedStep = WaxFluidSimulation.Spacing * 0.25f + tolerance;
+            const float permittedRise = WaxFluidSimulation.Spacing * 0.125f + tolerance;
+            const float sealRadius = WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius;
+
+            // 通常シーンの初期配置と既定の蝋、水平・中央のヘッドで一度目の押印から再現する。
+            fluid.Reset(usePresetAmount: true);
+            float height = raised;
+            AdvanceHead(fluid, ref height, firstHeight, WaxFluidDemo.DefaultPressSpeed);
+            CoolUnderHead(fluid, height);
+            AdvanceHead(fluid, ref height, raised, WaxFluidDemo.DefaultPressSpeed, releasing: true);
+            WaxCutResult cut = fluid.CutPattern(WaxCutPattern.Groove, 0f, fluid.GrooveWidth, Array.Empty<Vector3>());
+            Require(cut != null && fluid.TryMountPart(cut, raised, secondHeight) && fluid.TryPourBackground(0f),
+                "通常シーンの押印から二度押しを準備できません。");
+
+            int backgroundStart = fluid.MountedPartCount;
+            var poured = new Vector4[fluid.BackgroundCount];
+            var current = new Vector4[poured.Length];
+            fluid.Positions.GetData(poured, 0, backgroundStart, poured.Length);
+            var previous = (Vector4[])poured.Clone();
+            float peakTravelSquared = 0f;
+            float peakStepSquared = 0f;
+            float peakRise = 0f;
+            int peakEscaped = 0;
+            void SampleBackground()
+            {
+                fluid.Positions.GetData(current, 0, backgroundStart, current.Length);
+                int escaped = 0;
+                for (int i = 0; i < current.Length; i++)
+                {
+                    Vector4 position = current[i];
+                    float radiusSquared = position.x * position.x + position.z * position.z;
+                    float lengthSquared = position.sqrMagnitude;
+                    Require(!float.IsNaN(lengthSquared) && !float.IsInfinity(lengthSquared),
+                        "背景の粒子座標に非数または無限大があります。");
+                    if (radiusSquared > sealRadius * sealRadius) escaped++;
+                    Vector4 travel = position - poured[i];
+                    Vector4 step = position - previous[i];
+                    peakTravelSquared = Mathf.Max(peakTravelSquared, travel.x * travel.x + travel.z * travel.z);
+                    peakStepSquared = Mathf.Max(peakStepSquared, step.x * step.x + step.z * step.z);
+                    peakRise = Mathf.Max(peakRise, step.y);
+                }
+                peakEscaped = Mathf.Max(peakEscaped, escaped);
+                (previous, current) = (current, previous);
+            }
+
+            AdvanceHead(fluid, ref height, secondHeight, WaxFluidDemo.DoublePressSpeed, sample: SampleBackground);
+            CoolUnderHead(fluid, height, SampleBackground);
+            float peakTravel = Mathf.Sqrt(peakTravelSquared);
+            float peakStep = Mathf.Sqrt(peakStepSquared);
+            bool passed = peakTravel <= permittedTravel && peakStep <= permittedStep
+                && peakRise <= permittedRise && peakEscaped == 0;
+            string result = $"07-2 {(passed ? "合格" : "不合格")}（通常シーンの二度押し）"
+                + $" 最大水平移動 {peakTravel:F3} / {permittedTravel:F3} mm、"
+                + $"1ステップの最大水平移動 {peakStep:F3} / {permittedStep:F3} mm・"
+                + $"上昇 {peakRise:F3} / {permittedRise:F3} mm、"
+                + $"半径 {sealRadius:F3} mm 外の最多粒子数 {peakEscaped} / 0。";
+            Require(passed, result);
+            Debug.Log(result);
+
+            Vector4[] beforeRelease = Positions(fluid);
+            CheckPartPose(cut, beforeRelease, WaxFluidSimulation.BackingGap);
+            Require(fluid.TryDetachMountedPart(), "通常シーンの二度押しから離型できません。");
+            AdvanceHead(fluid, ref height, raised, WaxFluidDemo.DefaultPressSpeed, releasing: true);
+            SameAll(beforeRelease, Positions(fluid), "通常シーンの二度押しの離型で粒子が動きました。");
         }
 
         internal static void CheckDoublePress(WaxFluidSimulation fluid)
         {
             // 仮の制御配置。溝内の単色パーツと、輪郭外の端材を用意する。
-            const float raised = 28f;
+            const float raised = WaxFluidDemo.RaisedStampHeight;
             const float firstHeight = WaxFluidDemo.AirTrialEndHeight;
             const float secondHeight = firstHeight + WaxFluidSimulation.BackingGap;
             const float spacing = WaxFluidSimulation.Spacing;
@@ -75,20 +149,14 @@ namespace Sealingwax.Prototype
             AdvanceHead(fluid, ref height, secondHeight, WaxFluidDemo.DoublePressSpeed);
             CheckPartPose(cut, Positions(fluid), WaxFluidSimulation.BackingGap);
 
-            // 仮: 空気にしか接していない蝋も固まるよう、最大40秒分待つ。
-            for (int interval = 0; interval < 80 && !fluid.CanReleaseHead; interval++)
-            {
-                for (int i = 0; i < 60; i++) fluid.Step(true, secondHeight, 0f);
-                fluid.ReadThermalSummary();
-            }
-            Require(fluid.CanReleaseHead, "背景色の蝋が固まりません。");
+            CoolUnderHead(fluid, secondHeight);
 
             Vector4[] beforeRelease = Positions(fluid);
             CheckPartPose(cut, beforeRelease, WaxFluidSimulation.BackingGap);
             CheckContact(beforeRelease, cut.PartCount);
             CheckConservation(fluid, stock.Count + fluid.BackgroundCount, originalRed);
             Require(fluid.TryDetachMountedPart(), "固化した二色の蝋を離型できません。");
-            AdvanceHead(fluid, ref height, raised, 22f, true); // 仮: 既存の普通の離型速度。
+            AdvanceHead(fluid, ref height, raised, WaxFluidDemo.DefaultPressSpeed, releasing: true);
             SameAll(beforeRelease, Positions(fluid), "離型時にパーツまたは背景の位置が変わりました。");
             var finalColors = new int[fluid.Count];
             fluid.RedUnits.GetData(finalColors, 0, 0, fluid.Count);
@@ -98,13 +166,31 @@ namespace Sealingwax.Prototype
             CheckConservation(fluid, stock.Count + fluid.BackgroundCount, originalRed);
         }
 
-        private static void AdvanceHead(WaxFluidSimulation fluid, ref float height, float target, float speed, bool releasing = false)
+        private static void AdvanceHead(WaxFluidSimulation fluid, ref float height, float target, float speed,
+            bool releasing = false, Action sample = null)
         {
             while (height != target)
             {
                 height = Mathf.MoveTowards(height, target, speed * WaxFluidSimulation.StepSeconds);
-                fluid.Step(!releasing || height != target, height, 0f, releasing: releasing);
+                fluid.Step(height < WaxFluidDemo.RaisedStampHeight, height, 0f, releasing: releasing);
+                sample?.Invoke();
             }
+        }
+
+        private static void CoolUnderHead(WaxFluidSimulation fluid, float height, Action sample = null)
+        {
+            fluid.ReadThermalSummary();
+            // 仮: 空気にしか接していない蝋も固まるよう、最大40秒分待つ。
+            for (int interval = 0; interval < 80 && !fluid.CanReleaseHead; interval++)
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    fluid.Step(true, height, 0f);
+                    sample?.Invoke();
+                }
+                fluid.ReadThermalSummary();
+            }
+            Require(fluid.CanReleaseHead, "ヘッドの下の蝋が固まりません。");
         }
 
         private static void CheckPartPose(WaxCutResult cut, Vector4[] positions, float lift)

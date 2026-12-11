@@ -18,6 +18,7 @@ namespace Sealingwax.Prototype
         internal long OffcutRedUnits { get; private set; }
         internal int OffcutCount => DoublePressSource == null ? 0 : DoublePressSource.Positions.Length - DoublePressSource.PartCount;
         private float mountedHeight;
+        private ComputeBuffer backgroundPourXZ;
 
         internal bool TryMountPart(WaxCutResult cut, float raisedHeight, float secondPressHeight)
         {
@@ -100,6 +101,9 @@ namespace Sealingwax.Prototype
 
             int count = positions.Count;
             if (Count + count > Capacity) return false;
+            var pourXZ = new Vector2[count];
+            for (int i = 0; i < count; i++) pourXZ[i] = new Vector2(positions[i].x, positions[i].z);
+            backgroundPourXZ.SetData(pourXZ);
             var colors = new int[count];
             Array.Fill(colors, color);
             Positions.SetData(positions, 0, Count, count);

@@ -6,7 +6,7 @@ namespace Sealingwax.Prototype
     // Unity lifecycle and fixed-step loop. Keep all fields here to preserve serialized names and initializer order.
     public sealed partial class WaxFluidDemo : MonoBehaviour
     {
-        private const float RaisedStampHeight = 28f;
+        internal const float RaisedStampHeight = 28f;
         internal const float VisualRadius = WaxFluidSimulation.Spacing * (0.66f / WaxFluidSimulation.PreviousSpacing); // 粒子表示の半径と表面深度の基準半径。衝突半径とは別。
         private const float StampThickness = 3f;
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
@@ -27,7 +27,8 @@ namespace Sealingwax.Prototype
         private const float MaximumStirringSpeed = 6f;
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
-        private static readonly float[] PressSpeeds = { 5f, 22f, 50f };
+        internal const float DefaultPressSpeed = 22f;
+        private static readonly float[] PressSpeeds = { 5f, DefaultPressSpeed, 50f };
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
         // 比較試験は先頭の隙間を使用し、通常の押印は 1.8 mm から始める。

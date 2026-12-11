@@ -43,6 +43,7 @@ namespace Sealingwax.Prototype
             GlitterUnits = new ComputeBuffer(Capacity, WaxGlitter.BufferStride);
             ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 4);
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
+            backgroundPourXZ = new ComputeBuffer(BackgroundParticles, sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInt("_ParticleCapacity", Capacity);
@@ -94,12 +95,14 @@ namespace Sealingwax.Prototype
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
-            predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities), ("_ThermalState", ThermalState));
+            predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
+                ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
-            applyCorrection = Bind("ApplyCorrection", ("_Predicted", predicted), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            applyCorrection = Bind("ApplyCorrection", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch),
+                ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted),
                 ("_Scratch", scratch), ("_Velocities", velocities), ("_ThermalState", ThermalState),
                 ("_PourCount", pourCount), ("_ExchangeDeltas", exchangeDeltas));
@@ -163,6 +166,7 @@ namespace Sealingwax.Prototype
             GlitterUnits?.Release();
             ThermalState?.Release();
             viscosity?.Release();
+            backgroundPourXZ?.Release();
 
             if (solver != null)
             {

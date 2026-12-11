@@ -37,6 +37,7 @@ RWStructuredBuffer<int3> _GlitterUnits;
 // x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
+RWStructuredBuffer<float2> _BackgroundPourXZ; // Background tail, indexed after the mounted part.
 
 // Each principal axis stores its direction in xyz and the change from unit radius in w.
 struct SurfaceSplat
@@ -196,9 +197,24 @@ float StampThermalGap(float3 position)
 }
 
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
-float4 ProjectToContainer(float4 particle)
+float4 ProjectToContainer(uint id, float4 particle)
 {
     float3 position = particle.xyz;
+    if (_MountedPartCount > 0 && id >= (uint)_MountedPartCount)
+    {
+        // Keep the backing within one particle spacing of its poured footprint.
+        // Apply to both prediction and pressure/contact corrections so repeated steps cannot drive it out.
+        float2 pouredXZ = _BackgroundPourXZ[id - (uint)_MountedPartCount];
+        float2 travel = position.xz - pouredXZ;
+        position.xz = pouredXZ + travel * min(1.0, _Spacing / max(length(travel), 0.0001));
+
+        // Limit sideways kicks and upward rebounds over the whole fixed step.
+        // _Positions still holds the same starting pose during every correction pass.
+        float3 previous = _Positions[id].xyz;
+        float2 lateralStep = position.xz - previous.xz;
+        position.xz = previous.xz + lateralStep * min(1.0, 0.25 * _Spacing / max(length(lateralStep), 0.0001));
+        position.y = min(position.y, previous.y + 0.125 * _Spacing);
+    }
     position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
     if (_SpoonActive && particle.w < 0.5)
     {
@@ -281,7 +297,7 @@ void Predict(uint id : SV_DispatchThreadID)
             velocity.y = lerp(velocity.y, _HeadAdhesionLift / _Step, contact);
         }
     }
-    float4 predicted = ProjectToContainer(float4(previous.xyz + _Step * velocity, previous.w));
+    float4 predicted = ProjectToContainer(id, float4(previous.xyz + _Step * velocity, previous.w));
     _Predicted[id] = predicted;
     if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
     {
@@ -514,7 +530,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
         [branch]
         if (_TrappedAirStrength > 0.0)
             particle.y -= TrappedAirDisplacement(particle.xyz);
-        _Predicted[id] = ProjectToContainer(particle);
+        _Predicted[id] = ProjectToContainer(id, particle);
     }
 }
 
