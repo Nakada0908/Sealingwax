@@ -49,9 +49,8 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cellHeads;
         private ComputeBuffer next;
         private ComputeBuffer pourCount;
-        private ComputeBuffer colorDelta;
+        private ComputeBuffer exchangeDeltas;
         private ComputeBuffer colorWeights;
-        private ComputeBuffer glitterDelta;
         private Vector3Int[] zeroGlitter;
         private Vector3Int[] pouredInitialGlitter;
         // Separate thermal buffers never participate in particle counts or integer color exchange.
