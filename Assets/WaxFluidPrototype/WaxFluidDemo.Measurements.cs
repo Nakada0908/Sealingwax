@@ -225,10 +225,10 @@ namespace Sealingwax.Prototype
             {
                 powderSettings += " powder_applied=none";
             }
-            string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_pattern_selection={penPattern} pen_height_tolerance_mm={penHeightTolerance:F2}");
+            string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_pattern_selection={penPattern} pen_target_selection={penTarget} pen_height_tolerance_mm={penHeightTolerance:F2}");
             if (densityRenderer.Pen is WaxPenCoating pen)
             {
-                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={coatingsVisible}");
+                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_applied_target={pen.Target} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={coatingsVisible}");
             }
             else
             {

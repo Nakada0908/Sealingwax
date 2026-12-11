@@ -5,6 +5,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private readonly PanelText<float> powderRadiusText = new();
+        private readonly PanelText<float> penHeightToleranceText = new();
 
         private bool CanApplySurfaceCoating => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
@@ -54,7 +55,7 @@ namespace Sealingwax.Prototype
 
         private void DrawPenControls()
         {
-            DrawLabel("09-4 ペンで柄をなぞる");
+            DrawLabel("ペン");
             GUILayout.BeginHorizontal();
             if (DrawButton(penColor == WaxPenColor.Gold ? "金（選択中）" : "金")) penColor = WaxPenColor.Gold;
             if (DrawButton(penColor == WaxPenColor.Ivory ? "象牙色（選択中）" : "象牙色")) penColor = WaxPenColor.Ivory;
@@ -62,16 +63,27 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             if (DrawButton(penPattern == WaxPenPattern.StraightGroove ? "柄：直線溝の刻印（選択中）" : "柄：直線溝の刻印"))
                 penPattern = WaxPenPattern.StraightGroove;
+            DrawLabel("塗布対象");
+            GUILayout.BeginHorizontal();
+            if (DrawButton(penTarget == WaxPenTarget.Rim ? "ふち（選択中）" : "ふち")) penTarget = WaxPenTarget.Rim;
+            if (DrawButton(penTarget == WaxPenTarget.Pattern ? "柄（選択中）" : "柄")) penTarget = WaxPenTarget.Pattern;
+            if (DrawButton(penTarget == WaxPenTarget.Both ? "両方（選択中）" : "両方")) penTarget = WaxPenTarget.Both;
+            if (DrawButton(penTarget == WaxPenTarget.None ? "なし（選択中）" : "なし")) penTarget = WaxPenTarget.None;
+            GUILayout.EndHorizontal();
+            penHeightTolerance = DrawTuningSlider(penHeightToleranceText.Get(penHeightTolerance, static v => $"柄の高さ許容差 {v:F2}mm"),
+                penHeightTolerance, WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance);
 
             bool ready = CanApplySurfaceCoating && cutImprintHeight.HasValue;
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && ready;
-            if (DrawButton(densityRenderer.Pen.HasValue ? "ペンでなぞり直す" : "ペンでなぞる"))
+            bool erase = penTarget == WaxPenTarget.None;
+            bool hasPen = densityRenderer.Pen.HasValue;
+            GUI.enabled = enabled && ready && (!erase || hasPen);
+            if (DrawButton(erase ? "ペンの色を消す" : hasPen ? "ペンでなぞり直す" : "ペンでなぞる"))
             {
                 if (ConfirmSurfaceCoatingReady() && cutImprintHeight is float height)
                 {
-                    densityRenderer.Pen = WaxPenCoating.ReadImprint(fluid, penColor, penPattern,
-                        cutImprintOffset ?? stampOffset, cutImprintTilt * Mathf.Deg2Rad, height, penHeightTolerance);
+                    densityRenderer.Pen = erase ? null : WaxPenCoating.ReadImprint(fluid, penColor, penPattern,
+                        cutImprintOffset ?? stampOffset, cutImprintTilt * Mathf.Deg2Rad, height, penHeightTolerance, penTarget);
                     ShowSurfaceCoatings();
                 }
             }

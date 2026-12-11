@@ -61,6 +61,7 @@ namespace Sealingwax.Prototype
 
     internal enum WaxPenColor { Gold, Ivory, Blue }
     internal enum WaxPenPattern { StraightGroove }
+    internal enum WaxPenTarget { Pattern, Rim, Both, None }
 
     internal readonly struct WaxPenCoating
     {
@@ -70,15 +71,18 @@ namespace Sealingwax.Prototype
 
         internal readonly WaxPenColor Color;
         internal readonly WaxPenPattern Pattern;
+        internal readonly WaxPenTarget Target;
         internal readonly float Offset;
         internal readonly float Tilt;
         internal readonly float Width;
         internal readonly float MinimumHeight;
 
-        private WaxPenCoating(WaxPenColor color, WaxPenPattern pattern, float offset, float tilt, float width, float minimumHeight)
+        private WaxPenCoating(WaxPenColor color, WaxPenPattern pattern, WaxPenTarget target,
+            float offset, float tilt, float width, float minimumHeight)
         {
             Color = color;
             Pattern = pattern;
+            Target = target;
             Offset = offset;
             Tilt = tilt;
             Width = width;
@@ -86,32 +90,37 @@ namespace Sealingwax.Prototype
         }
 
         internal static WaxPenCoating ReadImprint(WaxFluidSimulation fluid, WaxPenColor color, WaxPenPattern pattern,
-            float offset, float tilt, float stampHeight, float heightTolerance)
+            float offset, float tilt, float stampHeight, float heightTolerance, WaxPenTarget target = WaxPenTarget.Pattern)
         {
             var profile = WaxImprintProfile.Read(fluid, offset, tilt);
             // The default density crossing is near the outer particle centers. If the ridge
             // is too incomplete to measure, keep the pen at the designed top of the imprint.
             float top = profile.RaisedTop ?? (stampHeight + WaxFluidSimulation.GrooveDepth - WaxFluidSimulation.ParticleRadius);
             float minimumHeight = top - Mathf.Clamp(heightTolerance, MinHeightTolerance, MaxHeightTolerance);
-            return new WaxPenCoating(color, pattern, offset, tilt, fluid.GrooveWidth, minimumHeight);
+            return new WaxPenCoating(color, pattern, target, offset, tilt, fluid.GrooveWidth, minimumHeight);
         }
 
-        internal WaxCoatingVectors ShaderVectors => new(
-            new Vector4(Offset, Mathf.Tan(Tilt), MinimumHeight, Width * 0.5f), Tint);
-
-        private Vector4 Tint
+        internal WaxCoatingVectors ShaderVectors
         {
             get
             {
-                if (Pattern != WaxPenPattern.StraightGroove) return Vector4.zero;
+                bool tracePattern = Pattern == WaxPenPattern.StraightGroove
+                    && (Target == WaxPenTarget.Pattern || Target == WaxPenTarget.Both);
+                bool traceRim = Target == WaxPenTarget.Rim || Target == WaxPenTarget.Both;
+                if (!tracePattern && !traceRim) return default;
+
+                // Zero groove width disables the pattern. A negative squared radius enables the rim.
                 const float radiusSquared = WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius;
-                return Color switch
-                {
-                    WaxPenColor.Ivory => new Vector4(0.94f, 0.89f, 0.76f, radiusSquared),
-                    WaxPenColor.Blue => new Vector4(0.14f, 0.46f, 0.92f, radiusSquared),
-                    _ => new Vector4(0.98f, 0.68f, 0.24f, radiusSquared)
-                };
+                var trace = new Vector4(Offset, Mathf.Tan(Tilt), MinimumHeight, tracePattern ? Width * 0.5f : 0f);
+                return new WaxCoatingVectors(trace, Tint(traceRim ? -radiusSquared : radiusSquared));
             }
         }
+
+        private Vector4 Tint(float signedRadiusSquared) => Color switch
+        {
+            WaxPenColor.Ivory => new Vector4(0.94f, 0.89f, 0.76f, signedRadiusSquared),
+            WaxPenColor.Blue => new Vector4(0.14f, 0.46f, 0.92f, signedRadiusSquared),
+            _ => new Vector4(0.98f, 0.68f, 0.24f, signedRadiusSquared)
+        };
     }
 }

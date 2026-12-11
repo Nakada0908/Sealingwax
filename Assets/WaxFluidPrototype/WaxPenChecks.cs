@@ -62,12 +62,14 @@ namespace Sealingwax.Prototype
                 float stampHeight = Top + WaxFluidSimulation.Spacing + WaxFluidSimulation.ParticleRadius - WaxFluidSimulation.GrooveDepth;
                 var pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
                     StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
+                Require(pen.Target == WaxPenTarget.Pattern, "ペンの初期塗布対象が柄ではありません。");
                 Require(Mathf.Abs(pen.MinimumHeight - (Top - WaxPenCoating.DefaultHeightTolerance)) < 0.01f,
                     "凹凸の断面から傾いた凸部の高さを取得できません。");
 
                 var bare = Capture();
                 renderer.Pen = pen;
-                CheckTrace(pen, bare, Capture());
+                var patternOnly = Capture();
+                CheckTrace(pen, bare, patternOnly);
                 renderer.Pen = null;
                 renderer.Powder = new WaxPowderCoating(WaxPowderColor.Ivory, new Vector2(StampOffset, 0f), 11f);
                 var powder = Capture();
@@ -76,6 +78,17 @@ namespace Sealingwax.Prototype
                     "併用検証で溝にパウダーが付きません。");
                 renderer.Pen = pen;
                 CheckTrace(pen, powder, Capture());
+
+                renderer.Powder = null;
+                CheckTargets(bare, patternOnly, CaptureTarget(WaxPenTarget.Rim), CaptureTarget(WaxPenTarget.Both),
+                    CaptureTarget(WaxPenTarget.None));
+
+                (Vector4[] Color, Vector2[] Depth) CaptureTarget(WaxPenTarget penTarget)
+                {
+                    renderer.Pen = WaxPenCoating.ReadImprint(fluid, pen.Color, pen.Pattern,
+                        StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance, penTarget);
+                    return Capture();
+                }
 
                 (Vector4[] Color, Vector2[] Depth) Capture()
                 {
@@ -89,6 +102,7 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(target);
             }
             Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
+            Debug.Log("09-6 ふち／柄／両方／なしの各設定で、選んだ対象にだけペンの色が付くことを確認しました。");
         }
 
         private static void LoadImprint(WaxFluidSimulation fluid)
@@ -135,6 +149,47 @@ namespace Sealingwax.Prototype
             const float tolerance = 0.002f;
             Vector3 delta = after - before;
             return delta.sqrMagnitude > tolerance * tolerance;
+        }
+
+        private static void CheckTargets((Vector4[] Color, Vector2[] Depth) bare,
+            (Vector4[] Color, Vector2[] Depth) patternOnly, (Vector4[] Color, Vector2[] Depth) rimOnly,
+            (Vector4[] Color, Vector2[] Depth) both, (Vector4[] Color, Vector2[] Depth) none)
+        {
+            const float pixelSize = 2f * HalfSize / Size;
+            const float innerRadius = WaxFluidSimulation.StampRadius;
+            const float outerRadius = innerRadius + 2f;
+            const float radiusTolerance = 0.01f;
+            int paintedRim = 0;
+            int waxOutsideRim = 0;
+            for (int z = 0; z < Size; z++)
+            for (int x = 0; x < Size; x++)
+            {
+                int index = z * Size + x;
+                var localXZ = new Vector2((x + 0.5f) * pixelSize - HalfSize, (z + 0.5f) * pixelSize - HalfSize);
+                float radius = localXZ.magnitude;
+                float depth = bare.Depth[index].x;
+                Vector4 bareColor = bare.Color[index];
+                bool paintedPattern = ColorChanged(bareColor, patternOnly.Color[index]);
+                bool paintedEdge = ColorChanged(bareColor, rimOnly.Color[index]);
+                Require(!paintedEdge || (depth > 0f && radius >= innerRadius - radiusTolerance
+                    && radius <= outerRadius + radiusTolerance && !paintedPattern),
+                    "「ふち」でふちの外、または柄の凸部にペンの色が付きました。");
+                Require(!paintedPattern || radius < innerRadius, "「柄」でふちにペンの色が付きました。");
+
+                Vector4 expectedBoth = paintedEdge ? rimOnly.Color[index] : patternOnly.Color[index];
+                Require(!ColorChanged(expectedBoth, both.Color[index]), "「両方」の描画がふちと柄を合わせた色と一致しません。");
+                Require(!ColorChanged(bareColor, none.Color[index]), "「なし」でペンの色が付きました。");
+                Require(Mathf.Abs(depth - rimOnly.Depth[index].x) < 0.001f && Mathf.Abs(depth - both.Depth[index].x) < 0.001f
+                    && Mathf.Abs(depth - none.Depth[index].x) < 0.001f, "塗布対象を変えると蝋の表面深度が変わりました。");
+
+                if (depth > 0f && radius > outerRadius + 0.1f) waxOutsideRim++;
+                float absX = Mathf.Abs(localXZ.x);
+                if (absX > 5.25f && absX < 6.75f && radius > innerRadius + 0.5f && radius < outerRadius - 0.5f
+                    && paintedEdge && rimOnly.Color[index].z > rimOnly.Color[index].x + 0.15f)
+                    paintedRim++;
+            }
+            Require(paintedRim > 100 && waxOutsideRim > 100,
+                $"ふちの描画を確認できません。青いふち {paintedRim}／ふちの外にある蝋 {waxOutsideRim}");
         }
 
         private static void CheckTrace(WaxPenCoating pen, (Vector4[] Color, Vector2[] Depth) before,
