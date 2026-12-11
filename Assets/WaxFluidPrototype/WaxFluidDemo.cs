@@ -55,6 +55,10 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(0f, 1f)] private float glitterBrightness = WaxGlitter.DefaultBrightness;
         [SerializeField, Range(0f, WaxGlitter.MaxTransmissionDepth)] private float glitterTransmissionDepth = WaxGlitter.DefaultTransmissionDepth;
         [SerializeField, Range(0f, 1f)] private float glitterAuroraShift = WaxGlitter.DefaultAuroraShift;
+        [Header("09-3 パウダー")]
+        [SerializeField] private WaxPowderColor powderColor = WaxPowderColor.Ivory;
+        [SerializeField, Range(WaxPowderCoating.MinRadius, WaxPowderCoating.MaxRadius)]
+        private float powderRadius = WaxPowderCoating.DefaultRadius;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
