@@ -156,6 +156,19 @@ namespace Sealingwax.Prototype
             ReportRenderedRelief(fluid, checkPolish: true);
         }
 
+        [MenuItem("シーリングワックス/検証/09-8 ふちの滑らかさ")]
+        public static void RunRimSmoothness()
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
+                "09-8 の検証には Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            PressAndRelease(fluid);
+            ReportRenderedRelief(fluid, checkRim: true);
+        }
+
         private static void PressAndRelease(WaxFluidSimulation fluid)
         {
             fluid.ResetTrappedAirTrial(false);
@@ -189,10 +202,11 @@ namespace Sealingwax.Prototype
                 "押印・離型で質量または色の総量が変わりました。");
         }
 
-        private static void ReportRenderedRelief(WaxFluidSimulation fluid, bool checkPolish = false)
+        private static void ReportRenderedRelief(WaxFluidSimulation fluid, bool checkPolish = false, bool checkRim = false)
         {
-            const int size = 512;
-            const float halfSize = 20f;
+            // Keep the same pixel pitch, with more room for the full rim of an elongated seal.
+            int size = checkRim ? 640 : 512;
+            float halfSize = checkRim ? 25f : 20f;
             const float cameraY = 50f;
             var cameraObject = new GameObject("押印後の凹凸 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
             var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32);
@@ -213,6 +227,12 @@ namespace Sealingwax.Prototype
                 camera.GetUniversalAdditionalCameraData();
 
                 var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                if (checkRim)
+                {
+                    Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-8 の検証カメラを URP で描画できません。");
+                    ComparePressedRim(camera, request, fluid, halfSize, cameraY);
+                    return;
+                }
                 if (checkPolish)
                 {
                     Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-7 の検証カメラを URP で描画できません。");
@@ -250,10 +270,10 @@ namespace Sealingwax.Prototype
                 density.UseEdgePreservingBlur = false;
                 foreach (var (strength, radius) in new[]
                 {
-                    (0f, WaxDensityFieldRenderer.DefaultBlurRadius),
-                    (0.5f, WaxDensityFieldRenderer.DefaultBlurRadius),
-                    (0.75f, WaxDensityFieldRenderer.DefaultBlurRadius),
-                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.DefaultBlurRadius),
+                    (0f, WaxDensityFieldRenderer.RimProfileBlurRadius),
+                    (0.5f, WaxDensityFieldRenderer.RimProfileBlurRadius),
+                    (0.75f, WaxDensityFieldRenderer.RimProfileBlurRadius),
+                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.RimProfileBlurRadius),
                     (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.MaxBlurRadius)
                 })
                 {
@@ -314,7 +334,12 @@ namespace Sealingwax.Prototype
             WaxFluidSimulation fluid, float halfSize, float cameraY)
         {
             const float headHeight = WaxFluidDemo.AirTrialEndHeight;
-            using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+            using var density = new WaxDensityFieldRenderer(camera, fluid)
+            {
+                Enabled = true,
+                BlurRadius = WaxDensityFieldRenderer.RimProfileBlurRadius,
+                UsePressedRimPolish = false
+            };
             Require(density.Error == null, density.Error);
             density.EnableDepthCapture();
             density.SetPressedSurface(headHeight, 0f, 0f, fluid.GrooveWidth);
@@ -408,6 +433,163 @@ namespace Sealingwax.Prototype
                 var readback = AsyncGPUReadback.Request(depth);
                 readback.WaitForCompletion();
                 Require(!readback.hasError, "09-7 の描画深度を読み取れません。");
+                NativeArray<Vector2> pixels = readback.GetData<Vector2>();
+                return (WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth),
+                    pixels.ToArray());
+            }
+        }
+
+        private static void ComparePressedRim(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+            WaxFluidSimulation fluid, float halfSize, float cameraY)
+        {
+            const int sections = 256;
+            const int minimumSamples = 100;
+            const double maximumRmsRatio = 0.95;
+            const float reliefTolerance = 0.05f; // Same mean, peak and width tolerances as 09-7.
+            const float rimHeightTolerance = 0.03f;
+            var insets = new[] { 0.18f, 0.40f, 0.75f, 1.10f, 1.45f, 1.80f, 2.15f, 2.50f };
+            const float originalRadius = WaxDensityFieldRenderer.RimProfileBlurRadius;
+            using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+            float defaultRadius = density.BlurRadius;
+            Require(Mathf.Abs(defaultRadius - 1.5f) < 1e-6f, "[09-8] ぼかし半径の既定値は 1.500 mm です。");
+            Require(Mathf.Abs(fluid.GrooveWidth - 3f) < 1e-6f, "[09-8] 検証には幅 3.00 mm の溝が必要です。");
+            Require(density.Error == null, density.Error);
+            density.EnableDepthCapture();
+            density.SetPressedSurface(WaxFluidDemo.AirTrialEndHeight, 0f, 0f, fluid.GrooveWidth);
+            var before = Capture(originalRadius, false);
+            var widerOnly = Capture(defaultRadius, false);
+            var originalPolished = Capture(originalRadius, true);
+            var after = Capture(defaultRadius, true);
+            int size = density.CapturedDepth.height;
+            float pixelSize = 2f * halfSize / size;
+            for (int i = 0; i < size; i++)
+                Require(before.depth[i].x <= 0f && before.depth[(size - 1) * size + i].x <= 0f
+                    && before.depth[i * size].x <= 0f && before.depth[i * size + size - 1].x <= 0f,
+                    "[09-8] 検証カメラにふちの全周が収まっていません。");
+            var referenceEdges = new Vector2[sections];
+            var directions = new Vector2[sections];
+            for (int section = 0; section < sections; section++)
+            {
+                float angle = 2f * Mathf.PI * section / sections;
+                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                directions[section] = direction;
+                float far = (halfSize - pixelSize) / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                // Locate the outer edge from the baseline's coverage, then take all heights at
+                // the same world positions. Moving the sampled ring could hide a profile change.
+                for (float radius = far; radius > insets[^1]; radius -= 0.5f * pixelSize)
+                {
+                    Vector2 texel = ToTexel(direction * radius);
+                    int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
+                    if (before.depth[z * size + x].x <= 0f) continue;
+                    referenceEdges[section] = direction * radius;
+                    break;
+                }
+            }
+
+            var reference = RimHeights(before.depth);
+            var legacy = Report(before, originalRadius, false);
+            var wide = Report(widerOnly, defaultRadius, false);
+            var legacyPolished = Report(originalPolished, originalRadius, true);
+            var current = Report(after, defaultRadius, true);
+            Debug.Log($"[09-8] 合格基準：ふちの高さ RMS は {originalRadius:F3} mm／オフの {maximumRmsRatio:P0} 以下、"
+                + $"溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持、"
+                + $"ふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、輪郭の変化は 0 画素。");
+            Require(legacy.samples >= minimumSamples && wide.samples >= minimumSamples
+                && legacyPolished.samples == legacy.samples && current.samples == legacy.samples,
+                $"[09-8] ふちの測定に共通する高さが不足しています（{minimumSamples} 点以上、オンと旧半径オフは同数）。");
+            Require(legacy.rms > 0.0 && legacyPolished.rms <= legacy.rms * maximumRmsRatio
+                && current.rms <= legacy.rms * maximumRmsRatio,
+                $"[09-8] ふちの高さ RMS が旧半径オフの {maximumRmsRatio:P0} 以下になりませんでした。");
+            Require(PreservesGroove(originalPolished.profile) && PreservesGroove(after.profile),
+                $"[09-8] ふちの平滑化で溝の高さ、幅、または検出断面数が変わりました（許容 {reliefTolerance:F2} mm）。");
+            Require(legacyPolished.heightChange <= rimHeightTolerance && current.heightChange <= rimHeightTolerance,
+                $"[09-8] ふちの高さが {rimHeightTolerance:F2} mm を超えて変わりました。");
+            Require(legacyPolished.silhouetteChanges == 0 && current.silhouetteChanges == 0,
+                "[09-8] 輪郭の変化が 0 画素ではありません。");
+            Debug.Log("[09-8] PASS ふちの滑らかさ、溝の凹凸、ふちの高さ、輪郭。");
+
+            bool PreservesGroove(WaxImprintProfile profile) => before.profile.Detected
+                && profile.RaisedSections == before.profile.RaisedSections
+                && Mathf.Abs(profile.MeanHeight - before.profile.MeanHeight) <= reliefTolerance
+                && Mathf.Abs(profile.MaxHeight - before.profile.MaxHeight) <= reliefTolerance
+                && Mathf.Abs(profile.MeanWidth - before.profile.MeanWidth) <= reliefTolerance;
+
+            Vector2 ToTexel(Vector2 world) => world / pixelSize + Vector2.one * (0.5f * size - 0.5f);
+
+            float[,] RimHeights(Vector2[] depth)
+            {
+                var heights = new float[sections, insets.Length];
+                for (int section = 0; section < sections; section++)
+                for (int track = 0; track < insets.Length; track++)
+                {
+                    Vector2 direction = directions[section];
+                    Vector2 edge = referenceEdges[section];
+                    // The two groove ends interrupt the rim. Skip the full stack of tracks there.
+                    float grooveInset = Mathf.Abs(edge.x) - insets[^1] * Mathf.Abs(direction.x) - 0.5f * fluid.GrooveWidth;
+                    heights[section, track] = grooveInset > 2.25f
+                        ? ReadHeight(ToTexel(edge - direction * insets[track]), depth)
+                        : float.NaN;
+                }
+                return heights;
+            }
+
+            float ReadHeight(Vector2 texel, Vector2[] depth)
+            {
+                int x = Mathf.FloorToInt(texel.x), z = Mathf.FloorToInt(texel.y);
+                int index = z * size + x;
+                float a = depth[index].x, b = depth[index + 1].x;
+                float c = depth[index + size].x, d = depth[index + size + 1].x;
+                if (Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) <= 0f) return float.NaN;
+                return cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z);
+            }
+
+            (double rms, int samples, float heightChange, int silhouetteChanges) Report(
+                (WaxImprintProfile profile, Vector2[] depth) frame, float radius, bool polish)
+            {
+                var heights = RimHeights(frame.depth);
+                double squares = 0;
+                int samples = 0, silhouetteChanges = 0;
+                float maxHeightChange = 0f;
+                for (int index = 0; index < frame.depth.Length; index++)
+                    if ((frame.depth[index].x > 0f) != (before.depth[index].x > 0f)) silhouetteChanges++;
+
+                for (int section = 0; section < sections; section++)
+                for (int track = 0; track < insets.Length; track++)
+                {
+                    float height = heights[section, track];
+                    float change = Mathf.Abs(height - reference[section, track]);
+                    if (!float.IsNaN(change)) maxHeightChange = Mathf.Max(maxHeightChange, change);
+                    // Detrend the rounded flank (0.75 to 1.45 mm inward) along the rim.
+                    // The symmetric neighbors remove slow changes of the local height.
+                    if (track < 2 || track > 4) continue;
+                    float inner = At(-2) + At(2), outer = At(-4) + At(4);
+                    float residual = height - (4f * inner + outer) / 10f;
+                    if (float.IsNaN(residual)) continue;
+                    squares += residual * residual;
+                    samples++;
+
+                    float At(int shift) => heights[(section + shift + sections) % sections, track];
+                }
+                double rms = samples > 0 ? Math.Sqrt(squares / samples) : double.NaN;
+                Debug.Log($"[09-8] 半径 {radius:F3} mm／押印ふち平滑化 {(polish ? "オン" : "オフ")}："
+                    + $"ふちの高さ RMS {rms:F4} mm（{samples} 点）／溝の平均高 {frame.profile.MeanHeight:F3} mm、"
+                    + $"最大高 {frame.profile.MaxHeight:F3} mm、平均幅 {frame.profile.MeanWidth:F3} mm、"
+                    + $"断面 {frame.profile.RaisedSections}／旧設定からふちの最大高さ変化 {maxHeightChange:F3} mm、"
+                    + $"輪郭の変化 {silhouetteChanges} 画素。");
+                return (rms, samples, maxHeightChange, silhouetteChanges);
+            }
+
+            (WaxImprintProfile profile, Vector2[] depth) Capture(float radius, bool polish)
+            {
+                density.BlurRadius = radius;
+                density.UsePressedRimPolish = polish;
+                Require(density.PressedRimPolishActive == polish, "[09-8] 押印ふち平滑化のオン／オフを切り替えられません。");
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                var depth = density.CapturedDepth;
+                Require(depth != null && depth.width == depth.height, "[09-8] 正方形の描画深度が見つかりません。");
+                var readback = AsyncGPUReadback.Request(depth);
+                readback.WaitForCompletion();
+                Require(!readback.hasError, "[09-8] 描画深度を読み取れません。");
                 NativeArray<Vector2> pixels = readback.GetData<Vector2>();
                 return (WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth),
                     pixels.ToArray());

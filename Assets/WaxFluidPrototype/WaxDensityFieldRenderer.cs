@@ -15,7 +15,8 @@ namespace Sealingwax.Prototype
         internal const int MaxSteps = 128;
         internal const float MinBlurRadius = WaxFluidSimulation.Spacing * 0.5f;
         internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
-        internal const float DefaultBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
+        internal const float DefaultBlurRadius = MaxBlurRadius;
+        internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultColorSmoothing = 1f;
         internal const float DefaultColorCutoff = 1f;
@@ -57,6 +58,10 @@ namespace Sealingwax.Prototype
         internal bool UseRimRounding { get; set; } = true;
         internal float RimWidth { get; set; } = DefaultRimWidth;
         internal float RimStrength { get; set; } = DefaultRimStrength;
+        internal bool UsePressedRimPolish { get; set; } = true;
+        internal bool PressedRimPolishActive => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
+            && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
+            && BlurStrength > 0f;
         internal float PressedSurfacePolish { get; set; } = DefaultPressedSurfacePolish;
         internal bool PressedSurfacePolishActive => pressedSurface.w > 0f && cutParticleCount == 0
             && PressedSurfacePolish > 0f;
@@ -150,6 +155,7 @@ namespace Sealingwax.Prototype
             pass.SpoonFloor = spoonFloor;
             pass.PressedSurface = pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
+            pass.PressedRimPolish = PressedRimPolishActive ? Mathf.Clamp01(RimStrength) : 0f;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);

@@ -13,6 +13,8 @@
 #pragma kernel ProjectPressedShoulders
 #pragma kernel FitPressedShoulders
 #pragma kernel PolishPressedSurface
+#pragma kernel ProjectPressedRim
+#pragma kernel PolishPressedRim
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<int> _WaxRedUnits;
@@ -41,6 +43,8 @@ float _PenRimWidth;
 float4 _PressedSurface; // Stamp X offset, center height, X slope, half groove width (mm).
 float _StampRadius;
 float _PressedSurfacePolish;
+float _PressedRimPolish;
+float _RimProfileRadius;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
@@ -61,6 +65,7 @@ RWStructuredBuffer<float> _WaxFootprint;
 RWByteAddressBuffer _WaxEdgeDistances;
 RWStructuredBuffer<float4> _WaxShoulders; // Height above the stamp plane, highest dense voxel Y, blend weight.
 RWStructuredBuffer<float> _WaxPressedPlane; // Fitted height offset from the stamp plane in mm.
+RWStructuredBuffer<float4> _WaxRimColumns; // Top crossing in voxel indices, density drop, blend weight, highest dense voxel.
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
@@ -71,6 +76,9 @@ groupshared float2 shoulderSums[256];
 
 static const float ShoulderGuard = 1.5; // mm next to the groove and the pressed/unpressed boundary
 static const float ShoulderFeather = 0.75; // mm
+static const float RimBlurGuard = 5.25; // mm, includes the upstream separable taps and the rim flank.
+static const float RimBlurFeather = 0.75; // mm
+static const float RimHeightTravel = 0.016; // mm, leaves room for ray refinement in the 0.03 mm height budget.
 
 #ifdef WAX_GLITTER
 uint3 GlitterSize()
@@ -339,6 +347,11 @@ float ShoulderRimGuard()
     return max(ShoulderGuard, _RimWidth);
 }
 
+float RimPolishEnd()
+{
+    return _RimWidth + 1.125;
+}
+
 [numthreads(8, 8, 1)]
 void BuildRimMask(uint3 id : SV_DispatchThreadID)
 {
@@ -361,6 +374,10 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
         width = max(width, _PenRimWidth / _WaxGrid[0].w + 1.0);
     if (_PressedSurfacePolish > 0.0)
         width = max(width, (ShoulderRimGuard() + ShoulderFeather) / _WaxGrid[0].w);
+    if (_PressedRimPolish > 0.0)
+        width = max(width, (RimPolishEnd() + ShoulderFeather) / _WaxGrid[0].w);
+    if (_RimProfileRadius > 0.0)
+        width = max(width, (RimBlurGuard + RimBlurFeather) / _WaxGrid[0].w);
     float reach = width + 0.5;
     float nearestSquared = reach * reach;
     int radius = (int)floor(reach);
@@ -392,7 +409,7 @@ float3 ReadBlurInput(float3 voxelCenter, float3 size)
 
 float3 FilterIsotropic(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, out float2 outerColors)
 {
-    // At the nominal voxel size and default radius: [1, 6, 15, 20, 15, 6, 1] / 64.
+    // At the nominal voxel size and 1.125 mm radius: [1, 6, 15, 20, 15, 6, 1] / 64.
     // Linear filtering combines the two inner taps on each side into one read.
     float3 innerOffset = (1.0 + 6.0 / 21.0) * stepAxis;
     float3 inner = ReadBlurInput(voxelCenter - innerOffset, size) + ReadBlurInput(voxelCenter + innerOffset, size);
@@ -480,11 +497,11 @@ float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 st
     return float3(densitySum / densityWeight, colorSum / colorWeight);
 }
 
-void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend)
+void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend, float radius)
 {
     float3 voxelCenter = float3(voxel) + 0.5;
     float4 center = _BlurInput.Load(int4(voxel, 0));
-    float3 stepAxis = _BlurAxis * (_BlurRadius / (3.0 * _WaxGrid[0].w));
+    float3 stepAxis = _BlurAxis * (radius / (3.0 * _WaxGrid[0].w));
     float3 filtered;
     float2 outerColors;
     [branch]
@@ -500,7 +517,12 @@ void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
 {
     float3 size = _WaxGrid[1].xyz;
     if (any(voxel >= (uint3)size)) return;
-    WriteBilateralBlur(voxel, size, 0.0);
+    WriteBilateralBlur(voxel, size, 0.0, _BlurRadius);
+}
+
+float StampLocalX(float gridX, float4 grid)
+{
+    return grid.x - _PressedSurface.x + gridX * grid.w;
 }
 
 [numthreads(4, 4, 4)]
@@ -512,12 +534,16 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
     float distance = asfloat(_WaxEdgeDistances.Load(4u * ColumnIndex(voxel.xz)));
     // Blur the air side of the silhouette as well.
     float rimBlend = 1.0 - smoothstep(0.5 * width, width, distance);
-    WriteBilateralBlur(voxel, size, rimBlend * _RimStrength);
-}
-
-float StampLocalX(float gridX, float4 grid)
-{
-    return grid.x - _PressedSurface.x + gridX * grid.w;
+    float radius = _BlurRadius;
+    if (_RimProfileRadius > 0.0)
+    {
+        float4 grid = _WaxGrid[0];
+        float grooveInset = abs(StampLocalX(voxel.x + 0.5, grid)) - _PressedSurface.w;
+        float interior = smoothstep(RimBlurGuard, RimBlurGuard + RimBlurFeather, distance * grid.w)
+            * smoothstep(ShoulderGuard + ShoulderFeather, ShoulderGuard + 2.0 * ShoulderFeather, grooveInset);
+        radius = lerp(_RimProfileRadius, radius, interior);
+    }
+    WriteBilateralBlur(voxel, size, rimBlend * _RimStrength, radius);
 }
 
 float StampPlaneY(float localX)
@@ -613,6 +639,116 @@ void PolishPressedSurface(uint3 voxel : SV_DispatchThreadID)
         float worldY = grid.y + (voxel.y + 0.5) * grid.w;
         field.r = lerp(field.r, max(0.0, _DensityThreshold + 0.8 * (targetY - worldY)), weight);
         field.a = weight; // The raymarch can interpolate the polished threshold crossing.
+    }
+    _WaxDensityVolume[voxel] = field;
+}
+
+[numthreads(8, 8, 1)]
+void ProjectPressedRim(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+
+    uint index = ColumnIndex(column);
+    _WaxRimColumns[index] = 0.0;
+    if (any(column == 0u) || any(column + 1u >= size.xz)) return;
+    float4 grid = _WaxGrid[0];
+    float localX = StampLocalX(column.x + 0.5, grid);
+    float grooveInset = abs(localX) - _PressedSurface.w;
+    float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
+    float bandEnd = RimPolishEnd();
+    if (grooveInset <= ShoulderGuard || edgeDistance <= 0.0 || edgeDistance >= bandEnd + ShoulderFeather) return;
+
+    float weight = smoothstep(0.375, 0.9, edgeDistance)
+        * (1.0 - smoothstep(bandEnd - ShoulderFeather, bandEnd, edgeDistance))
+        * smoothstep(ShoulderGuard, ShoulderGuard + ShoulderFeather, grooveInset);
+    float4 above = _BlurInput.Load(int4(column.x, size.y - 1u, column.y, 0));
+    if (above.r >= _DensityThreshold) return;
+    [loop]
+    for (int y = (int)size.y - 2; y >= 1; y--)
+    {
+        float4 below = _BlurInput.Load(int4(column.x, y, column.y, 0));
+        if (below.r >= _DensityThreshold)
+        {
+            float drop = below.r - above.r;
+            float crossing = y + (below.r - _DensityThreshold) / drop;
+            if (below.a > 0.0 || above.a > 0.0) weight = 0.0;
+            // Every affected interpolation cell already contains solid wax one layer below
+            // the crossing. The polish keeps the sign of both modified voxel densities.
+            [branch]
+            if (weight > 0.0)
+            {
+                [unroll]
+                for (int dz = -1; dz <= 1; dz++)
+                [unroll]
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    float anchor = _BlurInput.Load(int4((int)column.x + dx, y - 1, (int)column.y + dz, 0)).r;
+                    if (anchor < _DensityThreshold + 0.001) weight = 0.0;
+                }
+            }
+            _WaxRimColumns[index] = float4(crossing, drop, weight, y);
+            return;
+        }
+        above = below;
+    }
+}
+
+float RimColumnHeight(uint2 column, float fallback)
+{
+    float2 rim = _WaxRimColumns[ColumnIndex(column)].xy;
+    return rim.y > 0.0 ? rim.x : fallback;
+}
+
+float ReadRimHeight(float2 texel, uint2 size, float fallback)
+{
+    texel = clamp(texel, 0.0, (float2)size - 1.0);
+    uint2 lo = (uint2)texel;
+    uint2 hi = min(lo + 1u, size - 1u);
+    float2 blend = frac(texel);
+    return lerp(lerp(RimColumnHeight(lo, fallback), RimColumnHeight(uint2(hi.x, lo.y), fallback), blend.x),
+        lerp(RimColumnHeight(uint2(lo.x, hi.y), fallback), RimColumnHeight(hi, fallback), blend.x), blend.y);
+}
+
+float RimArcHeight(float2 radial, float2 tangent, float arcTravel, float2 stampCenter, uint2 size, float fallback)
+{
+    float2 arc = normalize(radial + tangent * arcTravel) * length(radial);
+    return ReadRimHeight(stampCenter + arc, size, fallback);
+}
+
+[numthreads(4, 4, 4)]
+void PolishPressedRim(uint3 voxel : SV_DispatchThreadID)
+{
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(voxel >= size)) return;
+
+    float4 field = _BlurInput.Load(int4(voxel, 0));
+    float4 rim = _WaxRimColumns[ColumnIndex(voxel.xz)];
+    float layer = (float)voxel.y - rim.w;
+    [branch]
+    if (rim.z > 0.0 && layer >= 0.0 && layer <= 1.0)
+    {
+        float4 grid = _WaxGrid[0];
+        float2 stampCenter = (float2(_PressedSurface.x, 0.0) - grid.xz) / grid.w - 0.5;
+        float2 radial = (float2)voxel.xz - stampCenter;
+        float2 tangent = normalize(float2(-radial.y, radial.x));
+        // Filter along arcs at the same radius. Mixing along the slope would flatten the roll-off.
+        float stepSize = 0.75 / grid.w;
+        float inner = RimArcHeight(radial, tangent, -stepSize, stampCenter, size.xz, rim.x)
+            + RimArcHeight(radial, tangent, stepSize, stampCenter, size.xz, rim.x);
+        float outer = RimArcHeight(radial, tangent, -2.0 * stepSize, stampCenter, size.xz, rim.x)
+            + RimArcHeight(radial, tangent, 2.0 * stepSize, stampCenter, size.xz, rim.x);
+        float average = (6.0 * rim.x + 4.0 * inner + outer) / 16.0;
+        float limit = RimHeightTravel / grid.w;
+        float travel = clamp(average - rim.x, -limit, limit) * (_PressedRimPolish * rim.z);
+        // Shift the two ends by the same amount to keep the local density slope. Leave
+        // spare room on both sides of the threshold for half precision texture storage.
+        float crossing = rim.x - rim.w;
+        float margin = max(0.01, 0.0005 / rim.y);
+        travel = clamp(travel, min(0.0, margin - crossing), max(0.0, 1.0 - margin - crossing));
+        field.r += travel * rim.y;
+        field.a = max(field.a, abs(travel)); // Resolve the treated crossing between ray steps.
     }
     _WaxDensityVolume[voxel] = field;
 }
