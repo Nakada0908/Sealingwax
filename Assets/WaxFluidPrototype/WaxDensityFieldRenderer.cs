@@ -7,98 +7,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxPowderColor { Ivory, Gold, Blue }
-
-    internal readonly struct WaxPowderCoating
-    {
-        internal const float MinRadius = 2f;
-        internal const float MaxRadius = 20f;
-        internal const float DefaultRadius = 8f;
-        private const float EdgeWidth = 0.65f; // mm, feathered inside the selected radius.
-
-        internal readonly WaxPowderColor Color;
-        internal readonly Vector2 Center;
-        internal readonly float Radius;
-
-        internal WaxPowderCoating(WaxPowderColor color, Vector2 center, float radius)
-        {
-            Color = color;
-            Center = center;
-            Radius = Mathf.Clamp(radius, MinRadius, MaxRadius);
-        }
-
-        internal Vector4 Brush
-        {
-            get
-            {
-                float inner = Radius - EdgeWidth;
-                return new Vector4(Center.x, Center.y, inner * inner, Radius * Radius);
-            }
-        }
-
-        internal Vector4 Tint => Color switch
-        {
-            WaxPowderColor.Gold => new Vector4(0.87f, 0.58f, 0.20f, 0f),
-            WaxPowderColor.Blue => new Vector4(0.21f, 0.52f, 0.84f, 0f),
-            _ => new Vector4(0.87f, 0.81f, 0.68f, 0f)
-        };
-    }
-
-    internal enum WaxPenColor { Gold, Ivory, Blue }
-    internal enum WaxPenPattern { StraightGroove }
-
-    internal readonly struct WaxPenCoating
-    {
-        internal const float MinHeightTolerance = 0.10f; // mm below the raised top
-        internal const float MaxHeightTolerance = 0.50f;
-        internal const float DefaultHeightTolerance = 0.40f;
-
-        internal readonly WaxPenColor Color;
-        internal readonly WaxPenPattern Pattern;
-        internal readonly float Offset;
-        internal readonly float Tilt;
-        internal readonly float Width;
-        internal readonly float MinimumHeight;
-
-        private WaxPenCoating(WaxPenColor color, WaxPenPattern pattern, float offset, float tilt, float width, float minimumHeight)
-        {
-            Color = color;
-            Pattern = pattern;
-            Offset = offset;
-            Tilt = tilt;
-            Width = width;
-            MinimumHeight = minimumHeight;
-        }
-
-        internal static WaxPenCoating ReadImprint(WaxFluidSimulation fluid, WaxPenColor color, WaxPenPattern pattern,
-            float offset, float tilt, float stampHeight, float heightTolerance)
-        {
-            var profile = WaxImprintProfile.Read(fluid, offset, tilt);
-            // The default density crossing is near the outer particle centers. If the ridge
-            // is too incomplete to measure, keep the pen at the designed top of the imprint.
-            float top = profile.RaisedTop ?? (stampHeight + WaxFluidSimulation.GrooveDepth - WaxFluidSimulation.ParticleRadius);
-            float minimumHeight = top - Mathf.Clamp(heightTolerance, MinHeightTolerance, MaxHeightTolerance);
-            return new WaxPenCoating(color, pattern, offset, tilt, fluid.GrooveWidth, minimumHeight);
-        }
-
-        internal Vector4 Trace => new(Offset, Mathf.Tan(Tilt), MinimumHeight, Width * 0.5f);
-
-        internal Vector4 Tint
-        {
-            get
-            {
-                if (Pattern != WaxPenPattern.StraightGroove) return Vector4.zero;
-                const float radiusSquared = WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius;
-                return Color switch
-                {
-                    WaxPenColor.Ivory => new Vector4(0.94f, 0.89f, 0.76f, radiusSquared),
-                    WaxPenColor.Blue => new Vector4(0.14f, 0.46f, 0.92f, radiusSquared),
-                    _ => new Vector4(0.98f, 0.68f, 0.24f, radiusSquared)
-                };
-            }
-        }
-    }
-
     internal sealed class WaxDensityFieldRenderer : IDisposable
     {
         internal const float MinThreshold = 0.2f;
@@ -180,7 +88,7 @@ namespace Sealingwax.Prototype
         }
 
         internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount,
-            ComputeBuffer glitterUnits = null)
+            ComputeBuffer glitterUnits)
         {
             cutParticleCount = cutCount;
             cutGlitterUnits = glitterUnits;
@@ -200,6 +108,12 @@ namespace Sealingwax.Prototype
             spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
         }
 
+        internal void ClearSurfaceCoatings()
+        {
+            Powder = null;
+            Pen = null;
+        }
+
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
@@ -208,17 +122,17 @@ namespace Sealingwax.Prototype
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
             if (!Enabled || renderingCamera != camera || !renderingCamera.orthographic) return;
-            int count = cutParticleCount > 0 ? cutParticleCount : fluid.Count;
+            bool showingCutParticles = cutParticleCount > 0;
+            int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (count == 0) return;
 
             pass.ParticleCount = count;
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
-            pass.SetGlitter(cutParticleCount > 0 ? cutGlitterUnits : liveGlitter, GlitterBrightness,
+            pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
-            pass.SetPowder(cutParticleCount > 0 ? null : Powder);
-            pass.SetPen(cutParticleCount > 0 ? null : Pen);
+            pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
             pass.SpoonFloor = spoonFloor;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
@@ -323,16 +237,10 @@ namespace Sealingwax.Prototype
                 properties.SetFloat("_GlitterAuroraShift", Mathf.Clamp01(auroraShift));
             }
 
-            internal void SetPowder(WaxPowderCoating? powder)
+            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen)
             {
-                properties.SetVector("_PowderBrush", powder?.Brush ?? Vector4.zero);
-                properties.SetVector("_PowderTint", powder?.Tint ?? Vector4.zero);
-            }
-
-            internal void SetPen(WaxPenCoating? pen)
-            {
-                properties.SetVector("_PenTrace", pen?.Trace ?? Vector4.zero);
-                properties.SetVector("_PenTint", pen?.Tint ?? Vector4.zero);
+                (powder?.ShaderVectors ?? default).ApplyTo(properties, "_PowderBrush", "_PowderTint");
+                (pen?.ShaderVectors ?? default).ApplyTo(properties, "_PenTrace", "_PenTint");
             }
 
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,

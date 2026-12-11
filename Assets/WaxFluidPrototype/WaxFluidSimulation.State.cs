@@ -49,7 +49,7 @@ namespace Sealingwax.Prototype
                 }
                 SetInitialColors(colors);
                 SetInitialGlitter(null);
-                SetInitialTemperature(WaxThermalModel.InitialWaxTemperature);
+                SetInitialTemperature();
             }
             SummarizeThermalState(Count);
             nextThermalReadbackTime = 0f;
@@ -122,11 +122,11 @@ namespace Sealingwax.Prototype
             Reset();
         }
 
-        private void SetInitialTemperature(float temperature)
+        private void SetInitialTemperature()
         {
             for (int i = 0; i < Count; i++)
             {
-                thermalReadback[i] = new Vector4(temperature, 1f, temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
+                thermalReadback[i] = new Vector4(WaxThermalModel.InitialWaxTemperature, 1f, 0f, 0f);
             }
             ThermalState.SetData(thermalReadback, 0, 0, Count);
         }
@@ -277,7 +277,7 @@ namespace Sealingwax.Prototype
             surfaceGridCurrent = surfaceAnisotropyCurrent = false;
         }
 
-        private void CreateInitialState(bool lowAmount = false)
+        private void CreateInitialState(bool lowAmount)
         {
             // Keep the previous drop proportions and choose the exact mass on the finer grid.
             int count = lowAmount ? 1710 : WaxBeadMelting.MaximumParticles;

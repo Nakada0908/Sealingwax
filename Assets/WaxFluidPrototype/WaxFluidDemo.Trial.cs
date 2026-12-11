@@ -37,8 +37,7 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                densityRenderer.Powder = null;
-                densityRenderer.Pen = null;
+                densityRenderer.ClearSurfaceCoatings();
                 fluid.ReadThermalSummary();
                 if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
                     cutMissingCells = System.Array.Empty<Vector3>();
@@ -185,8 +184,7 @@ namespace Sealingwax.Prototype
         private void StartReheating(int side)
         {
             if (DoublePressActive) return;
-            densityRenderer.Powder = null;
-            densityRenderer.Pen = null;
+            densityRenderer.ClearSurfaceCoatings();
             imprintMeasurement = null;
             fluid.SetReheating(side);
             paused = false;
@@ -209,8 +207,7 @@ namespace Sealingwax.Prototype
         private void ResetTrial(bool usePresetAmount = false)
         {
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
-            densityRenderer.Powder = null;
-            densityRenderer.Pen = null;
+            densityRenderer.ClearSurfaceCoatings();
             ClearCutResult();
             imprintMeasurement = null;
             cutMissingCells = System.Array.Empty<Vector3>();

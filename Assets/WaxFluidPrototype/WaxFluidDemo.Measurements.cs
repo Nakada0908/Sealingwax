@@ -215,11 +215,11 @@ namespace Sealingwax.Prototype
                 mode = "surface";
                 surfaceSettings = FormattableString.Invariant($"anisotropy={(ShowingCutBuffers ? 0f : surfaceRenderer.AnisotropyStrength):F2} curvature_iterations={surfaceRenderer.CurvatureIterations} depth_radius_scale={surfaceRenderer.DepthRadiusScale:F2} normal_step_px={surfaceRenderer.NormalStepPixels}\n");
             }
+            bool coatingsVisible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
             string powderSettings = FormattableString.Invariant($"powder_color_selection={powderColor} powder_radius_selection_mm={powderRadius:F2}");
             if (densityRenderer.Powder is WaxPowderCoating powder)
             {
-                bool visible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
-                powderSettings += FormattableString.Invariant($" powder_applied={powder.Color} powder_applied_radius_mm={powder.Radius:F2} powder_center_xz_mm=({powder.Center.x:F2},{powder.Center.y:F2}) powder_visible={visible}");
+                powderSettings += FormattableString.Invariant($" powder_applied={powder.Color} powder_applied_radius_mm={powder.Radius:F2} powder_center_xz_mm=({powder.Center.x:F2},{powder.Center.y:F2}) powder_visible={coatingsVisible}");
             }
             else
             {
@@ -228,8 +228,7 @@ namespace Sealingwax.Prototype
             string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_pattern_selection={penPattern} pen_height_tolerance_mm={penHeightTolerance:F2}");
             if (densityRenderer.Pen is WaxPenCoating pen)
             {
-                bool visible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
-                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={visible}");
+                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={coatingsVisible}");
             }
             else
             {

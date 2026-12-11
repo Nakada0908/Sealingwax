@@ -35,7 +35,6 @@ namespace Sealingwax.Prototype
             cameraObject.transform.SetParent(transform);
             demoCamera = cameraObject.GetComponent<Camera>();
             demoCamera.orthographic = true;
-            demoCamera.orthographicSize = 32f;
             demoCamera.nearClipPlane = 0.1f;
             demoCamera.farClipPlane = 200f;
             demoCamera.clearFlags = CameraClearFlags.SolidColor;

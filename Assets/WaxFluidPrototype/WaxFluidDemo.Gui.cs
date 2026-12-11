@@ -177,8 +177,7 @@ namespace Sealingwax.Prototype
                     }
                     GUILayout.Space(4f);
                     DrawStampWorkControls();
-                    DrawPowderControls();
-                    DrawPenControls();
+                    DrawSurfaceCoatingControls();
                     DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));
                     GUILayout.Space(4f);
                     GUILayout.BeginHorizontal();
@@ -340,8 +339,7 @@ namespace Sealingwax.Prototype
             if (!meltingMode)
             {
                 DrawStampWorkControls();
-                DrawPowderControls();
-                DrawPenControls();
+                DrawSurfaceCoatingControls();
                 DrawHeadReleaseStatus(wrappedLabelStyle, true);
                 DrawTrappedAirStatus(wrappedLabelStyle, true);
             }
