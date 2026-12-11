@@ -21,6 +21,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _ColorCutoff;
         float4 _SpoonFloor;
         float _SpoonCurvature;
+        float4 _SpoonContact; // Rim radius, particle radius, splat radius, local base height (mm).
+        float4x4 _WorldToSpoon;
         float4 _WaxRed;
         float4 _WaxGold;
         float _WaxGloss;
@@ -59,6 +61,41 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
+        }
+
+        float4 ReadSurfaceField(float3 position, float3 size, float4 grid, float particleContact)
+        {
+            float4 field = ReadField(position, size);
+            [branch]
+            if (particleContact > 0.0)
+            {
+                float3 world = grid.xyz + position * grid.w;
+                float3 local = mul(_WorldToSpoon, float4(world, 1.0)).xyz;
+                float r2 = dot(local.xz, local.xz);
+                if (r2 < _SpoonContact.x * _SpoonContact.x)
+                {
+                    float2 slope = 2.0 * _SpoonCurvature * local.xz;
+                    float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
+                    float bowlY = _SpoonContact.w + _SpoonCurvature * r2;
+                    float gap = (local.y - bowlY) * normal.y;
+                    // Remove kernel/blur spill through the metal. A finite band leaves the pool
+                    // on the tray below the spoon visible and the open rim free to pour.
+                    if (gap < 0.0 && gap >= -_SpoonContact.z)
+                    {
+                        field.r *= 1.0 - particleContact;
+                    }
+                    else if (gap >= 0.0 && gap < _SpoonContact.y)
+                    {
+                        // Continue the particle density to the wall across the collision offset.
+                        // Fade near the lip and retain the level reconstruction's rounded edge.
+                        float rimWeight = smoothstep(0.0, _SpoonContact.y, _SpoonContact.x - sqrt(r2));
+                        float inset = (_SpoonContact.y - gap) * rimWeight * particleContact;
+                        float3 worldNormal = mul(normal, (float3x3)_WorldToSpoon);
+                        field.r = max(field.r, ReadField(position + worldNormal * (inset / grid.w), size).r);
+                    }
+                }
+            }
+            return field;
         }
 
         float ReadEdgeDistance(float2 position, float2 size)
@@ -177,6 +214,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth)
         {
             float4 grid = _WaxGrid[0];
+            float4 composition = _WaxGrid[2];
+            // A nonzero analytic height also signals that the bowl still contains particles.
+            float particleContact = _SpoonContact.x > 0.0 && composition.z > 0.0 ? 1.0 - composition.w : 0.0;
             float3 size = _WaxGrid[1].xyz;
             float3 origin = (input.originWS - grid.xyz) / grid.w;
             float3 direction = -UNITY_MATRIX_V[2].xyz;
@@ -190,7 +230,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float stride = max(0.5, (interval.y - interval.x) / steps);
             float lower = interval.x;
             float upper = lower;
-            float4 upperField = ReadField(origin + upper * direction, size);
+            float4 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
             float lowerDensity = upperField.r;
             [loop]
             for (int i = 0; i < steps && upperField.r < _DensityThreshold && upper < interval.y; i++)
@@ -198,7 +238,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 lower = upper;
                 lowerDensity = upperField.r;
                 upper = min(interval.x + (i + 1) * stride, interval.y);
-                upperField = ReadField(origin + upper * direction, size);
+                upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
             }
             clip(upperField.r - _DensityThreshold);
             // Refine the first threshold crossing for a stable silhouette and scene depth.
@@ -206,7 +246,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             for (int refinement = 0; refinement < 4; refinement++)
             {
                 float middle = (lower + upper) * 0.5;
-                float4 middleField = ReadField(origin + middle * direction, size);
+                float4 middleField = ReadSurfaceField(origin + middle * direction, size, grid, particleContact);
                 if (middleField.r >= _DensityThreshold)
                 {
                     upper = middle;
@@ -225,9 +265,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 hit = origin + upper * direction;
             float3 axis = float3(1.0, 0.0, 0.0);
             float3 outward = float3(
-                ReadField(hit - axis.xyy, size).r - ReadField(hit + axis.xyy, size).r,
-                ReadField(hit - axis.yxy, size).r - ReadField(hit + axis.yxy, size).r,
-                ReadField(hit - axis.yyx, size).r - ReadField(hit + axis.yyx, size).r);
+                ReadSurfaceField(hit - axis.xyy, size, grid, particleContact).r
+                    - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact).r,
+                ReadSurfaceField(hit - axis.yxy, size, grid, particleContact).r
+                    - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
+                ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
+                    - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
             float3 view = -direction;
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
 
@@ -244,7 +287,6 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float relief = lerp(0.78, saturate(0.78 + 1.25 * (reliefLight - 0.78)), _WaxRelief);
             float3 reflection = float3(1.0, 0.91, 0.78) * (0.50 * streak)
                 + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
-            float4 composition = _WaxGrid[2];
             float3 colorPosition = hit - normal * (0.375 * _ColorCutoff / grid.w);
             [branch]
             if (composition.w > 0.0)

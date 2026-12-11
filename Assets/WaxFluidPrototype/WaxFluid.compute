@@ -159,6 +159,14 @@ float SpoonFloor(float2 xz)
         + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
 }
 
+float3 SpoonContactNormal(float2 xz)
+{
+    float2 slope = 2.0 * _SpoonCurvature * xz;
+    // Differentiate the same radius-offset surface used for particle contact.
+    slope *= 1.0 + 2.0 * _Radius * _SpoonCurvature * rsqrt(1.0 + dot(slope, slope));
+    return normalize(float3(-slope.x, 1.0, -slope.y));
+}
+
 float StampRecess(float2 stampXZ)
 {
     bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5 && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
@@ -182,16 +190,24 @@ float4 ProjectToContainer(float4 particle)
         float radius = length(local.xz);
         float limit = _SpoonRadius - _Radius;
         float2 edge = local.xz * min(1.0, limit / max(radius, 0.0001));
-        local.y = max(local.y, SpoonFloor(edge));
         if (_PourEnabled && radius > limit && local.x < 0.0)
         {
             // The particle reaches the lowered rim along the bowl, then falls under world gravity.
+            local.y = max(local.y, SpoonFloor(edge));
             particle.w = 1.0;
         }
         else
         {
-            // Keep the original 03-1 closed boundary while level, including during stirring.
+            // Keep the closed rim on the high side and all the way around when level.
             local.xz = edge;
+            float penetration = SpoonFloor(edge) - local.y;
+            if (penetration > 0.0)
+            {
+                // Push along the bowl normal so contact redirects motion along the slope.
+                float3 normal = SpoonContactNormal(edge);
+                local += penetration * normal.y * normal;
+                local.y = max(local.y, SpoonFloor(local.xz));
+            }
         }
         position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
     }
@@ -251,7 +267,7 @@ void Predict(uint id : SV_DispatchThreadID)
     }
     float4 predicted = ProjectToContainer(float4(previous.xyz + _Step * velocity, previous.w));
     _Predicted[id] = predicted;
-    if (_SpoonActive && !_PourEnabled && previous.w < 0.5 && _SpoonCorrectionDamping > 0.0)
+    if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
     {
         // Save motion after boundary projection and before any PBF pressure or cohesion kicks.
         _Velocities[id] = float4((predicted.xyz - previous.xyz) / _Step, 0.0);
@@ -404,7 +420,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
 
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
-    if (_SpoonActive && !_PourEnabled && particle.w < 0.5)
+    if (_SpoonActive && particle.w < 0.5)
     {
         // Relax each Jacobi update in the shallow pool. Opposing corrections can overshoot
         // even with little velocity, especially when new melt crowds particles at the bowl floor.
@@ -481,8 +497,8 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
         if (_ThermalState[id].z < 0.5)
         {
             velocity = (predicted.xyz - previous.xyz) / _Step;
-            // Keep the corrected positions and damp only their velocity feedback in the level spoon.
-            if (_SpoonActive && !_PourEnabled && previous.w < 0.5 && _SpoonCorrectionDamping > 0.0)
+            // Keep world gravity and motion along the bowl when damping PBF velocity feedback.
+            if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
                 velocity = lerp(velocity, _Velocities[id].xyz, _SpoonCorrectionDamping);
         }
         _Scratch[id] = float4(velocity, 0.0);
@@ -598,11 +614,11 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
     if (contactPosition.y < floor + 0.001)
     {
-        // Resolve bowl contact in its own coordinates; poured particles use the tray's world floor.
-        float3 contactVelocity = contained ? mul(_WorldToSpoon, float4(velocity, 0.0)).xyz : velocity;
-        contactVelocity.y = max(0.0, contactVelocity.y);
-        contactVelocity.xz *= 0.68;
-        velocity = contained ? mul(_SpoonToWorld, float4(contactVelocity, 0.0)).xyz : contactVelocity;
+        float3 normal = contained
+            ? mul(_SpoonToWorld, float4(SpoonContactNormal(contactPosition.xz), 0.0)).xyz
+            : float3(0.0, 1.0, 0.0);
+        float normalSpeed = dot(velocity, normal);
+        velocity = 0.68 * (velocity - normalSpeed * normal) + max(0.0, normalSpeed) * normal;
     }
 
     _Velocities[id] = float4(velocity, 0.0);

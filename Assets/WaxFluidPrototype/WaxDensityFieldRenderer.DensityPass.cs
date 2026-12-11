@@ -125,6 +125,15 @@ namespace Sealingwax.Prototype
                 properties.SetVector("_ThinSheet", sheet?.ShaderShape ?? Vector4.zero);
             }
 
+            internal void SetSpoonContact(bool active, Matrix4x4 spoonToWorld)
+            {
+                properties.SetVector("_SpoonContact", active
+                    ? new Vector4(WaxFluidSimulation.SpoonRadius, WaxFluidSimulation.ParticleRadius,
+                        SplatRadius, WaxFluidSimulation.SpoonBaseHeight)
+                    : Vector4.zero);
+                if (active) properties.SetMatrix("_WorldToSpoon", spoonToWorld.inverse);
+            }
+
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
                 bool useEdgePreservingBlur, float edgePreservationStrength, float width, float roundingStrength)
             {
