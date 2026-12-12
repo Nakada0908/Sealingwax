@@ -141,6 +141,7 @@ namespace Sealingwax.Prototype
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
+        internal Vector4 PressedSurfacePlane => pressedSurface;
 #endif
 
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)

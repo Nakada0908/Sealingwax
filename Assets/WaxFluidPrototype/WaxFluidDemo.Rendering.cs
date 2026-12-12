@@ -6,8 +6,8 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
-        private bool HasReleasedImprint => !meltingMode && !DoublePressActive && !pressed && !releasing
-            && fullPressAt >= 0f && fluid.ReheatSide == 0;
+        private bool HasFinishedImprint => !meltingMode && !DoublePressActive && fullPressAt >= 0f && fluid.ReheatSide == 0;
+        private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
 
         private void UpdateTrialPresentation()
         {
@@ -16,11 +16,7 @@ namespace Sealingwax.Prototype
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
-            bool releasedImprint = HasReleasedImprint;
-            var details = releasedImprint && cutImprintHeight.HasValue && cutImprintOffset.HasValue
-                ? new WaxSurfaceDetails(pressWrinkleStrength, cutImprintOffset.Value, cutImprintHeight.Value,
-                    cutImprintTilt * Mathf.Deg2Rad, fluid.GrooveWidth) : default;
-            surfaceRenderer.Details = densityRenderer.Details = details.WithPit(escapePit.VisiblePit(fluid));
+            UpdateImprintPresentation();
             if (densityRenderer.Enabled)
             {
                 densityRenderer.UseMatteRim = matteRim;
@@ -37,16 +33,27 @@ namespace Sealingwax.Prototype
                 }
                 Vector3 spoonFloor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * WaxFluidSimulation.SpoonBaseHeight);
                 densityRenderer.SetLevelSpoon(spoonFloor, spoonStrength);
-                // Protect the contact disk even before release or while polishing is disabled.
-                densityRenderer.MatteStamp = pressed
-                    ? new Vector4(stampOffset, stampHeight, Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad), WaxFluidSimulation.StampRadius)
-                    : fullPressAt >= 0f && cutImprintHeight.HasValue
-                        ? new Vector4(cutImprintOffset ?? stampOffset, cutImprintHeight.Value,
-                            Mathf.Tan(cutImprintTilt * Mathf.Deg2Rad), WaxFluidSimulation.StampRadius)
-                        : Vector4.zero;
-                densityRenderer.SetPressedSurface(releasedImprint ? cutImprintHeight : null,
-                    cutImprintTilt * Mathf.Deg2Rad, cutImprintOffset ?? stampOffset, fluid.GrooveWidth);
             }
+        }
+
+        private void UpdateImprintPresentation()
+        {
+            // The release transition records the contact plane before the head starts to rise.
+            float? imprintHeight = pressed ? stampHeight : cutImprintHeight;
+            float imprintOffset = pressed ? stampOffset : cutImprintOffset ?? stampOffset;
+            float imprintTilt = (pressed ? stampTiltDegrees : cutImprintTilt) * Mathf.Deg2Rad;
+            float? polishedHeight = HasFinishedImprint ? imprintHeight : null;
+            var details = polishedHeight.HasValue
+                ? new WaxSurfaceDetails(pressWrinkleStrength, imprintOffset, polishedHeight.Value, imprintTilt, fluid.GrooveWidth)
+                : default;
+            surfaceRenderer.Details = densityRenderer.Details = details.WithPit(escapePit.VisiblePit(fluid));
+
+            if (!densityRenderer.Enabled) return;
+            // Protect the contact disk even before full press or while polishing is disabled.
+            densityRenderer.MatteStamp = (pressed || fullPressAt >= 0f) && imprintHeight.HasValue
+                ? new Vector4(imprintOffset, imprintHeight.Value, Mathf.Tan(imprintTilt), WaxFluidSimulation.StampRadius)
+                : Vector4.zero;
+            densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, imprintOffset, fluid.GrooveWidth);
         }
 
         private void CreateStage()
