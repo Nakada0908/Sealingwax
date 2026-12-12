@@ -70,12 +70,15 @@ namespace Sealingwax.Prototype
             fluid.ThermalState.GetData(second, 0, 0, second.Length);
             float surfaceRate = MeasuredCoolingRate(first[surface].x, second[surface].x);
             float bulkRate = MeasuredCoolingRate(first[bulk].x, second[bulk].x);
+            float expectedSurfaceRate = Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[surface].w);
+            float expectedBulkRate = Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[bulk].w);
             bool pass = first[surface].w >= 0.75f && first[bulk].w <= 0.25f
                 && surfaceRate >= bulkRate + 0.07f
-                && Mathf.Abs(surfaceRate - Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[surface].w)) <= 0.005f
-                && Mathf.Abs(bulkRate - Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[bulk].w)) <= 0.005f;
+                && Mathf.Abs(surfaceRate - expectedSurfaceRate) <= 0.005f
+                && Mathf.Abs(bulkRate - expectedBulkRate) <= 0.005f;
             ReportCoolingCheck(pass, $"表面と内部 / 露出 {first[surface].w:F3}・{first[bulk].w:F3}"
-                + $"、冷却 {surfaceRate:F3}・{bulkRate:F3}/秒（表面が 0.07/秒以上速く、各計算値との差 0.005/秒以内）");
+                + $"、冷却 {surfaceRate:F3}・{bulkRate:F3}/秒（計算値 {expectedSurfaceRate:F3}・{expectedBulkRate:F3}/秒、"
+                + $"表面と内部の実測差 {surfaceRate - bulkRate:F3}/秒）。合格は表面が 0.07/秒以上速く、各計算値との差 0.005/秒以内。");
             return pass;
         }
 
@@ -152,9 +155,10 @@ namespace Sealingwax.Prototype
             var after = MeasureSealCooling(fluid, start, surface, bulk, measureShape: true);
             bool timePass = Faster(before.SurfaceTime, after.SurfaceTime) && Faster(before.BulkTime, after.BulkTime)
                 && Faster(before.FullTime, after.FullTime) && after.SurfaceTime + 0.1f <= after.BulkTime;
-            ReportCoolingCheck(timePass, $"80℃→50℃ / 旧→新：表面 {before.SurfaceTime:F2}→{after.SurfaceTime:F2}秒 (50%/{surface.Count}粒子)、"
+            ReportCoolingCheck(timePass, $"80℃→50℃ / 旧一律→現行既定：表面 {before.SurfaceTime:F2}→{after.SurfaceTime:F2}秒 (50%/{surface.Count}粒子)、"
                 + $"内部 {before.BulkTime:F2}→{after.BulkTime:F2}秒 (50%/{bulk.Count}粒子)、全体 {before.FullTime:F2}→{after.FullTime:F2}秒 (100%/{start.Length}粒子)。"
-                + "旧は外気・内部とも 0.035/秒、同じシリコン台で GPU を実行。0.10秒刻みで全時間が20%以上短縮し、表面が内部より0.10秒以上先行。");
+                + $"外気・内部は旧一律 {WaxThermalModel.LegacyAirExchange:F3}/秒、現行 {fluid.AirCooling:F3}・{fluid.BulkCooling:F3}/秒。"
+                + "同じシリコン台で GPU を実行。合格は0.10秒刻みで全時間が20%以上短縮し、表面が内部より0.10秒以上先行。");
 
             var initial = MeasureFootprint(start);
             bool shapePass = after.FrozenRimDirections >= 12 && after.LiquidBulkAtShell >= 0.5f
