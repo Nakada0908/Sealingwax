@@ -650,6 +650,13 @@ namespace Sealingwax.Prototype
 
         private static void CheckViscosityAndFlow(WaxFluidSimulation fluid)
         {
+            foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
+            {
+                bool runny = kind == WaxKind.Runny;
+                CheckPouredTravel(fluid, kind, 80f, runny ? 0.373f : 0.317f, runny ? 1.211f : 0.770f);
+                CheckPouredTravel(fluid, kind, 100f, runny ? 0.397f : 0.338f, runny ? 1.438f : 0.920f);
+            }
+
             float runnyTravel = StirAndRelease(fluid, WaxKind.Runny, 80f, out float runnyTemperature, out float runnyViscosity);
             float thickTravel = StirAndRelease(fluid, WaxKind.Tenacious, 80f, out float thickTemperature, out float thickViscosity);
             Require(Mathf.Abs(runnyTemperature - thickTemperature) < 0.0001f, "蝋の種類で同条件の温度が変わっています。");
@@ -658,6 +665,27 @@ namespace Sealingwax.Prototype
             float coldTravel = StirAndRelease(fluid, WaxKind.Runny, 55f, out _, out float coldViscosity);
             Require(coldViscosity > runnyViscosity && coldTravel < runnyTravel,
                 "同じ蝋を冷やしても粘度と流れにくさが増しません。");
+        }
+
+        private static void CheckPouredTravel(WaxFluidSimulation fluid, WaxKind kind, float temperature,
+            float expectedMarble, float expectedAir)
+        {
+            // 粒子間の影響を避け、大理石上と落下中の水平移動を別々の軸で測る。
+            // 期待値は Tools/check_viscosity_curve.py と同じく、冷却と接触抵抗を含む0.1秒分。
+            fluid.ResetMelting();
+            fluid.SetWaxKind(kind);
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            var start = new[] { new Vector4(0f, WaxFluidSimulation.ParticleRadius, 0f, 1f), new Vector4(0f, 8f, 0f, 1f) };
+            Require(fluid.TryAppendParticles(start, start.Length, temperature: temperature), "注いだ蝋の流動検証を準備できません。");
+            fluid.ReleaseCheckVelocities.SetData(new[] { new Vector4(16f, 0f, 0f, 0f), new Vector4(0f, 0f, 16f, 0f) });
+            int steps = Mathf.RoundToInt(0.1f / WaxFluidSimulation.StepSeconds);
+            for (int i = 0; i < steps; i++) fluid.Step(false, 28f, 0f);
+            Vector4[] end = Positions(fluid);
+            bool pass = Mathf.Abs(end[0].x - expectedMarble) < 0.001f && Mathf.Abs(end[1].z - expectedAir) < 0.001f;
+            string report = $"[05-1 水平移動] {(pass ? "PASS" : "FAIL")} {kind} / 初温 {temperature:F0}℃、初速16mm/s、"
+                + $"0.1秒後の大理石上 {end[0].x:F4}mm（期待値 {expectedMarble:F3}）、落下中 {end[1].z:F4}mm（期待値 {expectedAir:F3}）";
+            Require(pass, report);
+            Debug.Log(report);
         }
 
         private static void CheckViscosityCurve(WaxFluidSimulation fluid)
