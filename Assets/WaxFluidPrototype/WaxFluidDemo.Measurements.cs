@@ -318,6 +318,10 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")
                 + $"Unity={Application.unityVersion} CPU={SystemInfo.processorType} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}\n"
                 + "Timing = main-thread wall frame intervals, includes GPU/vSync waits; budget remainder is an estimate. Use PC Profiler for CPU/GPU work times. The 1080p target requires PC measurement.", this);
+#if UNITY_EDITOR
+            if (HasReleasedImprint && !ShowingCutBuffers && fluid.Count > 0)
+                WaxPourShapeChecks.LogPressedColorSection(fluid, this);
+#endif
         }
 
         private static string DumpFraction(float? value) => value.HasValue

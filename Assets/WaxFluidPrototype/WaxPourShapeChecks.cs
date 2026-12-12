@@ -412,6 +412,24 @@ namespace Sealingwax.Prototype
             internal float Ratio => Red / ((float)WaxParticleColor.Units * Count);
         }
 
+        internal static void LogPressedColorSection(WaxFluidSimulation fluid, UnityEngine.Object context)
+        {
+            Vector4[] positions = Positions(fluid);
+            // After release, select the largest floor-connected group from a single snapshot.
+            var pool = MainPool(positions, positions, out _);
+            if (pool.Count == 0)
+            {
+                Debug.Log("[18 離型後の粒子] 色境界断面なし（接地した蝋なし）", context);
+                return;
+            }
+
+            var red = new int[positions.Length];
+            fluid.RedUnits.GetData(red, 0, 0, red.Length);
+            Vector2 center = Vector2.zero;
+            foreach (int i in pool) center += new Vector2(positions[i].x, positions[i].z);
+            Debug.Log("[18 離型後の粒子] " + ColorSection(positions, red, pool, center / pool.Count, out _), context);
+        }
+
         // Approximate the boundary normal by the vector between the color centroids.
         // Sample a two-spacing-wide strip through the pool center. Locate crossings from
         // the actual mixture in the strip, not the midpoint of the two centroids.

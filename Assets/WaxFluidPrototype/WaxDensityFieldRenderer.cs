@@ -167,7 +167,7 @@ namespace Sealingwax.Prototype
             pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
             pass.SpoonFloor = spoonFloor;
             pass.SetSpoonContact(fluid.SpoonActive && !showingCutParticles, fluid.SpoonToWorld);
-            pass.PressedSurface = pressedSurface;
+            pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishActive ? Mathf.Clamp01(RimStrength) : 0f;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,

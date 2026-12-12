@@ -81,8 +81,9 @@ groupshared float3 boundsMax[256];
 groupshared float3 colorAndFill[256];
 groupshared float2 shoulderSums[256];
 
-static const float ShoulderGuard = 1.5; // mm next to the groove and the pressed/unpressed boundary
+static const float ShoulderGuard = 1.0; // mm next to the groove and the pressed/unpressed boundary
 static const float ShoulderFeather = 0.75; // mm
+static const float GrooveProfileGuard = 1.5; // mm reserved by the rim filters and relief measurement
 static const float RimBlurGuard = 5.25; // mm, includes the upstream separable taps and the rim flank.
 static const float RimBlurFeather = 0.75; // mm
 static const float RimHeightTravel = 0.016; // mm, leaves room for ray refinement in the 0.03 mm height budget.
@@ -334,7 +335,7 @@ float RimWidthInVoxels()
 
 float ShoulderRimGuard()
 {
-    return max(ShoulderGuard, _RimWidth);
+    return max(GrooveProfileGuard, _RimWidth);
 }
 
 float RimPolishEnd()
@@ -354,7 +355,7 @@ float EdgeSearchReach()
         width = max(width, (ShoulderRimGuard() + ShoulderFeather) / _WaxGrid[0].w);
     if (_PressedRimPolish > 0.0)
         width = max(width, (RimPolishEnd() + ShoulderFeather) / _WaxGrid[0].w);
-    if (_RimProfileRadius > 0.0)
+    if (_PressedSurface.w > 0.0)
         width = max(width, (RimBlurGuard + RimBlurFeather) / _WaxGrid[0].w);
     return width + 0.5;
 }
@@ -589,7 +590,8 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors, _BlurRadius), 0.0);
 }
 
-float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend, out float2 outerColors)
+float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend,
+    float pressedBlend, out float2 outerColors)
 {
     static const float SpatialWeights[4] = { 20.0, 15.0, 6.0, 1.0 };
     float densitySum = SpatialWeights[0] * center.r;
@@ -597,6 +599,7 @@ float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 st
     float2 colorSum = 0.75 * center.gb;
     float colorWeight = 0.75;
     outerColors = 0.0;
+    float densityBlend = lerp(rimBlend, 1.0, pressedBlend);
 
     // Read each tap separately so its density difference is measured before weighting.
     [unroll]
@@ -606,16 +609,16 @@ float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 st
         float3 neighbor = ReadBlurInput(voxelCenter + tap * stepAxis, size);
         float difference = neighbor.r - center.r;
         // Interpolate between bilateral and isotropic tap weights before normalization.
-        float rangeWeight = lerp(exp(-_BlurRangeScale * difference * difference), 1.0, rimBlend);
-        float weight = SpatialWeights[abs(tap)] * rangeWeight;
-        densitySum += weight * neighbor.r;
-        densityWeight += weight;
+        float rangeWeight = exp(-_BlurRangeScale * difference * difference);
+        float spatialWeight = SpatialWeights[abs(tap)];
+        float densityTapWeight = spatialWeight * lerp(rangeWeight, 1.0, densityBlend);
+        densitySum += densityTapWeight * neighbor.r;
+        densityWeight += densityTapWeight;
 
-        // Keep the narrower color footprint for thin red/gold streaks. Apply the same
-        // density gate to both weights so color from across a relief edge contributes less.
+        // Keep the narrower color footprint for thin red/gold streaks and use its original range gate.
         if (abs(tap) < 3)
         {
-            float colorTapWeight = weight * (0.125 / 21.0);
+            float colorTapWeight = spatialWeight * lerp(rangeWeight, 1.0, rimBlend) * (0.125 / 21.0);
             colorSum += colorTapWeight * neighbor.gb;
             colorWeight += colorTapWeight;
         }
@@ -628,7 +631,7 @@ float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 st
     return float3(densitySum / densityWeight, colorSum / colorWeight);
 }
 
-void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend, float radius)
+void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend, float radius, float pressedBlend)
 {
     float3 voxelCenter = float3(voxel) + 0.5;
     float4 center = _BlurInput.Load(int4(voxel, 0));
@@ -639,7 +642,7 @@ void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend, float radius)
     if (rimBlend >= 1.0)
         filtered = FilterIsotropic(voxelCenter, size, center.rgb, stepAxis, outerColors);
     else
-        filtered = FilterBilateral(voxelCenter, size, center.rgb, stepAxis, rimBlend, outerColors);
+        filtered = FilterBilateral(voxelCenter, size, center.rgb, stepAxis, rimBlend, pressedBlend, outerColors);
     _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors, radius), 0.0);
 }
 
@@ -648,12 +651,17 @@ void BlurVolumeBilateral(uint3 voxel : SV_DispatchThreadID)
 {
     float3 size = _WaxGrid[1].xyz;
     if (any(voxel >= (uint3)size)) return;
-    WriteBilateralBlur(voxel, size, 0.0, _BlurRadius);
+    WriteBilateralBlur(voxel, size, 0.0, _BlurRadius, 0.0);
 }
 
 float StampLocalX(float gridX, float4 grid)
 {
     return grid.x - _PressedSurface.x + gridX * grid.w;
+}
+
+float StampPlaneY(float localX)
+{
+    return _PressedSurface.y + _PressedSurface.z * localX;
 }
 
 [numthreads(4, 4, 4)]
@@ -670,20 +678,35 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
     // Blur the air side of the silhouette as well.
     float rimBlend = 1.0 - smoothstep(0.5 * width, width, distance);
     float radius = _BlurRadius;
-    if (_RimProfileRadius > 0.0)
+    float pressedBlend = 0.0;
+    bool smoothPressed = _BlurAxis.y > 0.0 && _PressedSurface.w > 0.0;
+    [branch]
+    if (_RimProfileRadius > 0.0 || smoothPressed)
     {
         float4 grid = _WaxGrid[0];
-        float grooveInset = abs(StampLocalX(voxel.x + 0.5, grid)) - _PressedSurface.w;
-        float interior = smoothstep(RimBlurGuard, RimBlurGuard + RimBlurFeather, distance * grid.w)
-            * smoothstep(ShoulderGuard + ShoulderFeather, ShoulderGuard + 2.0 * ShoulderFeather, grooveInset);
-        radius = lerp(_RimProfileRadius, radius, interior);
-    }
-    WriteBilateralBlur(voxel, size, rimBlend * _RimStrength, radius);
-}
+        float localX = StampLocalX(voxel.x + 0.5, grid);
+        float grooveInset = abs(localX) - _PressedSurface.w;
+        float rimInterior = smoothstep(RimBlurGuard, RimBlurGuard + RimBlurFeather, distance * grid.w);
+        float grooveGuard = GrooveProfileGuard + ShoulderFeather;
+        if (_RimProfileRadius > 0.0)
+            radius = lerp(_RimProfileRadius, radius, rimInterior * smoothstep(grooveGuard, grooveGuard + ShoulderFeather, grooveInset));
 
-float StampPlaneY(float localX)
-{
-    return _PressedSurface.y + _PressedSurface.z * localX;
+        // Relax only the vertical density weights near the released plane. Leave an
+        // interpolation margin beyond the groove shoulders used to measure relief.
+        [branch]
+        if (smoothPressed && rimInterior > 0.0 && grooveInset > grooveGuard)
+        {
+            float blurGuard = max(grooveGuard, GrooveProfileGuard + grid.w);
+            float grooveInterior = smoothstep(blurGuard, blurGuard + ShoulderFeather, grooveInset);
+            float worldY = grid.y + (voxel.y + 0.5) * grid.w;
+            float worldZ = grid.z + (voxel.z + 0.5) * grid.w;
+            float radialInset = _StampRadius - length(float2(localX, worldZ));
+            float stampInterior = smoothstep(GrooveProfileGuard, GrooveProfileGuard + ShoulderFeather, radialInset);
+            float nearPlane = 1.0 - smoothstep(0.375, 0.75, abs(worldY - StampPlaneY(localX)));
+            pressedBlend = 0.25 * rimInterior * grooveInterior * stampInterior * nearPlane;
+        }
+    }
+    WriteBilateralBlur(voxel, size, rimBlend * _RimStrength, radius, pressedBlend);
 }
 
 [numthreads(8, 8, 1)]
@@ -765,12 +788,20 @@ void PolishPressedSurface(uint3 voxel : SV_DispatchThreadID)
         float offset = _WaxPressedPlane[0];
         // Keep real dents and underfilled patches. At full weight the same linear
         // density ramp crosses the fitted plane in every neighboring column.
-        float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.18, 0.45, abs(shoulder.x - offset)));
+        float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.30, 0.60, abs(shoulder.x - offset)));
         float4 grid = _WaxGrid[0];
-        // Keep the corrected crossing between the outer two samples of this band.
-        float travel = 0.95 * grid.w;
+        float localX = StampLocalX(voxel.x + 0.5, grid);
+        float grooveInset = abs(localX) - _PressedSurface.w;
+        // Keep small corrections on the shoulders that define the groove height,
+        // including the neighboring column used by trilinear sampling.
+        float reliefGuard = GrooveProfileGuard + grid.w;
+        float travel = lerp(0.025, 1.5 * grid.w, smoothstep(reliefGuard, reliefGuard + ShoulderFeather, grooveInset));
         float targetOffset = shoulder.x + clamp(offset - shoulder.x, -travel, travel);
-        float targetY = StampPlaneY(StampLocalX(voxel.x + 0.5, grid)) + targetOffset;
+        float planeY = StampPlaneY(localX);
+        float lowerY = grid.y + (shoulder.y - 0.5) * grid.w;
+        // The crossing can sit anywhere within its original voxel interval. Keep
+        // the new ramp inside the four written samples even at the travel limit.
+        float targetY = clamp(planeY + targetOffset, lowerY + 0.05 * grid.w, lowerY + 2.95 * grid.w);
         float worldY = grid.y + (voxel.y + 0.5) * grid.w;
         field.r = lerp(field.r, max(0.0, _DensityThreshold + 0.8 * (targetY - worldY)), weight);
         field.a = weight; // The raymarch can interpolate the polished threshold crossing.
@@ -793,11 +824,11 @@ void ProjectPressedRim(uint3 id : SV_DispatchThreadID)
     float grooveInset = abs(localX) - _PressedSurface.w;
     float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
     float bandEnd = RimPolishEnd();
-    if (grooveInset <= ShoulderGuard || edgeDistance <= 0.0 || edgeDistance >= bandEnd + ShoulderFeather) return;
+    if (grooveInset <= GrooveProfileGuard || edgeDistance <= 0.0 || edgeDistance >= bandEnd + ShoulderFeather) return;
 
     float weight = smoothstep(0.375, 0.9, edgeDistance)
         * (1.0 - smoothstep(bandEnd - ShoulderFeather, bandEnd, edgeDistance))
-        * smoothstep(ShoulderGuard, ShoulderGuard + ShoulderFeather, grooveInset);
+        * smoothstep(GrooveProfileGuard, GrooveProfileGuard + ShoulderFeather, grooveInset);
     float4 above = _BlurInput.Load(int4(column.x, size.y - 1u, column.y, 0));
     if (above.r >= _DensityThreshold) return;
     [loop]
