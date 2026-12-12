@@ -6,6 +6,9 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
+        private bool HasReleasedImprint => !meltingMode && !DoublePressActive && !pressed && !releasing
+            && fullPressAt >= 0f && fluid.ReheatSide == 0;
+
         private void UpdateTrialPresentation()
         {
             bool stampVisible = !meltingMode && showHead;
@@ -13,8 +16,7 @@ namespace Sealingwax.Prototype
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
-            bool releasedImprint = !meltingMode && !DoublePressActive && !pressed && !releasing
-                && fullPressAt >= 0f && fluid.ReheatSide == 0;
+            bool releasedImprint = HasReleasedImprint;
             var details = releasedImprint && cutImprintHeight.HasValue && cutImprintOffset.HasValue
                 ? new WaxSurfaceDetails(pressWrinkleStrength, cutImprintOffset.Value, cutImprintHeight.Value,
                     cutImprintTilt * Mathf.Deg2Rad, fluid.GrooveWidth) : default;

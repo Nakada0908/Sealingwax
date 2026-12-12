@@ -341,7 +341,7 @@ namespace Sealingwax.Prototype
                 internal float PenRimWidth;
                 internal float PressedSurfacePolish;
                 internal float PressedRimPolish;
-                internal float RimProfileRadius;
+                internal Vector4 PressedSurface;
             }
 
             private sealed class PolishData
@@ -508,7 +508,7 @@ namespace Sealingwax.Prototype
                 bool polishRim = PressedRimPolish > 0f;
                 bool shadeEdge = traceRim || matteRim.x > 0f;
                 BufferHandle edgeDistances = roundRim || shadeEdge || polishSurface
-                    ? AddEdgeDistancePass(graph, grid, volume) : default;
+                    ? AddEdgeDistancePass(graph, grid, volume, roundRim) : default;
                 TextureHandle scratch = default;
                 if (blurStrength > 0f || ColorCutoff > 0f)
                 {
@@ -586,7 +586,7 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            private BufferHandle AddEdgeDistancePass(RenderGraph graph, BufferHandle grid, TextureHandle volume)
+            private BufferHandle AddEdgeDistancePass(RenderGraph graph, BufferHandle grid, TextureHandle volume, bool roundRim)
             {
                 // Keep plane 0 in full precision for ink and polishing. Planes 1/2 hold cold and tray Y/distance.
                 BufferHandle edgeDistances = graph.CreateBuffer(new BufferDesc(3 * VolumeWidth * VolumeDepth, sizeof(float),
@@ -616,7 +616,7 @@ namespace Sealingwax.Prototype
                     data.PenRimWidth = traceRim ? PenRimWidth : 0f;
                     data.PressedSurfacePolish = PressedSurfacePolish;
                     data.PressedRimPolish = PressedRimPolish;
-                    data.RimProfileRadius = ProtectedRimBlurRadius;
+                    data.PressedSurface = roundRim ? PressedSurface : Vector4.zero;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
                     builder.UseBuffer(edgeDistances, AccessFlags.WriteAll);
@@ -628,7 +628,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeVectorParam(rim.Compute, Id.MatteRim, rim.MatteRim);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedSurfacePolish, rim.PressedSurfacePolish);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedRimPolish, rim.PressedRimPolish);
-                        cmd.SetComputeFloatParam(rim.Compute, Id.RimProfileRadius, rim.RimProfileRadius);
+                        cmd.SetComputeVectorParam(rim.Compute, Id.PressedSurface, rim.PressedSurface);
                         cmd.SetComputeVectorParam(rim.Compute, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                         using (new ProfilingScope(cmd, ProjectSampler))
                         {
@@ -775,6 +775,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeFloatParam(blur.Compute, Id.RimStrength, blur.RimStrength);
                         cmd.SetComputeFloatParam(blur.Compute, Id.RimProfileRadius, blur.RimProfileRadius);
                         cmd.SetComputeVectorParam(blur.Compute, Id.PressedSurface, blur.PressedSurface);
+                        cmd.SetComputeFloatParam(blur.Compute, Id.StampRadius, WaxFluidSimulation.StampRadius);
                         cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, Id.WaxEdgeDistances, (GraphicsBuffer)blur.EdgeDistances);
                     }
                     cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, Id.WaxGrid, (GraphicsBuffer)blur.Grid);
