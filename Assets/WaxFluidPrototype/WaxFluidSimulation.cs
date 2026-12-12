@@ -181,7 +181,7 @@ namespace Sealingwax.Prototype
             BaseKind = kind;
             solver.SetFloat("_BaseExchange", kind == WaxBaseKind.Marble ? MarbleExchange : SiliconeMatExchange);
             solver.SetFloat("_ReheatBaseExchange", kind == WaxBaseKind.Marble
-                ? WaxThermalModel.DefaultMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange);
+                ? WaxThermalModel.ReheatMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange);
         }
 
         internal void SetCoolingRates(float air, float bulk, float marble, float siliconeMat, float head)
