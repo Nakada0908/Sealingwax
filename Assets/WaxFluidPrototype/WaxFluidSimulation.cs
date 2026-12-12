@@ -60,6 +60,10 @@ namespace Sealingwax.Prototype
         private Vector3Int[] pouredInitialGlitter;
         // Separate thermal buffers never participate in particle counts or integer color exchange.
         private ComputeBuffer viscosity;
+        private ComputeBuffer thermalNeighbors;
+        private ComputeBuffer temperatureDeltas;
+        private int sampleThermalNeighbors;
+        private int conductHeat;
         private Vector4[] thermalReadback;
         private Vector4[] thermalEmission;
         private int thermalSummaryCount;
@@ -136,6 +140,8 @@ namespace Sealingwax.Prototype
         internal float MarbleExchange { get; private set; } = WaxThermalModel.DefaultMarbleExchange;
         internal float SiliconeMatExchange { get; private set; } = WaxThermalModel.DefaultSiliconeMatExchange;
         internal float HeadExchange { get; private set; } = WaxThermalModel.DefaultHeadExchange;
+        internal bool FreshPourCooling { get; private set; } = true;
+        internal float HeatConduction { get; private set; } // 初回は時限補正だけ。伝導は独立に比較する。
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
@@ -197,6 +203,10 @@ namespace Sealingwax.Prototype
         {
             BaseKind = kind;
             solver.SetFloat("_BaseExchange", kind == WaxBaseKind.Marble ? MarbleExchange : SiliconeMatExchange);
+            // GUIで通常の冷却を調整したときも同じ割合で弱める。接触冷却ゼロも維持する。
+            solver.SetFloat("_FreshBaseExchange", kind == WaxBaseKind.Marble
+                ? MarbleExchange * (WaxThermalModel.FreshMarbleExchange / WaxThermalModel.DefaultMarbleExchange)
+                : SiliconeMatExchange * (WaxThermalModel.FreshSiliconeMatExchange / WaxThermalModel.DefaultSiliconeMatExchange));
             solver.SetFloat("_ReheatBaseExchange", kind == WaxBaseKind.Marble
                 ? WaxThermalModel.ReheatMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange);
         }
@@ -210,9 +220,19 @@ namespace Sealingwax.Prototype
             SiliconeMatExchange = Mathf.Clamp(siliconeMat, 0f, maximum);
             HeadExchange = Mathf.Clamp(head, 0f, maximum);
             solver.SetFloat("_AirCooling", AirCooling);
+            solver.SetFloat("_FreshAirCooling", Mathf.Max(BulkCooling,
+                AirCooling * (WaxThermalModel.FreshAirCooling / WaxThermalModel.DefaultAirCooling)));
             solver.SetFloat("_BulkCooling", BulkCooling);
             solver.SetFloat("_HeadExchange", HeadExchange);
             SetBaseKind(BaseKind);
+        }
+
+        internal void SetHeatTransfer(bool freshPourCooling, float conduction)
+        {
+            FreshPourCooling = freshPourCooling;
+            HeatConduction = Mathf.Clamp01(conduction); // 比較範囲 0～1 /秒。λΔt は最大1/120。
+            solver.SetInt("_FreshPourCooling", freshPourCooling ? 1 : 0);
+            solver.SetFloat("_HeatConduction", HeatConduction);
         }
 
         internal void SetTemperatureLimit(float limit)
@@ -323,6 +343,13 @@ namespace Sealingwax.Prototype
             solver.SetInt("_MountedPartCount", MountedPartCount);
             solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
             mountedHeight = stampHeight;
+            if (HeatConduction > 0f)
+            {
+                // 前ステップ末の全粒子リストを再利用。追加・リセット・器の移動後だけ再構築。
+                EnsureSurfaceGrid();
+                solver.Dispatch(sampleThermalNeighbors, particleGroups, 1, 1);
+                solver.Dispatch(conductHeat, particleGroups, 1, 1);
+            }
             solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 

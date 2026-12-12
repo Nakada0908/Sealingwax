@@ -7,7 +7,7 @@ using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
-    public static class WaxThermalChecks
+    public static partial class WaxThermalChecks
     {
         [MenuItem("シーリングワックス/検証/05-1 温度と粘度")]
         public static void Run()
@@ -296,7 +296,10 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
+            // 床摩擦だけを同じ粘度で比較し、実注ぎの合流は既定の時限補正で調べる。
+            fluid.SetHeatTransfer(false, 0f);
             CheckFreshFloorFriction(fluid);
+            fluid.SetHeatTransfer(true, 0f);
             bool passed = true;
             foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
@@ -435,6 +438,7 @@ namespace Sealingwax.Prototype
             //一瞬かすめただけの接触は数えず、液体同士が支持半径内に0.1秒以上とどまることを確認する。
             bool pass = fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
             ReportCoolingCheck(pass, $"2滴の合流 / {kind} {start:F2}℃ / {fluid.BaseKind}、ずれ {offset:F1}mm、"
+                + $"時限={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒、"
                 + $"液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
             return pass;
         }

@@ -43,6 +43,8 @@ namespace Sealingwax.Prototype
             GlitterUnits = new ComputeBuffer(Capacity, WaxGlitter.BufferStride);
             ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 4);
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
+            thermalNeighbors = new ComputeBuffer(Capacity, sizeof(float) * 2);
+            temperatureDeltas = new ComputeBuffer(Capacity, sizeof(float));
             backgroundPourXZ = new ComputeBuffer(BackgroundParticles, sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
@@ -76,6 +78,7 @@ namespace Sealingwax.Prototype
             SetTemperatureLimit(TemperatureLimit);
             SetWaxKind(Kind);
             SetCoolingRates(AirCooling, BulkCooling, MarbleExchange, SiliconeMatExchange, HeadExchange);
+            SetHeatTransfer(FreshPourCooling, HeatConduction);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_StampRadius", StampRadius);
             solver.SetFloat("_ReferencePressGap", ReferencePressGap);
@@ -105,7 +108,12 @@ namespace Sealingwax.Prototype
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted),
                 ("_Scratch", scratch), ("_Velocities", velocities), ("_ThermalState", ThermalState),
                 ("_PourCount", pourCount), ("_ExchangeDeltas", exchangeDeltas));
-            updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState), ("_Viscosity", viscosity));
+            sampleThermalNeighbors = Bind("SampleThermalNeighbors", ("_Positions", Positions), ("_CellHeads", cellHeads),
+                ("_Next", next), ("_ThermalState", ThermalState), ("_ThermalNeighbors", thermalNeighbors));
+            conductHeat = Bind("ConductHeat", ("_Positions", Positions), ("_CellHeads", cellHeads),
+                ("_Next", next), ("_ThermalNeighbors", thermalNeighbors), ("_TemperatureDeltas", temperatureDeltas));
+            updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState),
+                ("_Viscosity", viscosity), ("_Velocities", velocities), ("_TemperatureDeltas", temperatureDeltas));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
@@ -167,6 +175,8 @@ namespace Sealingwax.Prototype
             GlitterUnits?.Release();
             ThermalState?.Release();
             viscosity?.Release();
+            thermalNeighbors?.Release();
+            temperatureDeltas?.Release();
             backgroundPourXZ?.Release();
 
             if (solver != null)

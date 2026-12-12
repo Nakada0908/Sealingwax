@@ -14,8 +14,8 @@ namespace Sealingwax.Prototype
     {
         private const float SweepHeight = WaxFluidSimulation.ReferencePressGap;
         private const float SweepSpeed = 22f;
-        private const int SweepSampleSteps = 6; // 0.05 seconds after reaching full pressure.
-        private const int MaximumWaitSteps = 40 * 120;
+        internal const int SweepSampleSteps = 6; // 0.05 seconds after reaching full pressure.
+        internal const int MaximumWaitSteps = 40 * 120;
         private const int DragObservationSteps = 12; // Observe another 0.10 s after adhesion cuts off.
         private const float MinimumReliefRetention = 0.90f;
         private const float MaximumReliefChange = 0.25f; // mm
