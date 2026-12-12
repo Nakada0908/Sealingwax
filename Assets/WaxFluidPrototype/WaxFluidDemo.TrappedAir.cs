@@ -107,7 +107,8 @@ namespace Sealingwax.Prototype
         private void DrawTrappedAirStatus(GUIStyle wrappedLabelStyle, bool compact = false)
         {
             WaxTrappedAir air = fluid.TrappedAir;
-            DrawLabel(fluid.ClosedGrooveEnds ? "06-1 空気の逃げ道：両端を閉塞（仮）" : "06-1 空気の逃げ道：両端を開放（仮）");
+            DrawLabel(fluid.ClosedGrooveEnds ? "空気の逃げ道：溝の両端を閉塞（06-1・仮）"
+                : "空気の逃げ道：溝の両端を開放（06-1・仮）", compact ? null : statusStyle);
             if (!air.HasSample)
             {
                 DrawLabel("ヘッドを下げると溝の充填と閉じ込め空気を計測します。", wrappedLabelStyle);

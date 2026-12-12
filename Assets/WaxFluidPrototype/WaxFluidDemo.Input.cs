@@ -60,21 +60,10 @@ namespace Sealingwax.Prototype
             {
                 SelectAmount(true);
             }
-            if (!meltingMode && keyboard.qKey.wasPressedThisFrame)
+            if (!meltingMode)
             {
-                AdjustStampTilt(-StampTiltStepDegrees);
-            }
-            if (!meltingMode && keyboard.eKey.wasPressedThisFrame)
-            {
-                AdjustStampTilt(StampTiltStepDegrees);
-            }
-            if (!meltingMode && keyboard.aKey.wasPressedThisFrame)
-            {
-                AdjustStampOffset(-StampOffsetStep);
-            }
-            if (!meltingMode && keyboard.dKey.wasPressedThisFrame)
-            {
-                AdjustStampOffset(StampOffsetStep);
+                HandleStampTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed);
+                HandleStampOffset(keyboard.aKey.isPressed, keyboard.dKey.isPressed);
             }
             if (!meltingMode && keyboard.sKey.wasPressedThisFrame)
             {
@@ -108,6 +97,25 @@ namespace Sealingwax.Prototype
                     AdjustSpoon(0f, PourOffsetStep);
                 }
             }
+        }
+
+        // キーとボタンの重複を軸ごとに防ぎ、傾きと位置は同時に調整できるようにする。
+        private void HandleStampTilt(bool decrease, bool increase)
+        {
+            if (decrease == increase || lastStampTiltFrame == Time.frameCount) return;
+            lastStampTiltFrame = Time.frameCount;
+            if (increase ? stampTiltDegrees >= MaxStampTiltDegrees : stampTiltDegrees <= -MaxStampTiltDegrees) return;
+            float angle = StampTiltDegreesPerSecond * Time.unscaledDeltaTime;
+            AdjustStampTilt(increase ? angle : -angle);
+        }
+
+        private void HandleStampOffset(bool left, bool right)
+        {
+            if (left == right || lastStampOffsetFrame == Time.frameCount) return;
+            lastStampOffsetFrame = Time.frameCount;
+            if (right ? stampOffset >= MaxStampOffset : stampOffset <= -MaxStampOffset) return;
+            float distance = StampOffsetPerSecond * Time.unscaledDeltaTime;
+            AdjustStampOffset(right ? distance : -distance);
         }
 
         private void HandleSpoonTilt(bool decrease, bool increase, bool level)
