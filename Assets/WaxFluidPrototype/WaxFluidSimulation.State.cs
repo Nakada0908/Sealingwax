@@ -133,6 +133,26 @@ namespace Sealingwax.Prototype
             ThermalState.SetData(thermalReadback, 0, 0, Count);
         }
 
+        internal void SetAllParticleTemperaturesForDebug(float temperature)
+        {
+            if (Count == 0 || !float.IsFinite(temperature)) return;
+
+            // 注ぎ済みの印と露出度を保つ。固化・再流動のしきい値の間では直前の相も保つ。
+            ReadThermalState(measureHeadContact: false);
+            for (int i = 0; i < Count; i++)
+            {
+                thermalReadback[i].x = temperature;
+                if (i < MountedPartCount || temperature <= WaxThermalModel.SolidificationTemperature)
+                    thermalReadback[i].z = 1f;
+                else if (temperature >= WaxThermalModel.RemeltingTemperature)
+                    thermalReadback[i].z = 0f;
+            }
+            ThermalState.SetData(thermalReadback, 0, 0, Count);
+            solver.SetInt("_DebugHotParticleCount", temperature > TemperatureLimit ? Count : 0);
+
+            SummarizeThermalState(Count);
+        }
+
         private void SetInitialColors(int[] colors)
         {
             RedUnits.SetData(colors);
@@ -249,6 +269,7 @@ namespace Sealingwax.Prototype
         private void ResetPourCount()
         {
             stateVersion++;
+            solver.SetInt("_DebugHotParticleCount", 0);
             TrappedAir.Reset();
             previousStampActive = false;
             wasReleasing = false;

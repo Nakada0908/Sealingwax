@@ -202,6 +202,7 @@ namespace Sealingwax.Prototype
         {
             TemperatureLimit = Mathf.Clamp(limit, WaxThermalModel.InitialWaxTemperature, WaxThermalModel.MaximumTemperatureLimit);
             solver.SetFloat("_TemperatureLimit", TemperatureLimit);
+            solver.SetInt("_DebugHotParticleCount", 0);
         }
 
         internal void SetSpoonTemperature(float temperature) => solver.SetFloat("_SpoonTemperature", temperature);

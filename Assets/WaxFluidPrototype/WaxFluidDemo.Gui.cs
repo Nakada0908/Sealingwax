@@ -18,6 +18,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> gapSettingText = new();
         private readonly PanelText<(float center, float edge)> gapText = new();
         private readonly PanelText<(float temperature, float solid, float viscosity)> closeTemperatureText = new();
+        private readonly PanelText<float> debugWaxTemperatureText = new();
+        private float debugWaxTemperature = WaxThermalModel.DefaultTemperatureLimit;
         private readonly PanelText<float> raymarchColorSmoothingText = new();
         private readonly PanelText<float> raymarchColorCutoffText = new();
         private static readonly string ParticleSpacingText =
@@ -136,6 +138,7 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.EndHorizontal();
                 DrawThermalControls();
+                DrawDebugTemperatureControls();
                 DrawSolidificationControls();
                 DrawSpoonControls();
                 if (meltingMode)
@@ -310,6 +313,21 @@ namespace Sealingwax.Prototype
             }
 
             GUI.matrix = previousGuiMatrix;
+        }
+
+        private void DrawDebugTemperatureControls()
+        {
+            debugWaxTemperature = Mathf.Round(DrawTuningSlider(debugWaxTemperatureText.Get(debugWaxTemperature,
+                static v => $"蝋の温度（デバッグ） {v:F0}℃"), debugWaxTemperature,
+                WaxThermalModel.SolidificationTemperature, WaxThermalModel.MaximumTemperatureLimit));
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && fluid.Count > 0;
+            if (DrawButton("全粒子に一度だけ適用（スプーン内・注いだ蝋）"))
+            {
+                fluid.SetAllParticleTemperaturesForDebug(debugWaxTemperature);
+                ResetMeasurements();
+            }
+            GUI.enabled = enabled;
         }
 
         private void DrawFrameMeasurementButton()
