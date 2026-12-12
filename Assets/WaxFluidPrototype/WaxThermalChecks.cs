@@ -46,6 +46,110 @@ namespace Sealingwax.Prototype
             Require(surface && contacts && time && shape, "05-1 熱モデルの検証に失敗しました。各計測値を確認してください。");
         }
 
+        [MenuItem("シーリングワックス/検証/05-1 注いだ2滴の合流")]
+        public static void RunPour()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            bool passed = true;
+            foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
+            {
+                fluid.SetBaseKind(substrate);
+                foreach (float offset in new[] { 0f, 1.5f, 3f, 4.5f })
+                {
+                    passed &= CheckDropContact(fluid, offset);
+                }
+            }
+            Require(passed, "05-1 注いだ2滴の合流に失敗しました。各土台と注ぎ位置の計測値を確認してください。");
+        }
+
+        private static bool CheckDropContact(WaxFluidSimulation fluid, float offset)
+        {
+            const int count = 12;
+            const float spacing = WaxFluidSimulation.Spacing;
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            const float curvature = WaxFluidSimulation.SpoonCurvature;
+            const float dt = WaxFluidSimulation.StepSeconds;
+            int delay = Mathf.RoundToInt(0.75f / dt);
+            int end = delay + Mathf.RoundToInt(1.5f / dt);
+            var positions = new Vector4[2 * count];
+            var thermal = new Vector4[2 * count];
+
+            //CPU検証と同じく、傾けたスプーンの縁に80℃の液体を2列×2層×3粒置く。
+            void Emit(float shift)
+            {
+                fluid.SetSpoonPose(75f, shift);
+                int index = 0;
+                for (int row = 0; row < 2; row++)
+                {
+                    float x = -WaxFluidSimulation.SpoonRadius + radius + 0.06f + row * spacing;
+                    for (int layer = 0; layer < 2; layer++)
+                    {
+                        for (int column = -1; column <= 1; column++)
+                        {
+                            float z = column * spacing;
+                            float r2 = x * x + z * z;
+                            float y = WaxFluidSimulation.SpoonBaseHeight + curvature * r2
+                                + radius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2) + layer * spacing;
+                            positions[index++] = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, y, z));
+                        }
+                    }
+                }
+                Require(fluid.TryAppendParticles(positions, count), "検証用の滴を追加できません。");
+            }
+
+            fluid.ResetMelting();
+            fluid.SetSpoonTemperature(WaxThermalModel.DefaultTemperatureLimit);
+            Emit(0f);
+            float nearest = float.PositiveInfinity;
+            int consecutive = 0;
+            int longest = 0;
+            bool landed = false;
+            for (int step = 0; step < end; step++)
+            {
+                if (step == delay)
+                {
+                    Require(fluid.ReadPouredCount() == count, "1滴目がスプーンに残っています。");
+                    Emit(offset);
+                }
+                fluid.Step(false, 28f, 0f);
+                if (step < delay && landed)
+                {
+                    continue;
+                }
+                fluid.Positions.GetData(positions, 0, 0, fluid.Count);
+                fluid.ThermalState.GetData(thermal, 0, 0, fluid.Count);
+                float distance = float.PositiveInfinity;
+                for (int i = 0; i < count; i++)
+                {
+                    landed |= positions[i].w >= 0.5f && positions[i].y <= radius + 0.001f;
+                    if (!landed || positions[i].w < 0.5f || thermal[i].z >= 0.5f)
+                    {
+                        continue;
+                    }
+                    for (int j = count; j < fluid.Count; j++)
+                    {
+                        if (positions[j].w >= 0.5f && thermal[j].z < 0.5f)
+                        {
+                            distance = Mathf.Min(distance, Vector3.Distance(positions[i], positions[j]));
+                        }
+                    }
+                }
+                nearest = Mathf.Min(nearest, distance);
+                consecutive = distance < 2f * spacing ? consecutive + 1 : 0;
+                longest = Mathf.Max(longest, consecutive);
+            }
+
+            //一瞬かすめただけの接触は数えず、液体同士が支持半径内に0.1秒以上とどまることを確認する。
+            bool pass = fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
+            ReportCoolingCheck(pass, $"2滴の合流 / {fluid.BaseKind}、ずれ {offset:F1}mm、"
+                + $"液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
+            return pass;
+        }
+
         private static bool CheckSurfaceCooling(WaxFluidSimulation fluid)
         {
             const int side = 5;
@@ -80,7 +184,23 @@ namespace Sealingwax.Prototype
             ReportCoolingCheck(pass, $"表面と内部 / 露出 {first[surface].w:F3}・{first[bulk].w:F3}"
                 + $"、冷却 {surfaceRate:F3}・{bulkRate:F3}/秒（計算値 {expectedSurfaceRate:F3}・{expectedBulkRate:F3}/秒、"
                 + $"表面と内部の実測差 {surfaceRate - bulkRate:F3}/秒）。合格は表面が 0.07/秒以上速く、各計算値との差 0.005/秒以内。");
-            return pass;
+
+            //溝の外に1層だけ置き、上面が開いているときとヘッドで塞いだときを比べる。
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            var film = new Vector4[layer];
+            for (int i = 0; i < layer; i++)
+            {
+                film[i] = new Vector4(6f + (i % side - 2) * spacing, radius, (i / side - 2) * spacing, 1f);
+            }
+            PrepareCoolingWax(fluid, film);
+            fluid.Step(false, 28f, 0f);
+            fluid.ThermalState.GetData(first, 0, 0, layer);
+            PrepareCoolingWax(fluid, film);
+            fluid.Step(true, 2f * radius, 0f);
+            fluid.ThermalState.GetData(second, 0, 0, layer);
+            bool filmPass = first[center].w >= 0.75f && second[center].w <= 0.25f;
+            ReportCoolingCheck(filmPass, $"薄膜中央の露出 / 上面開放 {first[center].w:F3}、上下接触 {second[center].w:F3}");
+            return pass && filmPass;
         }
 
         private static bool CheckCoolingContacts(WaxFluidSimulation fluid)
@@ -322,8 +442,12 @@ namespace Sealingwax.Prototype
             foreach (WaxKind kind in new[] { WaxKind.Tenacious, WaxKind.GlitterTenacious, WaxKind.Runny })
             {
                 bool runny = kind == WaxKind.Runny;
-                CheckViscositySample(fluid, kind, 74f, runny ? 0.216f : 0.697f);
-                CheckViscositySample(fluid, kind, 72.5f, runny ? 0.233f : 0.724f);
+                CheckViscositySample(fluid, kind, 80f, runny ? 0.160f : 0.480f);
+                CheckViscositySample(fluid, kind, 74f, runny ? 0.216f : 0.530f);
+                CheckViscositySample(fluid, kind, 72.5f, runny ? 0.233f : 0.544f);
+                CheckViscositySample(fluid, kind, 60f, runny ? 0.435f : 0.670f);
+                Require(WaxThermalModel.ViscosityAt(WaxThermalModel.SolidificationTemperature, kind)
+                    < WaxThermalModel.MaximumViscosity, $"{kind} が液体のうちに粘度上限に達します。");
             }
         }
 

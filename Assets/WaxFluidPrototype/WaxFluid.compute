@@ -424,6 +424,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     float ownLambda = _Lambdas[id];
     // The broad backing contracts abruptly with the usual pooling attraction.
     float cohesionStrength = _MountedPartCount > 0 ? 0.075 : 0.75;
+    bool canSpread = !_StampActive && _MountedPartCount == 0 && particle.w >= 0.5;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -439,11 +440,23 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             float d2 = dot(offset, offset);
             if (neighbor != (int)id && d2 < _Support * _Support)
             {
-                float weightRatio = Weight(d2) / referenceWeight;
+                float weight = Weight(d2);
+                float weightRatio = weight / referenceWeight;
                 float weightSquared = weightRatio * weightRatio;
                 float distance = sqrt(d2);
                 float repulsion = -0.006 * _Spacing * _Spacing * weightSquared * weightSquared;
-                float cohesion = cohesionStrength * _Spacing * _Spacing * saturate((distance / _Spacing - 0.95) / 0.45);
+                //土台と外気に接する液体の縁だけ、凝集を弱めて接触面に沿って広げる。
+                //同じ粒子対には同じ係数を使い、支持半径の外からは引き寄せない。
+                float wetting = 0.0;
+                if (canSpread && _Predicted[neighbor].w >= 0.5 && _ThermalState[neighbor].z < 0.5)
+                {
+                    float gap = min(position.y, _Predicted[neighbor].y) - (_DomainMin.y + _Radius);
+                    float exposure = 0.5 * (_ThermalState[id].w + _ThermalState[neighbor].w);
+                    wetting = saturate(1.0 - gap / _Spacing) * smoothstep(0.10, 0.75, exposure);
+                    correction.xz += 0.06 * wetting * weight * offset.xz;
+                }
+                float cohesion = lerp(cohesionStrength, 0.18, wetting) * _Spacing * _Spacing
+                    * saturate((distance / _Spacing - 0.95) / 0.45);
                 float pressure = ownLambda + _Lambdas[neighbor] + repulsion + cohesion;
                 correction += pressure * DensityGradient(offset, distance);
             }
@@ -604,7 +617,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
             rate = lerp(_BulkCooling, _AirCooling, thermal.w);
             weightedTemperature = _AmbientTemperature * rate;
         }
-        float trayRate = saturate(1.0 - trayGap / _ThermalContactRange)
+        //通常の土台冷却は接触層に限定する。温め直しは従来の加熱条件を保つ。
+        float trayRange = reheating ? _ThermalContactRange : _Spacing;
+        float trayRate = saturate(1.0 - trayGap / trayRange)
             * (reheating ? _ReheatBaseExchange : _BaseExchange);
         rate += trayRate;
         weightedTemperature += trayRate * _BaseTemperature;
@@ -643,8 +658,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     float3 velocity = _Scratch[id].xyz;
     float3 exchange = 0.0;
     float neighborWeightSum = 0.0;
-    float3 positiveReach = 0.0;
-    float3 negativeReach = 0.0;
+    float3 outward = 0.0;
     bool contained = _SpoonActive && _Predicted[id].w < 0.5;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
@@ -666,9 +680,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
                 neighborWeightSum += weight;
                 if (!contained)
                 {
-                    float3 towardNeighbor = -weight * offset;
-                    positiveReach += max(towardNeighbor, 0.0);
-                    negativeReach += max(-towardNeighbor, 0.0);
+                    outward += weight * offset;
                 }
             }
             neighbor = _Next[neighbor];
@@ -680,26 +692,27 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     thermal.y = contained ? 0.0 : 1.0;
     if (!contained)
     {
-        // Use the PBF neighbor weights to measure support on each side of the particle.
-        // At rest the reach is about 0.24 spacings per side. A compact free surface can
-        // still have full total density, so use the directions with missing neighbors.
-        float scale = rcp(max(1.0, neighborWeightSum) * _Spacing);
-        float3 openPositive = 1.0 - smoothstep(0.08, 0.20, positiveReach * scale);
-        float3 openNegative = 1.0 - smoothstep(0.08, 0.20, negativeReach * scale);
-        // The tray and head cover only the corresponding vertical opening. The rim can
-        // still cool in air at a contact edge and then use the existing solid constraints.
-        openNegative.y *= saturate((position.y - floor) / _Spacing);
-        openPositive.y *= saturate(StampThermalGap(position) / _Spacing);
-        float3 exposureByAxis = max(openPositive, openNegative);
-        thermal.w = max(exposureByAxis.x, max(exposureByAxis.y, exposureByAxis.z));
+        //近傍の重心からの偏りで、斜めの面も同じ基準で扱う。平面の表層で約0.31粒子間隔。
+        outward /= max(1.0, neighborWeightSum) * _Spacing;
+        float trayGap = position.y - floor;
+        float headGap = StampThermalGap(position);
+        float gap = outward.y < 0.0 ? trayGap : headGap;
+        outward.y *= saturate(gap / _Spacing);
+        //孤立滴や薄い膜は両側が開いて偏りが打ち消される。平面1層の重み合計は約2.19。
+        float sparse = 1.0 - smoothstep(2.2, 3.15, neighborWeightSum);
+        //土台とヘッドに上下を塞がれた膜は、側面の偏りだけで判定する。
+        sparse *= saturate(max(trayGap, headGap) / _Spacing);
+        thermal.w = max(sparse, smoothstep(0.10, 0.30, length(outward)));
     }
     _ThermalState[id] = thermal;
     if (_ExchangeEnabled) _ColorWeights[id] = neighborWeightSum;
     float viscosity = _Viscosity[id];
     // 仮: 既存の減衰を μ=0.42 の基準とし、粘度に応じて連続的に変える。
     // XSPH だけでは一様な流れに差が出にくいため、既存の流動抵抗にも同じ係数を使う。
+    //注ぐときはスプーン内の一様な流れへの抵抗を下げ、粒子間の粘性は保つ。
+    float drag = contained && _PourEnabled ? 0.5 : 1.0;
     velocity = (velocity + viscosity * exchange / (1.0 + neighborWeightSum))
-        * pow(float3(0.78, 0.92, 0.78), viscosity / 0.42);
+        * pow(float3(0.78, 0.92, 0.78), drag * viscosity / 0.42);
     if (contactPosition.y < floor + 0.001)
     {
         float3 normal = contained

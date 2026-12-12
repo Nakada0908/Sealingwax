@@ -266,7 +266,7 @@ namespace Sealingwax.Prototype
             {
                 BufferHandle grid = graph.CreateBuffer(new BufferDesc(3, sizeof(float) * 4) { name = "Wax density grid" });
                 BufferHandle dispatch = graph.CreateBuffer(new BufferDesc(3, sizeof(uint),
-                    GraphicsBuffer.Target.Raw | GraphicsBuffer.Target.IndirectArguments) { name = "Wax density volume dispatch" });
+                    GraphicsBuffer.Target.IndirectArguments) { name = "Wax density volume dispatch" });
                 TextureHandle density = CreateVolume(graph, "Wax density sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle colorWeight = CreateVolume(graph, "Wax color weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);
                 TextureHandle redWeight = CreateVolume(graph, "Wax red weight sum", GraphicsFormat.R32_UInt, FilterMode.Point);

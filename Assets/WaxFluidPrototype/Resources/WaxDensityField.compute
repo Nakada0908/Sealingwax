@@ -48,7 +48,7 @@ float _RimProfileRadius;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
-RWByteAddressBuffer _VolumeDispatch;
+RWBuffer<uint> _VolumeDispatch;
 
 RWTexture3D<uint> _DensitySum;
 RWTexture3D<uint> _ColorWeightSum;
@@ -183,7 +183,10 @@ void FindBounds(uint lane : SV_GroupIndex)
         _GridOutput[1] = float4(size, 0.0);
         _GridOutput[2] = float4(meanRed, contrast, level, spoonBlend);
         // All volume passes use 4x4x4 groups.
-        _VolumeDispatch.Store3(0, (size + 3) / 4);
+        uint3 groups = (size + 3) / 4;
+        _VolumeDispatch[0] = groups.x;
+        _VolumeDispatch[1] = groups.y;
+        _VolumeDispatch[2] = groups.z;
     }
 }
 

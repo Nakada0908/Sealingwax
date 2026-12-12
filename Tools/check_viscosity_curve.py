@@ -6,11 +6,11 @@ at the 75° spoon lip at 80°C, with the spoon held at 85°C. The second drop is
 released 0.75 s later from the given horizontal spoon offset. Each drop's
 temperature is sampled as a cohort at its first tray or pool contact. Merging
 is a liquid pair inside the 1.50 mm support radius once the first drop has
-reached the tray, sampled for 1.5 s after the second release.
+reached the tray, sustained for at least 0.1 s in the 1.5 s after the second release.
 """
 
 from itertools import product
-from math import cos, log, radians, sin
+from math import cos, radians, sin
 from pathlib import Path
 import re
 
@@ -76,15 +76,16 @@ def spoon_normal(xz):
     return normal / np.linalg.norm(normal, axis=1, keepdims=True)
 
 
-def smoothstep(value):
-    t = np.clip((value - 0.08) / 0.12, 0, 1)
+def smoothstep(low, high, value):
+    t = np.clip((value - low) / (high - low), 0, 1)
     return t*t*(3 - 2*t)
 
 
 class PourProbe:
-    def __init__(self, scale, tray_rate):
+    def __init__(self, scale, tray_rate, reference=TENACIOUS):
         self.scale = scale
         self.tray_rate = tray_rate
+        self.reference = reference
         self.positions = np.empty((0, 3))
         self.velocities = np.empty((0, 3))
         self.temperatures = np.empty(0)
@@ -135,7 +136,7 @@ class PourProbe:
 
     def step(self):
         local = self.to_local(self.positions)
-        tray = self.tray_rate * np.clip(1 - (self.positions[:, 1] - RADIUS) / CONTACT, 0, 1)
+        tray = self.tray_rate * np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
         spoon = SPOON_EXCHANGE * np.clip(1 - (local[:, 1] - spoon_floor(local[:, ::2])) / CONTACT, 0, 1)
         rate = np.where(self.contained, LEGACY_AIR + spoon, BULK + (AIR - BULK) * self.exposure + tray)
         target = AMBIENT + np.where(self.contained, spoon * (LIMIT - AMBIENT) / rate, 0)
@@ -154,9 +155,16 @@ class PourProbe:
             compression = np.maximum(0, (1 + weight.sum(axis=1)) / REST_DENSITY - 1)
             lambdas = np.where(liquid, -compression / (gradient_squares + 0.015), 0)
             repulsion = -0.006 * SPACING**2 * (weight / 0.91**3)**4
-            cohesion = 0.75 * SPACING**2 * np.clip((distance / SPACING - 0.95) / 0.45, 0, 1)
+            wet = liquid & ~self.contained
+            gap = np.minimum.outer(predicted[:, 1], predicted[:, 1]) - RADIUS
+            exposure = np.add.outer(self.exposure, self.exposure) * 0.5
+            wetting = np.clip(1 - gap / SPACING, 0, 1) * smoothstep(0.10, 0.75, exposure)
+            wetting *= wet[:, None] & wet[None, :]
+            strength = 0.75 + (0.18 - 0.75) * wetting
+            cohesion = strength * SPACING**2 * np.clip((distance / SPACING - 0.95) / 0.45, 0, 1)
             pressure = lambdas[:, None] + lambdas + repulsion + cohesion
             correction = (pressure[:, :, None] * gradient).sum(axis=1)
+            correction[:, ::2] += 0.06 * ((wetting * weight)[:, :, None] * offset[:, :, ::2]).sum(axis=1)
             correction *= np.minimum(1, 0.4 * SPACING / np.maximum(np.linalg.norm(correction, axis=1), 0.0001))[:, None]
             correction[self.contained] *= 1 - 0.75 * SPOON_DAMPING
             candidate = predicted[liquid] + correction[liquid]
@@ -172,17 +180,17 @@ class PourProbe:
         velocity[self.contained] += SPOON_DAMPING * (spoon_velocity[self.contained] - velocity[self.contained])
         offset, _, weight = self.neighbors(predicted)
         weight_sum = weight.sum(axis=1, keepdims=True)
-        reach = -weight[:, :, None] * offset
-        scale = np.maximum(1, weight_sum) * SPACING
-        open_positive = 1 - smoothstep(np.maximum(0, reach).sum(axis=1) / scale)
-        open_negative = 1 - smoothstep(np.maximum(0, -reach).sum(axis=1) / scale)
-        open_negative[:, 1] *= np.clip((predicted[:, 1] - RADIUS) / SPACING, 0, 1)
+        outward = (weight[:, :, None] * offset).sum(axis=1) / (np.maximum(1, weight_sum) * SPACING)
+        gap = np.where(outward[:, 1] < 0, predicted[:, 1] - RADIUS, CONTACT)
+        outward[:, 1] *= np.clip(gap / SPACING, 0, 1)
+        sparse = 1 - smoothstep(2.2, 3.15, weight_sum[:, 0])
         exposed = liquid & ~self.contained
-        self.exposure[exposed] = np.maximum(open_positive, open_negative).max(axis=1)[exposed]
+        self.exposure[exposed] = np.maximum(sparse, smoothstep(0.10, 0.30, np.linalg.norm(outward, axis=1)))[exposed]
 
-        mu = viscosity(self.temperatures, self.scale)[:, None]
+        mu = viscosity(self.temperatures, self.scale, self.reference)[:, None]
         exchange = weight @ velocity - weight_sum * velocity
-        velocity = (velocity + mu * exchange / (1 + weight_sum)) * np.power([0.78, 0.92, 0.78], mu / 0.42)
+        drag = np.where(self.contained[:, None], 0.5, 1.0)
+        velocity = (velocity + mu * exchange / (1 + weight_sum)) * np.power([0.78, 0.92, 0.78], drag * mu / 0.42)
         local = self.to_local(predicted)
         floor_gap = np.where(self.contained, local[:, 1] - spoon_floor(local[:, ::2]), predicted[:, 1] - RADIUS)
         contact = floor_gap < 0.001
@@ -207,6 +215,7 @@ def pour(scale, tray_rate, offset):
     count = len(probe.positions)
     landing = np.full((2, count), np.nan)
     nearest = float("inf")
+    consecutive = longest = 0
     delay = round(0.75 / STEP)
     for step in range(delay + round(1.5 / STEP)):
         if step == delay:
@@ -220,16 +229,18 @@ def pour(scale, tray_rate, offset):
         wet = ~probe.contained & (probe.temperatures > SOLID)
         pool = probe.positions[:count][wet[:count]]
         drop = probe.positions[count:][wet[count:]]
-        if len(pool) and len(drop):
-            nearest = min(nearest, np.linalg.norm(pool[:, None] - drop[None, :], axis=2).min())
+        gap = np.linalg.norm(pool[:, None] - drop[None, :], axis=2).min(initial=np.inf)
+        nearest = min(nearest, gap)
+        consecutive = consecutive + 1 if gap < SUPPORT else 0
+        longest = max(longest, consecutive)
         # A drop can land on the pool without touching the tray itself.
         if np.isnan(landing[1, 0]) and (on_tray[count:].any() or nearest < SUPPORT):
             landing[1] = probe.temperatures[count:]
-    return landing, nearest
+    return landing, nearest, longest * STEP
 
 
-def warm_travel(scale):
-    probe = PourProbe(scale, 0)
+def warm_travel(scale, reference):
+    probe = PourProbe(scale, 0, reference)
     probe.append([[0., 12., 0.]], 75, False, [[16., 0., 0.]])
     travel = 0
     while probe.temperatures[0] >= 72:
@@ -239,38 +250,34 @@ def warm_travel(scale):
 
 
 def main():
-    former_scale = 20
-    temperatures = np.array([74., 72.5])
-    old_mu = viscosity(temperatures, former_scale)
+    temperatures = np.array([80., 74., 72.5, 60., SOLID])
     new_mu = viscosity(temperatures, TENACIOUS_SCALE)
     runny_mu = viscosity(temperatures, RUNNY_SCALE, RUNNY)
-    cap_temperature = REFERENCE_TEMPERATURE - TENACIOUS_SCALE * log(CAP / TENACIOUS)
-    print(f"Tenacious/GlitterTenacious μ at 74/72.5°C: {old_mu} → {new_mu}; cap at {cap_temperature:.4f}°C")
-    print(f"Runny μ at 74/72.5°C: {runny_mu}")
-    curve_pass = (np.allclose(new_mu, [0.697, 0.724], rtol=0, atol=0.0005)
-                  and np.allclose(runny_mu, [0.216, 0.233], rtol=0, atol=0.0005)
-                  and RUNNY_SCALE == 20 and np.isclose(cap_temperature, 62.04, atol=0.005)
-                  and np.allclose(viscosity(np.array([50, 80, 250]), TENACIOUS_SCALE), [0.94, 0.60, 0.03]))
-    old_travel, new_travel = (warm_travel(scale) for scale in (former_scale, TENACIOUS_SCALE))
+    print(f"Temperature: {temperatures} °C")
+    print(f"Tenacious/GlitterTenacious μ: {new_mu}")
+    print(f"Runny μ: {runny_mu}")
+    curve_pass = (np.allclose(new_mu, [0.480, 0.530, 0.544, 0.670, 0.791], rtol=0, atol=0.0005)
+                  and np.allclose(runny_mu, [0.160, 0.216, 0.233, 0.435, 0.717], rtol=0, atol=0.0005)
+                  and np.all(new_mu > runny_mu) and np.all(new_mu < CAP)
+                  and np.allclose(viscosity(np.array([0, 250]), TENACIOUS_SCALE), [0.94, 0.03]))
+    old_travel = warm_travel(40, 0.60)
+    new_travel = warm_travel(TENACIOUS_SCALE, TENACIOUS)
     print(f"Tenacious 75→72°C travel after 16 mm/s kick: {old_travel:.4f} → {new_travel:.4f} mm")
     all_land_liquid = True
-    print(f"Nearest liquid-pair cutoff: < {SUPPORT:.2f} mm")
+    all_merge = True
+    print(f"Liquid contact: < {SUPPORT:.2f} mm for at least 0.1 s")
     for substrate in ("SiliconeMat", "Marble"):
         tray_rate = number(THERMAL, f"Default{substrate}Exchange")
-        for scale in (former_scale, TENACIOUS_SCALE):
-            distances = []
-            for offset in (0., 1.5, 3., 4.5):
-                landing, nearest = pour(scale, tray_rate, offset)
-                all_land_liquid &= bool(np.all(landing > SOLID))
-                distances.append(f"{offset:.1f} mm: {'PASS' if nearest < SUPPORT else 'FAIL'} {nearest:.3f} mm")
-                if offset == 0:
-                    first = landing[0]
-                    print(f"{substrate} {scale:g}°C scale: first stream landing {first.mean():.3f}°C, "
-                          f"μ={viscosity(first, scale).mean():.6f} ({np.count_nonzero(first > SOLID)}/{len(first)} liquid)")
-            print("  " + ", ".join(distances))
-    passed = curve_pass and all_land_liquid and new_travel > old_travel > 0
+        for offset in (0., 1.5, 3., 4.5):
+            landing, nearest, duration = pour(TENACIOUS_SCALE, tray_rate, offset)
+            all_land_liquid &= bool(np.all(landing > SOLID))
+            all_merge &= duration >= 0.1
+            print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
+                  f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
+    passed = curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
     print(f"05-1 CPU viscosity/flow check: {'PASS' if passed else 'FAIL'} "
-          f"(curve={curve_pass}, all drops landed liquid={all_land_liquid}, longer warm travel={new_travel > old_travel})")
+          f"(curve={curve_pass}, all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
+          f"longer warm travel={new_travel > old_travel})")
     return 0 if passed else 1
 
 

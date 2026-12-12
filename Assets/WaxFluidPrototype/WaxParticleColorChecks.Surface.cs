@@ -126,6 +126,8 @@ namespace Sealingwax.Prototype
             properties.SetTexture("_WaxDepthTexture", source);
             properties.SetVector("_WaxBlurStep", step);
             properties.SetFloat("_WaxBlurSigma", WaxFluidSimulation.Spacing * 0.5f);
+            properties.SetFloat("_WaxDepthDiscontinuity", WaxFluidSimulation.Spacing * 1.25f);
+            properties.SetFloat("_WaxColorDepthSigma", WaxFluidSimulation.Spacing * 0.5f);
             // 表面描画と同じ仮設定で、形状と色のフィルター範囲を分ける。
             properties.SetVector("_WaxColorBlurStep", step * 0.25f);
             properties.SetFloat("_WaxColorBlurSigma", 0.12f);
