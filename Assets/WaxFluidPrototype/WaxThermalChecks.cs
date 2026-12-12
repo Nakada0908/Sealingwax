@@ -296,6 +296,7 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
+            CheckFreshFloorFriction(fluid);
             bool passed = true;
             foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
@@ -307,6 +308,48 @@ namespace Sealingwax.Prototype
                 }
             }
             Require(passed, "05-1 注いだ2滴の合流に失敗しました。各土台と注ぎ位置の計測値を確認してください。");
+        }
+
+        private static void CheckFreshFloorFriction(WaxFluidSimulation fluid)
+        {
+            // Follow one real crossing, then isolate the contact response from the other particles.
+            fluid.ResetMelting();
+            fluid.SetSpoonPose(75f, 0f);
+            float x = -WaxFluidSimulation.SpoonRadius;
+            Vector4 lip = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, SpoonFloor(x, 0f), 0f));
+            Require(fluid.TryAppendParticles(new[] { lip }, 1), "注ぎ口の検証粒子を準備できません。");
+            fluid.Step(false, 28f, 0f);
+            var velocities = new Vector4[4];
+            fluid.ReleaseCheckVelocities.GetData(velocities, 0, 0, 1);
+            float duration = velocities[0].w;
+            Require(fluid.ReadPouredCount() == 1 && duration > 0f, "流出時に床摩擦緩和が始まりません。");
+
+            void Check(float temperature, bool hot)
+            {
+                fluid.ResetMelting();
+                var positions = new Vector4[4];
+                for (int i = 0; i < positions.Length; i++)
+                    positions[i] = new Vector4(0f, WaxFluidSimulation.ParticleRadius, 4f * i - 6f, 1f);
+                Require(fluid.TryAppendParticles(positions, positions.Length, temperature: temperature),
+                    "床摩擦の検証粒子を準備できません。");
+                velocities[0] = new Vector4(16f, 0f, 0f, duration);
+                velocities[1] = new Vector4(16f, 0f, 0f, duration / 4f);
+                velocities[2] = new Vector4(16f, 0f, 0f, WaxFluidSimulation.StepSeconds);
+                velocities[3] = new Vector4(16f, 0f, 0f, 0f);
+                fluid.ReleaseCheckVelocities.SetData(velocities);
+                fluid.Step(false, 28f, 0f);
+                fluid.ReleaseCheckVelocities.GetData(velocities);
+                float fresh = velocities[0].x, fading = velocities[1].x, expired = velocities[2].x;
+                bool pass = Mathf.Approximately(expired, velocities[3].x) && velocities[2].w == 0f
+                    && (hot ? fresh > fading && fading > expired : Mathf.Approximately(fresh, expired));
+                string report = $"[05-1 床摩擦] {temperature}℃、緩和時間 {duration:F2}秒、"
+                    + $"流出直後 / 緩和中 / 終了 / 既存粒子の速度 {fresh:F3} / {fading:F3} / {expired:F3} / {velocities[3].x:F3} mm/s";
+                Require(pass, report);
+                Debug.Log(report);
+            }
+
+            Check(WaxThermalModel.InitialWaxTemperature, true);
+            Check(fluid.MeltingTemperature, false);
         }
 
         private static bool CheckDropContact(WaxFluidSimulation fluid, WaxKind kind, float offset)

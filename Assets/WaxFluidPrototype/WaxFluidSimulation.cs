@@ -24,6 +24,11 @@ namespace Sealingwax.Prototype
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 4f;
         internal const float SpoonCurvature = 0.025f;
+        // Particle center at the low rim, using ProjectToContainer's contact surface.
+        private const float RimRadius = SpoonRadius - ParticleRadius;
+        private static readonly float RimHeight = SpoonCurvature * RimRadius * RimRadius
+            + ParticleRadius * Mathf.Sqrt(1f + 4f * SpoonCurvature * SpoonCurvature * RimRadius * RimRadius);
+        private const float PourRimTargetX = 3f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;
         internal const float StirrerLength = 12f;
@@ -256,9 +261,15 @@ namespace Sealingwax.Prototype
         {
             Matrix4x4 previous = SpoonToWorld;
             SpoonRotation = Quaternion.Euler(0f, 0f, tiltDegrees);
-            // 仮: 傾けると持ち上げて横へ寄せ、低い縁を床より上・スタンプ付近に保つ。
-            float lift = SpoonRadius * Mathf.Sin(tiltDegrees * Mathf.Deg2Rad);
-            Vector3 pivot = new(offset + lift, SpoonBaseHeight + lift, 0f);
+            float radians = tiltDegrees * Mathf.Deg2Rad;
+            float lift = SpoonRadius * Mathf.Sin(radians);
+            // The main stream starts near 64° in 11-1. Ease into a fixed lip X at high
+            // tilt, leaving room for the stream to travel left on its way to the tray.
+            float rimX = (SpoonRadius - RimHeight) * Mathf.Sin(radians) - RimRadius * Mathf.Cos(radians);
+            // Smooth positive part of (rimX - target), with matching slope at both ends.
+            float approach = Mathf.Max(0f, rimX - PourRimTargetX + Support);
+            float correction = approach < 2f * Support ? approach * approach / (4f * Support) : rimX - PourRimTargetX;
+            Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + lift, 0f);
             SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
                 * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);
             solver.SetMatrix("_SpoonToWorld", SpoonToWorld);

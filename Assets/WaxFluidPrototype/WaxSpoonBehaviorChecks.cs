@@ -25,6 +25,7 @@ namespace Sealingwax.Prototype
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
             fluid.ResetMelting();
+            CheckPourRim(fluid);
             using var stage = new WaxMeltingStage(null, lit, fluid);
             var beads = new WaxBeadMelting();
             Require(beads.AddBatch(), "ビーズを投入できません。");
@@ -86,6 +87,39 @@ namespace Sealingwax.Prototype
                 + $"最大誤差 {countError} 粒子 / {volumeError:F3} mm³、固形分 {beads.SolidGrams:F3} g（誤差・固形分 0 が PASS）");
             Require(passed, "スプーン上の動作 FAIL。各測定値はコンソールを参照してください。");
             Debug.Log("スプーン上の動作 PASS");
+        }
+
+        private static void CheckPourRim(WaxFluidSimulation fluid)
+        {
+            const float radius = WaxFluidSimulation.SpoonRadius;
+            const float particle = WaxFluidSimulation.ParticleRadius;
+            const float curvature = WaxFluidSimulation.SpoonCurvature;
+            const float a = radius - particle;
+            float h = curvature * a * a + particle * Mathf.Sqrt(1f + 4f * curvature * curvature * a * a);
+            Vector3 rim = new(-a, WaxFluidSimulation.SpoonBaseHeight + h, 0f);
+            float oldStart = 0f, newStart = 0f;
+            foreach (float angle in new[] { 0f, 9f, 30f, 45f, 60f, 64f, 70f, 74f, 75f })
+            {
+                float radians = angle * Mathf.Deg2Rad;
+                float before = (radius - h) * Mathf.Sin(radians) - a * Mathf.Cos(radians);
+                fluid.SetSpoonPose(angle, 0f);
+                Vector3 point = fluid.SpoonToWorld.MultiplyPoint3x4(rim);
+                float after = point.x;
+                float expectedHeight = WaxFluidSimulation.SpoonBaseHeight
+                    + (radius - a) * Mathf.Sin(radians) + h * Mathf.Cos(radians);
+                Require(Mathf.Abs(point.y - expectedHeight) <= PoseTolerance, $"傾斜 {angle}° で注ぎ口の高さが変わりました。");
+                fluid.SetSpoonPose(angle, 2f);
+                float shifted = fluid.SpoonToWorld.MultiplyPoint3x4(rim).x;
+                Require(after <= before + PoseTolerance && Mathf.Abs(shifted - after - 2f) <= PoseTolerance,
+                    $"傾斜 {angle}° の補正方向または手動オフセットが不正です。");
+                if (angle == 0f) Require(Mathf.Abs(after - before) <= PoseTolerance, "水平時に注ぎ位置がずれます。");
+                if (angle == 64f) { oldStart = before; newStart = after; }
+                if (angle >= 74f) Require(Mathf.Abs(after - 3f) <= PoseTolerance, "最大傾斜付近の注ぎ口Xが一定になりません。");
+                if (angle == 75f)
+                    Require(Mathf.Abs(after - newStart) < before - oldStart, "主流出時の注ぎ口の掃引が減っていません。");
+                Debug.Log($"[スプーン姿勢] {angle}° 注ぎ口X {before:F3} → {after:F3}mm、手動+2mm時 {shifted:F3}mm");
+            }
+            fluid.SetSpoonPose(0f, 0f);
         }
 
         private static bool CheckContact(WaxFluidSimulation fluid, string phase, out int poured)
