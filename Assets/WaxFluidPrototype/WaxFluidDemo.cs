@@ -12,9 +12,9 @@ namespace Sealingwax.Prototype
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
         private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。
         private const int MaxStepsPerFrame = 8;
-        // 仮: スプーンの傾き範囲・操作刻み (度)、注ぐ位置の移動範囲・刻み (mm)。
+        // 仮: スプーンの傾き範囲 (度)・角速度 (度/秒)、注ぐ位置の移動範囲・刻み (mm)。
         private const float MaxSpoonTiltDegrees = 75f;
-        private const float SpoonTiltStepDegrees = 15f;
+        private const float SpoonTiltDegreesPerSecond = 80f;
         private const float MaxPourOffset = 6f;
         private const float PourOffsetStep = 2f;
         // 仮: ヘッド中心を左右にずらす範囲・刻み (mm)、近接確認の表示範囲。
@@ -93,6 +93,7 @@ namespace Sealingwax.Prototype
         private bool stirring;
         private float stirringSpeed = DefaultStirringSpeed;
         private float spoonTiltDegrees;
+        private int lastSpoonTiltFrame = -1;
         private float pourOffset;
         private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();
