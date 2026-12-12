@@ -348,93 +348,202 @@ namespace Sealingwax.Prototype
                 fluid.ResetMelting();
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
                 CheckBeforePourBaseline(fluid, stage);
-                fluid.ResetMelting();
-                stage.ResetTools();
-                fluid.SetBubbleSeed(FirstSeed);
-                PrepareFullBatchForPour(fluid, stage);
-                CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
-                fluid.SetSpoonPose(75f, 0f);
-                Steps(fluid, 900);
-                CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
-                WaxBubble[] before = Snapshot(fluid);
-                Require(fluid.PouredBubbleCount > 0 && fluid.BornBubbleCount < WaxFluidSimulation.BubbleCapacity,
-                    "既定の発生率で注ぎ後の気泡を追跡できないか、記録上限に達しました。");
-                Vector4[] points = Positions(fluid);
-                int[] colors = Colors(fluid);
-                long pouredRed = 0;
-                int pouredCount = 0;
-                for (int i = 0; i < points.Length; i++)
-                    if (points[i].w >= 0.5f) { pouredCount++; pouredRed += colors[i]; }
-                decimal remaining = (fluid.Count - pouredCount) * WaxBeadMelting.GramsPerParticle;
-                long remainingRed = WaxParticleColor.BatchRedUnits - pouredRed;
-                Require(fluid.CapturePouredWax(), "気泡付きの注いだ蝋を保存できません。");
-                fluid.Reset();
-                WaxBubble[] captured = Snapshot(fluid);
-                for (int i = 0; i < before.Length; i++)
-                    if (before[i].Poured && before[i].Phase != 0)
-                        Same(before[i].PositionRadius, captured[i].PositionRadius, "同じ番号の気泡が押印への切替で変わりました。");
-                Require(fluid.Count == pouredCount && remaining + fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
-                    "スプーン残量と注いだ量の合計が1.5gではありません。");
-                CheckTotals(fluid, pouredCount, pouredRed);
-                float height = 28f;
-                while (height > 2.3f)
+                // まれな発生なので単一シードに依存しない。注ぎと固化残留を同じ仕込みで確認する。
+                bool retained = false;
+                for (int i = 0; i < SeedCount && !retained; i++)
                 {
-                    height = Mathf.MoveTowards(height, 2.3f, 22f * WaxFluidSimulation.StepSeconds);
-                    fluid.Step(true, height, 0f);
+                    var counts = MeasureFullBatch(fluid, stage, FirstSeed + i, FullBatchStirringSteps);
+                    retained = counts.poured > 0 && counts.frozen > 0;
                 }
-                // 仮の検証上限40計算秒。既存の熱交換だけで自然に固まるまで待つ。
-                for (int sample = 0; sample < 80; sample++)
-                {
-                    Steps(fluid, 60, true);
-                    fluid.ReadThermalSummary();
-                    if (fluid.CanReleaseHead) break;
-                }
-                WaxBubble[] cold = Snapshot(fluid);
-                Require(fluid.CanReleaseHead && fluid.FrozenPouredBubbleCount > 0,
-                    "注いだ蝋を押して自然冷却しても印影に気泡が残りません。");
-                Vector4[] coldPositions = Positions(fluid);
-                int[] coldColors = Colors(fluid);
-                fluid.Step(true, 3f, 0f, 0f, true);
-                Steps(fluid, 120);
-                WaxBubble[] released = Snapshot(fluid);
-                for (int i = 0; i < cold.Length; i++)
-                    if (cold[i].Phase == 2) Same(cold[i].PositionRadius, released[i].PositionRadius,
-                        "固まった印影の気泡が離型後に移動または変形しました。");
-                SameAll(coldPositions, Positions(fluid), "気泡のある印影が固化後に変形しました。");
-                int[] releasedColors = Colors(fluid);
-                for (int i = 0; i < coldColors.Length; i++) Require(coldColors[i] == releasedColors[i], "離型後に色配置が変わりました。");
-                CheckTotals(fluid, pouredCount, pouredRed);
-                Require(remainingRed + fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits
-                    && WaxParticleColor.Grams(WaxParticleColor.BatchRedUnits) == 0.6m
-                    && WaxParticleColor.Grams((long)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units - WaxParticleColor.BatchRedUnits) == 0.9m,
-                    "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
+                Require(retained, $"既定率の{SeedCount}シードで、注いだ気泡が固化残留する仕込みがありません。");
             }
             finally { UnityEngine.Object.DestroyImmediate(parent); }
+        }
+
+        [MenuItem("シーリングワックス/検証/14 注いだ後の表面の気泡数")]
+        public static void RunSurfaceBubbleCounts()
+        {
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(LoadShaders());
+            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "ビーズ検証用シェーダーが見つかりません。");
+            using var stage = new WaxMeltingStage(null, lit, fluid);
+            CheckSurfaceMeasurement();
+            Debug.Log("[14] Runny 1.5g、80℃、3rad/s、75°。born=注ぎ前の発生、poured=注ぎ後（脱出込み）、"
+                + "frozen=冷却後の固化残留(a)、surface=そのうち近傍1.5mmの最高粒子から上下0.75mm以内(b)。");
+            int[] stirringSteps = { 0, FullBatchStirringSteps, Mathf.RoundToInt(10f / WaxFluidSimulation.StepSeconds) };
+            int completed = 0;
+            bool pass = false;
+            try
+            {
+                foreach (bool previous in new[] { true, false })
+                {
+                    if (previous) fluid.SetBubbleEmissionRates(0.12f * 0.30f, 0.018f * 0.30f);
+                    else fluid.SetFurnace(WaxFurnace.Candle);
+                    foreach (int steps in stirringSteps)
+                    {
+                        float seconds = steps * WaxFluidSimulation.StepSeconds;
+                        string label = $"[14] ろうそく炉 {(previous ? "変更前" : "変更後")} 攪拌{seconds}秒";
+                        var counts = new (int born, int poured, int frozen, int surface)[SeedCount];
+                        for (int i = 0; i < SeedCount; i++)
+                        {
+                            string trial = $"{label} seed={FirstSeed + i}";
+                            if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
+                                "14 注いだ後の表面の気泡数", trial, completed / (2f * stirringSteps.Length * SeedCount)))
+                            {
+                                Debug.Log($"[14] 計測を中断しました。完了 {completed} 試行。");
+                                return;
+                            }
+                            var c = MeasureFullBatch(fluid, stage, FirstSeed + i, steps);
+                            counts[i] = c;
+                            completed++;
+                            Debug.Log($"{trial} born={c.born} poured={c.poured} frozen={c.frozen} surface={c.surface}");
+                        }
+                        double surface = counts.Average(c => c.surface);
+                        string result = "比較用";
+                        if (!previous && steps == FullBatchStirringSteps)
+                        {
+                            pass = surface > 0 && surface <= 2;
+                            result = $"0 < surface平均 ≤ 2 {(pass ? "PASS" : "FAIL")}";
+                        }
+                        Debug.Log($"{label} {SeedCount}シード平均 born={counts.Average(c => c.born):F3} "
+                            + $"poured={counts.Average(c => c.poured):F3} frozen={counts.Average(c => c.frozen):F3} "
+                            + $"surface={surface:F3} {result}");
+                    }
+                }
+            }
+            finally { if (!Application.isBatchMode) EditorUtility.ClearProgressBar(); }
+            Require(pass, "[14] 4秒攪拌の表面気泡が全シードで0個、または平均2個を超えています。");
+        }
+
+        private static void CheckSurfaceMeasurement()
+        {
+            WaxBubble Sample(float y, int phase = 2, bool poured = true) => new WaxBubble
+            {
+                PositionRadius = new Vector4(0f, y, 0f, 0.3f),
+                State = new Vector4(phase, poured ? 1f : 0f, 0f, 1f)
+            };
+            var wax = new[] { new Vector4(0f, 1f, 0f, 1f), new Vector4(0f, 2f, 1.5f, 1f),
+                new Vector4(1.1f, 4f, 1.1f, 1f) }; // 最も高い粒子は円の外。
+            Require(CountSurfaceBubbles(new[] { Sample(1.25f), Sample(2.75f) }, wax) == 2
+                && CountSurfaceBubbles(new[] { Sample(1.24f), Sample(2.76f), Sample(2f, 1),
+                    Sample(2f, 3), Sample(2f, poured: false) }, wax) == 0
+                && CountSurfaceBubbles(new[] { Sample(2f) }, Array.Empty<Vector4>()) == 0,
+                "[14] 表面の範囲または固化残留の抽出が不正です。");
+        }
+
+        private static int CountSurfaceBubbles(WaxBubble[] bubbles, Vector4[] wax)
+        {
+            // 押印へ引き継いだ粒子だけの、冷却後・離型前のスナップショットを使う。
+            const float radius = 1.5f;
+            const float tolerance = 0.75f;
+            int count = 0;
+            foreach (WaxBubble b in bubbles)
+            {
+                if (b.Phase != 2 || !b.Poured) continue;
+                Vector4 center = b.PositionRadius;
+                float top = float.NegativeInfinity;
+                foreach (Vector4 p in wax)
+                {
+                    float dx = p.x - center.x;
+                    float dz = p.z - center.z;
+                    if (dx * dx + dz * dz <= radius * radius) top = Mathf.Max(top, p.y);
+                }
+                if (Mathf.Abs(center.y - top) <= tolerance) count++;
+            }
+            return count;
+        }
+
+        private static (int born, int poured, int frozen, int surface) MeasureFullBatch(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, int seed, int stirringSteps)
+        {
+            fluid.ResetMelting();
+            stage.ResetTools();
+            fluid.SetBubbleSeed(seed);
+            PrepareFullBatchForPour(fluid, stage, stirringSteps);
+            int born = Born(CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits));
+            fluid.SetSpoonPose(75f, 0f);
+            Steps(fluid, 900);
+            WaxBubble[] before = CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
+            int poured = fluid.PouredBubbleCount;
+            Require(fluid.BornBubbleCount < WaxFluidSimulation.BubbleCapacity, "注ぎ後の気泡が記録上限に達しました。");
+            Vector4[] points = Positions(fluid);
+            int[] colors = Colors(fluid);
+            long pouredRed = 0;
+            int pouredCount = 0;
+            for (int i = 0; i < points.Length; i++)
+                if (points[i].w >= 0.5f) { pouredCount++; pouredRed += colors[i]; }
+            decimal remaining = (fluid.Count - pouredCount) * WaxBeadMelting.GramsPerParticle;
+            long remainingRed = WaxParticleColor.BatchRedUnits - pouredRed;
+            Require(fluid.CapturePouredWax(), "気泡付きの注いだ蝋を保存できません。");
+            fluid.Reset();
+            WaxBubble[] captured = Snapshot(fluid);
+            for (int i = 0; i < before.Length; i++)
+                if (before[i].Poured && before[i].Phase != 0)
+                    Same(before[i].PositionRadius, captured[i].PositionRadius, "同じ番号の気泡が押印への切替で変わりました。");
+            Require(fluid.Count == pouredCount && remaining + fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
+                "スプーン残量と注いだ量の合計が1.5gではありません。");
+            CheckTotals(fluid, pouredCount, pouredRed);
+            float height = 28f;
+            while (height > 2.3f)
+            {
+                height = Mathf.MoveTowards(height, 2.3f, 22f * WaxFluidSimulation.StepSeconds);
+                fluid.Step(true, height, 0f);
+            }
+            // 仮の検証上限40計算秒。既存の熱交換だけで自然に固まるまで待つ。
+            for (int sample = 0; sample < 80; sample++)
+            {
+                Steps(fluid, 60, true);
+                fluid.ReadThermalSummary();
+                if (fluid.CanReleaseHead) break;
+            }
+            WaxBubble[] cold = Snapshot(fluid);
+            Require(fluid.CanReleaseHead, "注いだ蝋が押印後40秒以内に自然冷却で固まりません。");
+            int frozen = fluid.FrozenPouredBubbleCount;
+            Vector4[] coldPositions = Positions(fluid);
+            int[] coldColors = Colors(fluid);
+            fluid.Step(true, 3f, 0f, 0f, true);
+            Steps(fluid, 120);
+            WaxBubble[] released = Snapshot(fluid);
+            for (int i = 0; i < cold.Length; i++)
+                if (cold[i].Phase == 2) Same(cold[i].PositionRadius, released[i].PositionRadius,
+                    "固まった印影の気泡が離型後に移動または変形しました。");
+            SameAll(coldPositions, Positions(fluid), "気泡のある印影が固化後に変形しました。");
+            int[] releasedColors = Colors(fluid);
+            for (int i = 0; i < coldColors.Length; i++) Require(coldColors[i] == releasedColors[i], "離型後に色配置が変わりました。");
+            CheckTotals(fluid, pouredCount, pouredRed);
+            Require(remainingRed + fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits
+                && WaxParticleColor.Grams(WaxParticleColor.BatchRedUnits) == 0.6m
+                && WaxParticleColor.Grams((long)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units - WaxParticleColor.BatchRedUnits) == 0.9m,
+                "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
+            return (born, poured, frozen, CountSurfaceBubbles(cold, coldPositions));
         }
 
         private static void CheckBeforePourBaseline(WaxFluidSimulation fluid, WaxMeltingStage stage)
         {
             const double tolerance = WaxElectricFurnaceChecks.CandleCountTolerance;
-            fluid.SetBubbleEmissionRates(WaxElectricFurnaceChecks.LegacyStirringRate, WaxElectricFurnaceChecks.LegacyPouringRate);
+            fluid.SetBubbleEmissionRates(WaxElectricFurnaceChecks.ReferenceStirringRate, WaxElectricFurnaceChecks.ReferencePouringRate);
             var baseline = WaxElectricFurnaceChecks.MeasureBeforePour(fluid, stage);
             fluid.SetFurnace(WaxFurnace.Candle);
             var candle = WaxElectricFurnaceChecks.MeasureBeforePour(fluid, stage);
             for (int i = 0; i < SeedCount; i++)
             {
-                Debug.Log($"[06-2] seed={FirstSeed + i} 注ぎ前 旧率基準={baseline[i].present}（発生 {baseline[i].born}） "
+                Debug.Log($"[06-2] seed={FirstSeed + i} 注ぎ前 14基準={baseline[i].present}（発生 {baseline[i].born}） "
                     + $"ろうそく炉={candle[i].present}（発生 {candle[i].born}）");
             }
             double baselinePresent = baseline.Average(count => count.present);
             double candlePresent = candle.Average(count => count.present);
             double baselineBorn = baseline.Average(count => count.born);
             double candleBorn = candle.Average(count => count.born);
-            bool ratesMatch = fluid.EffectiveBubbleStirringRate == WaxElectricFurnaceChecks.LegacyStirringRate
-                && fluid.EffectiveBubblePouringRate == WaxElectricFurnaceChecks.LegacyPouringRate;
+            bool ratesMatch = fluid.EffectiveBubbleStirringRate == WaxElectricFurnaceChecks.ReferenceStirringRate
+                && fluid.EffectiveBubblePouringRate == WaxElectricFurnaceChecks.ReferencePouringRate;
             bool belowCapacity = baseline.Concat(candle).All(count => count.born < WaxFluidSimulation.BubbleCapacity);
             bool pass = ratesMatch && belowCapacity && baselinePresent > 0.0
                 && Math.Abs(candlePresent - baselinePresent) <= baselinePresent * tolerance
                 && Math.Abs(candleBorn - baselineBorn) <= baselineBorn * tolerance;
-            string result = $"[06-2] 注ぎ前の平均 旧率基準 {baselinePresent:F2}（発生 {baselineBorn:F2}）、"
+            string result = $"[06-2] 注ぎ前の平均 14基準 {baselinePresent:F2}（発生 {baselineBorn:F2}）、"
                 + $"ろうそく炉 {candlePresent:F2}（発生 {candleBorn:F2}）。"
                 + $"PASS 条件 基準の残存数 > 0、残存・発生の平均差が各 {tolerance:P0} 以内、発生率一致・記録上限未満。"
                 + $" 発生率一致={ratesMatch} 記録上限未満={belowCapacity} {(pass ? "PASS" : "FAIL")}";
@@ -442,12 +551,13 @@ namespace Sealingwax.Prototype
             Require(pass, result);
         }
 
-        internal static void PrepareFullBatchForPour(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        internal static void PrepareFullBatchForPour(WaxFluidSimulation fluid, WaxMeltingStage stage,
+            int stirringSteps = FullBatchStirringSteps)
         {
             fluid.SetSpoonTemperature(FullBatchTemperature);
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
                 Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, FullBatchTemperature), "1.5gの液体を生成できません。");
-            for (int step = 0; step < FullBatchStirringSteps; step++)
+            for (int step = 0; step < stirringSteps; step++)
             {
                 stage.StepStirrer(true, FullBatchStirringSpeed);
                 fluid.Step(false, 28f, 0f);
@@ -483,7 +593,7 @@ namespace Sealingwax.Prototype
             fluid.Bubbles.SetData(data);
         }
 
-        private static void CheckTotals(WaxFluidSimulation fluid, int count, long red)
+        private static WaxBubble[] CheckTotals(WaxFluidSimulation fluid, int count, long red)
         {
             Require(fluid.Count == count && fluid.ReadColorTotals() == red && fluid.ColorErrorUnits == 0,
                 "気泡の発生・移動・脱出・固化で質量または色の総量が変わりました。");
@@ -492,11 +602,13 @@ namespace Sealingwax.Prototype
             foreach (Vector4 p in Positions(fluid))
                 Require(!float.IsNaN(p.sqrMagnitude) && !float.IsInfinity(p.sqrMagnitude)
                     && p.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "気泡の試験で非数または床抜けがあります。");
-            foreach (WaxBubble b in Snapshot(fluid))
+            WaxBubble[] bubbles = Snapshot(fluid);
+            foreach (WaxBubble b in bubbles)
                 if (b.Phase != 0)
                     Require(!float.IsNaN(b.PositionRadius.sqrMagnitude) && !float.IsInfinity(b.PositionRadius.sqrMagnitude)
                         && b.PositionRadius.w >= WaxFluidSimulation.BubbleMinimumRadius && b.PositionRadius.w <= WaxFluidSimulation.BubbleMaximumRadius,
                         "気泡の位置・大きさが不正です。");
+            return bubbles;
         }
 
         private static int Born(WaxBubble[] bubbles)
@@ -537,9 +649,9 @@ namespace Sealingwax.Prototype
     {
         private const int FirstSeed = WaxBubbleChecks.FirstSeed;
         private const int SeedCount = WaxBubbleChecks.SeedCount;
-        // 10-1 前の 06-2 既定値。炉の選択経路を経由せずに基準を再計測する。
-        internal const float LegacyStirringRate = 0.12f * 0.30f;
-        internal const float LegacyPouringRate = 0.018f * 0.30f;
+        // 項目14のろうそく炉基準。炉の選択経路を経由せずに基準を再計測する。
+        internal const float ReferenceStirringRate = 0.018f * 0.30f;
+        internal const float ReferencePouringRate = 0.0012f * 0.30f;
         private const double MinimumElectricRatio = 0.55;
         private const double MaximumElectricRatio = 0.85;
         // 近傍リストの並び順による GPU 計算のばらつきを許容する。
@@ -559,16 +671,16 @@ namespace Sealingwax.Prototype
             try
             {
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
-                fluid.SetBubbleEmissionRates(LegacyStirringRate, LegacyPouringRate);
+                fluid.SetBubbleEmissionRates(ReferenceStirringRate, ReferencePouringRate);
                 var baseline = MeasureBeforePour(fluid, stage);
                 fluid.SetFurnace(WaxFurnace.Electric);
                 const float expectedFactor = 0.70f;
-                bool electricRatesMatch = fluid.EffectiveBubbleStirringRate == LegacyStirringRate * expectedFactor
-                    && fluid.EffectiveBubblePouringRate == LegacyPouringRate * expectedFactor;
+                bool electricRatesMatch = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate * expectedFactor
+                    && fluid.EffectiveBubblePouringRate == ReferencePouringRate * expectedFactor;
                 var electric = MeasureBeforePour(fluid, stage);
                 fluid.SetFurnace(WaxFurnace.Candle);
-                bool candleRatesMatch = fluid.EffectiveBubbleStirringRate == LegacyStirringRate
-                    && fluid.EffectiveBubblePouringRate == LegacyPouringRate;
+                bool candleRatesMatch = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate
+                    && fluid.EffectiveBubblePouringRate == ReferencePouringRate;
                 var candle = MeasureBeforePour(fluid, stage);
 
                 Debug.Log($"[10-1] 注ぐ直前の残存数（括弧内は脱出を含む発生数）。1.5g、{WaxBubbleChecks.FullBatchTemperature:F0}℃、"
