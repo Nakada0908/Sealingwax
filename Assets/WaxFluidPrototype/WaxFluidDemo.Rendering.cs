@@ -8,7 +8,8 @@ namespace Sealingwax.Prototype
     {
         private void UpdateTrialPresentation()
         {
-            stamp.SetActive(!meltingMode && showHead);
+            bool stampVisible = !meltingMode && showHead;
+            if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;

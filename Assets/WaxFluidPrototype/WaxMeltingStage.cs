@@ -12,6 +12,9 @@ namespace Sealingwax.Prototype
         private const float BeadRadius = 4.8f;
         private readonly GameObject root;
         private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.BeadsPerBatch];
+        private readonly int[] displayedRemaining = new int[WaxBeadMelting.BeadsPerBatch];
+        private Matrix4x4? displayedSpoonPose;
+        private Vector3? displayedStirrerTip;
         private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] particleOffsets;
@@ -77,14 +80,22 @@ namespace Sealingwax.Prototype
 
         internal void Update(bool visible, WaxBeadMelting melting)
         {
-            root.SetActive(visible);
+            if (root.activeSelf != visible) root.SetActive(visible);
             if (!visible)
             {
                 return;
             }
-            root.transform.localPosition = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero);
-            root.transform.localRotation = fluid.SpoonRotation;
-            stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
+            Matrix4x4 pose = fluid.SpoonToWorld;
+            if (!displayedSpoonPose.HasValue || !displayedSpoonPose.Value.Equals(pose))
+            {
+                displayedSpoonPose = pose;
+                root.transform.SetLocalPositionAndRotation(pose.MultiplyPoint3x4(Vector3.zero), fluid.SpoonRotation);
+            }
+            if (!displayedStirrerTip.HasValue || !displayedStirrerTip.Value.Equals(stirrerTip))
+            {
+                displayedStirrerTip = stirrerTip;
+                stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
+            }
             if (displayedMixedRedUnits != melting.MixedRedUnits)
             {
                 displayedMixedRedUnits = melting.MixedRedUnits;
@@ -97,7 +108,11 @@ namespace Sealingwax.Prototype
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
-                beads[bead].gameObject.SetActive(remaining > 0);
+                if (remaining == displayedRemaining[bead]) continue;
+                if ((remaining > 0) != (displayedRemaining[bead] > 0))
+                    beads[bead].gameObject.SetActive(remaining > 0);
+                displayedRemaining[bead] = remaining;
+                if (remaining == 0) continue;
                 // 仮の見た目: 残った固形分に体積を比例させ、消えた分だけ球を縮める。
                 float fraction = remaining / (float)WaxBeadMelting.ParticlesPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);

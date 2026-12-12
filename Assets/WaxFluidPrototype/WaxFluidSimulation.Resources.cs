@@ -98,8 +98,10 @@ namespace Sealingwax.Prototype
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            // Seven UAVs, including the two lists retired by ApplyCorrection.
             applyCorrection = Bind("ApplyCorrection", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch),
-                ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
+                ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ),
+                ("_CellHeads", cellHeads), ("_Next", next));
             calculateVelocity = Bind("CalculateVelocity", ("_Positions", Positions), ("_Predicted", predicted),
                 ("_Scratch", scratch), ("_Velocities", velocities), ("_ThermalState", ThermalState),
                 ("_PourCount", pourCount), ("_ExchangeDeltas", exchangeDeltas));

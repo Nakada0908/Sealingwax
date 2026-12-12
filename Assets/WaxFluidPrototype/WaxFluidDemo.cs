@@ -111,6 +111,7 @@ namespace Sealingwax.Prototype
         private MaterialPropertyBlock particleProperties;
         private Camera demoCamera;
         private GameObject stamp;
+        private (float height, float tilt, float offset)? displayedStampPose;
         private Transform grooveGuide;
         private int indexCount;
         private float accumulator;
@@ -226,11 +227,15 @@ namespace Sealingwax.Prototype
             fluid.UpdateThermalSummary(pressed && fullPressAt >= 0f && !DoublePressActive);
             fluid.UpdateBubbleSummary();
             UpdateTrappedAirMeasurements();
-            Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
-            stamp.transform.localRotation = stampRotation;
-            // Rotate around the centre of the underside to match the shader's plane.
-            stamp.transform.localPosition = new Vector3(stampOffset, stampHeight, 0f)
-                + stampRotation * (Vector3.up * (StampThickness * 0.5f));
+            if (displayedStampPose != (stampHeight, stampTiltDegrees, stampOffset))
+            {
+                displayedStampPose = (stampHeight, stampTiltDegrees, stampOffset);
+                Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
+                // Rotate around the centre of the underside to match the shader's plane.
+                Vector3 position = new Vector3(stampOffset, stampHeight, 0f)
+                    + stampRotation * (Vector3.up * (StampThickness * 0.5f));
+                stamp.transform.SetLocalPositionAndRotation(position, stampRotation);
+            }
             UpdateTrialPresentation();
             if (!surfaceMode)
             {

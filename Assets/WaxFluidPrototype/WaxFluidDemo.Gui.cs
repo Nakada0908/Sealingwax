@@ -70,7 +70,7 @@ namespace Sealingwax.Prototype
                 content = new GUIContent();
                 panelContent.Add(key, content);
             }
-            content.text = text;
+            if (!ReferenceEquals(content.text, text)) content.text = text;
             return content;
         }
 
@@ -78,12 +78,20 @@ namespace Sealingwax.Prototype
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
             style ??= panelSkin.label;
-            GUIContent content = GetPanelContent(text, file, line, index);
-            Rect rect = useValueWidth
-                ? GUILayoutUtility.GetRect(content, style, ValueLabelOptions)
-                : GUILayoutUtility.GetRect(content, style);
-            if (Event.current.type == EventType.Repaint && rect.yMax >= scrollTop && rect.yMin <= scrollBottom)
-                GUI.Label(rect, content, style);
+            EventType type = Event.current.type;
+            if (type == EventType.Layout)
+            {
+                GUIContent content = GetPanelContent(text, file, line, index);
+                if (useValueWidth) GUILayoutUtility.GetRect(content, style, ValueLabelOptions);
+                else GUILayoutUtility.GetRect(content, style);
+                return;
+            }
+
+            // Consume the same layout entry on every event. Only visible labels need
+            // their content looked up again, and only when actually painting them.
+            Rect rect = GUILayoutUtility.GetRect(0f, 0f);
+            if (type == EventType.Repaint && rect.yMax >= scrollTop && rect.yMin <= scrollBottom)
+                GUI.Label(rect, GetPanelContent(text, file, line, index), style);
         }
 
         private bool DrawButton(string text, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -125,9 +133,9 @@ namespace Sealingwax.Prototype
             float controlPanelHeight = meltingMode ? 920f : 960f;
             const float measurementPanelWidth = 500f;
             float measurementPanelHeight = meltingMode ? 970f : 1120f;
-            float panelScale = Mathf.Min(1f,
+            float panelScale = Mathf.Min(1f, Mathf.Min(
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
-                Screen.height / (Mathf.Max(controlPanelHeight, measurementPanelHeight) + margin * 2f));
+                Screen.height / (Mathf.Max(controlPanelHeight, measurementPanelHeight) + margin * 2f)));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
 

@@ -25,6 +25,9 @@ namespace Sealingwax.Prototype
         private void DrawBubbles()
         {
             if (!showBubbles || bubbleMaterial == null || fluid.Count == 0) return;
+            // Stamp mode starts with a synchronous bubble snapshot. Only the spoon can
+            // emit new bubbles, so an empty stamp buffer stays empty until the next reset.
+            if (!ShowingCutBuffers && !fluid.SpoonActive && fluid.BornBubbleCount == 0) return;
             int count = ShowingCutBuffers ? cutBubbleDrawCount : WaxFluidSimulation.BubbleCapacity;
             if (count == 0) return;
             bubbleProperties.SetInt("_SelectedBubble", ShowingCutBuffers ? -1 : selectedBubble);

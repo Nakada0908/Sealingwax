@@ -325,10 +325,8 @@ void MoveSpoon(uint id : SV_DispatchThreadID)
 // -----------------------------------------------------------------------------
 // Neighbor grid and PBF density constraints; the CPU repeats the correction passes.
 // -----------------------------------------------------------------------------
-[numthreads(64, 1, 1)]
-void ClearGrid(uint id : SV_DispatchThreadID)
+void ClearOccupiedCell(uint id)
 {
-    if (id >= (uint)_PreviousGridCount) return;
     if (id == 0) _CellHeads[2 * _CellCount] = 0;
     // Each occupied cell has exactly one tail. Its negative link encodes the
     // cell to clear, including on the first step after a reset or count change.
@@ -339,6 +337,12 @@ void ClearGrid(uint id : SV_DispatchThreadID)
         _CellHeads[cell] = -1;
         _CellHeads[cell + _CellCount] = -1;
     }
+}
+
+[numthreads(64, 1, 1)]
+void ClearGrid(uint id : SV_DispatchThreadID)
+{
+    if (id < (uint)_PreviousGridCount) ClearOccupiedCell(id);
 }
 
 [numthreads(64, 1, 1)]
@@ -542,7 +546,11 @@ float TrappedAirDisplacement(float3 position)
 [numthreads(64, 1, 1)]
 void ApplyCorrection(uint id : SV_DispatchThreadID)
 {
-    if (id < (uint)_ParticleCount && _ThermalState[id].z < 0.5)
+    if (id >= (uint)_ParticleCount) return;
+    // CalculateCorrection finished all neighbor reads in the preceding dispatch.
+    // Retire every list (including solid-only cells) before the next FillGrid.
+    ClearOccupiedCell(id);
+    if (_ThermalState[id].z < 0.5)
     {
         float4 particle = _Predicted[id];
         particle.xyz += _Scratch[id].xyz;

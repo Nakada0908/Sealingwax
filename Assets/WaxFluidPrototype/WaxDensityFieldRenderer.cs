@@ -37,6 +37,7 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cutGlitterUnits;
         private Vector4 spoonFloor;
         private Vector4 pressedSurface;
+        private (float gloss, float rim, float relief)? finish;
 
         internal bool Enabled { get; set; }
         // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
@@ -108,7 +109,8 @@ namespace Sealingwax.Prototype
 
         internal void SetFinish(float gloss, float rim, float relief)
         {
-            if (material == null) return;
+            if (material == null || finish == (gloss, rim, relief)) return;
+            finish = (gloss, rim, relief);
             material.SetFloat("_WaxGloss", gloss);
             material.SetFloat("_WaxRim", rim);
             material.SetFloat("_WaxRelief", relief);

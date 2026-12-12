@@ -47,12 +47,19 @@ Shader "Sealingwax/Prototype Density Raymarch"
 
         RayVaryings RayVertex(uint id : SV_VertexID)
         {
+            // Orthographic projection is affine. Project the active box once per vertex,
+            // expanding by a pixel for rasterization roundoff. RayInterval still clips
+            // to the exact box, including for oblique views and the depth capture pass.
+            float4 grid = _WaxGrid[0];
+            float3 extent = 0.5 * _WaxGrid[1].xyz * grid.w;
+            float2 centerCS = TransformWorldToHClip(grid.xyz + extent).xy;
+            float2 extentCS = mul(abs((float3x3)UNITY_MATRIX_VP), extent).xy + 2.0 / _ScaledScreenParams.xy;
+            // Two triangles with corners (0,1,2) and (3,2,1).
+            uint corner = id < 3u ? id : 6u - id;
+            float2 signs = 2.0 * float2(corner & 1u, corner >> 1u) - 1.0;
             RayVaryings output;
-            output.positionCS = GetFullScreenTriangleVertexPosition(id);
-            // Near-plane positions interpolate linearly for the demo's orthographic cameras.
-            float4 nearCS = output.positionCS;
-            nearCS.z = UNITY_NEAR_CLIP_VALUE;
-            output.originWS = ComputeWorldSpacePosition(nearCS, UNITY_MATRIX_I_VP);
+            output.positionCS = float4(clamp(centerCS + signs * extentCS, -1.0, 1.0), UNITY_NEAR_CLIP_VALUE, 1.0);
+            output.originWS = ComputeWorldSpacePosition(output.positionCS, UNITY_MATRIX_I_VP);
             return output;
         }
 
@@ -215,8 +222,13 @@ Shader "Sealingwax/Prototype Density Raymarch"
         {
             float4 grid = _WaxGrid[0];
             float4 composition = _WaxGrid[2];
+            #if defined(WAX_SPOON_CONTACT)
             // A nonzero analytic height also signals that the bowl still contains particles.
             float particleContact = _SpoonContact.x > 0.0 && composition.z > 0.0 ? 1.0 - composition.w : 0.0;
+            #else
+            // Compile out spoon contact at every march, refinement and normal tap for stamps.
+            const float particleContact = 0.0;
+            #endif
             float3 size = _WaxGrid[1].xyz;
             float3 origin = (input.originWS - grid.xyz) / grid.w;
             float3 direction = -UNITY_MATRIX_V[2].xyz;
@@ -426,6 +438,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             Name "Raymarch"
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma multi_compile_local_fragment _ WAX_SPOON_CONTACT
             #pragma vertex RayVertex
             #pragma fragment RayFragment
 
@@ -442,6 +455,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             Name "CaptureEyeDepth"
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma multi_compile_local_fragment _ WAX_SPOON_CONTACT
             #pragma vertex RayVertex
             #pragma fragment CaptureFragment
 
