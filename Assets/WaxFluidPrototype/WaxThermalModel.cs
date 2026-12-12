@@ -27,7 +27,7 @@ namespace Sealingwax.Prototype
         internal const float ReheatMarbleExchange = 0.70f;
         internal const float DefaultSiliconeMatExchange = 0.09f;
         internal const float DefaultHeadExchange = 0.80f;
-        // 実際に縁を越えてから床摩擦緩和と同じ1.5秒間。内部・ヘッドは通常のまま。
+        // 縁を越えてからヘッドが近づくまで冷却を緩める。床摩擦の緩和だけが1.5秒間。内部・ヘッドは通常のまま。
         internal const float FreshAirCooling = 0.11f;
         internal const float FreshMarbleExchange = 0.11f;
         internal const float FreshSiliconeMatExchange = 0.07f;

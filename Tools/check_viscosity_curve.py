@@ -17,7 +17,7 @@ transfer. The Unity spoon check covers the moving, gradually emitted batch.
 11-1 also checks the low rim and the time/temperature limits on fresh-pour slip.
 14 checks emission rates. Pass --bubble-traces DIR to replay the 5,000-particle
 CPU model's 0.csv, 4.csv and 10.csv candidate logs from bubble-count-14-cpu.zip.
-15 compares the fresh-pour interval and symmetric conduction independently.
+15 compares cooling after pouring and symmetric conduction independently.
 Release estimates use a separate, stationary 5,000-particle thermal model.
 """
 
@@ -247,6 +247,9 @@ class PourProbe:
         positions[ids] = self.to_world(local)
         positions[liquid, 1] = np.maximum(positions[liquid, 1], RADIUS)
 
+    def fresh_cooling(self):
+        return self.timed & ((self.remaining > 0.5 * STEP) | (self.remaining < 0))
+
     def step(self):
         was_contained = self.contained.copy()
         if self.conduction:
@@ -255,8 +258,7 @@ class PourProbe:
         local = self.to_local(self.positions)
         contact = np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
         gap = local[:, 1] - spoon_floor(local[:, ::2])
-        fresh = self.timed & (self.remaining > 0.5 * STEP)
-        rate = cooling_rate(self.exposure, self.tray_rate, contact, fresh)
+        rate = cooling_rate(self.exposure, self.tray_rate, contact, self.fresh_cooling())
         self.temperatures = np.where(self.contained,
                                      spoon_exchange(self.temperatures, LIMIT, gap, STEP),
                                      AMBIENT + (self.temperatures - AMBIENT) * np.exp(-rate * STEP))
@@ -319,8 +321,12 @@ class PourProbe:
         contact = floor_gap < 0.001
         normal = np.where(self.contained[:, None], spoon_normal(local[:, ::2]) @ ROTATION, [0, 1, 0])
         speed = (velocity * normal).sum(axis=1, keepdims=True)
-        # Start on crossing, including crossings in a density correction pass.
-        self.remaining = np.where(was_contained & ~self.contained, FRESH_SECONDS, np.maximum(0, self.remaining - STEP))
+        # Only positive slip timers count down. The negative sentinel keeps cooling
+        # active but gives zero slip in smoothstep.
+        counting = self.remaining > 0
+        self.remaining[counting] -= STEP
+        self.remaining[counting & (self.remaining <= 0.5 * STEP)] = -FRESH_SECONDS
+        self.remaining[was_contained & ~self.contained] = FRESH_SECONDS
         self.remaining[~liquid] = 0
         fresh = (smoothstep(0, 0.5 * FRESH_SECONDS, self.remaining)
                  * smoothstep(self.wax.melting, self.wax.melting + 5, self.temperatures))
@@ -442,14 +448,11 @@ def check_post_landing_cooling(wax, temperature, timed):
     # possible freeze with full air exposure and continuous marble contact.
     loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
     landing_loss = np.log((probe.temperatures.min() - AMBIENT) / (solid - AMBIENT))
-    remaining = np.maximum(0, probe.remaining) if timed else np.zeros_like(probe.remaining)
-
-    def seconds(loss, window, exposure):
-        normal = cooling_rate(exposure, MARBLE, 1, False)
-        fresh = cooling_rate(exposure, MARBLE, 1, True)
-        return min(window, loss / fresh) + max(0, loss - window * fresh) / normal
-
-    step = int(np.ceil(seconds(landing_loss, remaining.min(), 1.) / STEP)) - 1
+    # With no head, both a running slip timer and the negative sentinel give
+    # an unlimited fresh cooling window until the particle freezes.
+    fresh = probe.fresh_cooling()
+    fastest = cooling_rate(1., MARBLE, 1, fresh.all())
+    step = int(np.ceil(landing_loss / fastest / STEP)) - 1
     liquid_at = step * STEP
     for _ in range(step):
         probe.step()
@@ -458,8 +461,9 @@ def check_post_landing_cooling(wax, temperature, timed):
     count = len(probe.temperatures)
     # Depending on how the drop spreads, even tray particles can be shielded.
     # Use the least exposed particle in the settled drop for the last freeze time.
-    solid_by = seconds(loss, remaining.max(), probe.exposure.min()) + 0.125
-    while step < round(solid_by / STEP) and np.any(probe.temperatures > solid):
+    slowest = cooling_rate(probe.exposure.min(), MARBLE, 1, fresh.any())
+    solid_by = loss / slowest + 0.125
+    while step * STEP < solid_by and np.any(probe.temperatures > solid):
         probe.step()
         step += 1
     frozen = np.count_nonzero(probe.temperatures <= solid)
@@ -542,16 +546,19 @@ def check_heat_transfer():
     probe.step()
     crossed = not probe.contained[0] and probe.remaining[0] == FRESH_SECONDS
     rates = []
-    for _ in range(round(FRESH_SECONDS / STEP) + 1):
+    slip_steps = round(FRESH_SECONDS / STEP)
+    slip_ok = True
+    for step in range(1, round(3.0 / STEP) + 1):
         before = probe.temperatures[0]
         probe.step()
+        slip_ok &= probe.remaining[0] > 0 if step < slip_steps else probe.remaining[0] == -FRESH_SECONDS
         rates.append(-np.log((probe.temperatures[0] - AMBIENT) / (before - AMBIENT)) / STEP)
-    timed = (crossed and FRESH_SECONDS == 1.5 and np.allclose(rates[:-1], 0.11) and np.isclose(rates[-1], AIR)
+    timed = (crossed and FRESH_SECONDS == 1.5 and slip_ok and np.allclose(rates, 0.11)
              and np.isclose(cooling_rate(0., MARBLE, 0., True), BULK)
              and np.isclose(cooling_rate(1., MARBLE, 1., True), 0.22)
              and np.isclose(cooling_rate(1., SILICONE, 1., True), 0.18))
-    print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)-1} steps {rates[0]:.3f}/s "
-          f"then {rates[-1]:.3f}/s, exposed tray marble/silicone {FRESH_AIR+FRESH_MARBLE:.2f}/"
+    print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)} steps {rates[0]:.3f}→{rates[-1]:.3f}/s, "
+          f"w={probe.remaining[0]:.2f}, exposed tray marble/silicone {FRESH_AIR+FRESH_MARBLE:.2f}/"
           f"{FRESH_AIR+FRESH_SILICONE:.2f}/s")
     return passed and timed
 
@@ -665,7 +672,7 @@ def release_balance(setup, waxes, hot, timed, conduction):
             height = max(lowered, start - speed * max(0., step * STEP - 1))
             previous = exposure
             exposure, head = geometry(height)
-            fresh = timed & (step <= round(FRESH_SECONDS / STEP)) & (head == 0)
+            fresh = timed & (head == 0)
             rate = cooling_rate(previous, MARBLE, tray, fresh) + HEAD * head
             decay = np.exp(-rate * STEP)
         t = AMBIENT + (t - AMBIENT) * decay

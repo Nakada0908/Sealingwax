@@ -296,7 +296,7 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
-            // 床摩擦だけを同じ粘度で比較し、実注ぎの合流は既定の時限補正で調べる。
+            // 床摩擦だけを同じ粘度で比較し、実注ぎの合流は既定の冷却緩和で調べる。
             fluid.SetHeatTransfer(false, 0f);
             CheckFreshFloorFriction(fluid);
             fluid.SetHeatTransfer(true, 0f);
@@ -343,7 +343,7 @@ namespace Sealingwax.Prototype
                 fluid.Step(false, 28f, 0f);
                 fluid.ReleaseCheckVelocities.GetData(velocities);
                 float fresh = velocities[0].x, fading = velocities[1].x, expired = velocities[2].x;
-                bool pass = Mathf.Approximately(expired, velocities[3].x) && velocities[2].w == 0f
+                bool pass = Mathf.Approximately(expired, velocities[3].x) && velocities[2].w == -duration
                     && (hot ? fresh > fading && fading > expired : Mathf.Approximately(fresh, expired));
                 string report = $"[05-1 床摩擦] {temperature}℃、緩和時間 {duration:F2}秒、"
                     + $"流出直後 / 緩和中 / 終了 / 既存粒子の速度 {fresh:F3} / {fading:F3} / {expired:F3} / {velocities[3].x:F3} mm/s";
@@ -438,7 +438,7 @@ namespace Sealingwax.Prototype
             //一瞬かすめただけの接触は数えず、液体同士が支持半径内に0.1秒以上とどまることを確認する。
             bool pass = fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
             ReportCoolingCheck(pass, $"2滴の合流 / {kind} {start:F2}℃ / {fluid.BaseKind}、ずれ {offset:F1}mm、"
-                + $"時限={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒、"
+                + $"冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒、"
                 + $"液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
             return pass;
         }

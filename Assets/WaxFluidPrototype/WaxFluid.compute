@@ -24,7 +24,9 @@
 // D3D11 の同時 UAV 上限は8個。各カーネルで参照する RW バッファは読み取り専用でも数え、追加時に確認する。
 RWStructuredBuffer<float4> _Positions;
 RWStructuredBuffer<float4> _Predicted;
-RWStructuredBuffer<float4> _Velocities; // xyz = mm/s, w = remaining seconds of fresh-pour slip
+// xyz = mm/s. w = 0 for unpoured, preset or solid wax, positive slip seconds
+// after crossing the rim, then -FreshPourSeconds for cooling alone.
+RWStructuredBuffer<float4> _Velocities;
 RWStructuredBuffer<float4> _Scratch;
 RWStructuredBuffer<float> _Lambdas;
 RWStructuredBuffer<int> _CellHeads;
@@ -698,9 +700,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
             || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
         float headGap = StampThermalGap(position);
-        // The shared slip timer starts at the rim, including flight. Ignore the
-        // floating-point remainder after 180 subtractions of 1/120 s.
-        bool fresh = _FreshPourCooling && _Velocities[id].w > 0.5 * _Step
+        // Cooling continues after slip ends. Ignore tiny positive timer residuals.
+        float remaining = _Velocities[id].w;
+        bool fresh = _FreshPourCooling && (remaining > 0.5 * _Step || remaining < 0.0)
             && headGap >= _ThermalContactRange && _MountedPartCount == 0
             && _ReheatSide == 0 && _EmbossHeat.x == 0.0;
         float trayGap = max(0.0, position.y - (_DomainMin.y + _Radius));
@@ -796,7 +798,13 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     static const float FreshPourSeconds = 1.5;
     static const float FreshFloorRetention = 0.98;
     bool justPoured = _SpoonActive && !contained && thermal.y < 0.5;
-    float remaining = justPoured ? FreshPourSeconds : max(0.0, _Velocities[id].w - _Step);
+    float remaining = _Velocities[id].w;
+    if (justPoured) remaining = FreshPourSeconds;
+    else if (remaining > 0.0)
+    {
+        remaining -= _Step;
+        if (remaining <= 0.5 * _Step) remaining = -FreshPourSeconds;
+    }
     thermal.y = contained ? 0.0 : 1.0;
     if (!contained)
     {
@@ -830,6 +838,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
             : float3(0.0, 1.0, 0.0);
         float normalSpeed = dot(velocity, normal);
         float retention = 0.68;
+        // The negative sentinel skips slip after 1.5 s and would also give zero in smoothstep.
         if (remaining > 0.0 && CanSpreadFreely(particle) && _ReheatSide == 0 && _EmbossHeat.x == 0.0)
         {
             // Fade back to normal tray friction during the second half of the window

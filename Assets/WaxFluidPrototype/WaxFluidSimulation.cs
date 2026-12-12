@@ -141,7 +141,7 @@ namespace Sealingwax.Prototype
         internal float SiliconeMatExchange { get; private set; } = WaxThermalModel.DefaultSiliconeMatExchange;
         internal float HeadExchange { get; private set; } = WaxThermalModel.DefaultHeadExchange;
         internal bool FreshPourCooling { get; private set; } = true;
-        internal float HeatConduction { get; private set; } // 初回は時限補正だけ。伝導は独立に比較する。
+        internal float HeatConduction { get; private set; } // 既定は注いだ後の冷却緩和だけ。伝導は独立に比較する。
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
