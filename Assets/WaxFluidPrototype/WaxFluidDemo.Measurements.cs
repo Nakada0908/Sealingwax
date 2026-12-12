@@ -16,14 +16,18 @@ namespace Sealingwax.Prototype
             (fluid.SolidFraction, fluid.HeadContactSolidFraction, ReleaseThreshold), static v =>
                 $"全体固化 {v.total:P1}（目安 {v.threshold:P0}）／ヘッド接触層の固化 {v.contact?.ToString("P1") ?? "—"}");
 
-        private string WaxKindLabel => fluid.Kind switch
+        private static string WaxKindLabel(WaxKind kind) => kind switch
         {
             WaxKind.Runny => "サラサラな蝋",
+            WaxKind.Tenacious => "粘り強い蝋",
             WaxKind.GlitterTenacious => "ラメ入りの粘り強い蝋",
-            _ => "粘り強い蝋"
+            WaxKind.Sunflower => "ヒマワリワックス",
+            WaxKind.GlueGun => "グルーガンのスティック",
+            WaxKind.Transparent => "透明ワックス",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
-        private string HeadReleaseSettings => $"{WaxKindLabel}／"
+        private string HeadReleaseSettings => $"{WaxKindLabel(fluid.Kind)}／"
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
             + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
             + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
@@ -36,7 +40,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<int> particleCountText = new();
         private readonly PanelText<float> waxTemperatureText = new();
         private readonly PanelText<(float spoon, float beads, float melt)> spoonTemperatureText = new();
-        private readonly PanelText<(float solid, float remelt)> thermalThresholdsText = new();
+        private readonly PanelText<(string kind, float melt, float solid, float remelt)> thermalThresholdsText = new();
         private readonly PanelText<float> viscosityText = new();
         private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
         private readonly PanelText<(int side, float limit)> reheatText = new();
@@ -129,8 +133,9 @@ namespace Sealingwax.Prototype
                 : "蝋の温度・粘度：まだ粒子がありません。");
             DrawLabel(solidificationText.Get((fluid.SolidCount, fluid.Count, fluid.SolidFraction),
                 static v => $"固まった粒子 {v.solid:N0}／{v.count:N0}（{v.fraction:P1}）"));
-            DrawLabel(thermalThresholdsText.Get((fluid.SolidificationTemperature, fluid.RemeltingTemperature),
-                static v => $"固化 {v.solid:F0}℃以下／再流動 {v.remelt:F0}℃以上（仮）"));
+            DrawLabel(thermalThresholdsText.Get((WaxKindLabel(fluid.Kind), fluid.MeltingTemperature,
+                fluid.SolidificationTemperature, fluid.RemeltingTemperature),
+                static v => $"{v.kind}　融点 {v.melt:F0}℃／固化 {v.solid:F0}℃以下／再流動 {v.remelt:F0}℃以上（仮）"), wrappedLabelStyle);
             DrawLabel(reheatText.Get((fluid.ReheatSide, fluid.TemperatureLimit), static v =>
                 $"片面温め直し：{(v.side == 0 ? "切" : v.side < 0 ? "左半分" : "右半分")}／熱源 {v.limit:F1}℃（仮）"));
             DrawLabel("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。\n"
@@ -291,6 +296,7 @@ namespace Sealingwax.Prototype
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"wax_kind={fluid.Kind} melting_c={fluid.MeltingTemperature:F1} solidification_c={fluid.SolidificationTemperature:F1} remelting_c={fluid.RemeltingTemperature:F1}\n")
+                + FormattableString.Invariant($"viscosity_80={WaxThermalModel.ReferenceViscosity(fluid.Kind):F3} viscosity_scale_c={WaxThermalModel.ViscosityTemperatureScale(fluid.Kind):F1}\n")
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
                 + FormattableString.Invariant($"air_cooling_per_s={fluid.AirCooling:F3} bulk_cooling_per_s={fluid.BulkCooling:F3} base_kind={fluid.BaseKind} marble_contact_per_s={fluid.MarbleExchange:F3} silicone_mat_contact_per_s={fluid.SiliconeMatExchange:F3} head_contact_per_s={fluid.HeadExchange:F3}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")

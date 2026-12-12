@@ -2,7 +2,8 @@
 
 CPU model of the liquid pour passes in WaxFluid.compute (all-pairs neighbors,
 double precision). The head is inactive. Each fresh 12-particle drop starts
-at the 75° spoon lip at 80°C, with the spoon held at the default limit. The second drop is
+at the 75° spoon lip at 80°C (at spoon equilibrium for the high-melting
+waxes), with the spoon held at the default limit. The second drop is
 released 0.75 s later from the given horizontal spoon offset. Each drop's
 temperature is sampled as a cohort at its first tray or pool contact. Merging
 is a liquid pair inside the 1.50 mm support radius once the first drop has
@@ -19,6 +20,7 @@ from itertools import product
 from math import cos, radians, sin
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 import numpy as np
 
@@ -34,10 +36,7 @@ def number(source, name):
 
 
 AMBIENT = number(THERMAL, "AmbientTemperature")
-RUNNY_MELTING = number(THERMAL, "RunnyMeltingTemperature")
-TENACIOUS_MELTING = number(THERMAL, "TenaciousMeltingTemperature")
 SOLIDIFICATION_OFFSET = number(THERMAL, "SolidificationOffset")
-TENACIOUS_SOLID = TENACIOUS_MELTING - SOLIDIFICATION_OFFSET
 AIR = number(THERMAL, "DefaultAirCooling")
 BULK = number(THERMAL, "DefaultBulkCooling")
 MARBLE = number(THERMAL, "DefaultMarbleExchange")
@@ -49,11 +48,6 @@ SPOON_EXCHANGE = number(THERMAL, "SpoonExchange")
 FLOOR = number(THERMAL, "MinimumViscosity")
 CAP = number(THERMAL, "MaximumViscosity")
 REFERENCE_TEMPERATURE = number(THERMAL, "ReferenceTemperature")
-RUNNY_SCALE = number(THERMAL, "RunnyViscosityTemperatureScale")
-TENACIOUS_SCALE = number(THERMAL, "TenaciousViscosityTemperatureScale")
-RUNNY, TENACIOUS = map(float, re.search(
-    r"ReferenceViscosity\(WaxKind kind\) => kind == WaxKind.Runny \? ([\d.]+)f : ([\d.]+)f;", THERMAL
-).groups())
 
 STEP = 1 / float(re.search(r"StepSeconds = 1f / ([\d.]+)f;", FLUID)[1])
 ITERATIONS = int(number(FLUID, "Iterations"))
@@ -73,8 +67,29 @@ REST_DENSITY = sum(max(0, 1 - (x*x + y*y + z*z) / 4)**3 for x, y, z in product(r
 GRADIENT_SCALE = -45 * 64 / (315 * SUPPORT * REST_DENSITY)
 
 
-def viscosity(temperature, scale, reference=TENACIOUS):
-    return np.clip(reference * np.exp((REFERENCE_TEMPERATURE - temperature) / scale), FLOOR, CAP)
+class Wax(NamedTuple):
+    melting: float
+    reference: float
+    scale: float
+
+    @property
+    def solid(self):
+        return self.melting - SOLIDIFICATION_OFFSET
+
+    def viscosity(self, temperature):
+        return np.clip(self.reference * np.exp((REFERENCE_TEMPERATURE - temperature) / self.scale), FLOOR, CAP)
+
+
+def wax_parameters():
+    kinds = set(re.findall(r"\w+", re.search(r"enum WaxKind\s*\{([^}]+)\}", THERMAL)[1]))
+    values = {}
+    for labels, melt, mu, scale in re.findall(
+            r"(WaxKind\.\w+(?:\s+or\s+WaxKind\.\w+)*)\s*=>\s*\(([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f\)", THERMAL):
+        for name in re.findall(r"WaxKind\.(\w+)", labels):
+            values[name] = Wax(float(melt), float(mu), float(scale))
+    if values.keys() != kinds:
+        raise ValueError(f"WaxKind and thermal parameters disagree: {kinds ^ values.keys()}")
+    return values
 
 
 def spoon_floor(xz):
@@ -121,11 +136,9 @@ def smoothstep(low, high, value):
 
 
 class PourProbe:
-    def __init__(self, scale, tray_rate, reference=TENACIOUS, solid=TENACIOUS_SOLID):
-        self.scale = scale
+    def __init__(self, wax, tray_rate):
+        self.wax = wax
         self.tray_rate = tray_rate
-        self.reference = reference
-        self.solid = solid
         self.positions = np.empty((0, 3))
         self.velocities = np.empty((0, 3))
         self.temperatures = np.empty(0)
@@ -182,7 +195,7 @@ class PourProbe:
         self.temperatures = np.where(self.contained,
                                      spoon_exchange(self.temperatures, LIMIT, gap, STEP),
                                      AMBIENT + (self.temperatures - AMBIENT) * np.exp(-rate * STEP))
-        liquid = self.temperatures > self.solid  # All probes cool monotonically once poured.
+        liquid = self.temperatures > self.wax.solid  # All probes cool monotonically once poured.
         predicted = self.positions.copy()
         predicted[liquid] += STEP * (self.velocities[liquid] - [0, 180 * STEP, 0])
         self.project(predicted, liquid)
@@ -228,7 +241,7 @@ class PourProbe:
         exposed = liquid & ~self.contained
         self.exposure[exposed] = np.maximum(sparse, smoothstep(0.10, 0.30, np.linalg.norm(outward, axis=1)))[exposed]
 
-        mu = viscosity(self.temperatures, self.scale, self.reference)[:, None]
+        mu = self.wax.viscosity(self.temperatures)[:, None]
         exchange = weight @ velocity - weight_sum * velocity
         drag = np.where(self.contained[:, None], 0.5, 1.0)
         retention = np.where(self.contained[:, None], [0.78, 0.92, 0.78],
@@ -252,9 +265,9 @@ class PourProbe:
         return offset, np.sqrt(distance2), weight
 
 
-def pour(scale, tray_rate, offset):
-    probe = PourProbe(scale, tray_rate)
-    probe.emit(0)
+def pour(wax, tray_rate, offset, temperature):
+    probe = PourProbe(wax, tray_rate)
+    probe.emit(0, temperature)
     count = len(probe.positions)
     landing = np.full((2, count), np.nan)
     nearest = float("inf")
@@ -262,14 +275,14 @@ def pour(scale, tray_rate, offset):
     delay = round(0.75 / STEP)
     for step in range(delay + round(1.5 / STEP)):
         if step == delay:
-            probe.emit(offset)
+            probe.emit(offset, temperature)
         probe.step()
         on_tray = ~probe.contained & (probe.positions[:, 1] <= RADIUS + 0.001)
         if np.isnan(landing[0, 0]) and on_tray[:count].any():
             landing[0] = probe.temperatures[:count]
         if step < delay or np.isnan(landing[0, 0]):
             continue
-        wet = ~probe.contained & (probe.temperatures > probe.solid)
+        wet = ~probe.contained & (probe.temperatures > wax.solid)
         pool = probe.positions[:count][wet[:count]]
         drop = probe.positions[count:][wet[count:]]
         gap = np.linalg.norm(pool[:, None] - drop[None, :], axis=2).min(initial=np.inf)
@@ -282,8 +295,8 @@ def pour(scale, tray_rate, offset):
     return landing, nearest, longest * STEP
 
 
-def warm_travel(scale, reference):
-    probe = PourProbe(scale, 0, reference)
+def warm_travel(wax):
+    probe = PourProbe(wax, 0)
     probe.append([[0., 12., 0.]], 75, False, [[16., 0., 0.]])
     travel = 0
     while probe.temperatures[0] >= 72:
@@ -292,24 +305,25 @@ def warm_travel(scale, reference):
     return travel
 
 
-def check_poured_travel(scale, reference, solid, temperature, expected):
+def check_poured_travel(wax, temperature, expected):
     # Same independent X and Z kicks as 05-1 CheckPouredTravel. Only the first
     # particle experiences the tray's additional tangential damping.
-    probe = PourProbe(scale, MARBLE, reference, solid)
+    probe = PourProbe(wax, MARBLE)
     probe.append([[0., RADIUS, 0.], [0., 8., 0.]], temperature, False, [[16., 0., 0.], [0., 0., 16.]])
     for _ in range(round(0.1 / STEP)):
         probe.step()
     travel = probe.positions[[0, 1], [0, 2]]
     passed = np.all(np.abs(travel - expected) < 0.001)
-    mu = viscosity(temperature, scale, reference)
+    mu = wax.viscosity(temperature)
     drag = -np.log(POURED_RETENTION) * mu / (0.42 * STEP)
     print(f"05-1 poured travel at {temperature:g} °C: {'PASS' if passed else 'FAIL'} "
           f"initial free drag {drag:.2f}/s, marble/air at 0.1 s {travel} mm (expected {expected})")
     return passed
 
 
-def check_post_landing_cooling(temperature, scale, reference, solid):
-    probe = PourProbe(scale, MARBLE, reference, solid)
+def check_post_landing_cooling(wax, temperature):
+    solid = wax.solid
+    probe = PourProbe(wax, MARBLE)
     probe.emit(0, temperature)
     for _ in range(round(1.5 / STEP)):
         probe.step()
@@ -320,10 +334,13 @@ def check_post_landing_cooling(temperature, scale, reference, solid):
         return False
 
     # Start the clock at first contact, so flight time cannot mask premature freezing.
-    # Allow for heat lost in flight before the fastest, fully exposed layer freezes.
+    # Use the coldest landing temperature instead of a fixed flight allowance:
+    # the most viscous drops take longer to fall. Sample just before the earliest
+    # possible freeze with full air exposure and continuous marble contact.
     loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
-    liquid_at = loss / (AIR + MARBLE) - 0.375
-    step = round(liquid_at / STEP)
+    landing_loss = np.log((probe.temperatures.min() - AMBIENT) / (solid - AMBIENT))
+    step = int(np.ceil(landing_loss / (AIR + MARBLE) / STEP)) - 1
+    liquid_at = step * STEP
     for _ in range(step):
         probe.step()
     liquid = np.count_nonzero(probe.temperatures > solid)
@@ -337,7 +354,7 @@ def check_post_landing_cooling(temperature, scale, reference, solid):
         probe.step()
         step += 1
     frozen = np.count_nonzero(probe.temperatures <= solid)
-    passed = liquid == frozen == count
+    passed = liquid_at > 0 and liquid == frozen == count
     print(f"05-1 marble cooling from {temperature:.2f} °C: {'PASS' if passed else 'FAIL'} "
           f"{liquid_at:.3f} s after landing: {liquid}/{count} liquid at mean {mean:.2f} °C, "
           f"{step * STEP:.3f} s: {frozen}/{count} solid (limit {solid_by:.3f} s)")
@@ -363,13 +380,13 @@ def check_cooling_times(melting, solid):
         loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
         return np.ceil((loss / STEP + AIR - BULK) / (AIR + tray))
 
-    seconds = freeze_steps(INITIAL, MARBLE) * STEP
-    # Reference air + marble cooling is 0.30/s for every wax.
-    expected = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / 0.30
-    solid_pass = abs(seconds - expected) <= 0.125
-    print(f"05-2 single particle on marble: {'PASS' if solid_pass else 'FAIL'} "
-          f"{INITIAL:g}→{solid:g} °C in {seconds:.3f} s")
-    passed &= solid_pass
+    for substrate, tray, rate in (("marble", MARBLE, 0.30), ("silicone", SILICONE, 0.24)):
+        seconds = freeze_steps(INITIAL, tray) * STEP
+        expected = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / rate
+        solid_pass = abs(seconds - expected) <= 0.125
+        print(f"05-2 single particle on {substrate}: {'PASS' if solid_pass else 'FAIL'} "
+              f"{INITIAL:g}→{solid:g} °C in {seconds:.3f} s")
+        passed &= solid_pass
 
     release_checks = (ASSETS / "WaxHeadReleaseChecks.cs").read_text(encoding="utf-8")
     interval = number(release_checks, "SweepSampleSteps")
@@ -390,52 +407,60 @@ def check_cooling_times(melting, solid):
 
 
 def main():
-    spoon_pass = True
-    flow_pass = True
-    cooling_pass = RUNNY_MELTING < TENACIOUS_MELTING and SOLIDIFICATION_OFFSET == 10
-    # Long heating balances spoon input and ambient loss, as in the 25 s Unity check.
-    hot = (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR)
-    for name, melting, scale, reference in (
-        ("Runny", RUNNY_MELTING, RUNNY_SCALE, RUNNY),
-        ("Tenacious/GlitterTenacious", TENACIOUS_MELTING, TENACIOUS_SCALE, TENACIOUS),
-    ):
-        solid = melting - SOLIDIFICATION_OFFSET
-        print(f"{name}: melt/remelt {melting:g} °C, freeze {solid:g} °C")
-        spoon_pass &= check_spoon_heating(melting)
-        runny = reference == RUNNY
-        flow_pass &= check_poured_travel(scale, reference, solid, INITIAL,
-                                         [0.373, 1.211] if runny else [0.317, 0.770])
-        flow_pass &= check_poured_travel(scale, reference, solid, LIMIT,
-                                         [0.397, 1.438] if runny else [0.338, 0.920])
-        cooling_pass &= check_post_landing_cooling(INITIAL, scale, reference, solid)
-        cooling_pass &= check_post_landing_cooling(hot, scale, reference, solid)
-        cooling_pass &= check_cooling_times(melting, solid)
-    # Keep the original viscosity samples independent of the phase thresholds.
-    temperatures = np.array([LIMIT, 80., 74., 72.5, 60., 50.])
-    new_mu = viscosity(temperatures, TENACIOUS_SCALE)
-    runny_mu = viscosity(temperatures, RUNNY_SCALE, RUNNY)
-    print(f"Temperature: {temperatures} °C")
-    print(f"Tenacious/GlitterTenacious μ: {new_mu}")
-    print(f"Runny μ: {runny_mu}")
+    # Independent regression samples: melt, μ(T), then marble/air travel at 80°C and 100°C.
+    temperatures = np.array([100., 80., 74., 72.5, 60., 50.])
+    tenacious = (70, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], [0.317, 0.770], [0.338, 0.920])
+    expected = {
+        "Runny": (60, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], [0.373, 1.211], [0.397, 1.438]),
+        "Tenacious": tenacious,
+        "GlitterTenacious": tenacious,
+        "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.670], [0.324, 0.820]),
+        "GlueGun": (82, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.313, 0.750]),
+        "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.900], [0.358, 1.085]),
+    }
+    waxes = wax_parameters()
+    if waxes.keys() != expected.keys():
+        raise ValueError(f"Missing waxes or test cases: {waxes.keys() ^ expected.keys()}")
+    spoon_pass = flow_pass = all_land_liquid = all_merge = True
+    cooling_pass = SOLIDIFICATION_OFFSET == 10
     curve_pass = (LIMIT == number(THERMAL, "MaximumTemperatureLimit") == 100
-                  and np.allclose(new_mu, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], rtol=0, atol=0.0005)
-                  and np.allclose(runny_mu, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], rtol=0, atol=0.0005)
-                  and np.all(new_mu > runny_mu) and np.all(new_mu < CAP)
-                  and np.allclose(viscosity(np.array([0, 250]), TENACIOUS_SCALE), [0.94, 0.03]))
-    old_travel = warm_travel(40, 0.60)
-    new_travel = warm_travel(TENACIOUS_SCALE, TENACIOUS)
+                  and waxes["Tenacious"] == waxes["GlitterTenacious"]
+                  and np.all(waxes["Tenacious"].viscosity(temperatures) > waxes["Runny"].viscosity(temperatures)))
+    hot = (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR)
+    print(f"Liquid contact: < {SUPPORT:.2f} mm for at least 0.1 s")
+    for name, wax in waxes.items():
+        melt, samples, travel80, travel100 = expected[name]
+        print(f"{name}: melt/remelt {wax.melting:g} °C, freeze {wax.solid:g} °C, "
+              f"μ80={wax.reference:g}, scale={wax.scale:g} °C")
+        mu = wax.viscosity(temperatures)
+        curve = (wax.melting == melt < hot and wax.viscosity(wax.solid) < CAP
+                 and np.allclose(mu, samples, rtol=0, atol=0.0005)
+                 and np.allclose(wax.viscosity(np.array([0, 300])), [0.94, 0.03]))
+        print(f"05-1 curve: {'PASS' if curve else 'FAIL'} at {temperatures} °C: {mu}")
+        curve_pass &= curve
+        spoon_pass &= check_spoon_heating(wax.melting)
+        flow_pass &= check_poured_travel(wax, INITIAL, travel80)
+        flow_pass &= check_poured_travel(wax, LIMIT, travel100)
+        cooling_pass &= check_post_landing_cooling(wax, INITIAL)
+        cooling_pass &= check_post_landing_cooling(wax, hot)
+        cooling_pass &= check_cooling_times(wax.melting, wax.solid)
+
+        # Match RunPour: keep 80°C where it provides at least 10°C above melt.
+        # Otherwise use fully heated wax so the first drop is liquid at the second landing.
+        start = INITIAL if INITIAL >= wax.melting + 10 else hot
+        for substrate, tray_rate in (("SiliconeMat", SILICONE), ("Marble", MARBLE)):
+            for offset in (0., 1.5, 3., 4.5):
+                landing, nearest, duration = pour(wax, tray_rate, offset, start)
+                liquid = bool(np.all(landing > wax.solid))
+                all_land_liquid &= liquid
+                all_merge &= duration >= 0.1
+                print(f"{name} {start:.2f} °C {substrate} {offset:.1f} mm: "
+                      f"{'PASS' if liquid and duration >= 0.1 else 'FAIL'} "
+                      f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
+    old_travel = warm_travel(Wax(70, 0.60, 40))
+    new_travel = warm_travel(waxes["Tenacious"])
     print(f"Tenacious 75→72°C travel after 16 mm/s kick (old → current μ curve, same damping): "
           f"{old_travel:.4f} → {new_travel:.4f} mm")
-    all_land_liquid = True
-    all_merge = True
-    print(f"Liquid contact: < {SUPPORT:.2f} mm for at least 0.1 s")
-    for substrate, tray_rate in (("SiliconeMat", SILICONE), ("Marble", MARBLE)):
-        for offset in (0., 1.5, 3., 4.5):
-            landing, nearest, duration = pour(TENACIOUS_SCALE, tray_rate, offset)
-            all_land_liquid &= bool(np.all(landing > TENACIOUS_SOLID))
-            all_merge &= duration >= 0.1
-            print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
-                  f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
     passed = (spoon_pass and flow_pass and cooling_pass and curve_pass
               and all_land_liquid and all_merge and new_travel > old_travel > 0)
     print(f"05-1 CPU viscosity/flow check: {'PASS' if passed else 'FAIL'} "

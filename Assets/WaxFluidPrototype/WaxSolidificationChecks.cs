@@ -25,7 +25,8 @@ namespace Sealingwax.Prototype
                 CheckSolidLiquidContact(fluid);
                 CheckSpoonMotion(fluid);
                 foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
-                    CheckCoolingAndHold(fluid, kind);
+                foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
+                    CheckCoolingAndHold(fluid, kind, substrate);
                 CheckWaitingBeforePress(fluid);
                 CheckBatchConservationAndReset(fluid);
             }
@@ -83,28 +84,31 @@ namespace Sealingwax.Prototype
             Require(fluid.ReheatSide == 0 && Thermal(fluid)[0].z == 1f, "再実行に加熱や相の履歴が残っています。");
         }
 
-        private static void CheckCoolingAndHold(WaxFluidSimulation fluid, WaxKind kind)
+        private static void CheckCoolingAndHold(WaxFluidSimulation fluid, WaxKind kind, WaxBaseKind substrate)
         {
             const float start = WaxThermalModel.InitialWaxTemperature;
             const float ambient = WaxThermalModel.AmbientTemperature;
             Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, start, kind);
-            // 大理石上の露出粒子が固化温度に達する予測時刻の前後を調べる。
+            fluid.SetBaseKind(substrate);
+            // 各土台上の露出粒子が固化温度に達する予測時刻の前後を調べる。
             float solid = fluid.SolidificationTemperature;
-            float seconds = Mathf.Log((start - ambient) / (solid - ambient)) / (fluid.AirCooling + fluid.MarbleExchange);
+            float contact = substrate == WaxBaseKind.Marble ? fluid.MarbleExchange : fluid.SiliconeMatExchange;
+            float seconds = Mathf.Log((start - ambient) / (solid - ambient)) / (fluid.AirCooling + contact);
             Steps(fluid, Mathf.RoundToInt((seconds - 0.125f) / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 0 && fluid.Temperature > solid,
-                $"{kind} が大理石上で予測より早く固まりました（予測 {seconds:F3}秒）。");
+                $"{kind} が {substrate} 上で予測より早く固まりました（予測 {seconds:F3}秒）。");
             Steps(fluid, Mathf.RoundToInt(0.25f / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 1 && fluid.Temperature <= solid,
-                $"{kind} が大理石上で予測どおりに固まりません（予測 {seconds:F3}秒）。");
+                $"{kind} が {substrate} 上で予測どおりに固まりません（予測 {seconds:F3}秒）。");
             Vector4[] fixedPoints = Positions(fluid);
             for (int step = 0; step < 360; step++)
                 fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);
             Steps(fluid, 240);
             SameAll(fixedPoints, Positions(fluid), "冷えて固まった粒子が位置を保持しません。");
             CheckTotals(fluid, 1, WaxParticleColor.Units);
+            Debug.Log($"05-2 {kind}/{substrate} {start}→{solid}℃、予測 {seconds:F3}秒 ±0.125秒で固化・位置保持を確認。");
         }
 
         private static void CheckSolidLiquidContact(WaxFluidSimulation fluid)
