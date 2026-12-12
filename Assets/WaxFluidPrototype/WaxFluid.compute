@@ -595,10 +595,16 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float weightedTemperature = _AmbientTemperature * rate;
     if (contained)
     {
-        float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
-        float contact = saturate(1.0 - max(0.0, local.y - SpoonFloor(local.xz)) / _ThermalContactRange);
-        rate += contact * _SpoonExchange;
-        weightedTemperature += contact * _SpoonExchange * min(_SpoonTemperature, _TemperatureLimit);
+        // 加熱時は浅い蝋全体に熱が伝わると近似する。冷たいスプーンへの放熱は従来の接触範囲に限る。
+        float spoonTemperature = min(_SpoonTemperature, _TemperatureLimit);
+        float spoonRate = _SpoonExchange;
+        if (spoonTemperature <= thermal.x)
+        {
+            float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
+            spoonRate *= saturate(1.0 - (local.y - SpoonFloor(local.xz)) / _ThermalContactRange);
+        }
+        rate += spoonRate;
+        weightedTemperature += spoonRate * spoonTemperature;
     }
     else
     {
