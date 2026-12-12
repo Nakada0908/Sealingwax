@@ -8,6 +8,15 @@ namespace Sealingwax.Prototype
     // Overall/close-view panel layout; controls and measurements are drawn by their partial files.
     public sealed partial class WaxFluidDemo
     {
+        private enum ControlTab { Work, Wax, View, Tests, Tools }
+
+        private static readonly GUIContent[] StampTabs =
+            { new("押す・離す"), new("蝋と温度"), new("表示"), new("検証"), new("道具・装飾") };
+        private static readonly GUIContent[] MeltingTabs =
+            { new("溶かす・注ぐ"), new("蝋と温度"), new("表示"), new("検証") };
+        private ControlTab controlTab;
+        private bool showingMeltingTabs;
+
         private readonly PanelText<(int count, int offcuts)> doublePressMassText = new();
         private readonly PanelText<(int count, string amount)> stampMassText = new();
         private readonly PanelText<double> stampElapsedText = new();
@@ -119,156 +128,20 @@ namespace Sealingwax.Prototype
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
 
             GUILayout.BeginArea(new Rect(margin, margin, controlPanelWidth, controlPanelHeight), GUI.skin.box);
-            controlsScroll = BeginPanelScroll(controlsScroll, controlPanelHeight);
             if (startupError != null)
             {
+                controlsScroll = BeginPanelScroll(controlsScroll, controlPanelHeight);
                 DrawLabel(startupError, wrappedLabelStyle);
+                GUILayout.EndScrollView();
             }
             else if (fluid != null)
             {
-                DrawLabel("操作", statusStyle);
-                GUILayout.BeginHorizontal();
-                if (DrawButton(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
-                {
-                    SelectTrialMode(false);
-                }
-                if (DrawButton(meltingMode ? "溶かす試験（選択中）" : "溶かす試験に切替"))
-                {
-                    SelectTrialMode(true);
-                }
-                GUILayout.EndHorizontal();
-                DrawThermalControls();
-                DrawDebugTemperatureControls();
-                DrawSolidificationControls();
-                DrawSpoonControls();
-                if (meltingMode)
-                {
-                    DrawMeltingControls();
-                }
-                else
-                {
-                    DrawTrappedAirControls(wrappedLabelStyle);
-                    if (DoublePressActive)
-                    {
-                        DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount), static v =>
-                            $"封蝋の蝋 {v.count * WaxBeadMelting.GramsPerParticle:F3}g／端材 {v.offcuts * WaxBeadMelting.GramsPerParticle:F3}g"));
-                    }
-                    else
-                    {
-                        DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
-                            : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
-                            : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋" : lowAmount ? "少量" : "十分"),
-                                static v => $"蝋：{v.amount} {v.count * WaxBeadMelting.GramsPerParticle:F3}g | {v.count:N0} 粒子"));
-                        DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
-                            : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
-                            : fluid.HasPouredInitialState
-                            ? "赤と金：注いだときの色を引き継ぎ"
-                            : "初期色：赤と金を左右に分離（同じ物性）");
-                    }
-                    GUILayout.BeginHorizontal();
-                    if (DrawButton("1 蝋：十分"))
-                    {
-                        SelectAmount(false);
-                    }
-                    if (DrawButton("2 蝋：少量"))
-                    {
-                        SelectAmount(true);
-                    }
-                    GUILayout.EndHorizontal();
-                    if (fluid.HasPouredInitialState)
-                    {
-                        DrawLabel("十分／少量を選ぶと従来の試験に戻ります。");
-                    }
-                    GUILayout.Space(4f);
-                    DrawThinSheetControls();
-                    DrawStampWorkControls();
-                    DrawUnsoldSealControls();
-                    DrawSurfaceCoatingControls();
-                    DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));
-                    GUILayout.Space(4f);
-                    GUILayout.BeginHorizontal();
-                    DrawLabel(stampTiltText.Get(stampTiltDegrees, static v => $"傾き {v:F0}°"), useValueWidth: true);
-                    if (DrawButton("Q 傾き－"))
-                    {
-                        AdjustStampTilt(-StampTiltStepDegrees);
-                    }
-                    if (DrawButton("E 傾き＋"))
-                    {
-                        AdjustStampTilt(StampTiltStepDegrees);
-                    }
-                    GUILayout.EndHorizontal();
-                    GUILayout.BeginHorizontal();
-                    DrawLabel(stampOffsetText.Get(stampOffset, static v => $"押す位置 {v:F0}mm（仮）"), useValueWidth: true);
-                    if (DrawButton("A 左へ"))
-                    {
-                        AdjustStampOffset(-StampOffsetStep);
-                    }
-                    if (DrawButton("D 右へ"))
-                    {
-                        AdjustStampOffset(StampOffsetStep);
-                    }
-                    GUILayout.EndHorizontal();
-                    GUILayout.BeginHorizontal();
-                    DrawLabel(pressSpeedText.Get(PressSpeeds[pressSpeedIndex], static v => $"押す速さ {v:F0}mm/s"), useValueWidth: true);
-                    if (DrawButton("S 速さ"))
-                    {
-                        CyclePressSpeed();
-                    }
-                    GUILayout.EndHorizontal();
-                    GUILayout.BeginHorizontal();
-                    DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
-                    if (DrawButton("G 溝幅"))
-                    {
-                        CycleGrooveWidth();
-                    }
-                    GUILayout.EndHorizontal();
-                    GUILayout.BeginHorizontal();
-                    DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);
-                    if (DrawButton("B 隙間"))
-                    {
-                        CycleGap();
-                    }
-                    GUILayout.EndHorizontal();
-                    DrawLabel(gapText.Get((stampHeight, CurrentHeadPlaneMinimumGap),
-                        static v => $"隙間 中央 {v.center:F2}／平面端 {v.edge:F2}mm"));
-                }
-                GUILayout.Space(4f);
-                GUILayout.BeginHorizontal();
-                DrawLabel(surfaceMode ? SurfaceMethodLabel : "粒子表示", useValueWidth: true);
-                if (DrawButton(surfaceMode ? "F 粒子表示" : "F 表面表示"))
-                {
-                    ToggleDisplayMode();
-                }
-                GUILayout.EndHorizontal();
-                DrawSurfaceMethodButton();
-                if (DrawButton("X 近接確認（筋・押し跡・気泡）"))
-                {
-                    ToggleCloseView();
-                }
-                DrawLabel(ParticleSpacingText);
-                GUILayout.Space(4f);
-                GUILayout.BeginHorizontal();
-                if (DrawButton("R リセット"))
-                {
-                    ResetTrial();
-                }
-                if (DrawButton(paused ? "P 再開" : "P 一時停止"))
-                {
-                    TogglePause();
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-                if (DrawButton(topView ? "V 斜め視点" : "V 真上視点"))
-                {
-                    ToggleCamera();
-                }
-                if (!meltingMode && DrawButton(showHead ? "H ヘッドを隠す" : "H ヘッドを表示"))
-                {
-                    ToggleHead();
-                }
-                GUILayout.EndHorizontal();
+                DrawControlHeader();
+                controlsScroll = BeginPanelScroll(controlsScroll, controlPanelHeight);
+                DrawControlTab();
+                GUILayout.EndScrollView();
+                DrawPlaybackControls();
             }
-            GUILayout.EndScrollView();
             GUILayout.EndArea();
 
             if (startupError == null && fluid != null)
@@ -313,6 +186,204 @@ namespace Sealingwax.Prototype
             }
 
             GUI.matrix = previousGuiMatrix;
+        }
+
+        private void DrawControlHeader()
+        {
+            GUILayout.Label("操作", statusStyle);
+            GUILayout.BeginHorizontal();
+            if (DrawButton(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
+            {
+                SelectTrialMode(false);
+            }
+            if (DrawButton(meltingMode ? "溶かす試験（選択中）" : "溶かす試験に切替"))
+            {
+                SelectTrialMode(true);
+            }
+            GUILayout.EndHorizontal();
+
+            // 固化試験や封蝋の再利用など、切替ボタン以外からも試験モードが変わる。
+            if (showingMeltingTabs != meltingMode)
+            {
+                showingMeltingTabs = meltingMode;
+                controlTab = ControlTab.Work;
+                controlsScroll = Vector2.zero;
+            }
+            var tab = (ControlTab)GUILayout.Toolbar((int)controlTab, meltingMode ? MeltingTabs : StampTabs);
+            if (tab != controlTab)
+            {
+                controlTab = tab;
+                controlsScroll = Vector2.zero;
+            }
+            GUILayout.Space(4f);
+        }
+
+        private void DrawControlTab()
+        {
+            switch (controlTab)
+            {
+                case ControlTab.Work:
+                    // スプーンの固化蝋を回収すると、注いだ蝋を引き継いで押印試験に移る場合がある。
+                    if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
+                    if (meltingMode)
+                    {
+                        DrawSpoonControls();
+                        DrawMeltingControls();
+                    }
+                    else
+                    {
+                        DrawStampAmountControls();
+                        DrawStampWorkControls();
+                        DrawStampSettings();
+                    }
+                    break;
+                case ControlTab.Wax:
+                    DrawThermalControls();
+                    break;
+                case ControlTab.View:
+                    DrawViewControls();
+                    break;
+                case ControlTab.Tests:
+                    DrawDebugTemperatureControls();
+                    DrawSolidificationControls();
+                    if (!meltingMode) DrawTrappedAirControls(wrappedLabelStyle);
+                    break;
+                case ControlTab.Tools:
+                    DrawSpoonControls();
+                    DrawThinSheetControls();
+                    DrawUnsoldSealControls();
+                    DrawSurfaceCoatingControls();
+                    break;
+            }
+        }
+
+        private void DrawStampAmountControls()
+        {
+            if (DoublePressActive)
+            {
+                DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount), static v =>
+                    $"封蝋の蝋 {v.count * WaxBeadMelting.GramsPerParticle:F3}g／端材 {v.offcuts * WaxBeadMelting.GramsPerParticle:F3}g"));
+            }
+            else
+            {
+                DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
+                    : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
+                    : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋" : lowAmount ? "少量" : "十分"),
+                        static v => $"蝋：{v.amount} {v.count * WaxBeadMelting.GramsPerParticle:F3}g | {v.count:N0} 粒子"));
+                DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
+                    : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
+                    : fluid.HasPouredInitialState
+                    ? "赤と金：注いだときの色を引き継ぎ"
+                    : "初期色：赤と金を左右に分離（同じ物性）");
+            }
+            GUILayout.BeginHorizontal();
+            if (DrawButton("1 蝋：十分"))
+            {
+                SelectAmount(false);
+            }
+            if (DrawButton("2 蝋：少量"))
+            {
+                SelectAmount(true);
+            }
+            GUILayout.EndHorizontal();
+            if (fluid.HasPouredInitialState)
+            {
+                DrawLabel("十分／少量を選ぶと従来の試験に戻ります。");
+            }
+            GUILayout.Space(4f);
+        }
+
+        private void DrawStampSettings()
+        {
+            DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));
+            GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            DrawLabel(stampTiltText.Get(stampTiltDegrees, static v => $"傾き {v:F0}°"), useValueWidth: true);
+            if (DrawButton("Q 傾き－"))
+            {
+                AdjustStampTilt(-StampTiltStepDegrees);
+            }
+            if (DrawButton("E 傾き＋"))
+            {
+                AdjustStampTilt(StampTiltStepDegrees);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawLabel(stampOffsetText.Get(stampOffset, static v => $"押す位置 {v:F0}mm（仮）"), useValueWidth: true);
+            if (DrawButton("A 左へ"))
+            {
+                AdjustStampOffset(-StampOffsetStep);
+            }
+            if (DrawButton("D 右へ"))
+            {
+                AdjustStampOffset(StampOffsetStep);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawLabel(pressSpeedText.Get(PressSpeeds[pressSpeedIndex], static v => $"押す速さ {v:F0}mm/s"), useValueWidth: true);
+            if (DrawButton("S 速さ"))
+            {
+                CyclePressSpeed();
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
+            if (DrawButton("G 溝幅"))
+            {
+                CycleGrooveWidth();
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);
+            if (DrawButton("B 隙間"))
+            {
+                CycleGap();
+            }
+            GUILayout.EndHorizontal();
+            DrawLabel(gapText.Get((stampHeight, CurrentHeadPlaneMinimumGap),
+                static v => $"隙間 中央 {v.center:F2}／平面端 {v.edge:F2}mm"));
+        }
+
+        private void DrawViewControls()
+        {
+            GUILayout.BeginHorizontal();
+            DrawLabel(surfaceMode ? SurfaceMethodLabel : "粒子表示", useValueWidth: true);
+            if (DrawButton(surfaceMode ? "F 粒子表示" : "F 表面表示"))
+            {
+                ToggleDisplayMode();
+            }
+            GUILayout.EndHorizontal();
+            DrawSurfaceMethodButton();
+            if (DrawButton("X 近接確認（筋・押し跡・気泡）"))
+            {
+                ToggleCloseView();
+            }
+            DrawLabel(ParticleSpacingText);
+            GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            if (DrawButton(topView ? "V 斜め視点" : "V 真上視点"))
+            {
+                ToggleCamera();
+            }
+            if (!meltingMode && DrawButton(showHead ? "H ヘッドを隠す" : "H ヘッドを表示"))
+            {
+                ToggleHead();
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawPlaybackControls()
+        {
+            GUILayout.BeginHorizontal();
+            if (DrawButton("R リセット"))
+            {
+                ResetTrial();
+            }
+            if (DrawButton(paused ? "P 再開" : "P 一時停止"))
+            {
+                TogglePause();
+            }
+            GUILayout.EndHorizontal();
         }
 
         private void DrawDebugTemperatureControls()

@@ -101,7 +101,6 @@ namespace Sealingwax.Prototype
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
                     ? "全量が混合ストックに収まらないため、封蝋を残しました。"
                     : $"封蝋を溶かして {grams:F1}g を混合ストックに戻しました。"), wrappedLabelStyle);
-            if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
         }
 
         private void DrawUnsoldSealControls()
@@ -180,18 +179,12 @@ namespace Sealingwax.Prototype
             SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
-            if (DrawButton("Q 傾き－"))
-            {
-                AdjustSpoon(-SpoonTiltStepDegrees, 0f);
-            }
-            if (DrawButton("E 傾き＋"))
-            {
-                AdjustSpoon(SpoonTiltStepDegrees, 0f);
-            }
-            if (DrawButton("Z 水平に戻す"))
-            {
-                AdjustSpoon(-spoonTiltDegrees, 0f);
-            }
+            bool decrease = GUILayout.RepeatButton("Q 傾き－（長押し）");
+            bool increase = GUILayout.RepeatButton("E 傾き＋（長押し）");
+            bool level = DrawButton("Z 水平に戻す");
+            // RepeatButton はボタンを離したイベントでも true を返すため、長押しは再描画時だけ扱う。
+            if (level || Event.current.type == EventType.Repaint)
+                HandleSpoonTilt(decrease, increase, level);
             GUILayout.EndHorizontal();
             DrawLabel(pourOffsetText.Get(pourOffset, static v => $"注ぐ位置のずらし（仮）：{v:F0}mm"));
             GUILayout.BeginHorizontal();
@@ -204,7 +197,7 @@ namespace Sealingwax.Prototype
                 AdjustSpoon(0f, PourOffsetStep);
             }
             GUILayout.EndHorizontal();
-            DrawLabel("傾ける角度・時間で量を調整。水平に戻すと止まります。");
+            DrawLabel("Q／E を離すと角度を保ちます。角度と時間で量を調整し、Z で水平に戻すと注ぎが止まります。", wrappedLabelStyle);
             DrawSpoonPeelControls();
             GUILayout.Space(4f);
         }

@@ -1,3 +1,4 @@
+using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace Sealingwax.Prototype
@@ -97,18 +98,7 @@ namespace Sealingwax.Prototype
                 {
                     CycleStirringSpeed();
                 }
-                if (keyboard.qKey.wasPressedThisFrame)
-                {
-                    AdjustSpoon(-SpoonTiltStepDegrees, 0f);
-                }
-                if (keyboard.eKey.wasPressedThisFrame)
-                {
-                    AdjustSpoon(SpoonTiltStepDegrees, 0f);
-                }
-                if (keyboard.zKey.wasPressedThisFrame)
-                {
-                    AdjustSpoon(-spoonTiltDegrees, 0f);
-                }
+                HandleSpoonTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed, keyboard.zKey.wasPressedThisFrame);
                 if (keyboard.aKey.wasPressedThisFrame)
                 {
                     AdjustSpoon(0f, -PourOffsetStep);
@@ -118,6 +108,22 @@ namespace Sealingwax.Prototype
                     AdjustSpoon(0f, PourOffsetStep);
                 }
             }
+        }
+
+        private void HandleSpoonTilt(bool decrease, bool increase, bool level)
+        {
+            // キーとボタンを併用しても1フレーム分だけ傾ける。水平に戻す操作を優先する。
+            if (!level && (decrease == increase || lastSpoonTiltFrame == Time.frameCount)) return;
+            lastSpoonTiltFrame = Time.frameCount;
+            if (level)
+            {
+                AdjustSpoon(-spoonTiltDegrees, 0f);
+                return;
+            }
+
+            if (increase ? spoonTiltDegrees >= MaxSpoonTiltDegrees : spoonTiltDegrees <= 0f) return;
+            float angle = SpoonTiltDegreesPerSecond * Time.unscaledDeltaTime;
+            AdjustSpoon(increase ? angle : -angle, 0f);
         }
     }
 }
