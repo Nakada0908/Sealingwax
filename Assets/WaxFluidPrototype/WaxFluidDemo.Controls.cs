@@ -11,6 +11,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> stirringSpeedText = new();
         private readonly PanelText<float> spoonTiltText = new();
         private readonly PanelText<float> pourOffsetText = new();
+        private readonly PanelText<string> selectedWaxText = new();
         private readonly PanelText<float> temperatureLimitText = new();
         private readonly PanelText<float> heatingExchangeText = new();
         private readonly PanelText<float> airCoolingText = new();
@@ -280,8 +281,10 @@ namespace Sealingwax.Prototype
             WaxGlitterBlend blend = useMixedStock ? default : fluid.Kind switch
             {
                 WaxKind.Runny => runnyGlitter,
+                WaxKind.Tenacious => tenaciousGlitter,
                 WaxKind.GlitterTenacious => glitterTenaciousBlend,
-                _ => tenaciousGlitter
+                WaxKind.Sunflower or WaxKind.GlueGun or WaxKind.Transparent => default,
+                _ => throw new System.ArgumentOutOfRangeException(nameof(fluid.Kind))
             };
             bool prepared = useMixedStock
                 ? thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams)
@@ -296,19 +299,30 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        private void DrawWaxKindButton(WaxKind kind, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        {
+            string label = WaxKindLabel(kind);
+            if (fluid.Kind == kind) label = selectedWaxText.Get(label, static name => $"{name}（選択中）");
+            if (DrawButton(label, file, line)) SelectWaxKind(kind);
+        }
+
         private void DrawThermalControls()
         {
             DrawLabel("05-1 温度と粘度（すべて仮設定）");
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && (!meltingMode || !beadMelting.HasBatch);
             GUILayout.BeginHorizontal();
-            if (DrawButton(fluid.Kind == WaxKind.Runny ? "サラサラな蝋（選択中）" : "サラサラな蝋"))
-                SelectWaxKind(WaxKind.Runny);
-            if (DrawButton(fluid.Kind == WaxKind.Tenacious ? "粘り強い蝋（選択中）" : "粘り強い蝋"))
-                SelectWaxKind(WaxKind.Tenacious);
+            DrawWaxKindButton(WaxKind.Runny);
+            DrawWaxKindButton(WaxKind.Tenacious);
             GUILayout.EndHorizontal();
-            if (DrawButton(fluid.Kind == WaxKind.GlitterTenacious ? "ラメ入りの粘り強い蝋（選択中）" : "ラメ入りの粘り強い蝋"))
-                SelectWaxKind(WaxKind.GlitterTenacious);
+            GUILayout.BeginHorizontal();
+            DrawWaxKindButton(WaxKind.GlitterTenacious);
+            DrawWaxKindButton(WaxKind.Transparent);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawWaxKindButton(WaxKind.Sunflower);
+            DrawWaxKindButton(WaxKind.GlueGun);
+            GUILayout.EndHorizontal();
             GUI.enabled = enabled;
             GUILayout.BeginHorizontal();
             if (DrawButton(fluid.BaseKind == WaxBaseKind.Marble ? "大理石（選択中）" : "大理石"))
@@ -325,6 +339,8 @@ namespace Sealingwax.Prototype
                 beadMelting.TemperatureLimit = fluid.TemperatureLimit;
                 ResetMeasurements();
             }
+            if (meltingMode && WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit) <= fluid.MeltingTemperature)
+                DrawLabel("この上限では融点に届きません。温度上限を上げてください。", wrappedLabelStyle);
             DrawCoolingControls();
             if (meltingMode)
             {

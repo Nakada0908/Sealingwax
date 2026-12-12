@@ -2,7 +2,7 @@ using System;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxKind { Runny, Tenacious, GlitterTenacious }
+    internal enum WaxKind { Runny, Tenacious, GlitterTenacious, Sunflower, GlueGun, Transparent }
     internal enum WaxBaseKind { Marble, SiliconeMat }
 
     // 05-1～05-2 の仮の熱・粘度・固化設定。実測の材料定数ではない。
@@ -10,16 +10,11 @@ namespace Sealingwax.Prototype
     {
         // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
         internal const float AmbientTemperature = 25f;
-        // 従来の融点をサラサラな蝋に残し、粘り強い蝋はラメの有無によらず高めに設定する。
-        private const float RunnyMeltingTemperature = 60f;
-        private const float TenaciousMeltingTemperature = 70f;
         private const float SolidificationOffset = 10f;
         internal const float InitialWaxTemperature = 80f;
         internal const float DefaultTemperatureLimit = 100f;
         internal const float MaximumTemperatureLimit = 100f;
         internal const float ReferenceTemperature = 80f;
-        private const float RunnyViscosityTemperatureScale = 20f;
-        private const float TenaciousViscosityTemperatureScale = 60f;
         internal const float MinimumViscosity = 0.03f;
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
@@ -43,22 +38,42 @@ namespace Sealingwax.Prototype
         internal const float StampReadyMaximum = 75f;
         internal const float StampReadyMinimum = 55f;
 
-        internal static float MeltingTemperature(WaxKind kind) => kind == WaxKind.Runny
-            ? RunnyMeltingTemperature : TenaciousMeltingTemperature;
+        // 融点 (℃)、80℃の粘度、温度スケール (℃)。高粘度側は Tenacious と同じ温度依存で
+        // 冷却中も粘度の順を保ち、固化前には上限 0.94 に達しないようにする。
+        private static (float melt, float mu80, float scale) Parameters(WaxKind kind) => kind switch
+        {
+            WaxKind.Runny => (60f, 0.16f, 20f),
+            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, 0.48f, 60f),
+            // 製品仕様 74～80℃の中点。μ80 は Tenacious の 1.25 倍と仮定。
+            WaxKind.Sunflower => (77f, 0.60f, 60f),
+            // ホットメルト接着剤を最も粘り強く設定。融点もヒマワリより高く、
+            // 上限100℃で加熱した蝋の平衡温度（約97.46℃）で溶かせる仮の値。
+            WaxKind.GlueGun => (82f, 0.70f, 60f),
+            // 透明度から物性は決まらないため、Runny と Tenacious の間でやや粘り強い側に仮置き。
+            WaxKind.Transparent => (65f, 0.36f, 45f),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        internal static float MeltingTemperature(WaxKind kind) => Parameters(kind).melt;
 
         // 固化温度以下で固定、融点以上で再流動。その間は直前の相を保つ。
         internal static float SolidificationTemperature(WaxKind kind) => MeltingTemperature(kind) - SolidificationOffset;
         internal static float RemeltingTemperature(WaxKind kind) => MeltingTemperature(kind);
 
-        internal static float ReferenceViscosity(WaxKind kind) => kind == WaxKind.Runny ? 0.16f : 0.48f;
-
-        internal static float ViscosityTemperatureScale(WaxKind kind) => kind == WaxKind.Runny
-            ? RunnyViscosityTemperatureScale : TenaciousViscosityTemperatureScale;
+        internal static float ReferenceViscosity(WaxKind kind) => Parameters(kind).mu80;
+        internal static float ViscosityTemperatureScale(WaxKind kind) => Parameters(kind).scale;
 
         // 仮: μ(T) = clamp(μ80 × exp((80 - T) / scale), 0.03, 0.94)。GPU と同じ式。
-        internal static float ViscosityAt(float temperature, WaxKind kind) => (float)Math.Max(MinimumViscosity,
-            Math.Min(MaximumViscosity, ReferenceViscosity(kind)
-                * Math.Exp((ReferenceTemperature - temperature) / ViscosityTemperatureScale(kind))));
+        internal static float ViscosityAt(float temperature, WaxKind kind)
+        {
+            var wax = Parameters(kind);
+            return (float)Math.Max(MinimumViscosity, Math.Min(MaximumViscosity,
+                wax.mu80 * Math.Exp((ReferenceTemperature - temperature) / wax.scale)));
+        }
+
+        // 室温への放熱を含む平衡温度。スプーンを上限まで加熱しても蝋はこの温度までしか上がらない。
+        internal static float SpoonEquilibrium(float spoon) =>
+            (spoon * SpoonExchange + AmbientTemperature * LegacyAirExchange) / (SpoonExchange + LegacyAirExchange);
 
         // 同時に接する室温・接触物への Newton 冷却を解析積分し、固定ステップでも行き過ぎない。
         internal static float Exchange(float temperature, float contactTemperature, float contactRate, float seconds)

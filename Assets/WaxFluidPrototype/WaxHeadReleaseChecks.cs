@@ -193,7 +193,7 @@ namespace Sealingwax.Prototype
             var colors = new int[points.Length];
             for (int i = 0; i < colors.Length; i++)
                 colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
-            foreach (WaxKind wax in new[] { WaxKind.Runny, WaxKind.Tenacious })
+            foreach (WaxKind wax in System.Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
                 Prepare(fluid, points, colors, 80f, wax);
@@ -236,10 +236,11 @@ namespace Sealingwax.Prototype
                 + $"{WaxFluidSimulation.HeadAdhesionTravel:F1}mm 以下。");
 
             bool allPassed = true;
-            foreach (WaxKind wax in new[] { WaxKind.Tenacious, WaxKind.Runny })
+            foreach (WaxKind wax in System.Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
                 bool hotFailed = true;
+                // 冷却前からの詳細比較は従来の基準蝋だけ。既定値前後と完全固化は全種類で比較する。
                 if (wax == WaxKind.Tenacious)
                 {
                     hotFailed = !MeasureRelease(fluid, points, colors, wax, substrate, 0f, false, "冷却前").clean;

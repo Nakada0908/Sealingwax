@@ -33,30 +33,48 @@ namespace Sealingwax.Prototype
             CheckViscosityCurve(fluid);
         }
 
+        // モデルとは独立した回帰値。粘度は100/80/74/72.5/60℃、移動距離は大理石上・落下中の順。
+        private static (float melt, float[] curve, Vector2 at80, Vector2 at100) Expected(WaxKind kind) => kind switch
+        {
+            WaxKind.Runny => (60f, new[] { 0.059f, 0.160f, 0.216f, 0.233f, 0.435f },
+                new Vector2(0.373f, 1.211f), new Vector2(0.397f, 1.438f)),
+            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, new[] { 0.344f, 0.480f, 0.530f, 0.544f, 0.670f },
+                new Vector2(0.317f, 0.770f), new Vector2(0.338f, 0.920f)),
+            WaxKind.Sunflower => (77f, new[] { 0.430f, 0.600f, 0.663f, 0.680f, 0.837f },
+                new Vector2(0.301f, 0.670f), new Vector2(0.324f, 0.820f)),
+            WaxKind.GlueGun => (82f, new[] { 0.502f, 0.700f, 0.774f, 0.793f, 0.940f },
+                new Vector2(0.289f, 0.603f), new Vector2(0.313f, 0.750f)),
+            WaxKind.Transparent => (65f, new[] { 0.231f, 0.360f, 0.411f, 0.425f, 0.561f },
+                new Vector2(0.335f, 0.900f), new Vector2(0.358f, 1.085f)),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
         private static void CheckPhaseTemperatures(WaxFluidSimulation fluid)
         {
-            float tenacious = WaxThermalModel.MeltingTemperature(WaxKind.Tenacious);
-            Require(tenacious > WaxThermalModel.MeltingTemperature(WaxKind.Runny)
-                && tenacious == WaxThermalModel.MeltingTemperature(WaxKind.GlitterTenacious),
-                "粘り強い蝋の融点はラメの有無によらず、サラサラな蝋より高くしてください。");
-
             foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             {
                 fluid.ResetMelting();
                 fluid.SetWaxKind(kind);
                 float melt = fluid.MeltingTemperature;
                 float solid = fluid.SolidificationTemperature;
-                Require(solid == melt - 10f && fluid.RemeltingTemperature == melt,
+                Require(melt == Expected(kind).melt && solid == melt - 10f && fluid.RemeltingTemperature == melt,
                     $"{kind} の融点・固化・再融解の関係が不正です。");
 
-                // 上限を最低の80℃にしても、融点に達した最初の0.02秒（2粒子分）から放出する。
-                var beads = new WaxBeadMelting { Heating = true, TemperatureLimit = WaxThermalModel.InitialWaxTemperature };
+                // 80℃上限ではグルーガンは溶けない。上限を100℃に上げれば全種類が溶ける。
+                var beads = new WaxBeadMelting { Heating = true };
                 Require(beads.AddBatch(), "融点検証用のビーズを投入できません。");
-                for (int step = 0; step < 500 && beads.SolidGrams == beads.InputGrams; step++)
+                foreach (float limit in new[] { WaxThermalModel.InitialWaxTemperature, WaxThermalModel.DefaultTemperatureLimit })
                 {
-                    beads.Step(0.02f, kind, static (bead, first, count) => true);
-                    Require((beads.SolidGrams < beads.InputGrams) == (beads.Temperature >= melt),
-                        $"{kind} のビーズの融解開始が融点 {melt}℃と一致しません（{beads.Temperature:F3}℃）。");
+                    beads.TemperatureLimit = limit;
+                    for (int step = 0; step < 500 && beads.SolidGrams == beads.InputGrams; step++)
+                    {
+                        beads.Step(0.02f, kind, static (bead, first, count) => true);
+                        Require((beads.SolidGrams < beads.InputGrams) == (beads.Temperature >= melt),
+                            $"{kind} のビーズの融解開始が融点 {melt}℃と一致しません（{beads.Temperature:F3}℃）。");
+                    }
+                    Require((beads.SolidGrams < beads.InputGrams) == (WaxThermalModel.SpoonEquilibrium(limit) > melt),
+                        $"{kind} の上限 {limit}℃での融解判定が不正です。");
+                    if (beads.SolidGrams < beads.InputGrams) break;
                 }
                 Require(beads.SolidGrams < beads.InputGrams, $"{kind} のビーズが溶け始めません。");
 
@@ -115,18 +133,21 @@ namespace Sealingwax.Prototype
                 Check(fluid.SolidificationTemperature, 1, 1);
                 Check(middle, 1, 1);
                 Check(fluid.RemeltingTemperature, 0, 0);
-            }
 
-            // 一時停止中の種類変更だけで、温度を変えずに固化・再融解と表示が切り替わる。
-            float thickSolid = WaxThermalModel.SolidificationTemperature(WaxKind.Tenacious);
-            float runnyMelt = WaxThermalModel.MeltingTemperature(WaxKind.Runny);
-            fluid.SetWaxKind(WaxKind.Runny);
-            Check(thickSolid, 0, 0);
-            fluid.SetWaxKind(WaxKind.Tenacious);
-            Require(fluid.Temperature == thickSolid && fluid.SolidCount == pair.Length, "種類変更で固化が反映されません。");
-            Check(runnyMelt, 1, 1);
-            fluid.SetWaxKind(WaxKind.Runny);
-            Require(fluid.Temperature == runnyMelt && fluid.SolidCount == 0, "種類変更で再融解が反映されません。");
+                // 一時停止中の種類変更だけで、温度を変えずに固化・再融解と表示が切り替わる。
+                if (kind == WaxKind.Runny) continue;
+                float solid = fluid.SolidificationTemperature;
+                float runnyMelt = WaxThermalModel.MeltingTemperature(WaxKind.Runny);
+                fluid.SetWaxKind(WaxKind.Runny);
+                Check(solid, 0, 0);
+                fluid.SetWaxKind(kind);
+                Require(fluid.Temperature == solid && fluid.SolidCount == pair.Length
+                    && Mathf.Abs(fluid.AverageViscosity - WaxThermalModel.ViscosityAt(solid, kind)) < 0.00001f,
+                    $"{kind} への変更で固化と粘度が反映されません。");
+                Check(runnyMelt, 1, 1);
+                fluid.SetWaxKind(WaxKind.Runny);
+                Require(fluid.Temperature == runnyMelt && fluid.SolidCount == 0, $"{kind} からの変更で再融解が反映されません。");
+            }
 
             Require(fluid.TemperatureLimit == 100f, "通常の既定上限が100℃ではありません。");
             Check(100f, 0, 0);
@@ -211,16 +232,11 @@ namespace Sealingwax.Prototype
             Require(passed, "05-1 スプーン内の加熱に失敗しました。各時点の温度分布を確認してください。");
         }
 
-        // 室温への放熱を含む平衡温度。100℃のスプーンで約97.46℃。
-        private static float SpoonEquilibrium(float spoon) =>
-            (spoon * WaxThermalModel.SpoonExchange + WaxThermalModel.AmbientTemperature * WaxThermalModel.LegacyAirExchange)
-            / (WaxThermalModel.SpoonExchange + WaxThermalModel.LegacyAirExchange);
-
         private static bool CheckSpoonPool(WaxFluidSimulation fluid, Vector4[] thermal, int seconds)
         {
             Vector4[] positions = Positions(fluid);
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
-            float minimum = SpoonEquilibrium(fluid.TemperatureLimit) - 1f;
+            float minimum = WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit) - 1f;
             float min = float.PositiveInfinity, max = float.NegativeInfinity;
             double sum = 0, bottomSum = 0, upperSum = 0;
             int bottom = 0, upper = 0, cold = 0, frozen = 0;
@@ -281,18 +297,19 @@ namespace Sealingwax.Prototype
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
             bool passed = true;
+            foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
                 fluid.SetBaseKind(substrate);
                 foreach (float offset in new[] { 0f, 1.5f, 3f, 4.5f })
                 {
-                    passed &= CheckDropContact(fluid, offset);
+                    passed &= CheckDropContact(fluid, kind, offset);
                 }
             }
             Require(passed, "05-1 注いだ2滴の合流に失敗しました。各土台と注ぎ位置の計測値を確認してください。");
         }
 
-        private static bool CheckDropContact(WaxFluidSimulation fluid, float offset)
+        private static bool CheckDropContact(WaxFluidSimulation fluid, WaxKind kind, float offset)
         {
             const int count = 12;
             const float spacing = WaxFluidSimulation.Spacing;
@@ -303,7 +320,15 @@ namespace Sealingwax.Prototype
             var positions = new Vector4[2 * count];
             var thermal = new Vector4[2 * count];
 
-            //CPU検証と同じく、傾けたスプーンの縁に80℃の液体を2列×2層×3粒置く。
+            // 融点から10℃以上余裕があれば従来の80℃。高融点の蝋は2滴目の着地まで
+            // 1滴目が液体でいられるよう、CPU検証と同じく十分に加熱した平衡温度で注ぐ。
+            fluid.ResetMelting();
+            fluid.SetWaxKind(kind);
+            float start = WaxThermalModel.InitialWaxTemperature >= fluid.MeltingTemperature + 10f
+                ? WaxThermalModel.InitialWaxTemperature : WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit);
+            fluid.SetSpoonTemperature(fluid.TemperatureLimit);
+
+            // 傾けたスプーンの縁に液体を2列×2層×3粒置く。
             void Emit(float shift)
             {
                 fluid.SetSpoonPose(75f, shift);
@@ -321,11 +346,9 @@ namespace Sealingwax.Prototype
                         }
                     }
                 }
-                Require(fluid.TryAppendParticles(positions, count), "検証用の滴を追加できません。");
+                Require(fluid.TryAppendParticles(positions, count, temperature: start), "検証用の滴を追加できません。");
             }
 
-            fluid.ResetMelting();
-            fluid.SetSpoonTemperature(WaxThermalModel.DefaultTemperatureLimit);
             Emit(0f);
             float nearest = float.PositiveInfinity;
             int consecutive = 0;
@@ -368,7 +391,7 @@ namespace Sealingwax.Prototype
 
             //一瞬かすめただけの接触は数えず、液体同士が支持半径内に0.1秒以上とどまることを確認する。
             bool pass = fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
-            ReportCoolingCheck(pass, $"2滴の合流 / {fluid.BaseKind}、ずれ {offset:F1}mm、"
+            ReportCoolingCheck(pass, $"2滴の合流 / {kind} {start:F2}℃ / {fluid.BaseKind}、ずれ {offset:F1}mm、"
                 + $"液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
             return pass;
         }
@@ -652,9 +675,9 @@ namespace Sealingwax.Prototype
         {
             foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             {
-                bool runny = kind == WaxKind.Runny;
-                CheckPouredTravel(fluid, kind, 80f, runny ? 0.373f : 0.317f, runny ? 1.211f : 0.770f);
-                CheckPouredTravel(fluid, kind, 100f, runny ? 0.397f : 0.338f, runny ? 1.438f : 0.920f);
+                var expected = Expected(kind);
+                CheckPouredTravel(fluid, kind, 80f, expected.at80.x, expected.at80.y);
+                CheckPouredTravel(fluid, kind, 100f, expected.at100.x, expected.at100.y);
             }
 
             float runnyTravel = StirAndRelease(fluid, WaxKind.Runny, 80f, out float runnyTemperature, out float runnyViscosity);
@@ -690,14 +713,12 @@ namespace Sealingwax.Prototype
 
         private static void CheckViscosityCurve(WaxFluidSimulation fluid)
         {
-            foreach (WaxKind kind in new[] { WaxKind.Tenacious, WaxKind.GlitterTenacious, WaxKind.Runny })
+            float[] temperatures = { 100f, 80f, 74f, 72.5f, 60f };
+            foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
             {
-                bool runny = kind == WaxKind.Runny;
-                CheckViscositySample(fluid, kind, 100f, runny ? 0.059f : 0.344f);
-                CheckViscositySample(fluid, kind, 80f, runny ? 0.160f : 0.480f);
-                CheckViscositySample(fluid, kind, 74f, runny ? 0.216f : 0.530f);
-                CheckViscositySample(fluid, kind, 72.5f, runny ? 0.233f : 0.544f);
-                CheckViscositySample(fluid, kind, 60f, runny ? 0.435f : 0.670f);
+                float[] expected = Expected(kind).curve;
+                for (int i = 0; i < temperatures.Length; i++)
+                    CheckViscositySample(fluid, kind, temperatures[i], expected[i]);
                 Require(WaxThermalModel.ViscosityAt(WaxThermalModel.SolidificationTemperature(kind), kind)
                     < WaxThermalModel.MaximumViscosity, $"{kind} が液体のうちに粘度上限に達します。");
             }
@@ -796,7 +817,7 @@ namespace Sealingwax.Prototype
             const float lowerLimit = WaxThermalModel.InitialWaxTemperature;
             var beads = new WaxBeadMelting { Heating = true };
             for (int step = 0; step < 3600; step++) beads.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, null);
-            Require(Mathf.Abs(beads.Temperature - SpoonEquilibrium(beads.TemperatureLimit)) < 0.1f
+            Require(Mathf.Abs(beads.Temperature - WaxThermalModel.SpoonEquilibrium(beads.TemperatureLimit)) < 0.1f
                 && beads.SpoonTemperature > 99.9f
                 && beads.Temperature <= WaxThermalModel.DefaultTemperatureLimit
                 && beads.SpoonTemperature <= WaxThermalModel.DefaultTemperatureLimit,
@@ -869,7 +890,7 @@ namespace Sealingwax.Prototype
                 positions[i].w = 1f;
                 colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
             }
-            foreach (WaxKind wax in new[] { WaxKind.Runny, WaxKind.Tenacious })
+            foreach (WaxKind wax in Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
                 fluid.ResetMelting();

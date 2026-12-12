@@ -10,7 +10,8 @@ namespace Sealingwax.Prototype
         // 0.75 mm 格子で1粒子 = 0.0003 g、1シール = 5,000粒子。
         internal const int ParticlesPerBead = 1000;
         internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
-        internal const decimal GramsPerBead = 0.3m; // 実測値。
+        // 実測は六角形0.3g、ヒマワリ0.25g。試作は全種類とも1封1.5gを5等分する。
+        internal const decimal GramsPerBead = 0.3m;
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
         internal const decimal BatchGrams = BeadsPerBatch * GramsPerBead;
 
