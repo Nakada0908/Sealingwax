@@ -14,6 +14,7 @@ The cooling checks follow 80°C and fully heated drops on marble, bound cooling
 time for an unexposed core and compare 05-3 single-particle contact times.
 The spoon heating check holds particles at three fixed heights to isolate heat
 transfer. The Unity spoon check covers the moving, gradually emitted batch.
+11-1 also checks the low rim and the time/temperature limits on fresh-pour slip.
 """
 
 from itertools import product
@@ -60,6 +61,9 @@ BOWL_HEIGHT = number(FLUID, "SpoonBaseHeight")
 CURVATURE = number(FLUID, "SpoonCurvature")
 SPOON_DAMPING = number(FLUID, "DefaultSpoonCorrectionDamping")
 POURED_RETENTION = number(SHADER, "PouredHorizontalRetention")
+FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
+FRESH_RETENTION = number(SHADER, "FreshFloorRetention")
+RIM_TARGET = number(FLUID, "PourRimTargetX")
 TILT = radians(75)
 ROTATION = np.array([[cos(TILT), sin(TILT), 0], [-sin(TILT), cos(TILT), 0], [0, 0, 1]])
 LIFT = BOWL_RADIUS * sin(TILT)
@@ -95,6 +99,28 @@ def wax_parameters():
 def spoon_floor(xz):
     r2 = np.sum(xz*xz, axis=1)
     return BOWL_HEIGHT + CURVATURE * r2 + RADIUS * np.sqrt(1 + 4 * CURVATURE**2 * r2)
+
+
+def spoon_shift(angle):
+    a = BOWL_RADIUS - RADIUS
+    h = spoon_floor(np.array([[a, 0.]]))[0] - BOWL_HEIGHT
+    rim = (BOWL_RADIUS - h) * np.sin(angle) - a * np.cos(angle)
+    approach = np.maximum(0., rim - RIM_TARGET + SUPPORT)
+    correction = np.where(approach < 2 * SUPPORT, approach**2 / (4 * SUPPORT), rim - RIM_TARGET)
+    return rim, correction
+
+
+def check_spoon_pose():
+    angles = np.arange(76)
+    before, correction = spoon_shift(np.radians(angles))
+    after = before - correction
+    passed = (correction[0] == 0 and np.all(correction >= 0)
+              and np.all(np.diff(after) >= -1e-9)
+              and np.ptp(after[64:]) < np.ptp(before[64:]) and np.isclose(after[-1], RIM_TARGET))
+    print(f"11-1 spoon pose: {'PASS' if passed else 'FAIL'} shift at 0° {-correction[0]:.3f} mm, "
+          f"64–75° sweep {np.ptp(before[64:]):.3f} → {np.ptp(after[64:]):.3f} mm, "
+          f"75° rim {before[-1]:.3f} → {after[-1]:.3f} mm")
+    return passed
 
 
 def spoon_exchange(temperature, spoon_temperature, gap, seconds):
@@ -144,7 +170,8 @@ class PourProbe:
         self.temperatures = np.empty(0)
         self.contained = np.empty(0, dtype=bool)
         self.exposure = np.empty(0)
-        self.origin = np.array([LIFT, LIFT, 0]) + np.array([0, BOWL_HEIGHT, 0])
+        self.remaining = np.empty(0)
+        self.origin = np.array([LIFT - spoon_shift(TILT)[1], BOWL_HEIGHT + LIFT, 0])
 
     def to_local(self, positions):
         return (positions - self.origin) @ ROTATION.T + [0, BOWL_HEIGHT, 0]
@@ -158,10 +185,11 @@ class PourProbe:
         self.temperatures = np.append(self.temperatures, np.full(len(positions), temperature))
         self.contained = np.append(self.contained, np.full(len(positions), contained))
         self.exposure = np.append(self.exposure, np.zeros(len(positions)))
+        self.remaining = np.append(self.remaining, np.zeros(len(positions)))
 
     def emit(self, offset, temperature=INITIAL):
         assert not self.contained.any(), "Previous wax must have cleared the spoon before moving it"
-        self.origin[0] = LIFT + offset
+        self.origin[0] = LIFT - spoon_shift(TILT)[1] + offset
         # Two inward rows, two layers and three columns across the lip.
         x, y, z = np.array(list(product(range(2), range(2), range(-1, 2)))).T * SPACING
         x += -BOWL_RADIUS + RADIUS + 0.06
@@ -188,6 +216,7 @@ class PourProbe:
         positions[liquid, 1] = np.maximum(positions[liquid, 1], RADIUS)
 
     def step(self):
+        was_contained = self.contained.copy()
         local = self.to_local(self.positions)
         tray = self.tray_rate * np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
         gap = local[:, 1] - spoon_floor(local[:, ::2])
@@ -252,7 +281,14 @@ class PourProbe:
         contact = floor_gap < 0.001
         normal = np.where(self.contained[:, None], spoon_normal(local[:, ::2]) @ ROTATION, [0, 1, 0])
         speed = (velocity * normal).sum(axis=1, keepdims=True)
-        velocity[contact] = (0.68 * (velocity - speed * normal) + np.maximum(0, speed) * normal)[contact]
+        # Start on crossing, including crossings in a density correction pass.
+        self.remaining = np.where(was_contained & ~self.contained, FRESH_SECONDS, np.maximum(0, self.remaining - STEP))
+        self.remaining[~liquid] = 0
+        fresh = (smoothstep(0, 0.5 * FRESH_SECONDS, self.remaining)
+                 * smoothstep(self.wax.melting, self.wax.melting + 5, self.temperatures))
+        floor_retention = np.where(self.contained, 0.68, 0.68 + (FRESH_RETENTION - 0.68) * fresh)
+        velocity[contact] = (floor_retention[:, None] * (velocity - speed * normal)
+                             + np.maximum(0, speed) * normal)[contact]
         self.velocities = np.where(liquid[:, None], velocity, 0)
         self.positions = predicted
 
@@ -318,6 +354,34 @@ def check_poured_travel(wax, temperature, expected):
     drag = -np.log(POURED_RETENTION) * mu / (0.42 * STEP)
     print(f"05-1 poured travel at {temperature:g} °C: {'PASS' if passed else 'FAIL'} "
           f"initial free drag {drag:.2f}/s, marble/air at 0.1 s {travel} mm (expected {expected})")
+    return passed
+
+
+def check_fresh_floor(wax):
+    drop = PourProbe(wax, MARBLE)
+    drop.emit(0.)
+    for _ in range(round(0.75 / STEP)):
+        drop.step()
+        if not drop.contained.all():
+            break
+    crossed = ~drop.contained
+    started = (crossed.any() and np.all(drop.remaining[crossed] == FRESH_SECONDS)
+               and np.all(drop.remaining[~crossed] == 0))
+
+    def speeds(temperature):
+        # Equal, isolated kicks for fresh, fading, expired and preset wax.
+        probe = PourProbe(wax, MARBLE)
+        probe.append([[0., RADIUS, z] for z in (-6., -2., 2., 6.)], temperature, False, [[16., 0., 0.]] * 4)
+        probe.remaining[:] = [FRESH_SECONDS, FRESH_SECONDS / 4, STEP, 0]
+        probe.step()
+        return probe.velocities[:, 0]
+
+    hot = speeds(INITIAL)
+    cold = speeds(wax.melting)
+    passed = (started and hot[0] > hot[1] > hot[2] == hot[3] and np.allclose(cold, cold[0])
+              and np.isclose(hot[0] / hot[3], FRESH_RETENTION / 0.68))
+    print(f"11-1 fresh floor: {'PASS' if passed else 'FAIL'} "
+          f"fresh/fading/expired/preset vx at {INITIAL:g} °C {hot}, at melt {cold} mm/s")
     return passed
 
 
@@ -421,7 +485,9 @@ def main():
     waxes = wax_parameters()
     if waxes.keys() != expected.keys():
         raise ValueError(f"Missing waxes or test cases: {waxes.keys() ^ expected.keys()}")
-    spoon_pass = flow_pass = all_land_liquid = all_merge = True
+    spoon_pass = check_spoon_pose()
+    flow_pass = check_fresh_floor(waxes["Tenacious"])
+    all_land_liquid = all_merge = True
     cooling_pass = SOLIDIFICATION_OFFSET == 10
     curve_pass = (LIMIT == number(THERMAL, "MaximumTemperatureLimit") == 100
                   and waxes["Tenacious"] == waxes["GlitterTenacious"]

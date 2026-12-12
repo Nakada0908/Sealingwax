@@ -27,9 +27,12 @@ namespace Sealingwax.Prototype
             fluid.Initialize(shader);
             using var stage = new WaxMeltingStage(null, lit, fluid);
             CheckPoolSelection();
+            CheckMeasurements();
             Observe(fluid, stage, 80f, false);
             Observe(fluid, stage, 80f, true);
             Observe(fluid, stage, 40f, false);
+            Debug.Log("[11-1] 次の試行と同条件の変更前PC実測（比較用、合否判定なし）"
+                + " t=12.00s、重心X 1.290mm、円形度 0.7320、リップ頂部 4.790±1.506mm。");
             Observe(fluid, stage, 80f, false, returnAt: 2f);
         }
 
@@ -55,9 +58,11 @@ namespace Sealingwax.Prototype
             trial += $"、{returnAt:F1}秒まで傾ける";
             Debug.Log($"[11-1] {trial}、0→75°で保持、戻す場合は同じ速さ、{fluid.Kind} / {fluid.BaseKind}、"
                 + $"傾け始め t=0、初温 {fluid.Temperature:F2}℃、投入 {beads.InputGrams}g。"
-                + "0.10秒刻みの初観測を固化開始とする。幅と支持半径は粒子中心、リップは各扇形の外端から1.5mm以内。");
+                + "0.10秒刻みの初観測を固化開始とする。幅と支持半径は粒子中心、リップは各扇形の外端から1.5mm以内。"
+                + "リップが5粒子未満の方位は上位5平均とそのσから除外。赤比率は混色後の赤の質量割合。");
 
             var thermal = new Vector4[fluid.Count];
+            var red = new int[fluid.Count];
             Vector4[] previous = Positions(fluid);
             var firstSolid = new float[Directions];
             Array.Fill(firstSolid, float.NaN);
@@ -104,7 +109,8 @@ namespace Sealingwax.Prototype
                 previousMembers.UnionWith(pool);
                 bool log = !landed || changedPool || step % (5 * interval) == 0;
                 landed = true;
-                Measure(positions, thermal, pool, time, firstSolid, ref poolSolid, log
+                if (log) fluid.RedUnits.GetData(red, 0, 0, red.Length);
+                Measure(positions, thermal, red, pool, time, firstSolid, ref poolSolid, log
                     ? $"[11-1] {trial} t={time:F2}s、傾き {angle:F1}°、X={x:F1}mm、流出 {poured}粒子"
                         + $" ({poured * WaxBeadMelting.GramsPerParticle:F4}g)、主プール {pool.Count}粒子"
                     : null);
@@ -181,7 +187,7 @@ namespace Sealingwax.Prototype
             return largest;
         }
 
-        private static void Measure(Vector4[] p, Vector4[] thermal, List<int> pool, float time,
+        private static void Measure(Vector4[] p, Vector4[] thermal, int[] red, List<int> pool, float time,
             float[] firstSolid, ref float poolSolid, string label)
         {
             Vector3 center = Vector3.zero;
@@ -201,6 +207,8 @@ namespace Sealingwax.Prototype
             var axes = new Vector2[Directions];
             for (int a = 0; a < Directions; a++)
                 axes[a] = new Vector2(Mathf.Cos(a * SectorAngle), Mathf.Sin(a * SectorAngle));
+            var sectorCount = new int[Directions];
+            var sectorRed = new long[Directions];
             float xx = 0f, xz = 0f, zz = 0f;
             foreach (int i in pool)
             {
@@ -208,6 +216,8 @@ namespace Sealingwax.Prototype
                 int sector = Sector(d);
                 outer[sector] = Mathf.Max(outer[sector], d.magnitude);
                 if (label == null) continue;
+                sectorCount[sector]++;
+                sectorRed[sector] += red[i];
                 xx += d.x * d.x;
                 zz += d.y * d.y;
                 xz += d.x * d.y;
@@ -216,19 +226,21 @@ namespace Sealingwax.Prototype
             }
 
             var peaks = new int[Directions];
+            var lipHeights = new List<float>[Directions];
             Array.Fill(peaks, -1);
             foreach (int i in pool)
             {
                 Vector2 d = Delta(i);
                 int a = Sector(d);
                 if (d.magnitude < outer[a] - 2f * Spacing) continue;
+                if (label != null) (lipHeights[a] ??= new List<float>()).Add(p[i].y + Radius);
                 if (peaks[a] < 0 || p[i].y > p[peaks[a]].y) peaks[a] = i;
                 if (thermal[i].z > 0.5f && float.IsNaN(firstSolid[a])) firstSolid[a] = time;
             }
             if (label == null) return;
-            var rows = new StringBuilder("方位° / 支持半径mm / リップ頂部mm / 頂部℃ / 露出 / 縁の固化開始s（未観測はNaN）");
-            int count = 0;
-            float sum = 0f, squared = 0f;
+            var rows = new StringBuilder("方位° / 支持半径mm / リップ頂部mm / 上位5平均mm / 扇形全体の赤比率 / 頂部℃ / 露出 / 縁の固化開始s（未観測はNaN）");
+            int count = 0, fiveCount = 0;
+            float sum = 0f, squared = 0f, fiveSum = 0f, fiveSquared = 0f;
             for (int a = 0; a < Directions; a++)
             {
                 int i = peaks[a];
@@ -238,16 +250,130 @@ namespace Sealingwax.Prototype
                 sum += height;
                 squared += height * height;
                 count++;
-                rows.Append($"{height:F3} / {thermal[i].x:F2} / {thermal[i].w:F3} / {firstSolid[a]:F2}");
+                float five = TopFive(lipHeights[a]);
+                if (!float.IsNaN(five))
+                {
+                    fiveSum += five;
+                    fiveSquared += five * five;
+                    fiveCount++;
+                }
+                // Integer color diffusion leaves fractional particles. Sum the red mass, including the interior.
+                float ratio = sectorRed[a] / ((float)WaxParticleColor.Units * sectorCount[a]);
+                rows.Append($"{height:F3} / {five:F3} / {ratio:F3} / {thermal[i].x:F2} / {thermal[i].w:F3} / {firstSolid[a]:F2}");
             }
             float mean = sum / count;
             float sigma = Mathf.Sqrt(Mathf.Max(0f, squared / count - mean * mean));
+            float fiveMean = fiveCount > 0 ? fiveSum / fiveCount : float.NaN;
+            float fiveSigma = fiveCount > 0
+                ? Mathf.Sqrt(Mathf.Max(0f, fiveSquared / fiveCount - fiveMean * fiveMean)) : float.NaN;
             float axis = 0.5f * Mathf.Atan2(2f * xz, xx - zz) * Mathf.Rad2Deg;
             float min = Mathf.Min(support), max = Mathf.Max(support);
             Debug.Log($"{label}、重心 XYZ {center:F3}mm、支持半径 {min:F3}～{max:F3}mm、"
                 + $"円形度 {(max > 0f ? min / max : float.NaN):F4}、幅 X/Z {support[0] + support[8]:F3}/{support[4] + support[12]:F3}mm、"
                 + $"主軸 (+X→+Z) {axis:F2}°、リップ平均±σ {mean:F3}±{sigma:F3}mm ({count}/16)、"
-                + $"平均 {heat.x:F2}℃、露出 {heat.y:F3}、固化開始 {poolSolid:F2}s\n{rows}");
+                + $"上位5平均±σ {fiveMean:F3}±{fiveSigma:F3}mm ({fiveCount}/16)、"
+                + $"平均 {heat.x:F2}℃、露出 {heat.y:F3}、固化開始 {poolSolid:F2}s\n{rows}\n"
+                + ColorSection(p, red, pool, new Vector2(center.x, center.z), out _));
+        }
+
+        private static float TopFive(List<float> heights)
+        {
+            // Early, sparse sectors cannot contribute a five-particle sample.
+            if (heights.Count < 5) return float.NaN;
+            heights.Sort();
+            float sum = 0f;
+            for (int i = 1; i <= 5; i++) sum += heights[heights.Count - i];
+            return sum / 5f;
+        }
+
+        private struct SectionBin
+        {
+            internal float Height;
+            internal int Count;
+            internal long Red;
+            internal float Ratio => Red / ((float)WaxParticleColor.Units * Count);
+        }
+
+        // Approximate the boundary normal by the vector between the color centroids.
+        // Sample a two-spacing-wide strip through the pool center. Locate crossings from
+        // the actual mixture in the strip, not the midpoint of the two centroids.
+        private static string ColorSection(Vector4[] p, int[] red, List<int> pool, Vector2 center, out float maxRise)
+        {
+            maxRise = float.NaN;
+            Vector2 Delta(int i) => new(p[i].x - center.x, p[i].z - center.y);
+            Vector2 redSum = Vector2.zero, goldSum = Vector2.zero;
+            float redMass = 0f, goldMass = 0f;
+            foreach (int i in pool)
+            {
+                float fraction = red[i] / (float)WaxParticleColor.Units;
+                Vector2 d = Delta(i);
+                redMass += fraction;
+                goldMass += 1f - fraction;
+                redSum += d * fraction;
+                goldSum += d * (1f - fraction);
+            }
+            if (redMass == 0f || goldMass == 0f) return "色境界断面なし（単色）";
+            Vector2 axis = (goldSum / goldMass - redSum / redMass).normalized;
+            if (axis == Vector2.zero) return "色境界断面なし（色重心が一致）";
+            var bins = new Dictionary<int, SectionBin>();
+            int first = int.MaxValue, last = int.MinValue;
+            foreach (int i in pool)
+            {
+                Vector2 d = Delta(i);
+                if (Mathf.Abs(d.x * axis.y - d.y * axis.x) > Spacing) continue;
+                int k = Mathf.RoundToInt(Vector2.Dot(d, axis)); // 1 mm bins
+                bins.TryGetValue(k, out SectionBin bin);
+                bin.Height = Mathf.Max(bin.Height, p[i].y + Radius);
+                bin.Red += red[i];
+                bin.Count++;
+                bins[k] = bin;
+                first = Mathf.Min(first, k);
+                last = Mathf.Max(last, k);
+            }
+            var profile = new StringBuilder($"赤→金の色重心軸 XZ {axis:F3}、主プール重心からの距離mm:最高点mm/赤比率（幅1.5mm）");
+            var crossings = new StringBuilder();
+            for (int k = first; k <= last; k++)
+            {
+                if (!bins.TryGetValue(k, out SectionBin bin)) { profile.Append($" {k}:欠測"); continue; }
+                profile.Append($" {k}:{bin.Height:F3}/{bin.Ratio:F3}");
+                if (bin.Ratio < 0.5f || !bins.TryGetValue(k + 1, out SectionBin next) || next.Ratio >= 0.5f) continue;
+                crossings.Append($" 赤→金の50%境界 {k}～{k + 1}mm");
+                if (bins.TryGetValue(k - 2, out SectionBin left) && bins.TryGetValue(k + 3, out SectionBin right))
+                {
+                    float rise = Mathf.Max(bin.Height, next.Height) - Mathf.Max(left.Height, right.Height);
+                    maxRise = float.IsNaN(maxRise) ? rise : Mathf.Max(maxRise, rise);
+                    crossings.Append($"（両側2mm先の高い方との差 {rise:F3}mm）");
+                }
+                else crossings.Append("（両側の高さ不足）");
+            }
+            profile.Append(crossings.Length == 0 ? " 赤→金の50%交差なし" : crossings.ToString());
+            if (!float.IsNaN(maxRise)) profile.Append($" 最大高低差 {maxRise:F3}mm（1mm以上{(maxRise >= 1f ? "あり" : "なし")}）");
+            return profile.ToString();
+        }
+
+        private static void CheckMeasurements()
+        {
+            var heights = new List<float> { 7f, 1f, 2f, 4f };
+            Require(float.IsNaN(TopFive(heights)), "5粒子未満の方位を平均に含めています。");
+            heights.AddRange(new[] { 3f, 9f });
+            Require(TopFive(heights) == 5f, "リップの上位5粒子を抽出できません。");
+
+            // A boundary normal along Z, a known 1 mm ridge and taller particles outside the strip.
+            var p = new Vector4[9];
+            var red = new int[p.Length];
+            var pool = new List<int>();
+            for (int i = 0; i < 7; i++)
+            {
+                p[i] = new Vector4(0f, i == 3 ? 3f : 2f, i - 3f, 1f);
+                red[i] = i <= 3 ? WaxParticleColor.Units : 0;
+                pool.Add(i);
+            }
+            p[7] = new Vector4(-2f, 6f, 0f, 1f);
+            p[8] = new Vector4(2f, 6f, 0f, 1f);
+            pool.Add(7);
+            pool.Add(8);
+            ColorSection(p, red, pool, Vector2.zero, out float rise);
+            Require(Mathf.Approximately(rise, 1f), "色境界の断面で既知の1mmの盛り上がりを測定できません。");
         }
     }
 }
