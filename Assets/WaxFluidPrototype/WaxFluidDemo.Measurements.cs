@@ -11,8 +11,10 @@ namespace Sealingwax.Prototype
         private string ReleaseReadiness => fluid.CanReleaseHead ? "離型の目安：到達" : "離型の目安：未到達";
         private float ReleaseThreshold => DoublePressActive ? 1f : fluid.HeadReleaseSolidFraction;
         private (float total, float? contact, float threshold)? lastReleaseSolidification;
-        private string ReleaseSolidification => $"全体固化 {fluid.SolidFraction:P1}（目安 {ReleaseThreshold:P0}）／"
-            + $"ヘッド接触層の固化 {fluid.HeadContactSolidFraction?.ToString("P1") ?? "—"}";
+        private readonly PanelText<(float total, float? contact, float threshold)> releaseSolidificationText = new();
+        private string ReleaseSolidification => releaseSolidificationText.Get(
+            (fluid.SolidFraction, fluid.HeadContactSolidFraction, ReleaseThreshold), static v =>
+                $"全体固化 {v.total:P1}（目安 {v.threshold:P0}）／ヘッド接触層の固化 {v.contact?.ToString("P1") ?? "—"}");
 
         private string WaxKindLabel => fluid.Kind switch
         {
@@ -90,8 +92,8 @@ namespace Sealingwax.Prototype
             DrawLabel(pressBeganAt < 0f ? "まだ押していません。"
                 : pressed ? releaseTimingText.Get((simulatedTime - pressBeganAt,
                     fullPressAt < 0f ? -1f : simulatedTime - fullPressAt),
-                    static v => $"押し始めから {v.elapsed:F2}秒／"
-                        + (v.wait < 0f ? "押し途中" : $"押し切り後の待ち時間 {v.wait:F2}秒"))
+                    static v => v.wait < 0f ? $"押し始めから {v.elapsed:F2}秒／押し途中"
+                        : $"押し始めから {v.elapsed:F2}秒／押し切り後の待ち時間 {v.wait:F2}秒")
                 : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
             if (pressed)
             {

@@ -316,7 +316,9 @@ namespace Sealingwax.Prototype
             {
                 for (int i = 0; i < Iterations; i++)
                 {
-                    RebuildGrid();
+                    // The first build can follow a reset or emission with a different count.
+                    // Each subsequent build follows an ApplyCorrection that cleared this grid.
+                    RebuildGrid(alreadyCleared: i > 0);
                     solver.Dispatch(calculateLambda, particleGroups, 1, 1);
                     solver.Dispatch(calculateCorrection, particleGroups, 1, 1);
                     solver.Dispatch(applyCorrection, particleGroups, 1, 1);
@@ -332,7 +334,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);
             solver.SetInt("_ColorExchangeEnabled", colorExchangeEnabled ? 1 : 0);
             solver.SetInt("_GlitterExchangeEnabled", glitterExchangeEnabled ? 1 : 0);
-            RebuildGrid();
+            RebuildGrid(alreadyCleared: true);
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
@@ -365,9 +367,9 @@ namespace Sealingwax.Prototype
             surfaceAnisotropyCurrent = true;
         }
 
-        private void RebuildGrid()
+        private void RebuildGrid(bool alreadyCleared = false)
         {
-            if (previousGridCount > 0)
+            if (!alreadyCleared && previousGridCount > 0)
             {
                 solver.SetInt("_PreviousGridCount", previousGridCount);
                 solver.Dispatch(clearGrid, previousGridGroups, 1, 1);

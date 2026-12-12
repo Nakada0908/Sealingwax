@@ -80,7 +80,7 @@ namespace Sealingwax.Prototype
                         return true;
                     }
                     var pose = airReadbackSample;
-                    airReadback.GetData<Vector4>().CopyTo(airPositionReadback);
+                    CopyParticleVectors(airReadback, airPositionReadback, pose.count);
                     TrappedAir.Sample(airPositionReadback.AsSpan(0, pose.count), GrooveWidth, false,
                         pose.height, pose.tilt, pose.offset);
                 }
@@ -97,7 +97,7 @@ namespace Sealingwax.Prototype
             airPositionReadback ??= new Vector4[Capacity];
             airReadbackSample = (Count, height, tilt, offset);
             airReadbackVersion = stateVersion;
-            airReadback = AsyncGPUReadback.Request(Positions);
+            airReadback = RequestParticleVectors(Positions, airReadbackSample.count);
             airReadbackPending = true;
             return true;
         }

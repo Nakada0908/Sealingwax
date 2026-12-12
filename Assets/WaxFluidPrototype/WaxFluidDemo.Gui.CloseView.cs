@@ -4,13 +4,24 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        private readonly PanelText<float> densityThresholdText = new();
+        private readonly PanelText<int> raymarchStepsText = new();
+        private readonly PanelText<float> blurStrengthText = new();
+        private readonly PanelText<float> blurRadiusText = new();
+        private readonly PanelText<float> edgeStrengthText = new();
+        private readonly PanelText<float> rimWidthText = new();
+        private readonly PanelText<float> rimStrengthText = new();
+        private readonly PanelText<int> curvatureIterationsText = new();
+        private readonly PanelText<float> depthRadiusScaleText = new();
+        private readonly PanelText<int> normalStepPixelsText = new();
+        private readonly PanelText<float> anisotropyStrengthText = new();
         private readonly PanelText<float> pressedSurfacePolishText = new();
 
         private void DrawCloseViewControls()
         {
             const float width = 640f;
             const float height = 490f;
-            float scale = Mathf.Min(1f, Screen.width / (width + 32f), Screen.height / (height + 32f));
+            float scale = Mathf.Min(1f, Mathf.Min(Screen.width / (width + 32f), Screen.height / (height + 32f)));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
             GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
@@ -76,15 +87,15 @@ namespace Sealingwax.Prototype
             float pressedSurfacePolish = densityRenderer.PressedSurfacePolish;
 
             GUILayout.BeginHorizontal();
-            DrawLabel($"密度しきい値 {threshold:F2}");
+            DrawLabel(densityThresholdText.Get(threshold, static v => $"密度しきい値 {v:F2}"));
             threshold = GUILayout.HorizontalSlider(threshold, WaxDensityFieldRenderer.MinThreshold, WaxDensityFieldRenderer.MaxThreshold);
-            DrawLabel($"レイマーチ {steps}ステップ");
+            DrawLabel(raymarchStepsText.Get(steps, static v => $"レイマーチ {v}ステップ"));
             steps = Mathf.RoundToInt(GUILayout.HorizontalSlider(steps, WaxDensityFieldRenderer.MinSteps, WaxDensityFieldRenderer.MaxSteps));
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            DrawLabel($"密度ぼかし強さ {strength:F2}");
+            DrawLabel(blurStrengthText.Get(strength, static v => $"密度ぼかし強さ {v:F2}"));
             strength = GUILayout.HorizontalSlider(strength, 0f, 1f);
-            DrawLabel($"密度ぼかし半径 {radius:F3} mm");
+            DrawLabel(blurRadiusText.Get(radius, static v => $"密度ぼかし半径 {v:F3} mm"));
             radius = GUILayout.HorizontalSlider(radius, WaxDensityFieldRenderer.MinBlurRadius, WaxDensityFieldRenderer.MaxBlurRadius);
             GUILayout.EndHorizontal();
             colorSmoothing = DrawTuningSlider(raymarchColorSmoothingText.Get(colorSmoothing,
@@ -97,7 +108,7 @@ namespace Sealingwax.Prototype
                 edgePreserving = !edgePreserving;
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && edgePreserving;
-            DrawLabel($"エッジ保持の強さ {edgeStrength:F2}");
+            DrawLabel(edgeStrengthText.Get(edgeStrength, static v => $"エッジ保持の強さ {v:F2}"));
             edgeStrength = GUILayout.HorizontalSlider(edgeStrength, 0f, 1f);
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
@@ -106,9 +117,9 @@ namespace Sealingwax.Prototype
             if (DrawButton(rimRounding ? "ふちの平滑化 オン" : "ふちの平滑化 オフ"))
                 rimRounding = !rimRounding;
             GUI.enabled &= rimRounding;
-            DrawLabel($"ふち幅 {rimWidth:F2} mm");
+            DrawLabel(rimWidthText.Get(rimWidth, static v => $"ふち幅 {v:F2} mm"));
             rimWidth = GUILayout.HorizontalSlider(rimWidth, WaxDensityFieldRenderer.MinRimWidth, WaxDensityFieldRenderer.MaxRimWidth);
-            DrawLabel($"ふちの強さ {rimStrength:F2}");
+            DrawLabel(rimStrengthText.Get(rimStrength, static v => $"ふちの強さ {v:F2}"));
             rimStrength = GUILayout.HorizontalSlider(rimStrength, 0f, 1f);
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
@@ -143,20 +154,20 @@ namespace Sealingwax.Prototype
         private void DrawSplattingControls()
         {
             GUILayout.BeginHorizontal();
-            DrawLabel($"曲率フロー {surfaceRenderer.CurvatureIterations}回");
+            DrawLabel(curvatureIterationsText.Get(surfaceRenderer.CurvatureIterations, static v => $"曲率フロー {v}回"));
             surfaceRenderer.CurvatureIterations = Mathf.RoundToInt(GUILayout.HorizontalSlider(
                 surfaceRenderer.CurvatureIterations, 0f, WaxFluidSurfaceRenderer.MaxCurvatureIterations));
-            DrawLabel($"深度半径 {surfaceRenderer.DepthRadiusScale:F2}倍");
+            DrawLabel(depthRadiusScaleText.Get(surfaceRenderer.DepthRadiusScale, static v => $"深度半径 {v:F2}倍"));
             surfaceRenderer.DepthRadiusScale = GUILayout.HorizontalSlider(
                 surfaceRenderer.DepthRadiusScale, 1f, WaxFluidSurfaceRenderer.MaxDepthRadiusScale);
-            DrawLabel($"法線間隔 {surfaceRenderer.NormalStepPixels}px（大きいほど滑らか）");
+            DrawLabel(normalStepPixelsText.Get(surfaceRenderer.NormalStepPixels, static v => $"法線間隔 {v}px（大きいほど滑らか）"));
             surfaceRenderer.NormalStepPixels = Mathf.RoundToInt(GUILayout.HorizontalSlider(
                 surfaceRenderer.NormalStepPixels, 1f, WaxFluidSurfaceRenderer.MaxNormalStepPixels));
             GUILayout.EndHorizontal();
             if (!ShowingCutBuffers)
             {
                 GUILayout.BeginHorizontal();
-                DrawLabel($"異方性 {surfaceRenderer.AnisotropyStrength:F2}（0で球）");
+                DrawLabel(anisotropyStrengthText.Get(surfaceRenderer.AnisotropyStrength, static v => $"異方性 {v:F2}（0で球）"));
                 surfaceRenderer.AnisotropyStrength = GUILayout.HorizontalSlider(surfaceRenderer.AnisotropyStrength, 0f, 1f);
                 GUILayout.EndHorizontal();
             }

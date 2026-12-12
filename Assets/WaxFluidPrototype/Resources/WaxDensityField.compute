@@ -10,6 +10,7 @@
 #pragma kernel BlurVolume
 #pragma kernel BlurVolumeBilateral
 #pragma kernel BlurVolumeBilateralRim
+#pragma kernel BlurVolumeBilateralRimFullCutoff WAX_FULL_CUTOFF
 #pragma kernel ProjectPressedShoulders
 #pragma kernel FitPressedShoulders
 #pragma kernel PolishPressedSurface
@@ -251,7 +252,8 @@ void SplatParticle(uint id)
         if (densityScale > 0.0)
             InterlockedAdd(_DensitySum[voxel], (uint)round(densityScale * density));
         InterlockedAdd(_ColorWeightSum[voxel], colorWeight);
-        InterlockedAdd(_RedWeightSum[voxel], (uint)round(colorWeight * red));
+        uint redWeight = (uint)round(colorWeight * red);
+        if (redWeight != 0u) InterlockedAdd(_RedWeightSum[voxel], redWeight);
     }
 #ifdef WAX_GLITTER
     SplatGlitter(particle.xyz, _GlitterUnits[id]);
@@ -319,27 +321,6 @@ uint ColumnIndex(uint2 column)
     return column.y * (uint)_VolumeSize.x + column.x;
 }
 
-[numthreads(8, 8, 1)]
-void ProjectFootprint(uint3 id : SV_DispatchThreadID)
-{
-    uint2 column = id.xy;
-    uint3 size = (uint3)_WaxGrid[1].xyz;
-    if (any(column >= size.xz)) return;
-
-    // Any dense layer covers the column, including the wax below a recessed imprint.
-    float covered = 0.0;
-    [loop]
-    for (uint y = 0; y < size.y; y++)
-    {
-        if (_BlurInput.Load(int4(column.x, y, column.y, 0)).r >= _FootprintThreshold)
-        {
-            covered = 1.0;
-            break;
-        }
-    }
-    _WaxFootprint[ColumnIndex(column)] = covered;
-}
-
 float RimWidthInVoxels()
 {
     return max(1.0, _RimWidth / _WaxGrid[0].w);
@@ -355,22 +336,8 @@ float RimPolishEnd()
     return _RimWidth + 1.125;
 }
 
-[numthreads(8, 8, 1)]
-void BuildRimMask(uint3 id : SV_DispatchThreadID)
+float EdgeSearchReach()
 {
-    uint2 column = id.xy;
-    int2 size = (int2)_WaxGrid[1].xz;
-    if (any(column >= (uint2)size)) return;
-
-    uint index = ColumnIndex(column);
-    uint address = 4u * index;
-    if (_WaxFootprint[index] == 0.0)
-    {
-        // Put the boundary halfway between adjacent wax and air column centers.
-        _WaxEdgeDistances.Store(address, asuint(-0.5));
-        return;
-    }
-
     float width = RimWidthInVoxels();
     // Leave an extra voxel at the inner edge for the raymarch's bilinear lookup.
     if (_PenRimWidth > 0.0)
@@ -381,26 +348,81 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
         width = max(width, (RimPolishEnd() + ShoulderFeather) / _WaxGrid[0].w);
     if (_RimProfileRadius > 0.0)
         width = max(width, (RimBlurGuard + RimBlurFeather) / _WaxGrid[0].w);
-    float reach = width + 0.5;
-    float nearestSquared = reach * reach;
-    int radius = (int)floor(reach);
-    // Find the nearest air column in a bounded 2D neighborhood. The active grid has an air border.
-    int2 lo = max(0, (int2)column - radius);
-    int2 hi = min(size - 1, (int2)column + radius);
-    [loop]
-    for (int z = lo.y; z <= hi.y; z++)
+    return width + 0.5;
+}
+
+// One group per Z row. The group width must cover DensityPass.VolumeWidth.
+groupshared uint coveredRow[128];
+
+[numthreads(128, 1, 1)]
+void ProjectFootprint(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    bool inBounds = all(column < size.xz);
+    uint covered = 0u;
+    if (inBounds)
     {
-        int dz = z - (int)column.y;
+        // Include wax below a recessed imprint. Every lane must reach the barrier.
         [loop]
-        for (int x = lo.x; x <= hi.x; x++)
+        for (uint y = 0; y < size.y; y++)
         {
-            int dx = x - (int)column.x;
-            float distanceSquared = dx * dx + dz * dz;
-            if (distanceSquared < nearestSquared && _WaxFootprint[ColumnIndex(uint2(x, z))] == 0.0)
-                nearestSquared = distanceSquared;
+            if (_BlurInput.Load(int4(column.x, y, column.y, 0)).r >= _FootprintThreshold)
+            {
+                covered = 1u;
+                break;
+            }
         }
     }
-    _WaxEdgeDistances.Store(address, asuint(sqrt(nearestSquared) - 0.5));
+    coveredRow[column.x] = covered;
+    GroupMemoryBarrierWithGroupSync();
+    if (!inBounds) return;
+    if (covered == 0u)
+    {
+        _WaxFootprint[ColumnIndex(column)] = 0.0;
+        return;
+    }
+
+    // First minimize dx^2 within the row. Zero still identifies air columns.
+    float reach = EdgeSearchReach();
+    int radius = (int)floor(reach);
+    int lo = max(0, (int)column.x - radius);
+    int hi = min((int)size.x - 1, (int)column.x + radius);
+    float nearestSquared = reach * reach;
+    [loop]
+    for (int x = lo; x <= hi; x++)
+    {
+        int dx = x - (int)column.x;
+        if (coveredRow[x] == 0u) nearestSquared = min(nearestSquared, (float)(dx * dx));
+    }
+    _WaxFootprint[ColumnIndex(column)] = nearestSquared;
+}
+
+[numthreads(8, 8, 1)]
+void BuildRimMask(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint2 size = (uint2)_WaxGrid[1].xz;
+    if (any(column >= size)) return;
+
+    uint index = ColumnIndex(column);
+    float nearestSquared = _WaxFootprint[index];
+    if (nearestSquared > 0.0)
+    {
+        // min_z(min_x(dx^2) + dz^2) gives the same capped Euclidean distance as
+        // the full square search, including holes and the half-voxel boundary.
+        int radius = (int)floor(EdgeSearchReach());
+        int lo = max(0, (int)column.y - radius);
+        int hi = min((int)size.y - 1, (int)column.y + radius);
+        [loop]
+        for (int z = lo; z <= hi; z++)
+        {
+            int dz = z - (int)column.y;
+            float rowSquared = _WaxFootprint[ColumnIndex(uint2(column.x, z))];
+            nearestSquared = min(nearestSquared, rowSquared + dz * dz);
+        }
+    }
+    _WaxEdgeDistances.Store(4u * index, asuint(sqrt(nearestSquared) - 0.5));
 }
 
 float3 ReadBlurInput(float3 voxelCenter, float3 size)
@@ -425,23 +447,44 @@ float3 FilterIsotropic(float3 voxelCenter, float3 size, float3 center, float3 st
     return float3(density, colorWeights);
 }
 
-float3 BlendBlur(float3 voxelCenter, float3 size, float3 center, float3 filtered, float2 outerColors)
+float2 ReadColorPair(float3 voxelCenter, float3 size)
+{
+    float distanceInVoxels = _ColorFilterOffset / _WaxGrid[0].w;
+    float3 offset = _BlurAxis * distanceInVoxels;
+    // The nominal 1.125 mm offset is exactly three voxels. Integer loads avoid
+    // trilinear filtering at texel centers. Coarser grids can still need interpolation.
+    [branch]
+    if (distanceInVoxels == floor(distanceInVoxels))
+    {
+        int3 voxel = (int3)voxelCenter;
+        int3 delta = (int3)offset;
+        return _BlurInput.Load(int4(max(0, voxel - delta), 0)).gb
+            + _BlurInput.Load(int4(min((int3)size - 1, voxel + delta), 0)).gb;
+    }
+    return ReadBlurInput(voxelCenter - offset, size).gb + ReadBlurInput(voxelCenter + offset, size).gb;
+}
+
+float3 BlendBlur(float3 voxelCenter, float3 size, float3 center, float3 filtered, float2 outerColors, float radius)
 {
     float3 result = lerp(center, filtered, _BlurStrength);
     // Filter the two masses before taking their ratio. The spatial footprint of this
     // filter is in millimeters and independent of the density and relief controls.
+#ifndef WAX_FULL_CUTOFF
     [branch]
-    if (_ColorCutoff > 0.0)
-    {
-        // The default color footprint shares the density filter's outer taps.
-        [branch]
-        if (_ColorFilterOffset != _BlurRadius)
-        {
-            float3 offset = _BlurAxis * (_ColorFilterOffset / _WaxGrid[0].w);
-            outerColors = ReadBlurInput(voxelCenter - offset, size).gb + ReadBlurInput(voxelCenter + offset, size).gb;
-        }
-        result.gb = lerp(result.gb, 0.5 * center.gb + 0.25 * outerColors, _ColorCutoff);
-    }
+    if (_ColorCutoff <= 0.0) return result;
+#endif
+    // The protected rim can share the outer taps even when the interior radius differs.
+    [branch]
+    if (_ColorFilterOffset != radius)
+        outerColors = ReadColorPair(voxelCenter, size);
+    float2 color = 0.5 * center.gb + 0.25 * outerColors;
+#ifdef WAX_FULL_CUTOFF
+    // At cutoff one the bilateral color accumulation never contributes.
+    // Let the compiler eliminate it (including the inner taps' G/B channels).
+    result.gb = color;
+#else
+    result.gb = lerp(result.gb, color, _ColorCutoff);
+#endif
     return result;
 }
 
@@ -458,7 +501,7 @@ void BlurVolume(uint3 voxel : SV_DispatchThreadID)
     float2 outerColors = 0.0;
     [branch]
     if (_BlurStrength > 0.0) filtered = FilterIsotropic(voxelCenter, size, center.rgb, stepAxis, outerColors);
-    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), 0.0);
+    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors, _BlurRadius), 0.0);
 }
 
 float3 FilterBilateral(float3 voxelCenter, float3 size, float3 center, float3 stepAxis, float rimBlend, out float2 outerColors)
@@ -512,7 +555,7 @@ void WriteBilateralBlur(uint3 voxel, float3 size, float rimBlend, float radius)
         filtered = FilterIsotropic(voxelCenter, size, center.rgb, stepAxis, outerColors);
     else
         filtered = FilterBilateral(voxelCenter, size, center.rgb, stepAxis, rimBlend, outerColors);
-    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors), 0.0);
+    _WaxDensityVolume[voxel] = float4(BlendBlur(voxelCenter, size, center.rgb, filtered, outerColors, radius), 0.0);
 }
 
 [numthreads(4, 4, 4)]
@@ -529,7 +572,11 @@ float StampLocalX(float gridX, float4 grid)
 }
 
 [numthreads(4, 4, 4)]
+#ifdef WAX_FULL_CUTOFF
+void BlurVolumeBilateralRimFullCutoff(uint3 voxel : SV_DispatchThreadID)
+#else
 void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
+#endif
 {
     float3 size = _WaxGrid[1].xyz;
     if (any(voxel >= (uint3)size)) return;

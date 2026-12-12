@@ -1,3 +1,4 @@
+using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -27,6 +28,14 @@ namespace Sealingwax.Prototype
         internal float? HeadContactSolidFraction => HasHeadContactSample && HeadContactCount > 0
             ? HeadContactSolidCount / (float)HeadContactCount : null;
 
+        // Positions and thermal state are float4 buffers with spare double-press capacity.
+        // Use the submitted count for both the transfer and the copy, even during emission.
+        private static AsyncGPUReadbackRequest RequestParticleVectors(ComputeBuffer buffer, int count)
+            => AsyncGPUReadback.Request(buffer, count * 4 * sizeof(float), 0);
+
+        private static void CopyParticleVectors(AsyncGPUReadbackRequest request, Vector4[] destination, int count)
+            => NativeArray<Vector4>.Copy(request.GetData<Vector4>(), destination, count);
+
         // Like color totals, sample the active prefix without synchronizing the running GPU each frame.
         internal void UpdateThermalSummary(bool measureHeadContact = false)
         {
@@ -43,13 +52,13 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        thermalReadbackRequest.GetData<Vector4>().CopyTo(thermalReadback);
+                        CopyParticleVectors(thermalReadbackRequest, thermalReadback, thermalReadbackCount);
                         SummarizeThermalState(thermalReadbackCount);
                         headContactPose = null;
                         if (measureHeadContact && headContactReadbackPose.HasValue
                             && headContactReadbackPose == CurrentHeadContactPose)
                         {
-                            headContactReadbackRequest.GetData<Vector4>().CopyTo(headContactPositions);
+                            CopyParticleVectors(headContactReadbackRequest, headContactPositions, thermalReadbackCount);
                             SummarizeHeadContact(thermalReadbackCount, headContactReadbackPose.Value);
                         }
                     }
@@ -63,13 +72,13 @@ namespace Sealingwax.Prototype
             {
                 thermalReadbackCount = Count;
                 thermalReadbackVersion = stateVersion;
-                thermalReadbackRequest = AsyncGPUReadback.Request(ThermalState);
+                thermalReadbackRequest = RequestParticleVectors(ThermalState, thermalReadbackCount);
                 headContactReadbackPose = measureHeadContact ? CurrentHeadContactPose : null;
                 if (headContactReadbackPose.HasValue)
                 {
                     // Queue the pose, positions and phase data at the same solver step.
                     headContactPositions ??= new Vector4[Capacity];
-                    headContactReadbackRequest = AsyncGPUReadback.Request(Positions);
+                    headContactReadbackRequest = RequestParticleVectors(Positions, thermalReadbackCount);
                 }
                 thermalReadbackPending = true;
             }
