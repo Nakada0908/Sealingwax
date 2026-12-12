@@ -26,6 +26,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_SpoonActive", 0);
             solver.SetInt("_StirrerActive", 0);
             ResetPourCount();
+            ResetBaseTemperature(HasPouredInitialState ? pouredBaseRise : null);
             if (HasPouredInitialState)
             {
                 SetActiveCount(pouredInitialPositions.Length);
@@ -61,7 +62,7 @@ namespace Sealingwax.Prototype
             ResetBubbles(HasPouredInitialState ? pouredInitialBubbles : null);
         }
 
-        internal void ResetMelting()
+        internal void ResetMelting(bool keepBaseHeat = false)
         {
             if (WaxBeadMelting.MaximumParticles > Capacity)
             {
@@ -81,6 +82,8 @@ namespace Sealingwax.Prototype
             pouredInitialGlitter = null;
             pouredInitialThermalState = null;
             pouredInitialBubbles = null;
+            pouredBaseRise = null;
+            if (!keepBaseHeat) ResetBaseTemperature();
             SetActiveCount(0);
             HasGlitter = false;
             ExpectedRedUnits = 0;
@@ -123,6 +126,7 @@ namespace Sealingwax.Prototype
                 pouredInitialColors[i] = WaxParticleColor.Units;
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
+            pouredBaseRise = null;
             IsSolidificationTrial = true;
             IsTrappedAirTrial = false;
             Reset();
@@ -258,6 +262,9 @@ namespace Sealingwax.Prototype
             pouredInitialColors = colors;
             pouredInitialGlitter = glitter;
             pouredInitialThermalState = thermal;
+            // Replay the warmed base at the same instant as the captured wax.
+            ReadBaseTemperature();
+            pouredBaseRise = baseRiseReadback[0];
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             return true;

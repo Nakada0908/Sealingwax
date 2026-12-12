@@ -45,6 +45,8 @@ namespace Sealingwax.Prototype
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
             thermalNeighbors = new ComputeBuffer(Capacity, sizeof(float) * 2);
             temperatureDeltas = new ComputeBuffer(Capacity, sizeof(float));
+            baseTemperatureRise = new ComputeBuffer(1, sizeof(float));
+            baseHeat = new ComputeBuffer(1, sizeof(int));
             backgroundPourXZ = new ComputeBuffer(BackgroundParticles, sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
@@ -63,9 +65,15 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_Step", StepSeconds);
             solver.SetFloat("_Gravity", 180f);
             solver.SetFloat("_AmbientTemperature", WaxThermalModel.AmbientTemperature);
-            // 仮: ヘッドと土台は大きな熱容量を持つ室温の熱浴として近似する。
+            // ヘッドは室温固定。台の入熱は粒子の熱容量を単位に集計する。
             solver.SetFloat("_HeadTemperature", WaxThermalModel.AmbientTemperature);
-            solver.SetFloat("_BaseTemperature", WaxThermalModel.AmbientTemperature);
+            solver.SetFloat("_BaseHeatScale", WaxThermalModel.BaseHeatScale);
+            solver.SetInt("_BaseHeatLimit", int.MaxValue / Capacity);
+            SetBaseThermal(BaseInitialTemperature, BaseCapacityRatio, BaseCooling);
+            solver.SetFloat("_FreshSlowOffset", WaxThermalModel.FreshSlowOffset);
+            solver.SetFloat("_FreshHotOffset", WaxThermalModel.FreshHotOffset);
+            solver.SetFloat("_FreshAirFactor", WaxThermalModel.FreshAirFactor);
+            solver.SetFloat("_FreshBaseFactor", WaxThermalModel.FreshBaseFactor);
             solver.SetFloat("_LegacyAirExchange", WaxThermalModel.LegacyAirExchange);
             solver.SetFloat("_SpoonExchange", WaxThermalModel.SpoonExchange);
             solver.SetFloat("_ReheatHeadExchange", WaxThermalModel.DefaultHeadExchange);
@@ -113,7 +121,10 @@ namespace Sealingwax.Prototype
             conductHeat = Bind("ConductHeat", ("_Positions", Positions), ("_CellHeads", cellHeads),
                 ("_Next", next), ("_ThermalNeighbors", thermalNeighbors), ("_TemperatureDeltas", temperatureDeltas));
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState),
-                ("_Viscosity", viscosity), ("_Velocities", velocities), ("_TemperatureDeltas", temperatureDeltas));
+                ("_Viscosity", viscosity), ("_Velocities", velocities), ("_TemperatureDeltas", temperatureDeltas),
+                ("_BaseTemperatureRise", baseTemperatureRise), ("_BaseHeat", baseHeat));
+            updateBaseTemperature = Bind("UpdateBaseTemperature", ("_BaseTemperatureRise", baseTemperatureRise),
+                ("_BaseHeat", baseHeat));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
@@ -139,7 +150,8 @@ namespace Sealingwax.Prototype
             }
             if (thermalReadbackPending)
             {
-                if (!thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();
+                if (!baseReadbackRequest.done) baseReadbackRequest.WaitForCompletion();
+                if (thermalReadbackCount > 0 && !thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();
                 if (headContactReadbackPose.HasValue && !headContactReadbackRequest.done)
                     headContactReadbackRequest.WaitForCompletion();
                 thermalReadbackPending = false;
@@ -177,6 +189,8 @@ namespace Sealingwax.Prototype
             viscosity?.Release();
             thermalNeighbors?.Release();
             temperatureDeltas?.Release();
+            baseTemperatureRise?.Release();
+            baseHeat?.Release();
             backgroundPourXZ?.Release();
 
             if (solver != null)

@@ -28,6 +28,10 @@ namespace Sealingwax.Prototype
             Require(fluid.FreshPourCooling && fluid.HeatConduction == 0f, "初期設定が注いだ後の冷却緩和のみではありません。");
             CheckFreshCooling(fluid);
             CheckMountedCooling(fluid);
+            CheckBaseExchange(fluid);
+            float marble = CheckWorkTime(fluid, WaxBaseKind.Marble);
+            float silicone = CheckWorkTime(fluid, WaxBaseKind.SiliconeMat);
+            Require(marble < silicone, "12粒子滴が大理石で先に固まりません。");
             // 伝導を切った直後に前回の差分を再利用していないことも確認する。
             foreach (float lambda in new[] { 0f, 0.5f, 1f, 0f })
             {
@@ -35,7 +39,7 @@ namespace Sealingwax.Prototype
                 CheckConduction(fluid, lambda, false);
             }
             foreach (float lambda in new[] { 0f, 0.5f, 1f }) ObserveHeaterEdge(fluid, lambda);
-            Debug.Log("[15] PASS 流出後の冷却緩和の継続と床摩擦の復帰、接触・照射の優先、固液・スプーン内の対称伝導と領域分離。");
+            Debug.Log("[15] PASS 流出後の冷却緩和の継続と床摩擦の復帰、接触・照射の優先、固液・スプーン内の対称伝導と領域分離、蝋＋台の熱収支と作業時間。");
         }
 
         private static void CheckFreshCooling(WaxFluidSimulation fluid)
@@ -67,9 +71,13 @@ namespace Sealingwax.Prototype
                 float fresh = MeasuredCoolingRate(before, ReadTemperature(fluid));
                 var velocity = new Vector4[1];
                 fluid.ReleaseCheckVelocities.GetData(velocity, 0, 0, 1);
-                string report = $"[15] 飛行中 {air:F3}/秒、流出2秒後の{tray}密着時 {fresh:F3}/秒、w={velocity[0].w:F2}";
+                // Tenacious: fully exposed, cold tray, 5–15°C above melt.
+                float hot = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(75f, 85f, before));
+                float expected = 0.11f * Mathf.Lerp(0.30f, 1f, hot)
+                    + (tray == WaxBaseKind.Marble ? 0.15f : 0.09f) * Mathf.Lerp(0.09f, 1f, hot);
+                string report = $"[15] 飛行中 {air:F3}/秒、流出2秒後の{tray}密着時 {fresh:F3}/秒（期待 {expected:F3}）、w={velocity[0].w:F2}";
                 Require(velocity[0].w == -timer[0].w
-                    && Mathf.Abs(fresh - (tray == WaxBaseKind.Marble ? 0.22f : 0.18f)) <= 0.005f, report);
+                    && Mathf.Abs(fresh - expected) <= 0.005f, report);
                 Debug.Log(report);
 
                 // x=6 は溝の外。照射中は非照射側も含め通常の経路と比較する。
@@ -101,6 +109,93 @@ namespace Sealingwax.Prototype
             fluid.Step(true, Raised, 0f);
             float rate = MeasuredCoolingRate(50f, ReadTemperature(fluid));
             Require(Mathf.Abs(rate - fluid.AirCooling) <= 0.005f, "二度押し中に冷却緩和が働いています。");
+        }
+
+        private static void CheckBaseExchange(WaxFluidSimulation fluid)
+        {
+            // E=0 の最初の1ステップ。全粒子で接触率が同じなので対称伝導後も
+            // 平均温度を解析積分できる。台単独の放熱を切り、外気分だけ収支から除く。
+            const int count = 128;
+            const float room = WaxThermalModel.AmbientTemperature;
+            var points = new Vector4[count];
+            var states = new Vector4[count];
+            for (int i = 0; i < count; i++)
+                points[i] = new Vector4((i % 16 - 8) * WaxFluidSimulation.Spacing, Radius,
+                    (i / 16 - 4) * WaxFluidSimulation.Spacing, 1f);
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            foreach (float start in new[] { room, 70f })
+            foreach (float lambda in new[] { 0f, 0.5f, 1f })
+            {
+                fluid.SetBaseThermal(start, WaxThermalModel.DefaultBaseCapacityRatio, 0f);
+                fluid.ResetMelting();
+                fluid.SetHeatTransfer(false, lambda);
+                Require(fluid.ReadBaseTemperature() == start && fluid.TryAppendParticles(points, count),
+                    "台の熱収支試験を初期化できません。");
+                for (int i = 0; i < count; i++)
+                    states[i] = new Vector4(i % 2 == 0 ? 35f : 85f, 1f, i % 2 == 0 ? 1f : 0f, 0f);
+                fluid.ThermalState.SetData(states);
+                fluid.Step(false, Raised, 0f);
+                fluid.ThermalState.GetData(states, 0, 0, count);
+                double rate = fluid.BulkCooling + fluid.MarbleExchange;
+                double target = (room * fluid.BulkCooling + start * fluid.MarbleExchange) / rate;
+                double mean = target + (60 - target) * (1 - Math.Exp(-rate * Dt)) / (rate * Dt);
+                double airLoss = count * fluid.BulkCooling * Dt * (mean - room);
+                double waxChange = 0;
+                foreach (Vector4 state in states) waxChange += state.x - 60.0;
+                float after = fluid.ReadBaseTemperature();
+                double trayChange = (after - start) * fluid.BaseCapacityRatio * WaxBeadMelting.MaximumParticles;
+                double error = waxChange + trayChange + airLoss;
+                // Includes single-precision readback of 70°C times the full tray capacity.
+                Require(Math.Abs(error) < 0.05 && (after - start) * (60f - start) > 0f,
+                    $"蝋＋台の熱収支が不正です（差 {error:F5} 粒子・℃）。");
+                Require(fluid.CapturePouredWax(), "台の予熱を保存できません。");
+                fluid.Step(false, Raised, 0f);
+                fluid.Reset();
+                Require(fluid.ReadBaseTemperature() == after, "押印の再実行で台の温度が変わりました。");
+                fluid.ResetMelting(keepBaseHeat: true);
+                fluid.Step(false, Raised, 0f);
+                Require(fluid.ReadBaseTemperature() == after, "次の仕込みで台の余熱が消えたか、入熱が重複しました。");
+                Debug.Log($"[15] λ={lambda:F1} 蝋＋台の収支差 {error:F5} 粒子・℃、台 {start:F2}→{after:F5}℃");
+            }
+            fluid.SetBaseThermal(45f, WaxThermalModel.DefaultBaseCapacityRatio, WaxThermalModel.DefaultBaseCooling);
+            for (int i = 0; i < Mathf.RoundToInt(1f / Dt); i++) fluid.Step(false, Raised, 0f);
+            Require(Mathf.Abs(fluid.ReadBaseTemperature() - (room + (45f - room) * Mathf.Exp(-fluid.BaseCooling))) < 0.001f,
+                "蝋がないときの台の放熱が不正です。");
+            fluid.SetBaseThermal(WaxThermalModel.DefaultBaseTemperature, fluid.BaseCapacityRatio, fluid.BaseCooling);
+            fluid.SetHeatTransfer(true, 0f);
+        }
+
+        private static float CheckWorkTime(WaxFluidSimulation fluid, WaxBaseKind kind)
+        {
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            fluid.SetBaseKind(kind);
+            fluid.SetSpoonTemperature(fluid.TemperatureLimit);
+            var positions = new Vector4[12];
+            EmitDrop(fluid, positions, 0f, WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit));
+            int landed = -1;
+            float first = -1f;
+            for (int step = 1; step <= WaxHeadReleaseChecks.MaximumWaitSteps; step++)
+            {
+                fluid.Step(false, Raised, 0f);
+                if (landed < 0)
+                {
+                    fluid.Positions.GetData(positions, 0, 0, positions.Length);
+                    if (Array.Exists(positions, p => p.w >= 0.5f && p.y <= Radius + 0.001f)) landed = step;
+                    Require(step * Dt < 1.5f, "12粒子滴が着地しません。");
+                }
+                if (landed < 0 || (step - landed) % WaxHeadReleaseChecks.SweepSampleSteps != 0) continue;
+                fluid.ReadThermalSummary();
+                float time = (step - landed) * Dt;
+                if (first < 0f && fluid.SolidCount > 0) first = time;
+                if (fluid.SolidCount != positions.Length) continue;
+                Debug.Log($"[15] Tenacious/{kind} 12粒子、着地から初固化 {first:F2}秒、全固化 {time:F2}秒、"
+                    + $"台 {fluid.BaseInitialTemperature:F2}→{fluid.BaseTemperature:F4}℃");
+                Require(first >= 9f && first <= (kind == WaxBaseKind.Marble ? 11f : 13f)
+                    && fluid.BaseTemperature > fluid.BaseInitialTemperature, "作業時間または台の受熱が想定外です。");
+                return first;
+            }
+            throw new InvalidOperationException("12粒子滴が全固化しません。");
         }
 
         private static void CheckConduction(WaxFluidSimulation fluid, float lambda, bool equal)
@@ -230,6 +325,8 @@ namespace Sealingwax.Prototype
                 Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, hot), "比較用の1.5gを準備できません。");
             for (int i = 0; i < Mathf.RoundToInt(1f / Dt); i++) fluid.Step(false, Raised, 0f);
 
+            float baseBefore = fluid.ReadBaseTemperature();
+            Require(baseBefore == WaxThermalModel.DefaultBaseTemperature, "流出前に台の温度が変化しています。");
             // 傾け始めから4秒間。流出群の初固化には飛沫も含め、幅は11-1の主プールだけで測る。
             int sample = Mathf.RoundToInt(0.1f / Dt);
             int pourSteps = Mathf.RoundToInt(4f / Dt);
@@ -273,6 +370,8 @@ namespace Sealingwax.Prototype
             }
             Require(fluid.CapturePouredWax(), "比較用の蝋が流出しません。");
             fluid.Reset();
+            float baseAfter = fluid.ReadBaseTemperature();
+            Require(baseAfter > baseBefore, "押印への切り替えで台の受熱を確認できません。");
             float atStart = fluid.SolidFraction;
             float initial = fluid.Temperature;
             const float gap = WaxFluidSimulation.RimPressGap;
@@ -292,6 +391,7 @@ namespace Sealingwax.Prototype
             fluid.ReadThermalSummary(true);
             float atPress = fluid.SolidFraction;
             float wait = float.NaN;
+            float baseAtRelease = float.NaN;
             string release = "";
             int hold = 0;
             while (true)
@@ -302,6 +402,7 @@ namespace Sealingwax.Prototype
                     Require(fluid.SolidCount == fluid.Count || (fluid.SolidFraction >= 0.98f
                         && fluid.HeadContactSolidFraction == 1f), "未固化のまま離型可能になりました。");
                     wait = hold * Dt;
+                    baseAtRelease = fluid.BaseTemperature;
                     release = $"全体 {fluid.SolidFraction:P2}、接触層 {fluid.HeadContactSolidCount}/{fluid.HeadContactCount}";
                 }
                 if (fluid.SolidCount == fluid.Count) break;
@@ -313,6 +414,8 @@ namespace Sealingwax.Prototype
             Require(fluid.CanReleaseHead, "全固化後に離型できません。");
             Debug.Log($"[15] {fluid.Kind}/{fluid.BaseKind} 冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒 "
                 + $"仕込み1.5g {hot:F2}℃、傾け始めから流出 {firstOut:F2}秒、着地 {landed:F2}秒、初固化 {firstSolid:F2}秒、"
+                + $"台（容量比 {fluid.BaseCapacityRatio:F2}、放熱 {fluid.BaseCooling:F3}/秒）流出前→押し始め→離型可 "
+                + $"{baseBefore:F2}→{baseAfter:F2}→{baseAtRelease:F2}℃、"
                 + $"4秒で押し始め {fluid.Count}粒子 {initial:F2}℃、主プール幅 X/Z {widthX:F2}/{widthZ:F2}mm、"
                 + $"押し始め→押し切り固化率 {atStart:P2}→{atPress:P2}、押し切りから離型可 {wait:F2}秒（{release}）、全固化 {hold * Dt:F2}秒");
         }

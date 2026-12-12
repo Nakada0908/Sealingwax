@@ -24,13 +24,21 @@ namespace Sealingwax.Prototype
         internal const float DefaultAirCooling = 0.15f;
         internal const float DefaultBulkCooling = 0.07f;
         internal const float DefaultMarbleExchange = 0.15f;
+        // 22: 一様な台。熱容量は1仕込み (1.5g) の蝋に対する比。放熱は室温との差に比例。
+        internal const float DefaultBaseTemperature = 25f;
+        internal const float DefaultBaseCapacityRatio = 1f;
+        internal const float DefaultBaseCooling = 0.025f;
+        internal const float BaseHeatScale = 65536f; // 1粒子を1℃冷やした熱量の固定小数点表現。
         internal const float ReheatMarbleExchange = 0.70f;
         internal const float DefaultSiliconeMatExchange = 0.09f;
         internal const float DefaultHeadExchange = 0.80f;
-        // 縁を越えてからヘッドが近づくまで冷却を緩める。床摩擦の緩和だけが1.5秒間。内部・ヘッドは通常のまま。
+        // 実際に縁を越えた液体だけ、融点付近で冷却を緩める。高温時の接触係数は通常と同じ。
+        // 融点+5～+15℃で通常の流出時の係数に滑らかに戻す。床摩擦の緩和は独立に1.5秒間。
         internal const float FreshAirCooling = 0.11f;
-        internal const float FreshMarbleExchange = 0.11f;
-        internal const float FreshSiliconeMatExchange = 0.07f;
+        internal const float FreshSlowOffset = 5f;
+        internal const float FreshHotOffset = 15f;
+        internal const float FreshAirFactor = 0.30f;
+        internal const float FreshBaseFactor = 0.09f;
         internal const float MinimumCoolingRate = 0.01f;
         internal const float MaximumCoolingRate = 2f;
         internal const float SpoonExchange = 1f;

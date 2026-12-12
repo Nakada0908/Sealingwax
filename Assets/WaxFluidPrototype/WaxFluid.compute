@@ -11,6 +11,7 @@
 #pragma kernel SampleThermalNeighbors
 #pragma kernel ConductHeat
 #pragma kernel UpdateTemperature
+#pragma kernel UpdateBaseTemperature
 #pragma kernel MoveSpoon
 #pragma kernel ExchangeColors
 #pragma kernel CommitParticles
@@ -43,6 +44,9 @@ RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
 RWStructuredBuffer<float2> _ThermalNeighbors; // x = old temperature, y = same-region weight sum
 RWStructuredBuffer<float> _TemperatureDeltas;
+// One uniform base. Store the rise above room temperature so tiny drops can warm it.
+RWStructuredBuffer<float> _BaseTemperatureRise;
+RWStructuredBuffer<int> _BaseHeat;
 RWStructuredBuffer<float2> _BackgroundPourXZ; // Background tail, indexed after the mounted part.
 
 // Each principal axis stores its direction in xyz and the change from unit radius in w.
@@ -79,7 +83,10 @@ float _TemperatureLimit;
 int _DebugHotParticleCount;
 float _SpoonTemperature;
 float _HeadTemperature;
-float _BaseTemperature;
+float _BaseHeatScale;
+float _BaseHeatCapacity;
+float _BaseCooling;
+int _BaseHeatLimit;
 float _LegacyAirExchange;
 float _AirCooling;
 float _BulkCooling;
@@ -88,7 +95,10 @@ float _HeadExchange;
 float _BaseExchange;
 int _FreshPourCooling;
 float _FreshAirCooling;
-float _FreshBaseExchange;
+float _FreshSlowOffset;
+float _FreshHotOffset;
+float _FreshAirFactor;
+float _FreshBaseFactor;
 float _HeatConduction;
 float _ReheatHeadExchange;
 float _ReheatBaseExchange;
@@ -680,6 +690,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float4 thermal = _ThermalState[id];
     // At λ = 0 both passes are skipped. Never reuse the preceding step's delta.
     if (_HeatConduction > 0.0) thermal.x += _TemperatureDeltas[id];
+    const uint baseIndex = 0; // Uniform across the entire contact surface.
+    float baseTemperature = _AmbientTemperature + _BaseTemperatureRise[baseIndex];
+    float trayRate = 0.0;
     float rate = _LegacyAirExchange;
     float weightedTemperature = _AmbientTemperature * rate;
     if (contained)
@@ -706,6 +719,10 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
             && headGap >= _ThermalContactRange && _MountedPartCount == 0
             && _ReheatSide == 0 && _EmbossHeat.x == 0.0;
         float trayGap = max(0.0, position.y - (_DomainMin.y + _Radius));
+        // Prototype of the slower heat loss near setting. Blending by superheat
+        // keeps the hot spreading stage and the slip timer independent of this change.
+        float hot = fresh ? smoothstep(_FreshSlowOffset, _FreshHotOffset,
+            thermal.x - _RemeltingTemperature) : 1.0;
         if (reheating)
         {
             rate += _ReheatExchange;
@@ -716,14 +733,15 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
             // The previous viscosity pass measured exposure at these positions. Fresh particles
             // use bulk cooling for one step while the solver builds their neighborhood.
             rate = lerp(_BulkCooling, fresh ? _FreshAirCooling : _AirCooling, thermal.w);
+            rate *= lerp(_FreshAirFactor, 1.0, hot);
             weightedTemperature = _AmbientTemperature * rate;
         }
         //通常の土台冷却は接触層に限定する。温め直しは従来の加熱条件を保つ。
         float trayRange = reheating ? _ThermalContactRange : _Spacing;
-        float trayRate = saturate(1.0 - trayGap / trayRange)
-            * (reheating ? _ReheatBaseExchange : (fresh ? _FreshBaseExchange : _BaseExchange));
+        trayRate = saturate(1.0 - trayGap / trayRange)
+            * (reheating ? _ReheatBaseExchange : _BaseExchange * lerp(_FreshBaseFactor, 1.0, hot));
         rate += trayRate;
-        weightedTemperature += trayRate * _BaseTemperature;
+        weightedTemperature += trayRate * baseTemperature;
         float headRate = saturate(1.0 - headGap / _ThermalContactRange)
             * (reheating ? _ReheatHeadExchange : _HeadExchange);
         rate += headRate;
@@ -734,6 +752,17 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
     float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;
     float temperature = min(limit, target + (thermal.x - target) * exp(-rate * _Step));
+    if (trayRate > 0.0)
+    {
+        // Integral of k_base * (T(t) - T_base) over this step, excluding air,
+        // heater and head losses. Expand 1 - (1 - exp(-x))/x near zero (x < 0.06).
+        float x = rate * _Step;
+        float mean = thermal.x + (target - thermal.x) * x * (0.5 - x * (1.0 / 6.0 - x / 24.0));
+        float heat = (mean - baseTemperature) * trayRate * _Step;
+        // Also bound debug temperatures. Sum of absolute values fits a signed int.
+        int units = (int)clamp(round(heat * _BaseHeatScale), -(float)_BaseHeatLimit, (float)_BaseHeatLimit);
+        InterlockedAdd(_BaseHeat[baseIndex], units);
+    }
     float solid = thermal.z;
     if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;
@@ -741,6 +770,17 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     // 仮の無次元粘度。基準粘度と温度スケールは蝋の種類ごとに設定する。
     _Viscosity[id] = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - temperature)
         / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+}
+
+// The dispatch boundary completes all particle contributions. No particle
+// writes the temperature, and the next step always starts with an empty sum.
+[numthreads(1, 1, 1)]
+void UpdateBaseTemperature(uint id : SV_DispatchThreadID)
+{
+    float heat = (float)_BaseHeat[id] / _BaseHeatScale;
+    _BaseHeat[id] = 0;
+    float rise = (_BaseTemperatureRise[id] + heat / _BaseHeatCapacity) * exp(-_BaseCooling * _Step);
+    _BaseTemperatureRise[id] = clamp(rise, 0.0, _TemperatureLimit - _AmbientTemperature);
 }
 
 [numthreads(64, 1, 1)]
