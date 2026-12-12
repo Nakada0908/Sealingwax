@@ -109,7 +109,7 @@ namespace Sealingwax.Prototype
                 Func<int, int, int, bool> emit = (bead, first, count) => stage.Emit(bead, first, count, model.Temperature);
                 for (int step = 0; step < 1800; step++)
                 {
-                    model.Step(WaxFluidSimulation.StepSeconds, emit);
+                    model.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emit);
                     fluid.SetSpoonTemperature(model.SpoonTemperature);
                     stage.StepStirrer(false, 3f);
                     fluid.Step(false, 28f, 0f);

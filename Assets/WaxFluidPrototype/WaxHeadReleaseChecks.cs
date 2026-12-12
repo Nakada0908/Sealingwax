@@ -136,8 +136,9 @@ namespace Sealingwax.Prototype
 
         private static void CheckCoolingTimes(WaxFluidSimulation fluid)
         {
-            foreach (WaxKind wax in new[] { WaxKind.Runny, WaxKind.Tenacious })
-            foreach (float temperature in new[] { 60f, 80f, WaxThermalModel.DefaultTemperatureLimit })
+            foreach (WaxKind wax in System.Enum.GetValues(typeof(WaxKind)))
+            foreach (float temperature in new[] { WaxThermalModel.MeltingTemperature(wax),
+                WaxThermalModel.InitialWaxTemperature, WaxThermalModel.DefaultTemperatureLimit })
             foreach (float speed in new[] { 5f, 22f, 50f })
             {
                 float marble = CoolingTime(fluid, wax, WaxBaseKind.Marble, temperature, speed);
@@ -150,8 +151,7 @@ namespace Sealingwax.Prototype
             float temperature, float speed)
         {
             var initial = new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
-            Prepare(fluid, initial, new[] { WaxParticleColor.Units }, temperature);
-            fluid.SetWaxKind(wax);
+            Prepare(fluid, initial, new[] { WaxParticleColor.Units }, temperature, wax);
             fluid.SetBaseKind(substrate);
             // 仮の短い押し行程。粒子は土台に接触し、既存05-1の熱交換だけで自然に冷える。
             float height = 2.3f + WaxFluidSimulation.Spacing;
@@ -162,7 +162,7 @@ namespace Sealingwax.Prototype
             }
             fluid.ReadThermalSummary(true);
             Require(!fluid.CanReleaseHead, "冷却前から離型可になっています。");
-            // 60℃では両方の土台が同じ0.5秒区間に入るため、離型比較と同じ0.05秒刻みで測る。
+            // 融点からの短い待ち時間も比較できるよう、離型比較と同じ0.05秒刻みで測る。
             int waitSteps = 0;
             while (waitSteps < MaximumWaitSteps && !fluid.CanReleaseHead)
             {
@@ -171,7 +171,7 @@ namespace Sealingwax.Prototype
                 fluid.ReadThermalSummary(true);
             }
             float wait = waitSteps * WaxFluidSimulation.StepSeconds;
-            Require(fluid.CanReleaseHead && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
+            Require(fluid.CanReleaseHead && fluid.Temperature <= fluid.SolidificationTemperature,
                 "自然冷却後に離型の目安に達しません。");
             Vector4[] cooled = Positions(fluid);
             int[] colors = Colors(fluid);
@@ -179,7 +179,7 @@ namespace Sealingwax.Prototype
             SameAll(cooled, Positions(fluid), "自然冷却した蝋が離型で移動しました。");
             SameColors(colors, Colors(fluid));
             CheckTotals(fluid, 1, WaxParticleColor.Units);
-            Debug.Log($"05-3 小配置の仮計測：{(wax == WaxKind.Runny ? "サラサラな蝋" : "粘り強い蝋")}／"
+            Debug.Log($"05-3 小配置の仮計測：{wax}（固化 {fluid.SolidificationTemperature:F0}℃以下）／"
                 + $"{(substrate == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／初温 {temperature:F0}℃／"
                 + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%。"
                 + $"計測刻み{SweepSampleSteps * WaxFluidSimulation.StepSeconds:F2}秒。実物や1.5gの秒数ではありません。");
@@ -196,8 +196,7 @@ namespace Sealingwax.Prototype
             foreach (WaxKind wax in new[] { WaxKind.Runny, WaxKind.Tenacious })
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
-                Prepare(fluid, points, colors, 80f);
-                fluid.SetWaxKind(wax);
+                Prepare(fluid, points, colors, 80f, wax);
                 fluid.SetBaseKind(substrate);
                 for (int step = 0; step < 30; step++) fluid.Step(true, 2.3f, 0f);
                 CheckBatchTotals(fluid);
@@ -264,8 +263,7 @@ namespace Sealingwax.Prototype
         private static (float wait, bool clean) MeasureRelease(WaxFluidSimulation fluid, Vector4[] points, int[] colors,
             WaxKind wax, WaxBaseKind substrate, float target, bool useReleaseCriterion, string label)
         {
-            Prepare(fluid, points, colors, WaxThermalModel.InitialWaxTemperature);
-            fluid.SetWaxKind(wax);
+            Prepare(fluid, points, colors, WaxThermalModel.InitialWaxTemperature, wax);
             fluid.SetBaseKind(substrate);
             fluid.Step(true, SweepHeight, 0f);
             fluid.SetHeadReleaseSolidFraction(target);
@@ -379,10 +377,11 @@ namespace Sealingwax.Prototype
             Require(Positions(fluid)[0].y < point[0].y, "リセット後に前回の離型履歴が残っています。");
         }
 
-        private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, int[] colors, float temperature)
+        private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, int[] colors, float temperature,
+            WaxKind wax = WaxKind.Runny)
         {
             fluid.ResetMelting();
-            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetWaxKind(wax);
             fluid.SetBaseKind(WaxBaseKind.Marble);
             fluid.SetGrooveWidth(WaxFluidSimulation.DefaultGrooveWidth);
             Require(fluid.TryAppendParticles(points, points.Length, colors, temperature) && fluid.CapturePouredWax(),

@@ -60,7 +60,7 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             stage.ResetTools();
             batch.Heating = true;
-            batch.Step(20f, (bead, first, count) => stage.Emit(bead, first, count, batch.Temperature, batch));
+            batch.Step(20f, fluid.Kind, (bead, first, count) => stage.Emit(bead, first, count, batch.Temperature, batch));
             var colors = new int[fluid.Count];
             if (colors.Length > 0) fluid.RedUnits.GetData(colors, 0, 0, colors.Length);
             int minUnits = colors.DefaultIfEmpty(-1).Min();

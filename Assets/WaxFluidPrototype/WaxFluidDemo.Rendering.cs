@@ -20,8 +20,8 @@ namespace Sealingwax.Prototype
                 {
                     float meltFraction = fluid.Count / (float)WaxBeadMelting.MaximumParticles;
                     float melted = Mathf.InverseLerp(0.85f, 1f, meltFraction);
-                    float warm = Mathf.InverseLerp(WaxThermalModel.MeltingTemperature,
-                        WaxThermalModel.MeltingTemperature + 5f, beadMelting.Temperature);
+                    float warm = Mathf.InverseLerp(fluid.MeltingTemperature,
+                        fluid.MeltingTemperature + 5f, beadMelting.Temperature);
                     spoonStrength = Mathf.SmoothStep(0f, 1f, Mathf.Min(melted, warm));
                 }
                 Vector3 spoonFloor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * WaxFluidSimulation.SpoonBaseHeight);

@@ -34,7 +34,11 @@ namespace Sealingwax.Prototype
                 SetInitialColors(pouredInitialColors);
                 SetInitialGlitter(pouredInitialGlitter);
                 Array.Copy(pouredInitialThermalState, thermalReadback, Count);
-                for (int i = 0; i < Count; i++) thermalReadback[i].x = Mathf.Min(thermalReadback[i].x, TemperatureLimit);
+                for (int i = 0; i < Count; i++)
+                {
+                    thermalReadback[i].x = Mathf.Min(thermalReadback[i].x, TemperatureLimit);
+                    UpdateParticlePhase(i);
+                }
                 ThermalState.SetData(thermalReadback, 0, 0, Count);
             }
             else
@@ -136,21 +140,29 @@ namespace Sealingwax.Prototype
         internal void SetAllParticleTemperaturesForDebug(float temperature)
         {
             if (Count == 0 || !float.IsFinite(temperature)) return;
+            RefreshParticlePhases(temperature);
+            solver.SetInt("_DebugHotParticleCount", temperature > TemperatureLimit ? Count : 0);
+        }
 
+        private void RefreshParticlePhases(float? temperature = null)
+        {
             // 注ぎ済みの印と露出度を保つ。固化・再流動のしきい値の間では直前の相も保つ。
             ReadThermalState(measureHeadContact: false);
             for (int i = 0; i < Count; i++)
             {
-                thermalReadback[i].x = temperature;
-                if (i < MountedPartCount || temperature <= WaxThermalModel.SolidificationTemperature)
-                    thermalReadback[i].z = 1f;
-                else if (temperature >= WaxThermalModel.RemeltingTemperature)
-                    thermalReadback[i].z = 0f;
+                if (temperature.HasValue) thermalReadback[i].x = temperature.Value;
+                UpdateParticlePhase(i);
             }
             ThermalState.SetData(thermalReadback, 0, 0, Count);
-            solver.SetInt("_DebugHotParticleCount", temperature > TemperatureLimit ? Count : 0);
-
             SummarizeThermalState(Count);
+        }
+
+        // WaxFluid.compute の UpdateTemperature と同じ境界条件で判定する。
+        private void UpdateParticlePhase(int index)
+        {
+            ref Vector4 state = ref thermalReadback[index];
+            if (index < MountedPartCount || state.x <= SolidificationTemperature) state.z = 1f;
+            else if (state.x >= RemeltingTemperature) state.z = 0f;
         }
 
         private void SetInitialColors(int[] colors)
@@ -293,6 +305,7 @@ namespace Sealingwax.Prototype
                 return false;
             }
             temperature = Mathf.Min(temperature, TemperatureLimit);
+            float solid = temperature <= SolidificationTemperature ? 1f : 0f;
             bool containsGlitter = false;
             for (int i = 0; i < count; i++)
             {
@@ -308,8 +321,7 @@ namespace Sealingwax.Prototype
                     if (units.x < 0 || units.y < 0 || units.z < 0) return false;
                     containsGlitter |= units != Vector3Int.zero;
                 }
-                thermalEmission[i] = new Vector4(temperature, positions[i].w,
-                    temperature <= WaxThermalModel.SolidificationTemperature ? 1f : 0f, 0f);
+                thermalEmission[i] = new Vector4(temperature, positions[i].w, solid, 0f);
             }
 
             // Write only the new tail: moving liquid is never read back or overwritten.

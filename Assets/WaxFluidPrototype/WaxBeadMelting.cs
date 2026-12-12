@@ -16,7 +16,6 @@ namespace Sealingwax.Prototype
 
         // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
-        internal const float MeltingTemperature = WaxThermalModel.MeltingTemperature;
         private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
         // The loose dose is already in the spoon at preparation. The first 20% of
         // each bead, emitted at the bowl floor, picks up its share as wax melts.
@@ -94,7 +93,7 @@ namespace Sealingwax.Prototype
         }
 
         // emit(bead, first portion, count) commits particles to the actual solver before solid is removed.
-        internal void Step(float seconds, Func<int, int, int, bool> emit)
+        internal void Step(float seconds, WaxKind kind, Func<int, int, int, bool> emit)
         {
             if (seconds <= 0f)
             {
@@ -107,8 +106,8 @@ namespace Sealingwax.Prototype
                 target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds));
             Temperature = Math.Min(TemperatureLimit,
                 WaxThermalModel.Exchange(Temperature, SpoonTemperature, WaxThermalModel.SpoonExchange, seconds));
-            // 仮: 加熱を止めると融解も止める。液体の再凝固は後続タスクで扱う。
-            if (!HasBatch || !Heating || Temperature < MeltingTemperature)
+            // 加熱中にビーズが選択中の蝋の融点に達したら粒子を放出する。
+            if (!HasBatch || !Heating || Temperature < WaxThermalModel.MeltingTemperature(kind))
             {
                 return;
             }

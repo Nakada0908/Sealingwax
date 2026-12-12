@@ -14,7 +14,14 @@ namespace Sealingwax.Prototype
         private string ReleaseSolidification => $"全体固化 {fluid.SolidFraction:P1}（目安 {ReleaseThreshold:P0}）／"
             + $"ヘッド接触層の固化 {fluid.HeadContactSolidFraction?.ToString("P1") ?? "—"}";
 
-        private string HeadReleaseSettings => $"{(fluid.Kind == WaxKind.Runny ? "サラサラな蝋" : "粘り強い蝋")}／"
+        private string WaxKindLabel => fluid.Kind switch
+        {
+            WaxKind.Runny => "サラサラな蝋",
+            WaxKind.GlitterTenacious => "ラメ入りの粘り強い蝋",
+            _ => "粘り強い蝋"
+        };
+
+        private string HeadReleaseSettings => $"{WaxKindLabel}／"
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
             + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
             + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
@@ -26,7 +33,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(int width, int height, float scale)> resolutionText = new();
         private readonly PanelText<int> particleCountText = new();
         private readonly PanelText<float> waxTemperatureText = new();
-        private readonly PanelText<(float spoon, float beads)> spoonTemperatureText = new();
+        private readonly PanelText<(float spoon, float beads, float melt)> spoonTemperatureText = new();
+        private readonly PanelText<(float solid, float remelt)> thermalThresholdsText = new();
         private readonly PanelText<float> viscosityText = new();
         private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
         private readonly PanelText<(int side, float limit)> reheatText = new();
@@ -35,10 +43,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(long red, long total, long error)> colorTotalsText = new();
         private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
 
-        private static readonly string ThermalThresholdsText =
-            $"固化 {WaxThermalModel.SolidificationTemperature:F0}℃以下／再流動 {WaxThermalModel.RemeltingTemperature:F0}℃以上（仮）";
         private static readonly string ThermalGuideText =
-            $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
+            $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃のうち固化温度を上回る範囲。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
             + $"室温・土台・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測。";
         private static readonly string BeadMassGuideText =
             $"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F4}g\n"
@@ -108,19 +114,21 @@ namespace Sealingwax.Prototype
             if (fluid.ThermalPouredCount > 0)
             {
                 string readiness = fluid.PouredTemperature > WaxThermalModel.StampReadyMaximum ? "まだ熱い"
+                    : fluid.PouredTemperature <= fluid.SolidificationTemperature ? "固化温度以下（固化割合も確認）"
                     : fluid.PouredTemperature >= WaxThermalModel.StampReadyMinimum ? "押し頃" : "冷却中（固化割合も確認）";
                 DrawLabel(pouredTemperatureText.Get((fluid.PouredTemperature, readiness),
                     static v => $"注いだ蝋の平均温度 {v.temperature:F1}℃／{v.readiness}"), wrappedLabelStyle);
             }
             if (meltingMode)
-                DrawLabel(spoonTemperatureText.Get((beadMelting.SpoonTemperature, beadMelting.Temperature),
-                    static v => $"スプーンの温度 {v.spoon:F1}℃／ビーズの温度 {v.beads:F1}℃（融点 {WaxBeadMelting.MeltingTemperature:F0}℃）"), wrappedLabelStyle);
+                DrawLabel(spoonTemperatureText.Get((beadMelting.SpoonTemperature, beadMelting.Temperature, fluid.MeltingTemperature),
+                    static v => $"スプーンの温度 {v.spoon:F1}℃／ビーズの温度 {v.beads:F1}℃（融点 {v.melt:F0}℃）"), wrappedLabelStyle);
             DrawLabel(fluid.Count > 0
                 ? viscosityText.Get(fluid.AverageViscosity, static v => $"蝋の平均粘度 {v:F3}")
                 : "蝋の温度・粘度：まだ粒子がありません。");
             DrawLabel(solidificationText.Get((fluid.SolidCount, fluid.Count, fluid.SolidFraction),
                 static v => $"固まった粒子 {v.solid:N0}／{v.count:N0}（{v.fraction:P1}）"));
-            DrawLabel(ThermalThresholdsText);
+            DrawLabel(thermalThresholdsText.Get((fluid.SolidificationTemperature, fluid.RemeltingTemperature),
+                static v => $"固化 {v.solid:F0}℃以下／再流動 {v.remelt:F0}℃以上（仮）"));
             DrawLabel(reheatText.Get((fluid.ReheatSide, fluid.TemperatureLimit), static v =>
                 $"片面温め直し：{(v.side == 0 ? "切" : v.side < 0 ? "左半分" : "右半分")}／熱源 {v.limit:F1}℃（仮）"));
             DrawLabel("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。\n"
@@ -239,7 +247,7 @@ namespace Sealingwax.Prototype
                 surfaceSettings += FormattableString.Invariant($"blur_mode={blurMode} edge_preservation_strength={densityRenderer.EdgePreservationStrength:F2}\n");
                 surfaceSettings += FormattableString.Invariant($"rim_rounding={densityRenderer.UseRimRounding} rim_width_mm={densityRenderer.RimWidth:F2} rim_strength={densityRenderer.RimStrength:F2} pressed_rim_polish_active={densityRenderer.PressedRimPolishActive}\n");
                 surfaceSettings += FormattableString.Invariant($"pressed_surface_polish={densityRenderer.PressedSurfacePolish:F2} pressed_surface_polish_active={densityRenderer.PressedSurfacePolishActive}\n");
-                surfaceSettings += FormattableString.Invariant($"glitter_brightness={densityRenderer.GlitterBrightness:F2} glitter_transmission_depth_mm={densityRenderer.GlitterTransmissionDepth:F2} glitter_aurora_shift={densityRenderer.GlitterAuroraShift:F2} wax_kind={fluid.Kind} added_glitter_selection={addedGlitterKind} added_glitter_dose_g={addedGlitterGrams:F3}\n");
+                surfaceSettings += FormattableString.Invariant($"glitter_brightness={densityRenderer.GlitterBrightness:F2} glitter_transmission_depth_mm={densityRenderer.GlitterTransmissionDepth:F2} glitter_aurora_shift={densityRenderer.GlitterAuroraShift:F2} added_glitter_selection={addedGlitterKind} added_glitter_dose_g={addedGlitterGrams:F3}\n");
             }
             else if (surfaceMode)
             {
@@ -280,6 +288,7 @@ namespace Sealingwax.Prototype
             }
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
+                + FormattableString.Invariant($"wax_kind={fluid.Kind} melting_c={fluid.MeltingTemperature:F1} solidification_c={fluid.SolidificationTemperature:F1} remelting_c={fluid.RemeltingTemperature:F1}\n")
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
                 + FormattableString.Invariant($"air_cooling_per_s={fluid.AirCooling:F3} bulk_cooling_per_s={fluid.BulkCooling:F3} base_kind={fluid.BaseKind} marble_contact_per_s={fluid.MarbleExchange:F3} silicone_mat_contact_per_s={fluid.SiliconeMatExchange:F3} head_contact_per_s={fluid.HeadExchange:F3}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
