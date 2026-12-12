@@ -32,6 +32,96 @@ namespace Sealingwax.Prototype
             CheckViscosityCurve(fluid);
         }
 
+        [MenuItem("シーリングワックス/検証/05-1 スプーン内の加熱")]
+        public static void RunSpoonHeating()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "スプーンのシェーダーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            fluid.ResetMelting();
+            using var stage = new WaxMeltingStage(null, lit, fluid);
+            var beads = new WaxBeadMelting { Heating = true };
+            Require(beads.AddBatch(), "ビーズを投入できません。");
+            Func<int, int, int, bool> emit = (bead, first, count) => stage.Emit(bead, first, count, beads.Temperature, beads);
+            var thermal = new Vector4[WaxBeadMelting.MaximumParticles];
+
+            // 水平・撹拌なし。融解後も加熱を続け、底から離れた粒子が冷えていかないか調べる。
+            const float dt = WaxFluidSimulation.StepSeconds;
+            int step = 0;
+            bool passed = true;
+            foreach (int seconds in new[] { 15, 20, 25 })
+            {
+                int end = Mathf.RoundToInt(seconds / dt);
+                for (; step < end; step++)
+                {
+                    beads.Step(dt, emit);
+                    fluid.SetSpoonTemperature(beads.SpoonTemperature);
+                    fluid.Step(false, 28f, 0f);
+                }
+                Require(beads.SolidGrams == 0m && fluid.Count == WaxBeadMelting.MaximumParticles
+                    && fluid.ReadPouredCount() == 0, "水平なスプーンに全量の蝋が残っていません。");
+                passed &= CheckSpoonPool(fluid, thermal, seconds);
+            }
+
+            // 注ぎ量と固化数は比較用に記録する。加熱の合否には使わない。
+            fluid.SetSpoonPose(75f, 0f);
+            int pourSteps = Mathf.RoundToInt(4f / dt);
+            for (int i = 0; i < pourSteps; i++) fluid.Step(false, 28f, 0f);
+            int poured = fluid.ReadPouredCount();
+            fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            int frozen = 0;
+            foreach (Vector4 state in thermal)
+                if (state.y >= 0.5f && state.z >= 0.5f) frozen++;
+            Debug.Log($"[05-1 スプーン加熱] {fluid.Kind} / {fluid.BaseKind}、75°で4秒後の流出 {poured}/{fluid.Count}粒子"
+                + $"（{poured / (float)fluid.Count:P2}）、流出分のうち固化 {frozen}粒子");
+            Require(passed, "05-1 スプーン内の加熱に失敗しました。各時点の温度分布を確認してください。");
+        }
+
+        private static bool CheckSpoonPool(WaxFluidSimulation fluid, Vector4[] thermal, int seconds)
+        {
+            Vector4[] positions = Positions(fluid);
+            fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            float min = float.PositiveInfinity, max = float.NegativeInfinity;
+            double sum = 0, bottomSum = 0, upperSum = 0;
+            int bottom = 0, upper = 0, cold = 0, frozen = 0;
+            for (int i = 0; i < fluid.Count; i++)
+            {
+                // 水平・移動なしなのでワールド座標とスプーン座標は一致する。
+                Vector4 pos = positions[i];
+                float gap = pos.y - SpoonFloor(pos.x, pos.z);
+                float temperature = thermal[i].x;
+                Require(pos.w < 0.5f && float.IsFinite(gap) && float.IsFinite(temperature),
+                    "スプーン内の粒子の位置・分類または温度が不正です。");
+                min = Mathf.Min(min, temperature);
+                max = Mathf.Max(max, temperature);
+                sum += temperature;
+                if (temperature < WaxThermalModel.InitialWaxTemperature) cold++;
+                if (thermal[i].z >= 0.5f) frozen++;
+                if (gap < 0.20f) { bottom++; bottomSum += temperature; }
+                if (gap >= WaxFluidSimulation.PreviousSpacing) { upper++; upperSum += temperature; }
+            }
+
+            static string Layer(double total, int count) => count == 0 ? "該当なし" : $"{total / count:F2}℃（{count}粒子）";
+            // 1℃ はこの試験の均一性の許容幅。固化・離型の判定には使わない。
+            bool pass = cold == 0 && frozen == 0 && max <= fluid.TemperatureLimit && max - min <= 1f;
+            ReportCoolingCheck(pass, $"スプーン加熱 {seconds}秒 / 最小・平均・最大 {min:F2}・{sum / fluid.Count:F2}・{max:F2}℃、"
+                + $"底から0.20mm未満の平均 {Layer(bottomSum, bottom)}、{WaxFluidSimulation.PreviousSpacing:F2}mm以上の平均 {Layer(upperSum, upper)}、"
+                + $"80℃未満 {cold}/{fluid.Count}粒子、固化 {frozen}粒子（合格は全粒子が液体で80℃以上かつ上限以下、温度幅1℃以内）");
+            return pass;
+        }
+
+        private static float SpoonFloor(float x, float z)
+        {
+            const float curvature = WaxFluidSimulation.SpoonCurvature;
+            float r2 = x * x + z * z;
+            return WaxFluidSimulation.SpoonBaseHeight + curvature * r2
+                + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2);
+        }
+
         [MenuItem("シーリングワックス/検証/05-1 熱モデル（外側から冷える）")]
         public static void RunCooling()
         {
@@ -71,7 +161,6 @@ namespace Sealingwax.Prototype
             const int count = 12;
             const float spacing = WaxFluidSimulation.Spacing;
             const float radius = WaxFluidSimulation.ParticleRadius;
-            const float curvature = WaxFluidSimulation.SpoonCurvature;
             const float dt = WaxFluidSimulation.StepSeconds;
             int delay = Mathf.RoundToInt(0.75f / dt);
             int end = delay + Mathf.RoundToInt(1.5f / dt);
@@ -91,9 +180,7 @@ namespace Sealingwax.Prototype
                         for (int column = -1; column <= 1; column++)
                         {
                             float z = column * spacing;
-                            float r2 = x * x + z * z;
-                            float y = WaxFluidSimulation.SpoonBaseHeight + curvature * r2
-                                + radius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2) + layer * spacing;
+                            float y = SpoonFloor(x, z) + layer * spacing;
                             positions[index++] = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, y, z));
                         }
                     }
@@ -499,6 +586,26 @@ namespace Sealingwax.Prototype
             }, 1, null, 30f), "スプーンの接触検証を準備できません。");
             for (int i = 0; i < 120; i++) fluid.Step(false, 28f, 0f);
             Require(ReadTemperature(fluid) > 60f, "加熱したスプーンから蝋へ熱が伝わりません。");
+
+            // 床の接触範囲外にある同温の粒子を、容器内と流出済みで比較する。落下前の1ステップだけ測る。
+            const float melt = WaxThermalModel.MeltingTemperature;
+            const float dt = WaxFluidSimulation.StepSeconds;
+            const float ambient = WaxThermalModel.AmbientTemperature;
+            float poured = ambient + (melt - ambient) * Mathf.Exp(-fluid.BulkCooling * dt);
+            var pair = new[] { new Vector4(0f, 8f, 0f, 0f), new Vector4(6f, 8f, 0f, 1f) };
+            var thermal = new Vector4[pair.Length];
+            foreach (float spoon in new[] { ambient, WaxThermalModel.DefaultTemperatureLimit })
+            {
+                fluid.ResetMelting();
+                fluid.SetSpoonTemperature(spoon);
+                Require(fluid.TryAppendParticles(pair, pair.Length, null, melt), "スプーン上層の検証を準備できません。");
+                fluid.Step(false, 28f, 0f);
+                fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+                float rate = spoon > melt ? WaxThermalModel.SpoonExchange : 0f;
+                float expected = WaxThermalModel.Exchange(melt, spoon, rate, dt);
+                Require(Mathf.Abs(thermal[0].x - expected) < 0.001f, "スプーン上層の加熱または放熱が不正です。");
+                Require(Mathf.Abs(thermal[1].x - poured) < 0.001f, "流出済みの蝋の初回冷却が不正です。");
+            }
 
             PrepareDepositedParticle(fluid, 80f, 8f);
             fluid.Step(false, 28f, 0f);

@@ -7,6 +7,8 @@ released 0.75 s later from the given horizontal spoon offset. Each drop's
 temperature is sampled as a cohort at its first tray or pool contact. Merging
 is a liquid pair inside the 1.50 mm support radius once the first drop has
 reached the tray, sustained for at least 0.1 s in the 1.5 s after the second release.
+The spoon heating check holds particles at three fixed heights to isolate heat
+transfer. The Unity spoon check covers the moving, gradually emitted batch.
 """
 
 from itertools import product
@@ -27,6 +29,7 @@ def number(source, name):
 
 
 AMBIENT = number(THERMAL, "AmbientTemperature")
+MELTING = number(THERMAL, "MeltingTemperature")
 AIR = number(THERMAL, "DefaultAirCooling")
 BULK = number(THERMAL, "DefaultBulkCooling")
 SOLID = number(THERMAL, "SolidificationTemperature")
@@ -67,6 +70,32 @@ def viscosity(temperature, scale, reference=TENACIOUS):
 def spoon_floor(xz):
     r2 = np.sum(xz*xz, axis=1)
     return BOWL_HEIGHT + CURVATURE * r2 + RADIUS * np.sqrt(1 + 4 * CURVATURE**2 * r2)
+
+
+def spoon_exchange(temperature, spoon_temperature, gap, seconds):
+    spoon_temperature = min(spoon_temperature, LIMIT)
+    contact = np.where(spoon_temperature > temperature, 1., np.clip(1 - gap / CONTACT, 0, 1))
+    rate = LEGACY_AIR + SPOON_EXCHANGE * contact
+    target = AMBIENT + (spoon_temperature - AMBIENT) * SPOON_EXCHANGE * contact / rate
+    return np.minimum(LIMIT, target + (temperature - target) * np.exp(-rate * seconds))
+
+
+def check_spoon_heating():
+    gaps = SPACING * np.arange(3)
+    # Fresh melt in a hot bowl, then a separate cooling control with a room-temperature bowl.
+    warm = spoon_exchange(MELTING, LIMIT, gaps, 3.)
+    cool = spoon_exchange(INITIAL, AMBIENT, gaps, 0.5)
+    # Former contact-only model. Heating should match its bottom layer and cooling every layer.
+    contact_rate = SPOON_EXCHANGE * np.clip(1 - gaps / CONTACT, 0, 1)
+    rate = LEGACY_AIR + contact_rate
+    target = (AMBIENT * LEGACY_AIR + LIMIT * contact_rate) / rate
+    old_warm = target + (MELTING - target) * np.exp(-rate * 3.)
+    old_cool = AMBIENT + (INITIAL - AMBIENT) * np.exp(-rate * 0.5)
+    passed = (np.all(warm >= INITIAL) and np.all(warm <= LIMIT)
+              and np.allclose(warm, old_warm[0]) and np.allclose(cool, old_cool))
+    print(f"05-1 spoon heating: {'PASS' if passed else 'FAIL'} at gaps {gaps} mm, "
+          f"hot spoon (3 s) {old_warm} → {warm} °C, cold spoon (0.5 s) {cool} °C")
+    return passed
 
 
 def spoon_normal(xz):
@@ -137,10 +166,11 @@ class PourProbe:
     def step(self):
         local = self.to_local(self.positions)
         tray = self.tray_rate * np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
-        spoon = SPOON_EXCHANGE * np.clip(1 - (local[:, 1] - spoon_floor(local[:, ::2])) / CONTACT, 0, 1)
-        rate = np.where(self.contained, LEGACY_AIR + spoon, BULK + (AIR - BULK) * self.exposure + tray)
-        target = AMBIENT + np.where(self.contained, spoon * (LIMIT - AMBIENT) / rate, 0)
-        self.temperatures = target + (self.temperatures - target) * np.exp(-rate * STEP)
+        gap = local[:, 1] - spoon_floor(local[:, ::2])
+        rate = BULK + (AIR - BULK) * self.exposure + tray
+        self.temperatures = np.where(self.contained,
+                                     spoon_exchange(self.temperatures, LIMIT, gap, STEP),
+                                     AMBIENT + (self.temperatures - AMBIENT) * np.exp(-rate * STEP))
         liquid = self.temperatures > SOLID  # All probes cool monotonically once poured.
         predicted = self.positions.copy()
         predicted[liquid] += STEP * (self.velocities[liquid] - [0, 180 * STEP, 0])
@@ -250,6 +280,7 @@ def warm_travel(scale, reference):
 
 
 def main():
+    spoon_pass = check_spoon_heating()
     temperatures = np.array([80., 74., 72.5, 60., SOLID])
     new_mu = viscosity(temperatures, TENACIOUS_SCALE)
     runny_mu = viscosity(temperatures, RUNNY_SCALE, RUNNY)
@@ -274,9 +305,9 @@ def main():
             all_merge &= duration >= 0.1
             print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
                   f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
-    passed = curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
+    passed = spoon_pass and curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
     print(f"05-1 CPU viscosity/flow check: {'PASS' if passed else 'FAIL'} "
-          f"(curve={curve_pass}, all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
+          f"(spoon={spoon_pass}, curve={curve_pass}, all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
     return 0 if passed else 1
 
