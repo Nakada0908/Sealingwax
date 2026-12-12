@@ -47,6 +47,8 @@ namespace Sealingwax.Prototype
             temperatureDeltas = new ComputeBuffer(Capacity, sizeof(float));
             baseTemperatureRise = new ComputeBuffer(1, sizeof(float));
             baseHeat = new ComputeBuffer(1, sizeof(int));
+            solidStampHeight = new ComputeBuffer(1, sizeof(float));
+            solidStampHeight.SetData(solidStampReadback);
             backgroundPourXZ = new ComputeBuffer(BackgroundParticles, sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
@@ -120,9 +122,12 @@ namespace Sealingwax.Prototype
                 ("_Next", next), ("_ThermalState", ThermalState), ("_ThermalNeighbors", thermalNeighbors));
             conductHeat = Bind("ConductHeat", ("_Positions", Positions), ("_CellHeads", cellHeads),
                 ("_Next", next), ("_ThermalNeighbors", thermalNeighbors), ("_TemperatureDeltas", temperatureDeltas));
+            findSolidStampHeight = Bind("FindSolidStampHeight", ("_Positions", Positions),
+                ("_ThermalState", ThermalState), ("_SolidStampHeight", solidStampHeight));
+            // Eight UAVs. Only this thermal pass needs the height from before the phase change.
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Viscosity", viscosity), ("_Velocities", velocities), ("_TemperatureDeltas", temperatureDeltas),
-                ("_BaseTemperatureRise", baseTemperatureRise), ("_BaseHeat", baseHeat));
+                ("_BaseTemperatureRise", baseTemperatureRise), ("_BaseHeat", baseHeat), ("_SolidStampHeight", solidStampHeight));
             updateBaseTemperature = Bind("UpdateBaseTemperature", ("_BaseTemperatureRise", baseTemperatureRise),
                 ("_BaseHeat", baseHeat));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
@@ -191,6 +196,7 @@ namespace Sealingwax.Prototype
             temperatureDeltas?.Release();
             baseTemperatureRise?.Release();
             baseHeat?.Release();
+            solidStampHeight?.Release();
             backgroundPourXZ?.Release();
 
             if (solver != null)

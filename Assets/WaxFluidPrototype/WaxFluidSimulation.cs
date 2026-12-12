@@ -38,6 +38,7 @@ namespace Sealingwax.Prototype
         internal const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
         private static readonly ProfilerMarker StepMarker = new("Wax fluid: fixed step");
+        private static readonly ProfilerMarker StampHeightWait = new("Wax fluid: sync readback (solid stamp height)");
         private static readonly ProfilerMarker DensityMarker = new("Wax fluid: density and boundaries");
         private static readonly ProfilerMarker FinishMarker = new("Wax fluid: velocity, bubbles and color");
         private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
@@ -80,6 +81,10 @@ namespace Sealingwax.Prototype
         private int thermalReadbackCount;
         private float nextThermalReadbackTime;
         private int updateTemperature;
+        private int findSolidStampHeight;
+        private ComputeBuffer solidStampHeight;
+        private readonly float[] solidStampReadback = new float[1];
+        private (float slope, float offset, float width, float height)? fixedPoolSurface;
         private int[] colorReadback;
         private AsyncGPUReadbackRequest colorReadbackRequest;
         private bool colorReadbackPending;
@@ -105,6 +110,7 @@ namespace Sealingwax.Prototype
         private float previousStampHeight;
         private float previousStampSlope;
         private float previousStampOffset;
+        private float previousGrooveWidth;
         private float headReleaseTravel;
         private int particleGroups;
         private int previousGridCount;
@@ -237,6 +243,7 @@ namespace Sealingwax.Prototype
 
         private void ResetBaseTemperature(float? rise = null)
         {
+            fixedPoolSurface = null;
             thermalReadbackVersion = -1;
             baseRiseReadback[0] = rise ?? (BaseInitialTemperature - WaxThermalModel.AmbientTemperature);
             baseTemperatureRise.SetData(baseRiseReadback);
@@ -300,12 +307,14 @@ namespace Sealingwax.Prototype
 
         internal void SetReheating(int side)
         {
+            if (side != 0) fixedPoolSurface = null;
             ReheatSide = Math.Sign(side);
             solver.SetInt("_ReheatSide", ReheatSide);
         }
 
         internal void SetEmbossHeating(bool active, float splitX = 0f)
         {
+            if (active) fixedPoolSurface = null;
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
         }
 
@@ -346,46 +355,100 @@ namespace Sealingwax.Prototype
             solver.SetVector("_StirrerAxis", SpoonRotation * Vector3.up);
         }
 
-        internal void Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f,
+        private void SetStampFootprint(float slope, float offset)
+        {
+            solver.SetFloat("_StampSlope", slope);
+            solver.SetFloat("_StampOffset", offset);
+            solver.SetInt("_MountedPartCount", MountedPartCount);
+        }
+
+        private float ReadLimitedStampHeight(float candidate)
+        {
+            solver.Dispatch(findSolidStampHeight, 1, 1, 1);
+            using (StampHeightWait.Auto()) solidStampHeight.GetData(solidStampReadback);
+            return Mathf.Max(candidate, solidStampReadback[0]);
+        }
+
+        // Called after the thin-sheet heater has finished. Only cache an entirely fixed pool
+        // when neither the tray nor any particle can heat it back through the melting point.
+        internal void ReadPressStart(float tiltRadians, float offset)
+        {
+            ReadThermalSummary();
+            fixedPoolSurface = null;
+            if (Count == 0 || SolidCount != Count || MountedPartCount > 0 || ReheatSide != 0
+                || BaseTemperature > SolidificationTemperature) return;
+            for (int i = 0; i < Count; i++)
+                if (thermalReadback[i].x > SolidificationTemperature) return;
+            float height = PreviewStampHeight(0f, tiltRadians, offset);
+            fixedPoolSurface = (Mathf.Tan(tiltRadians), offset, GrooveWidth, height);
+        }
+
+        // Tilt and offset can change on a paused frame, without a thermal or motion step.
+        internal float PreviewStampHeight(float candidate, float tiltRadians, float offset)
+        {
+            if (spoonActive || Count == 0) return candidate;
+            SetStampFootprint(Mathf.Tan(tiltRadians), offset);
+            return ReadLimitedStampHeight(candidate);
+        }
+
+        internal float Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f,
             bool releasing = false)
         {
+            using var stepScope = StepMarker.Auto();
             bool active = stampActive && !spoonActive;
+            float slope = Mathf.Tan(stampTiltRadians);
+            if (fixedPoolSurface is { } surface && active)
+            {
+                if (surface.slope == slope && surface.offset == stampOffset && surface.width == GrooveWidth)
+                    stampHeight = Mathf.Max(stampHeight, surface.height);
+                else
+                    fixedPoolSurface = null;
+            }
+            // At a stationary or rising face with unchanged footprint every particle already
+            // fits under the last step's ceiling, even if it now freezes in place.
+            bool checkHeight = active && !fixedPoolSurface.HasValue && (!previousStampActive || stampHeight < previousStampHeight
+                || slope != previousStampSlope || stampOffset != previousStampOffset || GrooveWidth != previousGrooveWidth);
+            if (Count > 0)
+            {
+                solver.SetInt("_StampActive", active ? 1 : 0);
+                solver.SetFloat("_StampHeight", stampHeight);
+                SetStampFootprint(slope, stampOffset);
+                solver.SetInt("_CheckSolidStampHeight", checkHeight ? 1 : 0);
+                if (checkHeight) solver.Dispatch(findSolidStampHeight, 1, 1, 1);
+                if (HeatConduction > 0f)
+                {
+                    // 前ステップ末の全粒子リストを再利用。追加・リセット・器の移動後だけ再構築。
+                    EnsureSurfaceGrid();
+                    solver.Dispatch(sampleThermalNeighbors, particleGroups, 1, 1);
+                    solver.Dispatch(conductHeat, particleGroups, 1, 1);
+                }
+                solver.Dispatch(updateTemperature, particleGroups, 1, 1);
+            }
+            // A preheated empty base still loses heat between pours.
+            solver.Dispatch(updateBaseTemperature, 1, 1, 1);
+            if (checkHeight && Count > 0)
+            {
+                // One current-step scalar, including newly frozen particles, before any motion.
+                stampHeight = ReadLimitedStampHeight(stampHeight);
+                solver.SetFloat("_StampHeight", stampHeight);
+            }
             float lift = active && previousStampActive && releasing
                 ? Mathf.Max(0f, stampHeight - previousStampHeight) : 0f;
             if (!releasing || !wasReleasing) headReleaseTravel = 0f;
             float adhesionLift = Mathf.Min(lift, Mathf.Max(0f, HeadAdhesionTravel - headReleaseTravel));
             headReleaseTravel += lift;
             previousStampHeight = stampHeight;
-            previousStampSlope = Mathf.Tan(stampTiltRadians);
+            previousStampSlope = slope;
             previousStampOffset = stampOffset;
+            previousGrooveWidth = GrooveWidth;
             previousStampActive = active;
             wasReleasing = releasing;
-            if (Count == 0)
-            {
-                // A preheated empty base still loses heat between pours.
-                solver.Dispatch(updateBaseTemperature, 1, 1, 1);
-                return; // A zero-group dispatch is invalid on some graphics APIs.
-            }
-            using var stepScope = StepMarker.Auto();
-            solver.SetInt("_StampActive", active ? 1 : 0);
-            solver.SetFloat("_StampHeight", stampHeight);
-            solver.SetFloat("_StampSlope", previousStampSlope);
-            solver.SetFloat("_StampOffset", stampOffset);
+            if (Count == 0) return stampHeight; // A zero-group dispatch is invalid on some graphics APIs.
             SetTrappedAirPressureForStep(active && !releasing);
             solver.SetFloat("_HeadLift", lift);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
-            solver.SetInt("_MountedPartCount", MountedPartCount);
             solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
             mountedHeight = stampHeight;
-            if (HeatConduction > 0f)
-            {
-                // 前ステップ末の全粒子リストを再利用。追加・リセット・器の移動後だけ再構築。
-                EnsureSurfaceGrid();
-                solver.Dispatch(sampleThermalNeighbors, particleGroups, 1, 1);
-                solver.Dispatch(conductHeat, particleGroups, 1, 1);
-            }
-            solver.Dispatch(updateTemperature, particleGroups, 1, 1);
-            solver.Dispatch(updateBaseTemperature, 1, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             using (DensityMarker.Auto())
@@ -418,6 +481,7 @@ namespace Sealingwax.Prototype
             solver.Dispatch(commitParticles, particleGroups, 1, 1);
             surfaceGridCurrent = true; // Commit copied the positions already indexed by the final grid.
             surfaceAnisotropyCurrent = false;
+            return stampHeight;
         }
 
         internal void UpdateSurfaceAnisotropy()

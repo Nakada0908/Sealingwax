@@ -133,6 +133,7 @@ namespace Sealingwax.Prototype
         private int gapIndex = 1;
         private float simulatedTime;
         private bool pressed;
+        private bool blockedBySolid;
         private bool releasing;
         private float pressBeganAt = -1f;
         private float fullPressAt = -1f;
@@ -212,6 +213,7 @@ namespace Sealingwax.Prototype
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             HandleKeyboard();
+            bool advanced = false;
             if (!paused)
             {
                 if (cutResult != null) ClearCutResult();
@@ -219,6 +221,7 @@ namespace Sealingwax.Prototype
                 while (!paused && accumulator >= WaxFluidSimulation.StepSeconds)
                 {
                     Advance();
+                    advanced = true;
                     accumulator -= WaxFluidSimulation.StepSeconds;
                 }
                 if (paused)
@@ -226,6 +229,11 @@ namespace Sealingwax.Prototype
                     accumulator = 0f;
                 }
             }
+
+            var pose = displayedStampPose;
+            if (!advanced && !meltingMode && (pressed || stampHeight < RaisedStampHeight)
+                && (!pose.HasValue || pose.Value.tilt != stampTiltDegrees || pose.Value.offset != stampOffset))
+                RefreshStampPose();
 
             if (meltingMode)
             {
@@ -268,6 +276,23 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private float MinimumStampHeight(float tiltRadians)
+        {
+            // Keep the low edge's gap at the configured press limit, including the collision radius.
+            return DoublePressActive ? secondPressHeight : LoweredStampHeights[gapIndex]
+                + Mathf.Abs(Mathf.Tan(tiltRadians)) * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+        }
+
+        private void RefreshStampPose()
+        {
+            // No time advances while paused. Only lift out of a newly intersecting surface.
+            float tilt = stampTiltDegrees * Mathf.Deg2Rad;
+            float minimum = MinimumStampHeight(tilt);
+            float limit = fluid.PreviewStampHeight(minimum, tilt, stampOffset);
+            blockedBySolid = pressed && limit > minimum && limit >= stampHeight;
+            stampHeight = Mathf.Max(stampHeight, limit);
+        }
+
         private void Advance()
         {
             if (meltingMode)
@@ -280,17 +305,19 @@ namespace Sealingwax.Prototype
                 return;
             }
             float stampTiltRadians = stampTiltDegrees * Mathf.Deg2Rad;
-            // Keep the low edge's gap at the existing press limit, including the collision radius.
-            float minimumStampHeight = LoweredStampHeights[gapIndex] + Mathf.Abs(Mathf.Tan(stampTiltRadians))
-                * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
-            if (DoublePressActive) minimumStampHeight = secondPressHeight;
+            float minimumStampHeight = MinimumStampHeight(stampTiltRadians);
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
             float speed = pressed ? (DoublePressActive ? DoublePressSpeed : PressSpeeds[pressSpeedIndex])
                 : PressSpeeds[releaseSpeedIndex];
-            stampHeight = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
+            float candidate = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
-            stampHeight = Mathf.Max(stampHeight, minimumStampHeight);
-            fluid.Step(stampHeight < RaisedStampHeight, stampHeight, stampTiltRadians, stampOffset, releasing);
+            candidate = Mathf.Max(candidate, minimumStampHeight);
+            stampHeight = fluid.Step(pressed || candidate < RaisedStampHeight, candidate, stampTiltRadians, stampOffset, releasing);
+            bool stopped = pressed && stampHeight > candidate;
+            if (stopped && !blockedBySolid && frameWindow.Count > 0)
+                Debug.Log($"[23 固化蝋でのヘッド停止] 高さ {stampHeight:F4}mm／停止前 {frameWindow.Count}フレーム "
+                    + $"p95 {frameWindow.Summarize().p95:F3}ms", this);
+            blockedBySolid = stopped;
             densityRenderer.ThinSheet?.AdvanceHeating(fluid);
             simulatedTime += WaxFluidSimulation.StepSeconds;
             if (releasing && stampHeight >= RaisedStampHeight)
@@ -299,11 +326,12 @@ namespace Sealingwax.Prototype
                 if (DoublePressActive)
                 {
                     paused = true;
-                    showHead = false;
+                    showHead = fluid.MountedPartCount > 0;
                 }
             }
-            if (pressed && fullPressAt < 0f && stampHeight <= minimumStampHeight) fullPressAt = simulatedTime;
-            if (pressed && captureAtFullPress && stampHeight <= minimumStampHeight)
+            if (!pressed || blockedBySolid || stampHeight > minimumStampHeight) return;
+            if (fullPressAt < 0f) fullPressAt = simulatedTime;
+            if (captureAtFullPress)
             {
                 // Record the full-press endpoint before the next simulation step.
                 DumpMeasurement("press-complete; preceding running frames");
