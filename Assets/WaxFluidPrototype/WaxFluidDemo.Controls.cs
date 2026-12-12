@@ -373,8 +373,9 @@ namespace Sealingwax.Prototype
         {
             bool fresh = fluid.FreshPourCooling;
             float conduction = fluid.HeatConduction;
-            if (DrawButton(fresh ? "流出後1.5秒の冷却緩和（オン）" : "流出後1.5秒の冷却緩和（オフ）"))
+            if (DrawButton(fresh ? "注いだ後の冷却緩和（オン）" : "注いだ後の冷却緩和（オフ）"))
                 fresh = !fresh;
+            DrawLabel("オンにするとヘッドが近づくまで冷却を緩めます。", wrappedLabelStyle);
             GUILayout.BeginHorizontal();
             DrawLabel("粒子間熱伝導 /秒");
             if (DrawButton(conduction == 0f ? "● 0" : "0")) conduction = 0f;

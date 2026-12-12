@@ -25,7 +25,7 @@ namespace Sealingwax.Prototype
         {
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(HeatSolver());
-            Require(fluid.FreshPourCooling && fluid.HeatConduction == 0f, "初期設定が時限補正のみではありません。");
+            Require(fluid.FreshPourCooling && fluid.HeatConduction == 0f, "初期設定が注いだ後の冷却緩和のみではありません。");
             CheckFreshCooling(fluid);
             CheckMountedCooling(fluid);
             // 伝導を切った直後に前回の差分を再利用していないことも確認する。
@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
                 CheckConduction(fluid, lambda, false);
             }
             foreach (float lambda in new[] { 0f, 0.5f, 1f }) ObserveHeaterEdge(fluid, lambda);
-            Debug.Log("[15] PASS 流出後の冷却、期限切れ、接触・照射の優先、固液・スプーン内の対称伝導と領域分離。");
+            Debug.Log("[15] PASS 流出後の冷却緩和の継続と床摩擦の復帰、接触・照射の優先、固液・スプーン内の対称伝導と領域分離。");
         }
 
         private static void CheckFreshCooling(WaxFluidSimulation fluid)
@@ -60,18 +60,17 @@ namespace Sealingwax.Prototype
                 fluid.Step(false, Raised, 0f); // 初回 E=0 のステップを除外。
                 var timer = new[] { new Vector4(0f, 0f, 0f, 1.5f) };
                 fluid.ReleaseCheckVelocities.SetData(timer);
-                int steps = Mathf.RoundToInt(1.5f / Dt);
+                int steps = Mathf.RoundToInt(2f / Dt);
                 for (int i = 1; i < steps; i++) fluid.Step(true, Raised, 0f);
                 before = ReadTemperature(fluid);
                 fluid.Step(true, Raised, 0f);
-                float atEnd = ReadTemperature(fluid);
-                fluid.Step(true, Raised, 0f);
-                float fresh = MeasuredCoolingRate(before, atEnd);
-                float normal = MeasuredCoolingRate(atEnd, ReadTemperature(fluid));
-                Require(Mathf.Abs(fresh - (tray == WaxBaseKind.Marble ? 0.22f : 0.18f)) <= 0.005f
-                    && Mathf.Abs(normal - (tray == WaxBaseKind.Marble ? 0.30f : 0.24f)) <= 0.005f,
-                    $"流出後1.5秒の境界が不正です（{tray} {fresh:F3}→{normal:F3}/秒）。");
-                Debug.Log($"[15] 飛行中 {air:F3}/秒、{tray} 密着の180→181ステップ {fresh:F3}→{normal:F3}/秒");
+                float fresh = MeasuredCoolingRate(before, ReadTemperature(fluid));
+                var velocity = new Vector4[1];
+                fluid.ReleaseCheckVelocities.GetData(velocity, 0, 0, 1);
+                string report = $"[15] 飛行中 {air:F3}/秒、流出2秒後の{tray}密着時 {fresh:F3}/秒、w={velocity[0].w:F2}";
+                Require(velocity[0].w == -timer[0].w
+                    && Mathf.Abs(fresh - (tray == WaxBaseKind.Marble ? 0.22f : 0.18f)) <= 0.005f, report);
+                Debug.Log(report);
 
                 // x=6 は溝の外。照射中は非照射側も含め通常の経路と比較する。
                 float Sample(bool timed, bool touch, int side, bool emboss)
@@ -87,7 +86,7 @@ namespace Sealingwax.Prototype
                 foreach (var (touch, side, emboss) in new[] { (true, 0, false), (false, 1, false),
                     (false, -1, false), (false, 0, true) })
                     Require(Mathf.Abs(Sample(true, touch, side, emboss) - Sample(false, touch, side, emboss)) < 0.001f,
-                        "ヘッド接触・片面加熱・薄膜照射中に時限補正が働いています。");
+                        "ヘッド接触・片面加熱・薄膜照射中に冷却緩和が働いています。");
             }
         }
 
@@ -101,7 +100,7 @@ namespace Sealingwax.Prototype
             fluid.ReleaseCheckVelocities.SetData(new[] { new Vector4(0f, 0f, 0f, 1.5f) });
             fluid.Step(true, Raised, 0f);
             float rate = MeasuredCoolingRate(50f, ReadTemperature(fluid));
-            Require(Mathf.Abs(rate - fluid.AirCooling) <= 0.005f, "二度押し中に時限補正が働いています。");
+            Require(Mathf.Abs(rate - fluid.AirCooling) <= 0.005f, "二度押し中に冷却緩和が働いています。");
         }
 
         private static void CheckConduction(WaxFluidSimulation fluid, float lambda, bool equal)
@@ -195,7 +194,7 @@ namespace Sealingwax.Prototype
             bool merged = true;
             Array kinds = Enum.GetValues(typeof(WaxKind));
             int completed = 0;
-            // 既定の物性を維持し、時限の有無それぞれで λ を比較する。
+            // 既定の物性を維持し、冷却緩和の有無それぞれで λ を比較する。
             try
             {
                 foreach (WaxKind kind in kinds)
@@ -203,7 +202,7 @@ namespace Sealingwax.Prototype
                 foreach (bool timed in new[] { false, true })
                 {
                     if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
-                        "15 注ぎから離型までの比較", $"{kind}/{tray} 時限={timed} λ={lambda:F1}/秒", completed / (6f * kinds.Length)))
+                        "15 注ぎから離型までの比較", $"{kind}/{tray} 冷却緩和={timed} λ={lambda:F1}/秒", completed / (6f * kinds.Length)))
                     {
                         Debug.Log($"[15] 計測を中断しました。完了 {completed} 試行。");
                         return;
@@ -266,7 +265,7 @@ namespace Sealingwax.Prototype
                         foreach (int i in pool) bounds.Encapsulate((Vector3)p[i]);
                         widthX = bounds.size.x;
                         widthZ = bounds.size.z;
-                        Debug.Log($"[15] {fluid.Kind}/{fluid.BaseKind} 時限={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1} "
+                        Debug.Log($"[15] {fluid.Kind}/{fluid.BaseKind} 冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1} "
                             + WaxPourShapeChecks.ExposureReport(p, states, pool));
                     }
                 }
@@ -312,7 +311,7 @@ namespace Sealingwax.Prototype
                 fluid.ReadThermalSummary(true);
             }
             Require(fluid.CanReleaseHead, "全固化後に離型できません。");
-            Debug.Log($"[15] {fluid.Kind}/{fluid.BaseKind} 時限={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒 "
+            Debug.Log($"[15] {fluid.Kind}/{fluid.BaseKind} 冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒 "
                 + $"仕込み1.5g {hot:F2}℃、傾け始めから流出 {firstOut:F2}秒、着地 {landed:F2}秒、初固化 {firstSolid:F2}秒、"
                 + $"4秒で押し始め {fluid.Count}粒子 {initial:F2}℃、主プール幅 X/Z {widthX:F2}/{widthZ:F2}mm、"
                 + $"押し始め→押し切り固化率 {atStart:P2}→{atPress:P2}、押し切りから離型可 {wait:F2}秒（{release}）、全固化 {hold * Dt:F2}秒");
