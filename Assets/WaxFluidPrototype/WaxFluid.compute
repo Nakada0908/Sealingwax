@@ -120,6 +120,8 @@ float _ReferencePressGap;
 float _RimPressGap;
 float _GrooveWidth;
 float _GrooveDepth;
+float _SolidStampZoneDepth;
+float _StampThickness;
 float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
@@ -221,7 +223,10 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
         float3 position = _Positions[id].xyz;
         float2 xz = position.xz - float2(_StampOffset, 0.0);
         if (dot(xz, xz) < limit * limit)
-            height = max(height, position.y + _Radius - _StampSlope * xz.x - StampRecess(xz));
+        {
+            float zoneOffset = min(StampRecess(xz) + _SolidStampZoneDepth, _StampThickness);
+            height = max(height, position.y + _Radius - _StampSlope * xz.x - zoneOffset);
+        }
     }
     solidHeights[lane] = height;
     [unroll]
@@ -747,7 +752,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     {
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
             || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
-        // Use the existing solid surface for heat transfer. Recheck the new phase before Predict.
+        // Use the current solids' stop height for heat transfer. Recheck the new phase before Predict.
         float height = _CheckSolidStampHeight ? max(_StampHeight, _SolidStampHeight[0]) : _StampHeight;
         float headGap = StampThermalGap(position, height);
         // Cooling continues after slip ends. Ignore tiny positive timer residuals.

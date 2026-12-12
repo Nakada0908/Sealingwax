@@ -17,6 +17,8 @@ namespace Sealingwax.Prototype
         internal const float RimPressGap = 1.8f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
+        internal const float SolidStampZoneDepth = 2f; // 押し面または溝天井から停止判定面までの高さ (mm)。ヘッド上面が上限。
+        internal const float StampThickness = 3f; // 描画側の WaxFluidDemo.cs の StampThickness と同じ値にする。
         // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。
         internal const float HeadAdhesionRange = Spacing;
         internal const float HeadAdhesionTravel = GrooveDepth;
@@ -404,8 +406,8 @@ namespace Sealingwax.Prototype
                 else
                     fixedPoolSurface = null;
             }
-            // At a stationary or rising face with unchanged footprint every particle already
-            // fits under the last step's ceiling, even if it now freezes in place.
+            // With an unchanged footprint, a stationary or rising head keeps existing solids
+            // at or below the stop zone. Newly frozen particles were below the face while liquid.
             bool checkHeight = active && !fixedPoolSurface.HasValue && (!previousStampActive || stampHeight < previousStampHeight
                 || slope != previousStampSlope || stampOffset != previousStampOffset || GrooveWidth != previousGrooveWidth);
             if (Count > 0)
