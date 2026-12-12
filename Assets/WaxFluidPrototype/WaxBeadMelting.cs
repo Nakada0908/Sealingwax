@@ -19,7 +19,7 @@ namespace Sealingwax.Prototype
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
         private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
         // The loose dose is already in the spoon at preparation. The first 20% of
-        // each bead, emitted at the bowl floor, picks up its share as wax melts.
+        // each bead picks up its share as wax melts.
         private const int PortionsPickingUpAddedGlitter = ParticlesPerBead / 5;
 
         private readonly int[] remaining = new int[BeadsPerBatch];

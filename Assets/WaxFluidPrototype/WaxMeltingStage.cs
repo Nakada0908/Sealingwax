@@ -13,6 +13,7 @@ namespace Sealingwax.Prototype
         private readonly GameObject root;
         private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.BeadsPerBatch];
         private readonly int[] displayedRemaining = new int[WaxBeadMelting.BeadsPerBatch];
+        private int displayedContained;
         private Matrix4x4? displayedSpoonPose;
         private Vector3? displayedStirrerTip;
         private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
@@ -105,21 +106,29 @@ namespace Sealingwax.Prototype
                 foreach (MeshRenderer bead in beads)
                     bead.SetPropertyBlock(displayedMixedRedUnits.HasValue ? mixedBeadProperties : null);
             }
+            int contained = fluid.Count - fluid.PouredCount;
+            float level = PoolSurfaceY(contained);
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
-                if (remaining == displayedRemaining[bead]) continue;
+                if (remaining == displayedRemaining[bead] && contained == displayedContained) continue;
                 if ((remaining > 0) != (displayedRemaining[bead] > 0))
                     beads[bead].gameObject.SetActive(remaining > 0);
                 displayedRemaining[bead] = remaining;
                 if (remaining == 0) continue;
-                // 仮の見た目: 残った固形分に体積を比例させ、消えた分だけ球を縮める。
+                // 横幅は残量の立方根で縮め、厚みは接地点の液深と半径の小さい方に近づける。
                 float fraction = remaining / (float)WaxBeadMelting.ParticlesPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
-                beads[bead].transform.localScale = Vector3.one * (2f * radius);
-                // Keep the sphere tangent to the tilted bowl surface as its radius shrinks.
-                beads[bead].transform.localPosition = beadContacts[bead] + radius * beadNormals[bead];
+                float depth = Mathf.Max(0f, level - beadContacts[bead].y);
+                float halfHeight = Mathf.Lerp(0.5f * Mathf.Min(depth, radius), radius, fraction);
+                Vector3 radii = new(radius, halfHeight, radius);
+                // 楕円体の接点での法線を斜面に合わせる。扁平になるほど中心も下がる。
+                Vector3 direction = Vector3.Scale(radii, beadNormals[bead]).normalized;
+                Transform prop = beads[bead].transform;
+                prop.localScale = 2f * radii;
+                prop.localPosition = beadContacts[bead] + Vector3.Scale(radii, direction);
             }
+            displayedContained = contained;
         }
 
         internal void ResetTools()
@@ -143,19 +152,61 @@ namespace Sealingwax.Prototype
         private static Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
             Floor(StirringOrbitRadius) + WaxFluidSimulation.ParticleRadius, Mathf.Sin(phase) * StirringOrbitRadius);
 
+        // WaxDensityField.compute の FindBounds と同じ放物面の体積 V = πh² / (2k)。
+        internal static float PoolSurfaceY(int contained)
+        {
+            const float spacing = WaxFluidSimulation.Spacing;
+            const float volume = spacing * spacing * spacing;
+            return WaxFluidSimulation.SpoonBaseHeight
+                + Mathf.Sqrt(2f * WaxFluidSimulation.SpoonCurvature * volume * contained / Mathf.PI);
+        }
+
+        private static Vector3 PlaceInPool(Vector3 local, int contained)
+        {
+            const float bottom = WaxFluidSimulation.SpoonBaseHeight;
+            const float curvature = WaxFluidSimulation.SpoonCurvature;
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            const float spacing = WaxFluidSimulation.Spacing;
+            float depth = PoolSurfaceY(contained) - bottom;
+            // 液深が1層に満たない間だけ、粒子の直径から格子間隔まで厚みを確保する。
+            // 一括生成でも同じ一点に重ならず、プールができたら粒子の上端を液面に揃える。
+            float firstLayer = Mathf.Lerp(2f * radius, spacing, depth / spacing);
+            local.y = bottom + Mathf.Max(depth, firstLayer) - radius;
+
+            // 斜面で底と液面の間に入らない粒子は内側へ寄せる。
+            // SpoonFloor の √(1+x) ≤ 1+x/2 から、底を貫通しない半径の上限を求める。
+            float maxRadiusSquared = (local.y - bottom - radius) / (curvature * (1f + 2f * curvature * radius));
+            float radiusSquared = local.x * local.x + local.z * local.z;
+            if (radiusSquared > maxRadiusSquared)
+            {
+                float scale = Mathf.Sqrt(maxRadiusSquared / radiusSquared);
+                local.x *= scale;
+                local.z *= scale;
+            }
+            return local;
+        }
+
         internal bool Emit(int bead, int first, int count, float temperature, WaxBeadMelting batch = null)
         {
             Vector3 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
-            float firstLayer = particleOffsets[first].y;
+            int contained = fluid.Count - fluid.PouredCount;
+            bool levelSpoon = fluid.SpoonRotation == Quaternion.identity;
             for (int i = 0; i < count; i++)
             {
                 Vector3 local = beadCenter + particleOffsets[first + i];
-                float radiusSquared = local.x * local.x + local.z * local.z;
-                const float curvature = WaxFluidSimulation.SpoonCurvature;
-                // Release each layer at the spoon floor, offset by the collision radius like SpoonFloor.
-                local.y = WaxFluidSimulation.SpoonBaseHeight + curvature * radiusSquared
-                    + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * radiusSquared)
-                    + (particleOffsets[first + i].y - firstLayer);
+                if (levelSpoon)
+                {
+                    local = PlaceInPool(local, contained + i + 1);
+                }
+                else
+                {
+                    // 傾斜中は水平なプールの式が使えないため、従来どおりビーズ直下の内面から流す。
+                    float radiusSquared = local.x * local.x + local.z * local.z;
+                    const float curvature = WaxFluidSimulation.SpoonCurvature;
+                    local.y = WaxFluidSimulation.SpoonBaseHeight + curvature * radiusSquared
+                        + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * radiusSquared)
+                        + (particleOffsets[first + i].y - particleOffsets[first].y);
+                }
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = batch?.RedUnitsForBead(bead) ?? WaxParticleColor.BeadRedUnits(bead);

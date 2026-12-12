@@ -10,6 +10,8 @@ namespace Sealingwax.Prototype
     {
         private const float ContactTolerance = 0.20f; // mm from the particle surface to the bowl
         private const float PoseTolerance = 0.01f; // mm
+        // 壁際の局所的な凹凸は粒子2層分まで許容し、液面を大きく越える塊を検出する。
+        private const float WallRiseTolerance = 2f * WaxFluidSimulation.Spacing;
         private const decimal Spacing = (decimal)WaxFluidSimulation.Spacing;
         private const decimal PortionVolume = Spacing * Spacing * Spacing; // mm³, nominal solver lattice volume
 
@@ -53,14 +55,21 @@ namespace Sealingwax.Prototype
 
             MeltTo(input / 20);
             passed &= CheckContact(fluid, "溶融初期 5%・水平", out int pouredAtLevel);
+            MeltTo(input / 4);
+            passed &= CheckWallHeight(fluid);
             MeltTo(input / 2);
             passed &= CheckContact(fluid, "溶融中 50%・水平", out int pouredBeforeTilt);
+            passed &= CheckWallHeight(fluid);
             passed &= Report(pouredAtLevel == 0 && pouredBeforeTilt == 0,
                 $"水平での流出　{pouredAtLevel}/{pouredBeforeTilt} 粒子（両方 0 が PASS）");
             passed &= CheckPose(fluid, 30f, 3f);
             MeltTo(input * 6 / 10);
             passed &= CheckContact(fluid, "溶融中 60%・傾斜 30°", out _);
             passed &= CheckPose(fluid, 0f, 0f);
+            MeltTo(3880); // 項目17の報告時点。水平に戻してから約1.76秒。
+            passed &= CheckWallHeight(fluid);
+            MeltTo(input * 85 / 100);
+            passed &= CheckWallHeight(fluid);
             MeltTo(input);
             passed &= CheckContact(fluid, "全量溶融・水平", out int pouredBeforePour);
 
@@ -157,6 +166,32 @@ namespace Sealingwax.Prototype
                 $"{phase}　最下点 Y {minHeight:F3} mm、内面との最小隙間 {minGap:F3} mm、"
                 + $"接触 {touching}/{contained} 粒子、流出 {poured}/{gpuPoured} 粒子（位置と分類が有効、"
                 + $"スプーン内に残量あり、|隙間| ≤ {ContactTolerance:F2} mm、流出数一致で PASS）");
+        }
+
+        private static bool CheckWallHeight(WaxFluidSimulation fluid)
+        {
+            int contained = fluid.Count - fluid.ReadPouredCount();
+            float level = WaxMeltingStage.PoolSurfaceY(contained);
+            // 液量に応じた接触線の半径の外側1/4と、その先の斜面全体を測る。
+            float poolRadius = Mathf.Sqrt((level - WaxFluidSimulation.SpoonBaseHeight) / WaxFluidSimulation.SpoonCurvature);
+            float wallStart = 0.75f * poolRadius;
+            Matrix4x4 worldToSpoon = fluid.SpoonToWorld.inverse;
+            float highest = float.NegativeInfinity;
+            int samples = 0;
+            foreach (Vector4 particle in Positions(fluid))
+            {
+                if (particle.w >= 0.5f) continue;
+                Vector3 local = worldToSpoon.MultiplyPoint3x4(particle);
+                if (local.x * local.x + local.z * local.z < wallStart * wallStart) continue;
+                highest = Mathf.Max(highest, local.y + WaxFluidSimulation.ParticleRadius);
+                samples++;
+            }
+
+            float rise = highest - level;
+            return Report(samples > 0 && float.IsFinite(rise) && rise <= WallRiseTolerance,
+                $"水平・溶融 {fluid.Count} 粒子　壁際（半径 {wallStart:F2} mm 以上）{samples} 粒子、"
+                + $"最高点 Y {highest:F3} mm、解析液面 {level:F3} mm、差 {rise:F3} mm"
+                + $"（壁際の粒子あり、液面からの突出 ≤ {WallRiseTolerance:F2} mm で PASS）");
         }
 
         private static bool CheckPose(WaxFluidSimulation fluid, float tilt, float offset)

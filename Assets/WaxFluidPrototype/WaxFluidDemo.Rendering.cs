@@ -27,7 +27,8 @@ namespace Sealingwax.Prototype
                 if (meltingMode && spoonTiltDegrees == 0f)
                 {
                     float meltFraction = fluid.Count / (float)WaxBeadMelting.MaximumParticles;
-                    float melted = Mathf.InverseLerp(0.85f, 1f, meltFraction);
+                    // SplatParticle と NormalizeVoxel が同じ重みで粒子密度から水平な液面へ移行する。
+                    float melted = Mathf.InverseLerp(0.50f, 0.80f, meltFraction);
                     float warm = Mathf.InverseLerp(fluid.MeltingTemperature,
                         fluid.MeltingTemperature + 5f, beadMelting.Temperature);
                     spoonStrength = Mathf.SmoothStep(0f, 1f, Mathf.Min(melted, warm));
