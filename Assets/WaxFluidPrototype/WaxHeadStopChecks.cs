@@ -41,10 +41,12 @@ namespace Sealingwax.Prototype
             {
                 Object.DestroyImmediate(host);
             }
-            Debug.Log("23 合格：単色6層・隙間1.8/2.3mm・全3速度、降下中の固化、部分固化、傾き・ずれ・溝、再上昇と二度押しを確認。");
+            Debug.Log($"23 合格：押し面から{WaxFluidSimulation.SolidStampZoneDepth:F1}mm上のゾーンで停止。"
+                + "単色6層・隙間1.8/2.3mm・全3速度、降下中の固化、部分固化、傾き・ずれ・溝、再上昇と二度押しを確認。");
         }
 
         private const float StampTolerance = 0.00001f; // mm, single-precision arithmetic
+        private const float SolidDiskSurface = 2f * WaxFluidSimulation.ParticleRadius + 5f * WaxFluidSimulation.Spacing;
 
         private void CheckSolidDisk(int gap)
         {
@@ -52,26 +54,32 @@ namespace Sealingwax.Prototype
             fluid.ResetSolidificationTrial();
             Require(fluid.SolidCount == fluid.Count && fluid.ReheatSide == 0, "05-2 単色固化蝋の初期状態が不正です。");
             Vector4[] initial = Positions(fluid);
-            const float surface = 2f * WaxFluidSimulation.ParticleRadius + 5f * WaxFluidSimulation.Spacing;
-            float travel = PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds;
             Require(stampHeight == RaisedStampHeight && stampTiltDegrees == 0f && stampOffset == 0f,
                 "水平な待機位置から開始していません。");
             TogglePress();
-            float expected = RaisedStampHeight;
-            int steps = Mathf.CeilToInt((RaisedStampHeight - surface) / travel) + 3;
-            for (int i = 0; i < steps; i++)
-            {
-                expected = Mathf.MoveTowards(expected, surface, travel);
-                Advance();
-                Require(Mathf.Abs(stampHeight - expected) <= StampTolerance && stampHeight >= surface - StampTolerance,
-                    $"05-2 固化蝋への侵入または早すぎる停止。ステップ {i}、高さ {stampHeight:F6} / {expected:F6} mm。");
-                Require(fullPressAt < 0f && captureAtFullPress, "固化蝋で押し切りを記録しました。");
-            }
-            Require(blockedBySolid, "固化蝋による停止を表示していません。");
+            CheckDescentToZone(SolidDiskSurface);
             SameAll(initial, Positions(fluid), "押下中に単色固化蝋が移動しました。");
             Debug.Log($"23 隙間 {LoweredStampHeights[gap]:F1}mm・{PressSpeeds[pressSpeedIndex]}mm/s、停止 {stampHeight:F6}mm。");
             CheckRaiseAfterStop();
             SameAll(initial, Positions(fluid), "再上昇で単色固化蝋が移動しました。");
+        }
+
+        private void CheckDescentToZone(float surface)
+        {
+            float stopHeight = surface - WaxFluidSimulation.SolidStampZoneDepth;
+            float travel = PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds;
+            float expected = stampHeight;
+            int steps = Mathf.CeilToInt((expected - stopHeight) / travel) + 3;
+            for (int i = 0; i < steps; i++)
+            {
+                expected = Mathf.MoveTowards(expected, stopHeight, travel);
+                Advance();
+                Require(Mathf.Abs(stampHeight - expected) <= StampTolerance && stampHeight >= stopHeight - StampTolerance,
+                    $"停止ゾーンを越えたか、停止が早すぎます。ステップ {i}、高さ {stampHeight:F6} / {expected:F6} mm。");
+                Require(fullPressAt < 0f && captureAtFullPress, "固化蝋で押し切りを記録しました。");
+            }
+            Require(blockedBySolid, "固化蝋による停止を表示していません。");
+            Require(surface < stampHeight + StampThickness, "固化蝋がヘッド上面に達しました。");
         }
 
         private void CheckRaiseAfterStop()
@@ -102,13 +110,17 @@ namespace Sealingwax.Prototype
             fluid.ReadThermalSummary();
             Vector4 before = Positions(fluid)[0];
             float surface = before.y + WaxFluidSimulation.ParticleRadius;
-            Require(fluid.SolidCount == 0 && !blockedBySolid && stampHeight > surface && stampHeight - travel < surface,
+            float nextHeight = stampHeight - travel;
+            Require(fluid.SolidCount == 0 && !blockedBySolid && stampHeight > surface && nextHeight < surface,
                 "固化直前の降下ステップが想定と異なります。");
             Advance();
             fluid.ReadThermalSummary();
-            Require(fluid.SolidCount == 1 && blockedBySolid && Mathf.Abs(stampHeight - surface) <= StampTolerance,
-                "降下中に固まった粒子を同じステップで止められません。");
+            Require(fluid.SolidCount == 1, "降下中の2ステップ目に粒子が固化しませんでした。");
+            Require(!blockedBySolid && Mathf.Abs(stampHeight - nextHeight) <= StampTolerance,
+                "固化蝋が停止ゾーンに届く前にヘッドの降下が制限されました。");
             Same(before, Positions(fluid)[0], "固化した瞬間に粒子が移動しました。");
+            CheckDescentToZone(surface);
+            Same(before, Positions(fluid)[0], "停止ゾーンに達するまでに固化粒子が移動しました。");
             CheckRaiseAfterStop();
         }
 
@@ -116,22 +128,22 @@ namespace Sealingwax.Prototype
         {
             // A cold pool can be reused only while both its footprint and phase remain fixed.
             fluid.ResetSolidificationTrial();
-            const float surface = 2f * WaxFluidSimulation.ParticleRadius + 5f * WaxFluidSimulation.Spacing;
-            stampHeight = surface;
+            const float stopHeight = SolidDiskSurface - WaxFluidSimulation.SolidStampZoneDepth;
+            stampHeight = stopHeight;
             TogglePress();
             Advance();
             Require(blockedBySolid, "固化蝋で停止しません。");
             AdjustStampTilt(5f);
             Advance();
-            Require(blockedBySolid && stampHeight > surface, "傾き変更前の停止位置が残りました。");
+            Require(blockedBySolid && stampHeight > stopHeight, "傾き変更前の停止位置が残りました。");
             AdjustStampTilt(-5f);
             CheckRaiseAfterStop();
-            stampHeight = surface;
+            stampHeight = stopHeight;
             TogglePress();
             Advance();
             fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.InitialWaxTemperature);
             Advance();
-            Require(!blockedBySolid && stampHeight < surface, "再融解後も古い固化面で停止しました。");
+            Require(!blockedBySolid && stampHeight < stopHeight, "再融解後も古い固化面で停止しました。");
             CheckRaiseAfterStop();
         }
 
@@ -149,20 +161,23 @@ namespace Sealingwax.Prototype
                 && fluid.TryAppendParticles(new[] { new Vector4(-6f, 2f, 0f, 1f) }, 1)
                 && fluid.CapturePouredWax(), "部分固化試験を準備できません。");
             fluid.Reset();
-            float groove = solid[0].y + radius - WaxFluidSimulation.GrooveDepth;
-            stampHeight = groove + 0.1f;
+            float grooveStop = solid[0].y + radius
+                - Mathf.Min(WaxFluidSimulation.GrooveDepth + WaxFluidSimulation.SolidStampZoneDepth, StampThickness);
+            stampHeight = grooveStop + 0.1f;
             TogglePress();
             Advance();
-            Require(blockedBySolid && Mathf.Abs(stampHeight - groove) <= StampTolerance, "溝の深さまたは判定円が不正です。");
+            Require(blockedBySolid && Mathf.Abs(stampHeight - grooveStop) <= StampTolerance, "溝の深さまたは判定円が不正です。");
+            Require(solid[0].y + radius <= stampHeight + StampThickness, "溝直下の固化蝋がヘッド上面を超えました。");
             AdjustStampOffset(3f);
             AdjustStampTilt(10f);
             Advance();
             float rise = 0.5f * Mathf.Tan(10f * Mathf.Deg2Rad);
-            Require(Mathf.Abs(stampHeight - (solid[1].y + radius - rise)) <= StampTolerance, "傾き・横移動後の判定端が不正です。");
+            float edgeStop = solid[1].y + radius - WaxFluidSimulation.SolidStampZoneDepth;
+            Require(Mathf.Abs(stampHeight - (edgeStop - rise)) <= StampTolerance, "傾き・横移動後の判定端が不正です。");
             TogglePause();
             AdjustStampTilt(-20f);
             RefreshStampPose();
-            Require(Mathf.Abs(stampHeight - (solid[1].y + radius + rise)) <= StampTolerance, "停止中の傾き変更で侵入しました。");
+            Require(Mathf.Abs(stampHeight - (edgeStop + rise)) <= StampTolerance, "一時停止中の傾き変更で停止ゾーンを越えました。");
             TogglePause();
             var current = Positions(fluid);
             for (int i = 0; i < solid.Length; i++) Same(solid[i], current[i], "部分固化した蝋が移動しました。");
@@ -208,9 +223,9 @@ namespace Sealingwax.Prototype
             cutImprintHeight = cutImprintOffset = null;
             TogglePress();
             for (int i = 0; i < 100 && !blockedBySolid; i++) Advance();
-            float top = 2f * WaxFluidSimulation.ParticleRadius + 2f * WaxFluidSimulation.PreviousSpacing
-                + 4f * WaxFluidSimulation.Spacing;
-            Require(blockedBySolid && Mathf.Abs(stampHeight - top) <= StampTolerance,
+            float stopHeight = 2f * WaxFluidSimulation.ParticleRadius + 2f * WaxFluidSimulation.PreviousSpacing
+                + 4f * WaxFluidSimulation.Spacing - WaxFluidSimulation.SolidStampZoneDepth;
+            Require(blockedBySolid && Mathf.Abs(stampHeight - stopHeight) <= StampTolerance,
                 "装着パーツを除いた背景の固化蝋で停止しません。");
             CheckRaiseAfterStop();
             Require(fluid.MountedPartCount == 1, "未完了の二度押しで装着パーツが外れました。");
