@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
         internal const float AmbientTemperature = 25f;
         internal const float MeltingTemperature = 60f;
         internal const float InitialWaxTemperature = 80f;
-        internal const float DefaultTemperatureLimit = 85f;
+        internal const float DefaultTemperatureLimit = 100f;
         internal const float MaximumTemperatureLimit = 100f;
         internal const float ReferenceTemperature = 80f;
         private const float RunnyViscosityTemperatureScale = 20f;
@@ -21,11 +21,11 @@ namespace Sealingwax.Prototype
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
         internal const float LegacyAirExchange = 0.035f;
-        // 注いだ薄膜では外気と土台の冷却が重なる。大理石上で80→50℃に約2.32秒、
-        // 接触のない内部でも85→50℃に約10.94秒。表面と内部の速度差は0.08/秒を保つ。
-        internal const float DefaultAirCooling = 0.16f;
-        internal const float DefaultBulkCooling = 0.08f;
-        internal const float DefaultMarbleExchange = 0.18f;
+        // 外気と大理石の両方に接する薄膜は80→50℃に約2.63秒、
+        // 接触のない内部は100→50℃に約15.69秒。表面と内部の速度差は0.08/秒を保つ。
+        internal const float DefaultAirCooling = 0.15f;
+        internal const float DefaultBulkCooling = 0.07f;
+        internal const float DefaultMarbleExchange = 0.15f;
         internal const float ReheatMarbleExchange = 0.70f;
         internal const float DefaultSiliconeMatExchange = 0.09f;
         internal const float DefaultHeadExchange = 0.80f;

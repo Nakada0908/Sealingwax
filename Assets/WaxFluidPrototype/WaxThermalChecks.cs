@@ -60,10 +60,13 @@ namespace Sealingwax.Prototype
             Check(55f, 0, 1);
             Check(50f, 1, 1);
             Check(60f, 0, 0);
+            Require(fluid.TemperatureLimit == 100f, "通常の既定上限が100℃ではありません。");
             Check(100f, 0, 0);
 
-            // 後から加わる粒子は通常の上限に従い、設定済みの2粒子は100℃から冷える。
-            Require(fluid.TemperatureLimit == WaxThermalModel.DefaultTemperatureLimit
+            // 通常上限を下げた場合だけ、設定済みの2粒子は上限を超えた100℃から自然に冷える。
+            fluid.SetTemperatureLimit(90f);
+            Check(100f, 0, 0);
+            Require(fluid.TemperatureLimit == 90f
                 && fluid.TryAppendParticles(new[] { new Vector4(-6f, 8f, 0f, 0f) }, 1, temperature: 100f),
                 "通常の温度上限または追加粒子の準備が不正です。");
             fluid.Step(false, 28f, 0f);
@@ -126,17 +129,30 @@ namespace Sealingwax.Prototype
             int poured = fluid.ReadPouredCount();
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
             int frozen = 0;
+            double pouredSum = 0;
             foreach (Vector4 state in thermal)
-                if (state.y >= 0.5f && state.z >= 0.5f) frozen++;
+            {
+                if (state.y < 0.5f) continue;
+                pouredSum += state.x;
+                if (state.z >= 0.5f) frozen++;
+            }
+            string pouredStats = poured > 0
+                ? $"流出分の平均 {pouredSum / poured:F2}℃、固化 {frozen}粒子（{frozen / (float)poured:P2}）" : "流出なし";
             Debug.Log($"[05-1 スプーン加熱] {fluid.Kind} / {fluid.BaseKind}、75°で4秒後の流出 {poured}/{fluid.Count}粒子"
-                + $"（{poured / (float)fluid.Count:P2}）、流出分のうち固化 {frozen}粒子");
+                + $"（{poured / (float)fluid.Count:P2}）、{pouredStats}");
             Require(passed, "05-1 スプーン内の加熱に失敗しました。各時点の温度分布を確認してください。");
         }
+
+        // 室温への放熱を含む平衡温度。100℃のスプーンで約97.46℃。
+        private static float SpoonEquilibrium(float spoon) =>
+            (spoon * WaxThermalModel.SpoonExchange + WaxThermalModel.AmbientTemperature * WaxThermalModel.LegacyAirExchange)
+            / (WaxThermalModel.SpoonExchange + WaxThermalModel.LegacyAirExchange);
 
         private static bool CheckSpoonPool(WaxFluidSimulation fluid, Vector4[] thermal, int seconds)
         {
             Vector4[] positions = Positions(fluid);
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            float minimum = SpoonEquilibrium(fluid.TemperatureLimit) - 1f;
             float min = float.PositiveInfinity, max = float.NegativeInfinity;
             double sum = 0, bottomSum = 0, upperSum = 0;
             int bottom = 0, upper = 0, cold = 0, frozen = 0;
@@ -151,18 +167,18 @@ namespace Sealingwax.Prototype
                 min = Mathf.Min(min, temperature);
                 max = Mathf.Max(max, temperature);
                 sum += temperature;
-                if (temperature < WaxThermalModel.InitialWaxTemperature) cold++;
+                if (temperature < minimum) cold++;
                 if (thermal[i].z >= 0.5f) frozen++;
                 if (gap < 0.20f) { bottom++; bottomSum += temperature; }
                 if (gap >= WaxFluidSimulation.PreviousSpacing) { upper++; upperSum += temperature; }
             }
 
             static string Layer(double total, int count) => count == 0 ? "該当なし" : $"{total / count:F2}℃（{count}粒子）";
-            // 1℃ はこの試験の均一性の許容幅。固化・離型の判定には使わない。
             bool pass = cold == 0 && frozen == 0 && max <= fluid.TemperatureLimit && max - min <= 1f;
             ReportCoolingCheck(pass, $"スプーン加熱 {seconds}秒 / 最小・平均・最大 {min:F2}・{sum / fluid.Count:F2}・{max:F2}℃、"
                 + $"底から0.20mm未満の平均 {Layer(bottomSum, bottom)}、{WaxFluidSimulation.PreviousSpacing:F2}mm以上の平均 {Layer(upperSum, upper)}、"
-                + $"80℃未満 {cold}/{fluid.Count}粒子、固化 {frozen}粒子（合格は全粒子が液体で80℃以上かつ上限以下、温度幅1℃以内）");
+                + $"{minimum:F2}℃未満 {cold}/{fluid.Count}粒子、固化 {frozen}粒子"
+                + $"（合格は全粒子が液体で{minimum:F2}℃～{fluid.TemperatureLimit:F1}℃、温度幅1℃以内）");
             return pass;
         }
 
@@ -581,6 +597,7 @@ namespace Sealingwax.Prototype
             foreach (WaxKind kind in new[] { WaxKind.Tenacious, WaxKind.GlitterTenacious, WaxKind.Runny })
             {
                 bool runny = kind == WaxKind.Runny;
+                CheckViscositySample(fluid, kind, 100f, runny ? 0.059f : 0.344f);
                 CheckViscositySample(fluid, kind, 80f, runny ? 0.160f : 0.480f);
                 CheckViscositySample(fluid, kind, 74f, runny ? 0.216f : 0.530f);
                 CheckViscositySample(fluid, kind, 72.5f, runny ? 0.233f : 0.544f);
@@ -683,10 +700,11 @@ namespace Sealingwax.Prototype
             const float lowerLimit = WaxThermalModel.InitialWaxTemperature;
             var beads = new WaxBeadMelting { Heating = true };
             for (int step = 0; step < 3600; step++) beads.Step(WaxFluidSimulation.StepSeconds, null);
-            Require(beads.Temperature > WaxBeadMelting.MeltingTemperature
+            Require(Mathf.Abs(beads.Temperature - SpoonEquilibrium(beads.TemperatureLimit)) < 0.1f
+                && beads.SpoonTemperature > 99.9f
                 && beads.Temperature <= WaxThermalModel.DefaultTemperatureLimit
                 && beads.SpoonTemperature <= WaxThermalModel.DefaultTemperatureLimit,
-                "加熱を続けるとビーズかスプーンが温度上限を外れます。");
+                "30秒加熱後のビーズまたはスプーンの温度が100℃上限の想定範囲外です。");
             beads.TemperatureLimit = lowerLimit;
             beads.Step(WaxFluidSimulation.StepSeconds, null);
             Require(beads.Temperature <= lowerLimit && beads.SpoonTemperature <= lowerLimit,
@@ -694,11 +712,14 @@ namespace Sealingwax.Prototype
 
             fluid.ResetMelting();
             var position = new Vector4(0f, WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius, 0f, 0f);
-            Require(fluid.TryAppendParticles(new[] { position }, 1, null, 120f)
-                && ReadTemperature(fluid) == WaxThermalModel.DefaultTemperatureLimit,
+            Require(fluid.TemperatureLimit == 100f && fluid.TryAppendParticles(new[] { position }, 1, null, 120f)
+                && ReadTemperature(fluid) == fluid.TemperatureLimit,
                 "液体の投入時に既定の温度上限が反映されません。");
+            fluid.SetTemperatureLimit(120f);
+            Require(fluid.TemperatureLimit == 100f, "温度上限を100℃より高く設定できてしまいます。");
             fluid.SetSpoonTemperature(120f);
-            fluid.SetTemperatureLimit(lowerLimit);
+            fluid.SetTemperatureLimit(70f);
+            Require(fluid.TemperatureLimit == lowerLimit, "温度上限の下限が初期温度と一致しません。");
             fluid.Step(false, 28f, 0f);
             Require(ReadTemperature(fluid) <= lowerLimit, "液体の熱更新に新しい上限が反映されません。");
             fluid.SetTemperatureLimit(WaxThermalModel.DefaultTemperatureLimit);
@@ -758,7 +779,8 @@ namespace Sealingwax.Prototype
                 fluid.ResetMelting();
                 fluid.SetWaxKind(wax);
                 fluid.SetBaseKind(substrate);
-                Require(fluid.TryAppendParticles(positions, positions.Length, colors, 85f), "1.5gの検証を準備できません。");
+                Require(fluid.TryAppendParticles(positions, positions.Length, colors, WaxThermalModel.DefaultTemperatureLimit),
+                    "1.5gの検証を準備できません。");
                 for (int step = 0; step < 30; step++) fluid.Step(false, 28f, 0f);
                 int poured = fluid.ReadPouredCount();
                 // Injected deposited particles already have w=1, so the transition counter stays zero.
