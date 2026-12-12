@@ -769,5 +769,91 @@ namespace Sealingwax.Prototype
             }
         }
     }
+
+    public sealed partial class WaxFluidDemo
+    {
+        [MenuItem("シーリングワックス/検証/24 完成シールの見た目")]
+        public static void CheckFinishedSealAppearance()
+        {
+            Require(SystemInfo.supportsComputeShaders, "24 の検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var simulation = new WaxFluidSimulation();
+            simulation.Initialize(shader);
+            simulation.ResetMelting();
+            // One solid particle outside the stamp footprint lets the real head controller complete its travel.
+            var particle = new Vector4(18f, WaxFluidSimulation.ParticleRadius, 0f, 1f);
+            Require(simulation.TryAppendParticles(new[] { particle }, 1, null, WaxThermalModel.AmbientTemperature)
+                && simulation.CapturePouredWax(), "24 の検証用の蝋を準備できません。");
+            simulation.Reset();
+
+            var host = new GameObject("24 完成シールの見た目") { hideFlags = HideFlags.HideAndDontSave };
+            host.SetActive(false);
+            try
+            {
+                var demo = host.AddComponent<WaxFluidDemo>();
+                demo.fluid = simulation;
+                demo.demoCamera = host.AddComponent<Camera>();
+                using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);
+                using var density = new WaxDensityFieldRenderer(demo.demoCamera, simulation) { Enabled = true };
+                Require(density.Error == null, density.Error);
+                demo.surfaceRenderer = surface;
+                demo.densityRenderer = density;
+                demo.CheckFinishedImprintPhases();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        private void CheckFinishedImprintPhases()
+        {
+            TogglePress();
+            stampOffset = 1.25f;
+            stampTiltDegrees = 3f;
+            float tilt = stampTiltDegrees * Mathf.Deg2Rad;
+            stampHeight = MinimumStampHeight(tilt);
+            // The recorded pose can still belong to an earlier press at the full-press endpoint.
+            cutImprintHeight = stampHeight + 1f;
+            cutImprintOffset = -stampOffset;
+            cutImprintTilt = -stampTiltDegrees;
+            Advance();
+            Require(pressed && fullPressAt >= 0f, "[24] 押し切りに到達しませんでした。");
+
+            var expectedPlane = new Vector4(stampOffset, stampHeight, Mathf.Tan(tilt), fluid.GrooveWidth * 0.5f);
+            var properties = new MaterialPropertyBlock();
+            CheckPhase("押印中", released: false);
+
+            TogglePress();
+            // The head can move horizontally and tilt independently of the recorded imprint.
+            stampOffset += 1f;
+            stampTiltDegrees = 0f;
+            Advance();
+            Require(releasing && stampHeight > expectedPlane.y, "[24] ヘッドの上昇を確認できませんでした。");
+            CheckPhase("上昇中", released: false);
+
+            float travel = PressSpeeds[releaseSpeedIndex] * WaxFluidSimulation.StepSeconds;
+            int steps = Mathf.CeilToInt((RaisedStampHeight - stampHeight) / travel) + 1;
+            for (int step = 0; step < steps && releasing; step++) Advance();
+            Require(!releasing && stampHeight == RaisedStampHeight, "[24] ヘッドが待機位置に戻りませんでした。");
+            CheckPhase("上昇後", released: true);
+            Debug.Log("[24] PASS 全段階で面研磨・ふち研磨・表面詳細が有効で、押印面の姿勢が一致しました。");
+
+            void CheckPhase(string phase, bool released)
+            {
+                UpdateImprintPresentation();
+                Require(densityRenderer.PressedSurfacePolishActive && densityRenderer.PressedRimPolishActive,
+                    $"[24] {phase}に面研磨またはふち研磨が無効です。");
+                Same(expectedPlane, densityRenderer.PressedSurfacePlane, $"[24] {phase}の研磨面の姿勢が異なります。");
+                Require(!densityRenderer.Details.Equals(default(WaxSurfaceDetails))
+                    && densityRenderer.Details.Equals(surfaceRenderer.Details), $"[24] {phase}の表面詳細が正しく設定されていません。");
+                densityRenderer.Details.ApplyTo(properties);
+                Same(expectedPlane, properties.GetVector("_WaxImprint"), $"[24] {phase}の表面詳細に使う押印面の姿勢が異なります。");
+                Require(HasReleasedImprint == released, $"[24] {phase}の離型後診断の条件が異なります。");
+                Debug.Log($"[24] {phase}：面研磨・ふち研磨オン、表面詳細あり、高さ {expectedPlane.y:F3} mm、位置 {expectedPlane.x:F3} mm。");
+            }
+        }
+    }
 #endif
 }
