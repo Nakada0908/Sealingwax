@@ -154,11 +154,13 @@ namespace Sealingwax.Prototype
             Prepare(fluid, initial, new[] { WaxParticleColor.Units }, temperature, wax);
             fluid.SetBaseKind(substrate);
             // 仮の短い押し行程。粒子は土台に接触し、既存05-1の熱交換だけで自然に冷える。
+            int expected = WaxThermalChecks.ContactSteps(fluid, temperature, fluid.SolidificationTemperature);
             float height = 2.3f + WaxFluidSimulation.Spacing;
             while (height > 2.3f)
             {
                 height = Mathf.MoveTowards(height, 2.3f, speed * WaxFluidSimulation.StepSeconds);
                 fluid.Step(true, height, 0f);
+                expected--;
             }
             fluid.ReadThermalSummary(true);
             Require(!fluid.CanReleaseHead, "冷却前から離型可になっています。");
@@ -173,6 +175,9 @@ namespace Sealingwax.Prototype
             float wait = waitSteps * WaxFluidSimulation.StepSeconds;
             Require(fluid.CanReleaseHead && fluid.Temperature <= fluid.SolidificationTemperature,
                 "自然冷却後に離型の目安に達しません。");
+            float tray = fluid.BaseTemperature;
+            Require(Mathf.Abs(waitSteps - expected) <= SweepSampleSteps + 1 && tray > fluid.BaseInitialTemperature,
+                $"有限熱容量の台で離型待ちが予測と異なります（{waitSteps}/{expected}ステップ、台{tray:F4}℃）。");
             Vector4[] cooled = Positions(fluid);
             int[] colors = Colors(fluid);
             Lift(fluid, height, speed);
@@ -181,7 +186,7 @@ namespace Sealingwax.Prototype
             CheckTotals(fluid, 1, WaxParticleColor.Units);
             Debug.Log($"05-3 小配置の仮計測：{wax}（固化 {fluid.SolidificationTemperature:F0}℃以下）／"
                 + $"{(substrate == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／初温 {temperature:F0}℃／"
-                + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%。"
+                + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%／台 {fluid.BaseInitialTemperature:F1}→{tray:F4}℃。"
                 + $"計測刻み{SweepSampleSteps * WaxFluidSimulation.StepSeconds:F2}秒。実物や1.5gの秒数ではありません。");
             return wait;
         }
@@ -279,6 +284,7 @@ namespace Sealingwax.Prototype
             }
 
             float wait = waitSteps * WaxFluidSimulation.StepSeconds;
+            float tray = fluid.BaseTemperature;
             float solid = fluid.SolidFraction;
             int contact = fluid.HeadContactCount;
             int solidContact = fluid.HeadContactSolidCount;
@@ -354,7 +360,7 @@ namespace Sealingwax.Prototype
                 && retained >= MinimumReliefRetention && Mathf.Abs(after.MeanHeight - before.MeanHeight) <= MaximumReliefChange
                 && contact > 0 && solidContact == contact
                 && rise <= WaxFluidSimulation.HeadAdhesionTravel && drag <= WaxFluidSimulation.HeadAdhesionTravel;
-            Debug.Log($"05-3 {wax}/{substrate} {label}：離型 {(clean ? "PASS" : "FAIL")}／待ち {wait:F3}秒／固化 {solid:P2}、"
+            Debug.Log($"05-3 {wax}/{substrate} {label}：離型 {(clean ? "PASS" : "FAIL")}／台 {fluid.BaseInitialTemperature:F1}→{tray:F2}℃／待ち {wait:F3}秒／固化 {solid:P2}、"
                 + $"接触層 {solidContact}/{contact}／凸部 {before.MeanHeight:F3}→{after.MeanHeight:F3}mm（{retained:P1}、"
                 + $"{before.RaisedSections}→{after.RaisedSections}断面）／液体の最大上昇 {rise:F3}mm／付着による上昇差 {drag:F3}mm。");
             return (wait, clean);
@@ -388,6 +394,9 @@ namespace Sealingwax.Prototype
             Require(fluid.TryAppendParticles(points, points.Length, colors, temperature) && fluid.CapturePouredWax(),
                 "離型検証の粒子を準備できません。");
             fluid.Reset();
+            Require(fluid.ReadBaseTemperature() == WaxThermalModel.DefaultBaseTemperature
+                && fluid.BaseCapacityRatio == WaxThermalModel.DefaultBaseCapacityRatio
+                && fluid.BaseCooling == WaxThermalModel.DefaultBaseCooling, "離型比較の台の初期条件が不正です。");
         }
 
         private static void Lift(WaxFluidSimulation fluid, float height, float speed)

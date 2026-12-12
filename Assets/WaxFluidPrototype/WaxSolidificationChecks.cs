@@ -27,6 +27,9 @@ namespace Sealingwax.Prototype
                 foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
                 foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
                     CheckCoolingAndHold(fluid, kind, substrate);
+                fluid.SetBaseThermal(45f, fluid.BaseCapacityRatio, fluid.BaseCooling);
+                CheckCoolingAndHold(fluid, WaxKind.Tenacious, WaxBaseKind.Marble);
+                fluid.SetBaseThermal(WaxThermalModel.DefaultBaseTemperature, fluid.BaseCapacityRatio, fluid.BaseCooling);
                 CheckWaitingBeforePress(fluid);
                 CheckBatchConservationAndReset(fluid);
             }
@@ -87,13 +90,12 @@ namespace Sealingwax.Prototype
         private static void CheckCoolingAndHold(WaxFluidSimulation fluid, WaxKind kind, WaxBaseKind substrate)
         {
             const float start = WaxThermalModel.InitialWaxTemperature;
-            const float ambient = WaxThermalModel.AmbientTemperature;
             Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, start, kind);
             fluid.SetBaseKind(substrate);
             // 各土台上の露出粒子が固化温度に達する予測時刻の前後を調べる。
             float solid = fluid.SolidificationTemperature;
-            float contact = substrate == WaxBaseKind.Marble ? fluid.MarbleExchange : fluid.SiliconeMatExchange;
-            float seconds = Mathf.Log((start - ambient) / (solid - ambient)) / (fluid.AirCooling + contact);
+            Require(fluid.ReadBaseTemperature() == fluid.BaseInitialTemperature, "自然冷却試験に台の余熱が残っています。");
+            float seconds = WaxThermalChecks.ContactSteps(fluid, start, solid) * WaxFluidSimulation.StepSeconds;
             Steps(fluid, Mathf.RoundToInt((seconds - 0.125f) / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 0 && fluid.Temperature > solid,
@@ -102,13 +104,16 @@ namespace Sealingwax.Prototype
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 1 && fluid.Temperature <= solid,
                 $"{kind} が {substrate} 上で予測どおりに固まりません（予測 {seconds:F3}秒）。");
+            float tray = fluid.BaseTemperature;
+            Require(fluid.BaseInitialTemperature == WaxThermalModel.AmbientTemperature
+                ? tray > fluid.BaseInitialTemperature : tray < fluid.BaseInitialTemperature, "台の受熱または放熱が不正です。");
             Vector4[] fixedPoints = Positions(fluid);
             for (int step = 0; step < 360; step++)
                 fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);
             Steps(fluid, 240);
             SameAll(fixedPoints, Positions(fluid), "冷えて固まった粒子が位置を保持しません。");
             CheckTotals(fluid, 1, WaxParticleColor.Units);
-            Debug.Log($"05-2 {kind}/{substrate} {start}→{solid}℃、予測 {seconds:F3}秒 ±0.125秒で固化・位置保持を確認。");
+            Debug.Log($"05-2 {kind}/{substrate} {start}→{solid}℃、台 {fluid.BaseInitialTemperature}→{tray:F4}℃、予測 {seconds:F3}秒 ±0.125秒で固化・位置保持を確認。");
         }
 
         private static void CheckSolidLiquidContact(WaxFluidSimulation fluid)
@@ -174,20 +179,24 @@ namespace Sealingwax.Prototype
             fluid.Step(true, 2.3f, 0f);
             int immediateFill = GrooveFill(fluid);
             Prepare(fluid, initial, 80f);
+            Require(fluid.ReadBaseTemperature() == WaxThermalModel.DefaultBaseTemperature, "待機試験の台の初温が不正です。");
+            float wait = 0f;
             // 空気冷却しか受けない上層も含む。読み戻しは0.5秒おき、最大40秒で打ち切る。
             for (int step = 0; step < 80; step++)
             {
                 Steps(fluid, 60);
+                wait += 60 * WaxFluidSimulation.StepSeconds;
                 fluid.ReadThermalSummary();
                 if (fluid.SolidCount == fluid.Count) break;
             }
-            Require(fluid.SolidCount == fluid.Count, "待ち時間の試験が制限時間内に固まりません。");
+            Require(fluid.SolidCount == fluid.Count && fluid.BaseTemperature > fluid.BaseInitialTemperature,
+                "待ち時間の試験で全固化または台の受熱を確認できません。");
             Vector4[] frozen = Positions(fluid);
             Steps(fluid, 60, true);
             SameAll(frozen, Positions(fluid), "待って固まった蝋を押すと形が変わります。");
             int delayedFill = GrooveFill(fluid);
             Require(immediateFill > delayedFill, "待ち時間を変えても溝の充填・欠けに差が出ません。");
-            Debug.Log($"05-2 仮の溝充填指標：すぐ押す {immediateFill} 粒子／固まるまで待って押す {delayedFill} 粒子。");
+            Debug.Log($"05-2 仮の溝充填指標：すぐ押す {immediateFill} 粒子／{wait:F1}秒待って押す {delayedFill} 粒子。台 {fluid.BaseInitialTemperature:F1}→{fluid.BaseTemperature:F2}℃。");
         }
 
         private static int GrooveFill(WaxFluidSimulation fluid)

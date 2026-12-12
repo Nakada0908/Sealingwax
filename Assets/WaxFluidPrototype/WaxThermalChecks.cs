@@ -355,6 +355,29 @@ namespace Sealingwax.Prototype
             Check(fluid.MeltingTemperature, false);
         }
 
+        // 傾けたスプーンの縁に液体を2列×2層×3粒置く。15 の作業時間試験と共通。
+        private static void EmitDrop(WaxFluidSimulation fluid, Vector4[] positions, float shift, float start)
+        {
+            const float spacing = WaxFluidSimulation.Spacing;
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            fluid.SetSpoonPose(75f, shift);
+            int index = 0;
+            for (int row = 0; row < 2; row++)
+            {
+                float x = -WaxFluidSimulation.SpoonRadius + radius + 0.06f + row * spacing;
+                for (int layer = 0; layer < 2; layer++)
+                {
+                    for (int column = -1; column <= 1; column++)
+                    {
+                        float z = column * spacing;
+                        float y = SpoonFloor(x, z) + layer * spacing;
+                        positions[index++] = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, y, z));
+                    }
+                }
+            }
+            Require(fluid.TryAppendParticles(positions, index, temperature: start), "検証用の滴を追加できません。");
+        }
+
         private static bool CheckDropContact(WaxFluidSimulation fluid, WaxKind kind, float offset)
         {
             const int count = 12;
@@ -374,28 +397,8 @@ namespace Sealingwax.Prototype
                 ? WaxThermalModel.InitialWaxTemperature : WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit);
             fluid.SetSpoonTemperature(fluid.TemperatureLimit);
 
-            // 傾けたスプーンの縁に液体を2列×2層×3粒置く。
-            void Emit(float shift)
-            {
-                fluid.SetSpoonPose(75f, shift);
-                int index = 0;
-                for (int row = 0; row < 2; row++)
-                {
-                    float x = -WaxFluidSimulation.SpoonRadius + radius + 0.06f + row * spacing;
-                    for (int layer = 0; layer < 2; layer++)
-                    {
-                        for (int column = -1; column <= 1; column++)
-                        {
-                            float z = column * spacing;
-                            float y = SpoonFloor(x, z) + layer * spacing;
-                            positions[index++] = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, y, z));
-                        }
-                    }
-                }
-                Require(fluid.TryAppendParticles(positions, count, temperature: start), "検証用の滴を追加できません。");
-            }
-
-            Emit(0f);
+            float initialBase = fluid.ReadBaseTemperature();
+            EmitDrop(fluid, positions, 0f, start);
             float nearest = float.PositiveInfinity;
             int consecutive = 0;
             int longest = 0;
@@ -405,7 +408,7 @@ namespace Sealingwax.Prototype
                 if (step == delay)
                 {
                     Require(fluid.ReadPouredCount() == count, "1滴目がスプーンに残っています。");
-                    Emit(offset);
+                    EmitDrop(fluid, positions, offset, start);
                 }
                 fluid.Step(false, 28f, 0f);
                 if (step < delay && landed)
@@ -436,10 +439,12 @@ namespace Sealingwax.Prototype
             }
 
             //一瞬かすめただけの接触は数えず、液体同士が支持半径内に0.1秒以上とどまることを確認する。
-            bool pass = fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
+            float finalBase = fluid.ReadBaseTemperature();
+            bool pass = initialBase == WaxThermalModel.DefaultBaseTemperature && finalBase > initialBase
+                && fluid.ReadPouredCount() == 2 * count && longest >= Mathf.RoundToInt(0.1f / dt);
             ReportCoolingCheck(pass, $"2滴の合流 / {kind} {start:F2}℃ / {fluid.BaseKind}、ずれ {offset:F1}mm、"
                 + $"冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}/秒、"
-                + $"液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
+                + $"台 {initialBase:F2}→{finalBase:F4}℃、液体間の最短距離 {nearest:F3}mm、接触継続 {longest * dt:F3}秒");
             return pass;
         }
 
@@ -507,7 +512,7 @@ namespace Sealingwax.Prototype
                 && Mathf.Abs(silicone - (air + fluid.SiliconeMatExchange)) <= 0.005f
                 && Mathf.Abs(head - (air + fluid.HeadExchange)) <= 0.005f
                 && air < silicone && silicone < marble && marble < head;
-            ReportCoolingCheck(pass, $"接触 / 外気 {air:F3}、シリコンマット {silicone:F3}、大理石 {marble:F3}、ヘッド {head:F3}/秒"
+            ReportCoolingCheck(pass, $"初温{fluid.BaseInitialTemperature:F0}℃での接触 / 外気 {air:F3}、シリコンマット {silicone:F3}、大理石 {marble:F3}、ヘッド {head:F3}/秒"
                 + "（この順に増加、外気と接触の計算値との差 0.005/秒以内）");
             return pass;
         }
@@ -519,10 +524,15 @@ namespace Sealingwax.Prototype
             PrepareCoolingWax(fluid, new[] { new Vector4(6f, height, 0f, 1f) });
             fluid.Step(false, 28f, 0f);
             float before = ReadTemperature(fluid);
+            float baseBefore = fluid.ReadBaseTemperature();
             // x = 6 mm is outside the groove. Measure one step from exact contact with the underside.
             float headHeight = touchHead ? Positions(fluid)[0].y + WaxFluidSimulation.ParticleRadius : 28f;
             fluid.Step(touchHead, headHeight, 0f);
-            return MeasuredCoolingRate(before, ReadTemperature(fluid));
+            float after = ReadTemperature(fluid);
+            float baseAfter = fluid.ReadBaseTemperature();
+            Require(height == Radius ? baseAfter > baseBefore : baseAfter == baseBefore,
+                "台の受熱が接触状態と一致しません。");
+            return MeasuredCoolingRate(before, after);
         }
 
         private static float MeasuredCoolingRate(float before, float after)
@@ -567,12 +577,13 @@ namespace Sealingwax.Prototype
             var before = MeasureSealCooling(fluid, start, surface, bulk, measureShape: false);
             SetSealCoolingRates(fluid, WaxThermalModel.DefaultAirCooling, WaxThermalModel.DefaultBulkCooling);
             var after = MeasureSealCooling(fluid, start, surface, bulk, measureShape: true);
-            bool timePass = Faster(before.SurfaceTime, after.SurfaceTime) && Faster(before.BulkTime, after.BulkTime)
+            bool timePass = before.FinalBase > fluid.BaseInitialTemperature && after.FinalBase > fluid.BaseInitialTemperature
+                && Faster(before.SurfaceTime, after.SurfaceTime) && Faster(before.BulkTime, after.BulkTime)
                 && Faster(before.FullTime, after.FullTime) && after.SurfaceTime + 0.1f <= after.BulkTime;
             ReportCoolingCheck(timePass, $"{fluid.Kind} 80℃→{fluid.SolidificationTemperature:F0}℃ / 旧一律→現行既定：表面 {before.SurfaceTime:F2}→{after.SurfaceTime:F2}秒 (50%/{surface.Count}粒子)、"
                 + $"内部 {before.BulkTime:F2}→{after.BulkTime:F2}秒 (50%/{bulk.Count}粒子)、全体 {before.FullTime:F2}→{after.FullTime:F2}秒 (100%/{start.Length}粒子)。"
                 + $"外気・内部は旧一律 {WaxThermalModel.LegacyAirExchange:F3}/秒、現行 {fluid.AirCooling:F3}・{fluid.BulkCooling:F3}/秒。"
-                + "同じシリコン台で GPU を実行。合格は0.10秒刻みで全時間が20%以上短縮し、表面が内部より0.10秒以上先行。");
+                + $"シリコン台の初温 {fluid.BaseInitialTemperature:F1}℃、終了 {before.FinalBase:F2}→{after.FinalBase:F2}℃。合格は0.10秒刻みで全時間が20%以上短縮し、表面が内部より0.10秒以上先行。");
 
             var initial = MeasureFootprint(start);
             bool shapePass = after.FrozenRimDirections >= 12 && after.LiquidBulkAtShell >= 0.5f
@@ -592,6 +603,7 @@ namespace Sealingwax.Prototype
 
         private sealed class SealCoolingMeasurement
         {
+            internal float FinalBase;
             internal float SurfaceTime = float.NaN;
             internal float BulkTime = float.NaN;
             internal float FullTime = float.NaN;
@@ -609,6 +621,7 @@ namespace Sealingwax.Prototype
             List<int> surface, List<int> bulk, bool measureShape)
         {
             PrepareCoolingWax(fluid, start);
+            Require(fluid.ReadBaseTemperature() == WaxThermalModel.DefaultBaseTemperature, "シリコン台に前試行の余熱があります。");
             int sampleSteps = Mathf.RoundToInt(0.1f / WaxFluidSimulation.StepSeconds);
             int holdSteps = 5 * sampleSteps;
             int limitSteps = 240 * sampleSteps;
@@ -667,6 +680,7 @@ namespace Sealingwax.Prototype
                 }
                 if (!float.IsNaN(result.FullTime) && (!measureShape || (shell != null && step >= shellStep + holdSteps))) break;
             }
+            result.FinalBase = fluid.ReadBaseTemperature();
             return result;
         }
 
@@ -856,7 +870,11 @@ namespace Sealingwax.Prototype
             var silicone = CoolingWindow(fluid, WaxBaseKind.SiliconeMat);
             Require(marble.begin < silicone.begin && marble.end - marble.begin < silicone.end - silicone.begin,
                 "大理石とシリコンマットで押せるまでの時間・押印温度帯の長さが変わりません。");
-            Debug.Log($"05-1 仮の単粒子接触試験：大理石の押印目安 {marble.begin:F3}～{marble.end:F3}秒、シリコンマット {silicone.begin:F3}～{silicone.end:F3}秒。実物の秒数ではありません。");
+            fluid.SetBaseThermal(45f, fluid.BaseCapacityRatio, fluid.BaseCooling);
+            var warm = CoolingWindow(fluid, WaxBaseKind.Marble);
+            Require(warm.begin > marble.begin && warm.end > marble.end, "台の予熱で押印温度帯が遅くなりません。");
+            fluid.SetBaseThermal(WaxThermalModel.DefaultBaseTemperature, fluid.BaseCapacityRatio, fluid.BaseCooling);
+            Debug.Log($"05-1 仮の単粒子接触試験：予熱45℃の大理石 {warm.begin:F3}～{warm.end:F3}秒、25℃の大理石の押印目安 {marble.begin:F3}～{marble.end:F3}秒、シリコンマット {silicone.begin:F3}～{silicone.end:F3}秒。実物の秒数ではありません。");
         }
 
         private static void CheckTemperatureLimit(WaxFluidSimulation fluid)
@@ -889,6 +907,31 @@ namespace Sealingwax.Prototype
             fluid.SetTemperatureLimit(WaxThermalModel.DefaultTemperatureLimit);
         }
 
+        // 05-1～3 の単粒子（流出タイマーなし）。接触中の平均温度を倍精度の解析解で求める。
+        internal static int ContactSteps(WaxFluidSimulation fluid, float start, float end)
+        {
+            const double dt = WaxFluidSimulation.StepSeconds;
+            const double room = WaxThermalModel.AmbientTemperature;
+            double contact = fluid.BaseKind == WaxBaseKind.Marble ? fluid.MarbleExchange : fluid.SiliconeMatExchange;
+            double capacity = fluid.BaseCapacityRatio * WaxBeadMelting.MaximumParticles;
+            double tray = fluid.BaseInitialTemperature;
+            double wax = start;
+            for (int step = 1; step <= WaxHeadReleaseChecks.MaximumWaitSteps; step++)
+            {
+                double air = step == 1 ? fluid.BulkCooling : fluid.AirCooling;
+                double target = (room * air + tray * contact) / (air + contact);
+                double x = (air + contact) * dt;
+                double decay = Math.Exp(-x);
+                double mean = target + (wax - target) * (1 - decay) / x;
+                double heat = Math.Round((mean - tray) * contact * dt * WaxThermalModel.BaseHeatScale)
+                    / WaxThermalModel.BaseHeatScale;
+                tray = room + (tray - room + heat / capacity) * Math.Exp(-fluid.BaseCooling * dt);
+                wax = target + (wax - target) * decay;
+                if (wax <= end) return step;
+            }
+            throw new InvalidOperationException("単粒子の接触冷却が40秒以内に目標温度に達しません。");
+        }
+
         private static (float begin, float end) CoolingWindow(WaxFluidSimulation fluid, WaxBaseKind kind)
         {
             fluid.SetBaseKind(kind);
@@ -909,7 +952,10 @@ namespace Sealingwax.Prototype
                 end = step * WaxFluidSimulation.StepSeconds;
                 break;
             }
-            Require(begin >= 0f && end > begin, "仮の押印温度帯を通過しませんでした。");
+            float expectedBegin = ContactSteps(fluid, 80f, WaxThermalModel.StampReadyMaximum) * Dt;
+            float expectedEnd = ContactSteps(fluid, 80f, WaxThermalModel.StampReadyMinimum) * Dt;
+            Require(begin >= 0f && end > begin && Mathf.Abs(begin - expectedBegin) < 2f * Dt
+                && Mathf.Abs(end - expectedEnd) < 2f * Dt, "有限熱容量の台で押印温度帯の通過時刻が予測と異なります。");
             return (begin, end);
         }
 

@@ -46,7 +46,7 @@ namespace Sealingwax.Prototype
 
             // Consume the finished seal and leave the spoon empty for the next preparation.
             meltingMode = true;
-            ResetTrial();
+            ResetTrial(keepBaseHeat: true);
         }
 
         private void TogglePress()
@@ -197,7 +197,7 @@ namespace Sealingwax.Prototype
                 fluid.CapturePouredWax();
             }
             meltingMode = useMelting;
-            ResetTrial();
+            ResetTrial(keepBaseHeat: useMelting);
         }
 
         private void ToggleStirring()
@@ -256,7 +256,7 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void ResetTrial(bool usePresetAmount = false)
+        private void ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false)
         {
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
@@ -285,7 +285,7 @@ namespace Sealingwax.Prototype
             pourOffset = 0f;
             if (meltingMode)
             {
-                fluid.ResetMelting();
+                fluid.ResetMelting(keepBaseHeat);
             }
             else
             {

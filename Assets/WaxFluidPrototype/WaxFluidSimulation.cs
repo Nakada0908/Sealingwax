@@ -62,6 +62,12 @@ namespace Sealingwax.Prototype
         private ComputeBuffer viscosity;
         private ComputeBuffer thermalNeighbors;
         private ComputeBuffer temperatureDeltas;
+        private ComputeBuffer baseTemperatureRise;
+        private ComputeBuffer baseHeat;
+        private int updateBaseTemperature;
+        private readonly float[] baseRiseReadback = new float[1];
+        private AsyncGPUReadbackRequest baseReadbackRequest;
+        private float? pouredBaseRise;
         private int sampleThermalNeighbors;
         private int conductHeat;
         private Vector4[] thermalReadback;
@@ -139,6 +145,10 @@ namespace Sealingwax.Prototype
         internal float BulkCooling { get; private set; } = WaxThermalModel.DefaultBulkCooling;
         internal float MarbleExchange { get; private set; } = WaxThermalModel.DefaultMarbleExchange;
         internal float SiliconeMatExchange { get; private set; } = WaxThermalModel.DefaultSiliconeMatExchange;
+        internal float BaseInitialTemperature { get; private set; } = WaxThermalModel.DefaultBaseTemperature;
+        internal float BaseCapacityRatio { get; private set; } = WaxThermalModel.DefaultBaseCapacityRatio;
+        internal float BaseCooling { get; private set; } = WaxThermalModel.DefaultBaseCooling;
+        internal float BaseTemperature => WaxThermalModel.AmbientTemperature + baseRiseReadback[0];
         internal float HeadExchange { get; private set; } = WaxThermalModel.DefaultHeadExchange;
         internal bool FreshPourCooling { get; private set; } = true;
         internal float HeatConduction { get; private set; } // 既定は注いだ後の冷却緩和だけ。伝導は独立に比較する。
@@ -201,14 +211,36 @@ namespace Sealingwax.Prototype
 
         internal void SetBaseKind(WaxBaseKind kind)
         {
+            if (BaseKind != kind)
+            {
+                pouredBaseRise = null;
+                ResetBaseTemperature();
+            }
             BaseKind = kind;
             solver.SetFloat("_BaseExchange", kind == WaxBaseKind.Marble ? MarbleExchange : SiliconeMatExchange);
-            // GUIで通常の冷却を調整したときも同じ割合で弱める。接触冷却ゼロも維持する。
-            solver.SetFloat("_FreshBaseExchange", kind == WaxBaseKind.Marble
-                ? MarbleExchange * (WaxThermalModel.FreshMarbleExchange / WaxThermalModel.DefaultMarbleExchange)
-                : SiliconeMatExchange * (WaxThermalModel.FreshSiliconeMatExchange / WaxThermalModel.DefaultSiliconeMatExchange));
             solver.SetFloat("_ReheatBaseExchange", kind == WaxBaseKind.Marble
                 ? WaxThermalModel.ReheatMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange);
+        }
+
+        internal void SetBaseThermal(float initial, float capacityRatio, float cooling)
+        {
+            BaseCapacityRatio = Mathf.Clamp(capacityRatio, 0.5f, 4f);
+            BaseCooling = Mathf.Clamp(cooling, 0f, 0.1f);
+            solver.SetFloat("_BaseHeatCapacity", BaseCapacityRatio * WaxBeadMelting.MaximumParticles);
+            solver.SetFloat("_BaseCooling", BaseCooling);
+            initial = Mathf.Clamp(initial, WaxThermalModel.AmbientTemperature, WaxThermalModel.InitialWaxTemperature);
+            if (initial == BaseInitialTemperature) return;
+            BaseInitialTemperature = initial;
+            pouredBaseRise = null;
+            ResetBaseTemperature();
+        }
+
+        private void ResetBaseTemperature(float? rise = null)
+        {
+            thermalReadbackVersion = -1;
+            baseRiseReadback[0] = rise ?? (BaseInitialTemperature - WaxThermalModel.AmbientTemperature);
+            baseTemperatureRise.SetData(baseRiseReadback);
+            baseHeat.SetData(new int[1]);
         }
 
         internal void SetCoolingRates(float air, float bulk, float marble, float siliconeMat, float head)
@@ -330,6 +362,8 @@ namespace Sealingwax.Prototype
             wasReleasing = releasing;
             if (Count == 0)
             {
+                // A preheated empty base still loses heat between pours.
+                solver.Dispatch(updateBaseTemperature, 1, 1, 1);
                 return; // A zero-group dispatch is invalid on some graphics APIs.
             }
             using var stepScope = StepMarker.Auto();
@@ -351,6 +385,7 @@ namespace Sealingwax.Prototype
                 solver.Dispatch(conductHeat, particleGroups, 1, 1);
             }
             solver.Dispatch(updateTemperature, particleGroups, 1, 1);
+            solver.Dispatch(updateBaseTemperature, 1, 1, 1);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             using (DensityMarker.Auto())

@@ -14,6 +14,9 @@ namespace Sealingwax.Prototype
         private readonly PanelText<string> selectedWaxText = new();
         private readonly PanelText<float> temperatureLimitText = new();
         private readonly PanelText<float> heatingExchangeText = new();
+        private readonly PanelText<float> baseInitialText = new();
+        private readonly PanelText<float> baseCapacityText = new();
+        private readonly PanelText<float> baseCoolingText = new();
         private readonly PanelText<float> airCoolingText = new();
         private readonly PanelText<float> bulkCoolingText = new();
         private readonly PanelText<float> marbleCoolingText = new();
@@ -387,6 +390,19 @@ namespace Sealingwax.Prototype
                 fluid.SetHeatTransfer(fresh, conduction);
                 ResetMeasurements();
             }
+            float initial = DrawTuningSlider(baseInitialText.Get(fluid.BaseInitialTemperature,
+                static v => $"台の初温 {v:F1}℃"), fluid.BaseInitialTemperature,
+                WaxThermalModel.AmbientTemperature, WaxThermalModel.InitialWaxTemperature);
+            float ratio = DrawTuningSlider(baseCapacityText.Get(fluid.BaseCapacityRatio,
+                static v => $"台の熱容量（蝋1.5g比） {v:F2}倍"), fluid.BaseCapacityRatio, 0.5f, 4f);
+            float cooling = DrawTuningSlider(baseCoolingText.Get(fluid.BaseCooling,
+                static v => $"台の放熱 {v:F3}/秒"), fluid.BaseCooling, 0f, 0.1f);
+            if (initial != fluid.BaseInitialTemperature || ratio != fluid.BaseCapacityRatio || cooling != fluid.BaseCooling)
+            {
+                fluid.SetBaseThermal(initial, ratio, cooling);
+                ResetMeasurements();
+            }
+            DrawLabel("初温・台の種類を変えると台は初温に戻ります。次の仕込みへ切り替えると台の熱を引き継ぎます。", wrappedLabelStyle);
             const float minimum = WaxThermalModel.MinimumCoolingRate;
             const float maximum = WaxThermalModel.MaximumCoolingRate;
             float air = DrawTuningSlider(airCoolingText.Get(fluid.AirCooling,
