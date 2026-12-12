@@ -232,6 +232,7 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled && sheet != null && !sheet.IsHeating && !sheet.ReadyToPress;
             if (DrawButton("エンボスヒーターで照射する") && sheet?.TryStartHeating(fluid) == true)
             {
+                InvalidateSurfaceDetails();
                 paused = false;
                 accumulator = 0f;
                 ShowSurfaceCoatings();
@@ -290,6 +291,8 @@ namespace Sealingwax.Prototype
                 ? thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams)
                 : beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams);
             if (!prepared) return false;
+            escapePit = WaxEscapePit.Prepare(unchecked(++pitBatchSeed), escapePitChance);
+            pouredPit = default;
             if (densityRenderer.Error == null && (blend.UnitsPerBead != Vector3Int.zero
                 || (addedGlitterKind != WaxGlitterKind.None && addedGlitterGrams > 0f)))
             {

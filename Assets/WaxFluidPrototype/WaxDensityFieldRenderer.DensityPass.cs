@@ -45,6 +45,13 @@ namespace Sealingwax.Prototype
                 internal static readonly int GlitterUnits = Shader.PropertyToID("_GlitterUnits");
                 internal static readonly int GridOutput = Shader.PropertyToID("_GridOutput");
                 internal static readonly int InverseRestDensity = Shader.PropertyToID("_InverseRestDensity");
+                internal static readonly int MatteRim = Shader.PropertyToID("_MatteRim");
+                internal static readonly int MatteStamp = Shader.PropertyToID("_MatteStamp");
+                internal static readonly int WaxThermalState = Shader.PropertyToID("_WaxThermalState");
+                internal static readonly int WaxCellHeads = Shader.PropertyToID("_WaxCellHeads");
+                internal static readonly int WaxNext = Shader.PropertyToID("_WaxNext");
+                internal static readonly int WaxCellGrid = Shader.PropertyToID("_WaxCellGrid");
+                internal static readonly int WaxCellOrigin = Shader.PropertyToID("_WaxCellOrigin");
                 internal static readonly int ParticleCount = Shader.PropertyToID("_ParticleCount");
                 internal static readonly int PenRimWidth = Shader.PropertyToID("_PenRimWidth");
                 internal static readonly int PressedRimPolish = Shader.PropertyToID("_PressedRimPolish");
@@ -109,6 +116,8 @@ namespace Sealingwax.Prototype
             private float rimStrength;
             private float densityThreshold;
             private bool traceRim;
+            private WaxFluidSimulation matteFluid;
+            private Vector4 matteRim; // Width (zero disables), solidification temperature, spoon active, particle radius.
             private bool? hasCoatings;
             private (float brightness, float depth, float shift)? glitterSettings;
             private (float threshold, int steps, float cutoff)? raySettings;
@@ -186,6 +195,17 @@ namespace Sealingwax.Prototype
                 (powder?.ShaderVectors ?? default).ApplyTo(properties, "_PowderBrush", "_PowderTint");
                 (pen?.ShaderVectors ?? default).ApplyTo(properties, "_PenTrace", "_PenTint");
                 traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
+            }
+
+            internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(properties);
+
+            internal void SetMatte(WaxFluidSimulation fluid, float width, Vector4 stamp)
+            {
+                matteFluid = fluid;
+                matteRim = new Vector4(width, fluid.SolidificationTemperature, fluid.SpoonActive ? 1f : 0f,
+                    WaxFluidSimulation.ParticleRadius);
+                properties.SetVector(Id.MatteRim, matteRim);
+                properties.SetVector(Id.MatteStamp, width > 0f ? stamp : Vector4.zero);
             }
 
             internal void SetThinSheet(WaxThinSheetPlacement sheet)
@@ -306,6 +326,12 @@ namespace Sealingwax.Prototype
                 internal ComputeShader Compute;
                 internal int ProjectKernel;
                 internal int DistanceKernel;
+                internal Vector4 MatteRim;
+                internal Vector4 CellGrid;
+                internal ComputeBuffer Positions;
+                internal ComputeBuffer ThermalState;
+                internal ComputeBuffer CellHeads;
+                internal ComputeBuffer Next;
                 internal BufferHandle Grid;
                 internal BufferHandle Footprint;
                 internal BufferHandle EdgeDistances;
@@ -480,7 +506,8 @@ namespace Sealingwax.Prototype
                 bool roundRim = activeBlurKernel == rimBlurKernel;
                 bool polishSurface = PressedSurfacePolish > 0f;
                 bool polishRim = PressedRimPolish > 0f;
-                BufferHandle edgeDistances = roundRim || traceRim || polishSurface
+                bool shadeEdge = traceRim || matteRim.x > 0f;
+                BufferHandle edgeDistances = roundRim || shadeEdge || polishSurface
                     ? AddEdgeDistancePass(graph, grid, volume) : default;
                 TextureHandle scratch = default;
                 if (blurStrength > 0f || ColorCutoff > 0f)
@@ -528,8 +555,8 @@ namespace Sealingwax.Prototype
                     data.Material = material;
                     data.Properties = properties;
                     data.Grid = grid;
-                    // Keep a valid raw buffer bound even when the ink branch is disabled.
-                    data.EdgeDistances = traceRim ? edgeDistances : dispatch;
+                    // The fallback is only safe when neither ink nor matte shading reads the buffer.
+                    data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
                     data.Volume = volume;
                     // Supply a valid texture to the shader when its glitter branch is disabled.
                     data.GlitterVolume = hasGlitter ? glitterVolume : volume;
@@ -561,16 +588,26 @@ namespace Sealingwax.Prototype
 
             private BufferHandle AddEdgeDistancePass(RenderGraph graph, BufferHandle grid, TextureHandle volume)
             {
-                BufferHandle edgeDistances = graph.CreateBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(float),
-                    GraphicsBuffer.Target.Raw) { name = "Wax footprint edge distances" });
+                // Keep plane 0 in full precision for ink and polishing. Planes 1/2 hold cold and tray Y/distance.
+                BufferHandle edgeDistances = graph.CreateBuffer(new BufferDesc(3 * VolumeWidth * VolumeDepth, sizeof(float),
+                    GraphicsBuffer.Target.Raw) { name = "Wax footprint edge distances and cooling" });
 
                 using (var builder = graph.AddComputePass<RimData>("Wax density: silhouette", out var data))
                 {
                     data.Compute = compute;
                     data.ProjectKernel = footprintKernel;
                     data.DistanceKernel = rimMaskKernel;
+                    data.MatteRim = matteRim;
+                    Vector3Int cells = matteFluid.GridSize;
+                    data.CellGrid = new Vector4(cells.x, cells.y, cells.z, WaxFluidSimulation.Support);
+                    // Like the volume splat, these are external solver SRVs on the same GPU queue.
+                    // Always bind the live set together. Cut copies disable all reads via width zero.
+                    data.Positions = matteFluid.Positions;
+                    data.ThermalState = matteFluid.ThermalState;
+                    data.CellHeads = matteFluid.SurfaceCellHeads;
+                    data.Next = matteFluid.SurfaceNext;
                     data.Grid = grid;
-                    data.Footprint = builder.CreateTransientBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(float))
+                    data.Footprint = builder.CreateTransientBuffer(new BufferDesc(VolumeWidth * VolumeDepth, sizeof(uint))
                         { name = "Wax horizontal squared edge distances" });
                     data.Volume = volume;
                     data.FootprintThreshold = footprintThreshold;
@@ -588,6 +625,7 @@ namespace Sealingwax.Prototype
                         var cmd = context.cmd;
                         cmd.SetComputeFloatParam(rim.Compute, Id.RimWidth, rim.RimWidth);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PenRimWidth, rim.PenRimWidth);
+                        cmd.SetComputeVectorParam(rim.Compute, Id.MatteRim, rim.MatteRim);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedSurfacePolish, rim.PressedSurfacePolish);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedRimPolish, rim.PressedRimPolish);
                         cmd.SetComputeFloatParam(rim.Compute, Id.RimProfileRadius, rim.RimProfileRadius);
@@ -604,6 +642,13 @@ namespace Sealingwax.Prototype
                         using (new ProfilingScope(cmd, DistanceSampler))
                         {
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
+                            cmd.SetComputeTextureParam(rim.Compute, rim.DistanceKernel, Id.BlurInput, rim.Volume);
+                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellGrid, rim.CellGrid);
+                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellOrigin, WaxFluidSimulation.DomainMin);
+                            cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxPositions, rim.Positions);
+                            cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxThermalState, rim.ThermalState);
+                            cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxCellHeads, rim.CellHeads);
+                            cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxNext, rim.Next);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxFootprint, (GraphicsBuffer)rim.Footprint);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxEdgeDistances, (GraphicsBuffer)rim.EdgeDistances);
                             cmd.DispatchCompute(rim.Compute, rim.DistanceKernel, (VolumeWidth + 7) / 8, (VolumeDepth + 7) / 8, 1);

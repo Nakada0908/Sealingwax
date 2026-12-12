@@ -80,6 +80,12 @@ namespace Sealingwax.Prototype
         [Header("10-2 スプーン")]
         [SerializeField] private bool fluorineSpoonUnlocked = true;
         [SerializeField] private bool useFluorineSpoon;
+        [Header("11 表面の見た目")]
+        [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
+        [SerializeField] private bool matteRim = true;
+        private int pitBatchSeed = Environment.TickCount;
+        private WaxEscapePit escapePit;
+        private WaxEscapePit pouredPit;
 
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
@@ -130,6 +136,7 @@ namespace Sealingwax.Prototype
         private float pressBeganAt = -1f;
         private float fullPressAt = -1f;
         private float pressInitialTemperature;
+        private float pressWrinkleStrength;
         private string lastReleaseRecord;
         private float nextAirMeasurementTime;
         private string lastOpenAirRecord;
@@ -226,6 +233,7 @@ namespace Sealingwax.Prototype
             fluid.UpdateColorTotals();
             fluid.UpdateThermalSummary(pressed && fullPressAt >= 0f && !DoublePressActive);
             fluid.UpdateBubbleSummary();
+            ObserveEscapePit();
             UpdateTrappedAirMeasurements();
             if (displayedStampPose != (stampHeight, stampTiltDegrees, stampOffset))
             {

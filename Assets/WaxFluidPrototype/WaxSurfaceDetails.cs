@@ -1,0 +1,43 @@
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    // Lighting inputs shared by both composites. A default value clears every property on cut copies.
+    internal readonly struct WaxSurfaceDetails
+    {
+        private readonly Vector4 imprint;
+        private readonly float wrinkle;
+        private readonly Vector4 pit;
+
+        internal WaxSurfaceDetails(float strength, float offset, float height, float tiltRadians, float grooveWidth)
+        {
+            imprint = new Vector4(offset, height, Mathf.Tan(tiltRadians), grooveWidth * 0.5f);
+            wrinkle = strength;
+            pit = default;
+        }
+
+        private WaxSurfaceDetails(WaxSurfaceDetails source, Vector4 positionRadius)
+        {
+            imprint = source.imprint;
+            wrinkle = source.wrinkle;
+            pit = positionRadius;
+        }
+
+        internal WaxSurfaceDetails WithPit(Vector4 positionRadius) => new(this, positionRadius);
+
+        internal static float WrinkleStrength(float temperature, float solidification)
+        {
+            float threshold = Mathf.Max(55f, solidification);
+            if (temperature >= threshold) return 0f;
+            return Mathf.SmoothStep(0f, 1f, (threshold - temperature) / 5f);
+        }
+
+        internal void ApplyTo(MaterialPropertyBlock properties)
+        {
+            properties.SetVector("_WaxImprint", imprint);
+            properties.SetVector("_WaxEscapePit", pit);
+            properties.SetVector("_WaxDetailStrength", new Vector4(wrinkle,
+                imprint.w > 0f ? WaxFluidSimulation.StampRadius : 0f, pit.w > 0f ? 1f : 0f, 0f));
+        }
+    }
+}

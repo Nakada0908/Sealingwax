@@ -17,8 +17,8 @@ namespace Sealingwax.Prototype
             thermalEmission = new Vector4[Capacity];
 
             Vector3 gridExtent = (DomainMax - DomainMin) / Support;
-            Vector3Int gridSize = Vector3Int.CeilToInt(gridExtent);
-            int cellCount = gridSize.x * gridSize.y * gridSize.z;
+            GridSize = Vector3Int.CeilToInt(gridExtent);
+            int cellCount = GridSize.x * GridSize.y * GridSize.z;
             previousGridCount = previousGridGroups = 0;
 
             // Preserve the sufficient-amount capacity; low-amount and melting modes use an active prefix.
@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInt("_ParticleCapacity", Capacity);
-            solver.SetInts("_GridSize", gridSize.x, gridSize.y, gridSize.z);
+            solver.SetInts("_GridSize", GridSize.x, GridSize.y, GridSize.z);
             solver.SetVector("_DomainMin", DomainMin);
             solver.SetVector("_DomainMax", DomainMax);
             solver.SetFloat("_Spacing", Spacing);

@@ -40,6 +40,10 @@ namespace Sealingwax.Prototype
         private (float gloss, float rim, float relief)? finish;
 
         internal bool Enabled { get; set; }
+        internal WaxSurfaceDetails Details { get; set; }
+        internal bool UseMatteRim { get; set; } = true;
+        internal const float MatteWidth = 1f; // mm inward from the tray-side footprint
+        internal Vector4 MatteStamp { get; set; }
         // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
         internal float DensityThreshold { get; set; } = 0.5f;
         // 64 steps cover 12 mm at half-voxel spacing, including typical oblique views of the thin imprint.
@@ -147,6 +151,13 @@ namespace Sealingwax.Prototype
             if (count == 0) return;
 
             pass.ParticleCount = count;
+            pass.SetDetails(showingCutParticles ? default : Details);
+            bool matte = UseMatteRim && !showingCutParticles;
+            if (matte) fluid.EnsureSurfaceGrid();
+            Vector4 guard = MatteStamp;
+            if (guard.w == 0f && pressedSurface.w > 0f)
+                guard = new Vector4(pressedSurface.x, pressedSurface.y, pressedSurface.z, WaxFluidSimulation.StampRadius);
+            pass.SetMatte(fluid, matte ? MatteWidth : 0f, guard);
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;

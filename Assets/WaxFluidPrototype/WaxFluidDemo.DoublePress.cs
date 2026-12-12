@@ -68,6 +68,7 @@ namespace Sealingwax.Prototype
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;
             secondPressHeight = target;
+            InvalidateSurfaceDetails();
             stampTiltDegrees = tilt;
             stampOffset = center;
             ClearCutResult();

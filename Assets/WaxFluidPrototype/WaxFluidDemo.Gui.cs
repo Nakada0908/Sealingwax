@@ -404,6 +404,7 @@ namespace Sealingwax.Prototype
             if (DrawButton("全粒子に一度だけ適用（スプーン内・注いだ蝋）"))
             {
                 fluid.SetAllParticleTemperaturesForDebug(debugWaxTemperature);
+                InvalidateSurfaceDetails();
                 ResetMeasurements();
             }
             GUI.enabled = enabled;
