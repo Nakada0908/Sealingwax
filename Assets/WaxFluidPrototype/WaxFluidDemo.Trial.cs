@@ -90,7 +90,10 @@ namespace Sealingwax.Prototype
                 if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
                     cutMissingCells = System.Array.Empty<Vector3>();
                 imprintMeasurement = null;
+                if (pressBeganAt >= 0f) escapePit.Invalidate();
                 pressInitialTemperature = fluid.Temperature;
+                pressWrinkleStrength = !DoublePressActive && fluid.Count > 0 && fluid.ReheatSide == 0
+                    ? WaxSurfaceDetails.WrinkleStrength(pressInitialTemperature, fluid.SolidificationTemperature) : 0f;
                 pressBeganAt = simulatedTime;
                 fullPressAt = -1f;
                 pressed = true;
@@ -235,6 +238,7 @@ namespace Sealingwax.Prototype
             densityRenderer.ClearSurfaceCoatings();
             imprintMeasurement = null;
             fluid.SetReheating(side);
+            InvalidateSurfaceDetails();
             paused = false;
             accumulator = 0f;
             ResetMeasurements();
@@ -263,6 +267,17 @@ namespace Sealingwax.Prototype
             cutMissingCells = System.Array.Empty<Vector3>();
             cutImprintOffset = null;
             cutImprintHeight = null;
+            pressWrinkleStrength = 0f;
+            // CapturePouredWax (including a spoon peel) synchronously refreshed the bubble slots.
+            if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState
+                || fluid.IsSolidificationTrial || fluid.IsTrappedAirTrial)
+                pouredPit = default;
+            else if (fluid.SpoonActive)
+            {
+                escapePit.Observe(fluid.BubbleSamples);
+                pouredPit = escapePit.ForReplay();
+            }
+            escapePit = pouredPit;
             beadMelting.Reset();
             stirring = false;
             stirringSpeed = DefaultStirringSpeed;
@@ -287,6 +302,7 @@ namespace Sealingwax.Prototype
             paused = false;
             showHead = true;
             captureAtFullPress = false;
+            ObserveEscapePit();
             ResetTrappedAirMeasurements();
             PositionCamera();
             UpdateTrialPresentation();

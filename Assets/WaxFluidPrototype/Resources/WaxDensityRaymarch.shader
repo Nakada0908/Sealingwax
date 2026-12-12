@@ -9,9 +9,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "WaxSurfaceDetails.hlsl"
 
         StructuredBuffer<float4> _WaxGrid;
         ByteAddressBuffer _WaxEdgeDistances;
+        float4 _MatteRim; // Width in mm (zero disables), Ts, spoon active, particle radius.
+        float4 _MatteStamp; // X offset, plane height, slope, protected radius.
         TEXTURE3D(_WaxDensityVolume);
         TEXTURE3D(_WaxGlitterVolume);
         SAMPLER(sampler_WaxDensityVolume);
@@ -120,6 +123,44 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float back = lerp(asfloat(_WaxEdgeDistances.Load(4u * (rowHi + lo.x))),
                 asfloat(_WaxEdgeDistances.Load(4u * (rowHi + hi.x))), blend.x);
             return lerp(front, back, blend.y);
+        }
+
+        float2 ReadTrayColumn(uint index, uint area, float worldY, float voxel)
+        {
+            uint packed = _WaxEdgeDistances.Load(4u * (index + 2u * area));
+            float top = f16tof32(packed & 65535u);
+            float distance = f16tof32(packed >> 16u);
+            float cold = asfloat(_WaxEdgeDistances.Load(4u * (index + area)));
+            // Gate each sample before filtering so a gap between layers cannot make a false surface.
+            float sameLayer = 1.0 - smoothstep(voxel, voxel + 0.55, abs(worldY - top));
+            return float2(distance, cold * sameLayer);
+        }
+
+        float MatteWeight(float2 position, float2 size, float3 world, float voxel)
+        {
+            float2 local = world.xz - float2(_MatteStamp.x, 0.0);
+            if (_MatteStamp.w > 0.0 && dot(local, local) <= _MatteStamp.w * _MatteStamp.w
+                && world.y >= _MatteStamp.y + _MatteStamp.z * local.x - 0.70) return 0.0;
+            #if defined(WAX_SPOON_CONTACT)
+            float3 bowl = mul(_WorldToSpoon, float4(world, 1.0)).xyz;
+            float r2 = dot(bowl.xz, bowl.xz);
+            if (r2 < _SpoonContact.x * _SpoonContact.x
+                && bowl.y >= _SpoonContact.w + _SpoonCurvature * r2 - _SpoonContact.y) return 0.0;
+            #endif
+            float2 texel = clamp(position - 0.5, float2(0.0, 0.0), size - 1.0);
+            uint2 lo = (uint2)texel;
+            uint2 hi = min(lo + 1u, (uint2)size - 1u);
+            float2 blend = frac(texel);
+            uint2 extent = (uint2)round(rcp(_InverseVolumeSize.xz));
+            uint area = extent.x * extent.y;
+            uint rowLo = lo.y * extent.x;
+            uint rowHi = hi.y * extent.x;
+            float2 front = lerp(ReadTrayColumn(rowLo + lo.x, area, world.y, voxel),
+                ReadTrayColumn(rowLo + hi.x, area, world.y, voxel), blend.x);
+            float2 back = lerp(ReadTrayColumn(rowHi + lo.x, area, world.y, voxel),
+                ReadTrayColumn(rowHi + hi.x, area, world.y, voxel), blend.x);
+            float2 tray = lerp(front, back, blend.y);
+            return tray.x >= 0.0 ? tray.y * (1.0 - smoothstep(0.7 * _MatteRim.x, _MatteRim.x, tray.x)) : 0.0;
         }
 
         float3 ReadGlitter(float3 position, float3 size)
@@ -285,14 +326,38 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
             float3 view = -direction;
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
+            float sheetDepth = 0.0;
+            bool cap = false;
+            [branch]
+            if (_ThinSheet.y > 0.0 && normal.y > 0.18)
+            {
+                // Extrude the local surface plane upward. Fade its thickness at the curved rim
+                // so the base remains visible on the side. Resolve the cap or its cut edge
+                // against the same plane, with no extra density taps or base-particle recoloring.
+                float thickness = _ThinSheet.y * smoothstep(0.18, 0.55, normal.y);
+                float capDepth = min(2.0 * thickness, thickness * normal.y / max(0.01, dot(normal, view)));
+                float fromEdge = grid.x + hit.x * grid.w - _ThinSheet.x;
+                cap = fromEdge + capDepth * view.x >= 0.0;
+                if (cap) sheetDepth = capDepth;
+                else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
+            }
+            float3 worldHit = grid.xyz + hit * grid.w;
+            float3 lightingNormal = sheetDepth > 0.0 ? normal : WaxLightingNormal(worldHit, normal, grid.w);
 
             // Match the existing composite's raking light and studio reflections.
             const float3 light = normalize(float3(-0.84, 0.44, -0.31));
             const float3 fill = normalize(float3(0.44, 0.82, 0.36));
-            float diffuse = saturate(dot(normal, light));
-            float3 reflected = reflect(-view, normal);
+            float diffuse = saturate(dot(lightingNormal, light));
+            float3 reflected = reflect(-view, lightingNormal);
             float streak = pow(saturate(dot(reflected, light)), 12.0);
             float softReflection = pow(saturate(dot(reflected, fill)), 5.0);
+            [branch]
+            if (_MatteRim.x > 0.0 && sheetDepth <= 0.0 && normal.y > 0.0)
+            {
+                float matte = MatteWeight(hit.xz, size.xz, worldHit, grid.w) * smoothstep(0.0, 0.35, normal.y);
+                streak *= 1.0 - 0.78 * matte;
+                softReflection *= 1.0 - 0.28 * matte;
+            }
             float grazing = 1.0 - saturate(dot(normal, view));
             float fresnel = grazing * grazing * (0.7 + _WaxRim);
             float reliefLight = 0.43 + 0.57 * diffuse;
@@ -326,26 +391,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
             red = lerp(red, lerp(composition.x, quantized, contrast), _ColorCutoff);
             float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, red);
 
-            float sheetDepth = 0.0;
-            [branch]
-            if (_ThinSheet.y > 0.0 && normal.y > 0.18)
+            if (sheetDepth > 0.0)
             {
-                // Extrude the local surface plane upward. Fade its thickness at the curved rim
-                // so the base remains visible on the side. Resolve the cap or its cut edge
-                // against the same plane, with no extra density taps or base-particle recoloring.
-                float thickness = _ThinSheet.y * smoothstep(0.18, 0.55, normal.y);
-                float capDepth = min(2.0 * thickness, thickness * normal.y / max(0.01, dot(normal, view)));
-                float fromEdge = grid.x + hit.x * grid.w - _ThinSheet.x;
-                bool cap = fromEdge + capDepth * view.x >= 0.0;
-                if (cap) sheetDepth = capDepth;
-                else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
-                if (sheetDepth > 0.0)
-                {
-                    color = lerp(_WaxGold.rgb, _WaxRed.rgb, _ThinSheet.z);
-                    // The opaque film shares the pressed relief and exposes its darker cut edge.
-                    relief *= cap ? 1.0 : 0.66;
-                    reflection *= cap ? lerp(0.75, 1.15, _ThinSheet.w) : 0.25;
-                }
+                color = lerp(_WaxGold.rgb, _WaxRed.rgb, _ThinSheet.z);
+                // The opaque film shares the pressed relief and exposes its darker cut edge.
+                relief *= cap ? 1.0 : 0.66;
+                reflection *= cap ? lerp(0.75, 1.15, _ThinSheet.w) : 0.25;
             }
 
             float surfaceDistance = upper * grid.w - sheetDepth;
@@ -376,7 +427,6 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 // Evaluate the brush only at the resolved wax hit. Upward-facing surfaces
                 // catch powder from above, including the groove floor and sloping walls.
-                float3 worldHit = grid.xyz + hit * grid.w;
                 float2 brushOffset = worldHit.xz - _PowderBrush.xy;
                 float radiusSquared = dot(brushOffset, brushOffset);
                 float powder = (1.0 - smoothstep(_PowderBrush.z, _PowderBrush.w, radiusSquared))
@@ -401,7 +451,6 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 // The recess in the head leaves a raised stripe. Use the first wax hit so a
                 // missing section has no ink and any deeper wax exposed by a chip stays bare.
-                float3 worldHit = grid.xyz + hit * grid.w;
                 float2 localXZ = worldHit.xz - float2(_PenTrace.x, 0.0);
                 float distanceSquared = dot(localXZ, localXZ);
                 float stampRadiusSquared = abs(_PenTint.w);

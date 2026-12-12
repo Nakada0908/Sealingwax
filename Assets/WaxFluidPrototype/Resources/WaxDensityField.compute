@@ -18,6 +18,12 @@
 #pragma kernel PolishPressedRim
 
 StructuredBuffer<float4> _WaxPositions;
+StructuredBuffer<float4> _WaxThermalState;
+StructuredBuffer<int> _WaxCellHeads;
+StructuredBuffer<int> _WaxNext;
+float4 _WaxCellGrid; // Solver dimensions and support radius.
+float3 _WaxCellOrigin;
+float4 _MatteRim; // Width, solidification temperature, spoon active, particle radius.
 StructuredBuffer<int> _WaxRedUnits;
 RWStructuredBuffer<int3> _GlitterUnits;
 uint _ParticleCount;
@@ -62,7 +68,7 @@ Texture3D<uint> _RedWeightInput;
 Texture3D<float4> _BlurInput;
 SamplerState sampler_BlurInput;
 RWTexture3D<float4> _WaxDensityVolume;
-RWStructuredBuffer<float> _WaxFootprint;
+RWStructuredBuffer<uint> _WaxFootprint; // Two 16-bit squared row distances: all layers and tray only.
 RWByteAddressBuffer _WaxEdgeDistances;
 RWStructuredBuffer<float4> _WaxShoulders; // Height above the stamp plane, highest dense voxel Y, blend weight.
 RWStructuredBuffer<float> _WaxPressedPlane; // Fitted height offset from the stamp plane in mm.
@@ -342,6 +348,8 @@ float EdgeSearchReach()
     // Leave an extra voxel at the inner edge for the raymarch's bilinear lookup.
     if (_PenRimWidth > 0.0)
         width = max(width, _PenRimWidth / _WaxGrid[0].w + 1.0);
+    if (_MatteRim.x > 0.0)
+        width = max(width, _MatteRim.x / _WaxGrid[0].w + 1.0);
     if (_PressedSurfacePolish > 0.0)
         width = max(width, (ShoulderRimGuard() + ShoulderFeather) / _WaxGrid[0].w);
     if (_PressedRimPolish > 0.0)
@@ -369,7 +377,11 @@ void ProjectFootprint(uint3 id : SV_DispatchThreadID)
         {
             if (_BlurInput.Load(int4(column.x, y, column.y, 0)).r >= _FootprintThreshold)
             {
-                covered = 1u;
+                // The lowest occupied voxel must touch the floor layer. Keep the original
+                // full projection in bit 0 for ink and blur even when a spoon overlaps it.
+                float4 grid = _WaxGrid[0];
+                float bottom = grid.y + (y + 0.5) * grid.w;
+                covered = _MatteRim.x > 0.0 && bottom <= _MatteRim.w + 0.5 * grid.w ? 3u : 1u;
                 break;
             }
         }
@@ -379,23 +391,84 @@ void ProjectFootprint(uint3 id : SV_DispatchThreadID)
     if (!inBounds) return;
     if (covered == 0u)
     {
-        _WaxFootprint[ColumnIndex(column)] = 0.0;
+        _WaxFootprint[ColumnIndex(column)] = 0u;
         return;
     }
 
-    // First minimize dx^2 within the row. Zero still identifies air columns.
-    float reach = EdgeSearchReach();
-    int radius = (int)floor(reach);
+    // All squared X distances fit in 16 bits. Defer the fractional reach cap to the Z pass.
+    int radius = (int)floor(EdgeSearchReach());
     int lo = max(0, (int)column.x - radius);
     int hi = min((int)size.x - 1, (int)column.x + radius);
-    float nearestSquared = reach * reach;
+    uint full = 65535u;
+    uint tray = (covered & 2u) != 0u ? 65535u : 0u;
     [loop]
     for (int x = lo; x <= hi; x++)
     {
         int dx = x - (int)column.x;
-        if (coveredRow[x] == 0u) nearestSquared = min(nearestSquared, (float)(dx * dx));
+        uint squared = (uint)(dx * dx);
+        if (coveredRow[x] == 0u) full = min(full, squared);
+        if ((coveredRow[x] & 2u) == 0u) tray = min(tray, squared);
     }
-    _WaxFootprint[ColumnIndex(column)] = nearestSquared;
+    _WaxFootprint[ColumnIndex(column)] = full | (tray << 16u);
+}
+
+float2 RowDistances(uint index)
+{
+    uint packed = _WaxFootprint[index];
+    return float2(packed & 65535u, packed >> 16u);
+}
+
+// Called only for the occupied tray band. Stop at the first gap below any stream or spoon.
+float2 TrayCooling(uint2 column, float4 grid)
+{
+    float top = 0.0;
+    bool inside = false;
+    [loop]
+    for (uint y = 0u; y < (uint)_WaxGrid[1].y; y++)
+    {
+        float density = _BlurInput.Load(int4(column.x, y, column.y, 0)).r;
+        if (density >= _FootprintThreshold)
+        {
+            inside = true;
+            top = grid.y + (y + 0.5) * grid.w;
+        }
+        else if (inside) break;
+    }
+
+    float2 xz = grid.xz + (column + 0.5) * grid.w;
+    float3 surface = float3(xz.x, top, xz.y);
+    float support = _WaxCellGrid.w;
+    int3 size = (int3)_WaxCellGrid.xyz;
+    int3 cell = clamp((int3)floor((surface - _WaxCellOrigin) / support), 0, size - 1);
+    int3 lo = max(int3(0, 0, 0), cell - 1);
+    int3 hi = min(size - 1, cell + 1);
+    float sum = 0.0;
+    float weights = 0.0;
+    [loop]
+    for (int z = lo.z; z <= hi.z; z++)
+    for (int y = lo.y; y <= hi.y; y++)
+    for (int x = lo.x; x <= hi.x; x++)
+    {
+        int head = _WaxCellHeads[x + size.x * (y + size.y * z)];
+        // Only the first list includes both solid and liquid particles. Its tail is negative.
+        [loop]
+        for (int i = head; i >= 0; i = _WaxNext[i])
+        {
+            float4 p = _WaxPositions[i];
+            if ((_MatteRim.z > 0.0 && p.w < 0.5) || p.y > top + _MatteRim.w + 0.5 * grid.w) continue;
+            float3 delta = (p.xyz - surface) / support;
+            float q = 1.0 - dot(delta, delta);
+            if (q <= 0.0) continue;
+            float4 state = _WaxThermalState[i];
+            float cold = 1.0 - smoothstep(_MatteRim.y, _MatteRim.y + 5.0, state.x);
+            // Exposure stops updating on solidification. Use the current geometric mask there.
+            float exposure = state.z > 0.5 ? 1.0 : smoothstep(0.1, 0.75, state.w);
+            float weight = q * q * q;
+            sum += weight * cold * exposure;
+            weights += weight;
+        }
+    }
+    return float2(sum / max(weights, 1e-6), top);
 }
 
 [numthreads(8, 8, 1)]
@@ -406,23 +479,35 @@ void BuildRimMask(uint3 id : SV_DispatchThreadID)
     if (any(column >= size)) return;
 
     uint index = ColumnIndex(column);
-    float nearestSquared = _WaxFootprint[index];
-    if (nearestSquared > 0.0)
+    float reach = EdgeSearchReach();
+    float2 nearestSquared = min(RowDistances(index), reach * reach);
+    if (nearestSquared.x > 0.0)
     {
-        // min_z(min_x(dx^2) + dz^2) gives the same capped Euclidean distance as
-        // the full square search, including holes and the half-voxel boundary.
-        int radius = (int)floor(EdgeSearchReach());
+        int radius = (int)floor(reach);
         int lo = max(0, (int)column.y - radius);
         int hi = min((int)size.y - 1, (int)column.y + radius);
         [loop]
         for (int z = lo; z <= hi; z++)
         {
             int dz = z - (int)column.y;
-            float rowSquared = _WaxFootprint[ColumnIndex(uint2(column.x, z))];
+            float2 rowSquared = RowDistances(ColumnIndex(uint2(column.x, z)));
             nearestSquared = min(nearestSquared, rowSquared + dz * dz);
         }
     }
-    _WaxEdgeDistances.Store(4u * index, asuint(sqrt(nearestSquared) - 0.5));
+    float2 distance = sqrt(nearestSquared) - 0.5;
+    _WaxEdgeDistances.Store(4u * index, asuint(distance.x));
+
+    float4 grid = _WaxGrid[0];
+    float2 cooling = 0.0;
+    float trayDistance = distance.y * grid.w;
+    [branch]
+    if (_MatteRim.x > 0.0 && trayDistance > 0.0 && trayDistance <= _MatteRim.x + grid.w)
+        cooling = TrayCooling(column, grid);
+
+    // Always write every active column. Only the lighting lookup uses half precision.
+    uint area = (uint)_VolumeSize.x * (uint)_VolumeSize.z;
+    _WaxEdgeDistances.Store(4u * (index + area), asuint(cooling.x));
+    _WaxEdgeDistances.Store(4u * (index + 2u * area), f32tof16(cooling.y) | (f32tof16(trayDistance) << 16u));
 }
 
 float3 ReadBlurInput(float3 voxelCenter, float3 size)

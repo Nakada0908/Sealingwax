@@ -243,6 +243,7 @@ Shader "Sealingwax/Prototype Surface"
             #pragma target 4.5
             #pragma vertex ScreenVertex
             #pragma fragment SurfaceFragment
+            #include "WaxSurfaceDetails.hlsl"
 
             TEXTURE2D(_WaxNormalDepthTexture);
             float _WaxNormalStep;
@@ -302,6 +303,7 @@ Shader "Sealingwax/Prototype Surface"
                 float3 normal = normalize(cross(dx, dy));
                 float3 view = GetWorldSpaceNormalizeViewDir(positionWS);
                 normal *= dot(normal, view) < 0.0 ? -1.0 : 1.0;
+                normal = WaxLightingNormal(WorldPosition(input.uv, eyeDepth), normal, 0.375);
                 // 仮: world-space raking light and two studio reflections. Fresnel lifts grazing edges.
                 const float3 light = normalize(float3(-0.84, 0.44, -0.31));
                 const float3 fill = normalize(float3(0.44, 0.82, 0.36));

@@ -22,6 +22,21 @@ namespace Sealingwax.Prototype
             bubbleProperties.SetBuffer("_Bubbles", fluid.Bubbles);
         }
 
+        private void ObserveEscapePit()
+        {
+            if (DoublePressActive || ShowingCutBuffers) return;
+            if (escapePit.Observe(fluid.BubbleSamples) && !meltingMode)
+                pouredPit = escapePit.ForReplay();
+            if (pressed || releasing)
+                escapePit.CheckHeadContact(stampHeight, Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad), stampOffset);
+        }
+
+        private void InvalidateSurfaceDetails()
+        {
+            pressWrinkleStrength = 0f;
+            escapePit.Invalidate();
+        }
+
         private void DrawBubbles()
         {
             if (!showBubbles || bubbleMaterial == null || fluid.Count == 0) return;

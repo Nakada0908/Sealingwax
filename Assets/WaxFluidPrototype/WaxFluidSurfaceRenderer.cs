@@ -22,6 +22,7 @@ namespace Sealingwax.Prototype
         private int cutParticleCount;
 
         internal bool Enabled { get; set; }
+        internal WaxSurfaceDetails Details { get; set; }
         // 仮: 近接確認で調整する初期値。描画パスにだけ渡す。
         internal float Gloss { get; set; } = 0.85f;
         internal float Rim { get; set; } = 0.3f;
@@ -81,6 +82,7 @@ namespace Sealingwax.Prototype
                     ? Mathf.Clamp01(AnisotropyStrength) : 0f;
                 if (anisotropy > 0f) fluid.UpdateSurfaceAnisotropy();
                 pass.ParticleCount = count;
+                pass.SetDetails(cutParticleCount > 0 ? default : Details);
                 pass.SetFinish(Gloss, Rim, Relief);
                 pass.SetSmoothing(CurvatureIterations, DepthRadiusScale, NormalStepPixels, anisotropy);
                 renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -150,6 +152,8 @@ namespace Sealingwax.Prototype
                 depthProperties.SetBuffer("_WaxPositions", positions);
                 depthProperties.SetBuffer("_WaxRedUnits", redUnits);
             }
+
+            internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(compositeProperties);
 
             internal void SetFinish(float gloss, float rim, float relief)
             {

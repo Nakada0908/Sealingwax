@@ -261,6 +261,7 @@ namespace Sealingwax.Prototype
                 mode = "surface";
                 surfaceSettings = FormattableString.Invariant($"anisotropy={(ShowingCutBuffers ? 0f : surfaceRenderer.AnisotropyStrength):F2} curvature_iterations={surfaceRenderer.CurvatureIterations} depth_radius_scale={surfaceRenderer.DepthRadiusScale:F2} normal_step_px={surfaceRenderer.NormalStepPixels}\n");
             }
+            surfaceSettings += FormattableString.Invariant($"matte_rim={matteRim} press_wrinkle_strength={pressWrinkleStrength:F3} pit_seed={escapePit.Seed} pit_enabled={escapePit.Enabled} pit_slot={escapePit.Number} pit_xyzw_mm={escapePit.PositionRadius:F3}\n");
             bool coatingsVisible = surfaceMode && useDensityRaymarch && !ShowingCutBuffers;
             string powderSettings = FormattableString.Invariant($"powder_color_selection={powderColor} powder_radius_selection_mm={powderRadius:F2}");
             if (densityRenderer.Powder is WaxPowderCoating powder)

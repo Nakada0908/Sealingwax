@@ -30,7 +30,7 @@ namespace Sealingwax.Prototype
         private const float DefaultSpoonCorrectionDamping = 0.65f;
         private const float StirrerDrag = 80f;
         private const float PourReadbackInterval = 0.2f;
-        private const float Support = Spacing * 2f;
+        internal const float Support = Spacing * 2f;
         private const int ThreadsPerGroup = 64;
         private static readonly ProfilerMarker StepMarker = new("Wax fluid: fixed step");
         private static readonly ProfilerMarker DensityMarker = new("Wax fluid: density and boundaries");
@@ -38,7 +38,7 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
         internal const int Iterations = 3;
 
-        private static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
+        internal static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
 
         private ComputeShader solver;
@@ -110,6 +110,9 @@ namespace Sealingwax.Prototype
         private int calculateSurfaceAnisotropy;
 
         internal ComputeBuffer Positions { get; private set; }
+        internal ComputeBuffer SurfaceCellHeads => cellHeads;
+        internal ComputeBuffer SurfaceNext => next;
+        internal Vector3Int GridSize { get; private set; }
         internal ComputeBuffer RedUnits { get; private set; }
         internal ComputeBuffer GlitterUnits { get; private set; }
         internal bool HasGlitter { get; private set; }
@@ -349,22 +352,25 @@ namespace Sealingwax.Prototype
             if (Count == 0 || surfaceAnisotropyCurrent) return;
 
             using var scope = SurfaceAnisotropyMarker.Auto();
-            if (!surfaceGridCurrent)
-            {
-                // Reset, emission and spoon motion can change positions even with the solver paused.
-                solver.SetBuffer(fillGrid, "_Predicted", Positions);
-                try
-                {
-                    RebuildGrid();
-                }
-                finally
-                {
-                    solver.SetBuffer(fillGrid, "_Predicted", predicted);
-                }
-                surfaceGridCurrent = true;
-            }
+            EnsureSurfaceGrid();
             solver.Dispatch(calculateSurfaceAnisotropy, particleGroups, 1, 1);
             surfaceAnisotropyCurrent = true;
+        }
+
+        // Reset, emission and spoon motion can change positions even with the solver paused.
+        internal void EnsureSurfaceGrid()
+        {
+            if (surfaceGridCurrent || Count == 0) return;
+            solver.SetBuffer(fillGrid, "_Predicted", Positions);
+            try
+            {
+                RebuildGrid();
+            }
+            finally
+            {
+                solver.SetBuffer(fillGrid, "_Predicted", predicted);
+            }
+            surfaceGridCurrent = true;
         }
 
         private void RebuildGrid(bool alreadyCleared = false)
