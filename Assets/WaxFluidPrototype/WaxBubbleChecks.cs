@@ -103,8 +103,19 @@ namespace Sealingwax.Prototype
             fluid.ReadBubbles();
             Require(fluid.BornBubbleCount == 0, "注ぐ前の水平なスプーンで気泡が発生しました。");
             fluid.SetSpoonPose(75f, 0f);
-            Steps(fluid, 30);
+            const int maxPourSteps = 120; // 縁のすぐ内側にある1粒の流出を最大1秒待つ。
+            const int pourCheckInterval = 10;
+            int pourSteps = 0;
+            int pouredParticles;
+            do
+            {
+                Steps(fluid, pourCheckInterval);
+                pourSteps += pourCheckInterval;
+                pouredParticles = fluid.ReadPouredCount();
+            } while (pouredParticles == 0 && pourSteps < maxPourSteps);
             fluid.ReadBubbles();
+            Require(pouredParticles > 0, $"{pourSteps}ステップ待っても粒子が縁を越えませんでした。"
+                + $" born={fluid.BornBubbleCount} poured={fluid.PouredBubbleCount}");
             Require(fluid.BornBubbleCount > 0 && fluid.PouredBubbleCount == fluid.BornBubbleCount,
                 "縁を越えた時に注ぎ由来の気泡を追跡できません。");
             foreach (WaxBubble bubble in fluid.BubbleSamples)
