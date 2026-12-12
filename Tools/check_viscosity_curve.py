@@ -17,6 +17,8 @@ transfer. The Unity spoon check covers the moving, gradually emitted batch.
 11-1 also checks the low rim and the time/temperature limits on fresh-pour slip.
 14 checks emission rates. Pass --bubble-traces DIR to replay the 5,000-particle
 CPU model's 0.csv, 4.csv and 10.csv candidate logs from bubble-count-14-cpu.zip.
+15 compares the fresh-pour interval and symmetric conduction independently.
+Release estimates use a separate, stationary 5,000-particle thermal model.
 """
 
 import argparse
@@ -46,6 +48,10 @@ AIR = number(THERMAL, "DefaultAirCooling")
 BULK = number(THERMAL, "DefaultBulkCooling")
 MARBLE = number(THERMAL, "DefaultMarbleExchange")
 SILICONE = number(THERMAL, "DefaultSiliconeMatExchange")
+FRESH_AIR = number(THERMAL, "FreshAirCooling")
+FRESH_MARBLE = number(THERMAL, "FreshMarbleExchange")
+FRESH_SILICONE = number(THERMAL, "FreshSiliconeMatExchange")
+HEAD = number(THERMAL, "DefaultHeadExchange")
 INITIAL = number(THERMAL, "InitialWaxTemperature")
 LIMIT = number(THERMAL, "DefaultTemperatureLimit")
 LEGACY_AIR = number(THERMAL, "LegacyAirExchange")
@@ -165,14 +171,35 @@ def smoothstep(low, high, value):
     return t*t*(3 - 2*t)
 
 
+def cooling_rate(exposure, tray, contact, fresh):
+    # Same fractions as SetCoolingRates / SetBaseKind, including zero tray contact.
+    air = np.where(fresh, max(BULK, FRESH_AIR), AIR)
+    fresh_tray = {MARBLE: FRESH_MARBLE, SILICONE: FRESH_SILICONE, 0.: 0.}[tray]
+    return BULK + (air - BULK) * exposure + np.where(fresh, fresh_tray, tray) * contact
+
+
+def thermal_links(positions, contained):
+    weight = PourProbe.neighbors(positions)[2]
+    weight[contained[:, None] != contained] = 0
+    sums = np.maximum(1, weight.sum(axis=1))
+    return weight / np.maximum.outer(sums, sums)
+
+
+def conduct(temperatures, links, conduction):
+    return temperatures + conduction * STEP * (links * (temperatures - temperatures[:, None])).sum(axis=1)
+
+
 class PourProbe:
-    def __init__(self, wax, tray_rate):
+    def __init__(self, wax, tray_rate, timed=True, conduction=0.):
         self.wax = wax
         self.tray_rate = tray_rate
+        self.timed = timed
+        self.conduction = conduction
         self.positions = np.empty((0, 3))
         self.velocities = np.empty((0, 3))
         self.temperatures = np.empty(0)
         self.contained = np.empty(0, dtype=bool)
+        self.solid = np.empty(0, dtype=bool)
         self.exposure = np.empty(0)
         self.remaining = np.empty(0)
         self.origin = np.array([LIFT - spoon_shift(TILT)[1], BOWL_HEIGHT + LIFT, 0])
@@ -188,6 +215,7 @@ class PourProbe:
         self.velocities = np.vstack((self.velocities, velocities))
         self.temperatures = np.append(self.temperatures, np.full(len(positions), temperature))
         self.contained = np.append(self.contained, np.full(len(positions), contained))
+        self.solid = np.append(self.solid, np.full(len(positions), temperature <= self.wax.solid))
         self.exposure = np.append(self.exposure, np.zeros(len(positions)))
         self.remaining = np.append(self.remaining, np.zeros(len(positions)))
 
@@ -221,14 +249,20 @@ class PourProbe:
 
     def step(self):
         was_contained = self.contained.copy()
+        if self.conduction:
+            links = thermal_links(self.positions, self.contained)
+            self.temperatures = conduct(self.temperatures, links, self.conduction)
         local = self.to_local(self.positions)
-        tray = self.tray_rate * np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
+        contact = np.clip(1 - (self.positions[:, 1] - RADIUS) / SPACING, 0, 1)
         gap = local[:, 1] - spoon_floor(local[:, ::2])
-        rate = BULK + (AIR - BULK) * self.exposure + tray
+        fresh = self.timed & (self.remaining > 0.5 * STEP)
+        rate = cooling_rate(self.exposure, self.tray_rate, contact, fresh)
         self.temperatures = np.where(self.contained,
                                      spoon_exchange(self.temperatures, LIMIT, gap, STEP),
                                      AMBIENT + (self.temperatures - AMBIENT) * np.exp(-rate * STEP))
-        liquid = self.temperatures > self.wax.solid  # All probes cool monotonically once poured.
+        self.solid |= self.temperatures <= self.wax.solid
+        self.solid &= self.temperatures < self.wax.melting
+        liquid = ~self.solid
         predicted = self.positions.copy()
         predicted[liquid] += STEP * (self.velocities[liquid] - [0, 180 * STEP, 0])
         self.project(predicted, liquid)
@@ -305,8 +339,8 @@ class PourProbe:
         return offset, np.sqrt(distance2), weight
 
 
-def pour(wax, tray_rate, offset, temperature):
-    probe = PourProbe(wax, tray_rate)
+def pour(wax, tray_rate, offset, temperature, timed=True, conduction=0.):
+    probe = PourProbe(wax, tray_rate, timed, conduction)
     probe.emit(0, temperature)
     count = len(probe.positions)
     landing = np.full((2, count), np.nan)
@@ -322,7 +356,7 @@ def pour(wax, tray_rate, offset, temperature):
             landing[0] = probe.temperatures[:count]
         if step < delay or np.isnan(landing[0, 0]):
             continue
-        wet = ~probe.contained & (probe.temperatures > wax.solid)
+        wet = ~probe.contained & ~probe.solid
         pool = probe.positions[:count][wet[:count]]
         drop = probe.positions[count:][wet[count:]]
         gap = np.linalg.norm(pool[:, None] - drop[None, :], axis=2).min(initial=np.inf)
@@ -374,7 +408,8 @@ def check_fresh_floor(wax):
 
     def speeds(temperature):
         # Equal, isolated kicks for fresh, fading, expired and preset wax.
-        probe = PourProbe(wax, MARBLE)
+        # Hold viscosity equal while comparing the slip timer alone.
+        probe = PourProbe(wax, MARBLE, timed=False)
         probe.append([[0., RADIUS, z] for z in (-6., -2., 2., 6.)], temperature, False, [[16., 0., 0.]] * 4)
         probe.remaining[:] = [FRESH_SECONDS, FRESH_SECONDS / 4, STEP, 0]
         probe.step()
@@ -389,9 +424,9 @@ def check_fresh_floor(wax):
     return passed
 
 
-def check_post_landing_cooling(wax, temperature):
+def check_post_landing_cooling(wax, temperature, timed):
     solid = wax.solid
-    probe = PourProbe(wax, MARBLE)
+    probe = PourProbe(wax, MARBLE, timed)
     probe.emit(0, temperature)
     for _ in range(round(1.5 / STEP)):
         probe.step()
@@ -407,7 +442,14 @@ def check_post_landing_cooling(wax, temperature):
     # possible freeze with full air exposure and continuous marble contact.
     loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
     landing_loss = np.log((probe.temperatures.min() - AMBIENT) / (solid - AMBIENT))
-    step = int(np.ceil(landing_loss / (AIR + MARBLE) / STEP)) - 1
+    remaining = np.maximum(0, probe.remaining) if timed else np.zeros_like(probe.remaining)
+
+    def seconds(loss, window, exposure):
+        normal = cooling_rate(exposure, MARBLE, 1, False)
+        fresh = cooling_rate(exposure, MARBLE, 1, True)
+        return min(window, loss / fresh) + max(0, loss - window * fresh) / normal
+
+    step = int(np.ceil(seconds(landing_loss, remaining.min(), 1.) / STEP)) - 1
     liquid_at = step * STEP
     for _ in range(step):
         probe.step()
@@ -416,14 +458,13 @@ def check_post_landing_cooling(wax, temperature):
     count = len(probe.temperatures)
     # Depending on how the drop spreads, even tray particles can be shielded.
     # Use the least exposed particle in the settled drop for the last freeze time.
-    slowest = BULK + (AIR - BULK) * probe.exposure.min() + MARBLE
-    solid_by = loss / slowest + 0.125
+    solid_by = seconds(loss, remaining.max(), probe.exposure.min()) + 0.125
     while step < round(solid_by / STEP) and np.any(probe.temperatures > solid):
         probe.step()
         step += 1
     frozen = np.count_nonzero(probe.temperatures <= solid)
     passed = liquid_at > 0 and liquid == frozen == count
-    print(f"05-1 marble cooling from {temperature:.2f} °C: {'PASS' if passed else 'FAIL'} "
+    print(f"05-1 marble cooling from {temperature:.2f} °C timed={timed}: {'PASS' if passed else 'FAIL'} "
           f"{liquid_at:.3f} s after landing: {liquid}/{count} liquid at mean {mean:.2f} °C, "
           f"{step * STEP:.3f} s: {frozen}/{count} solid (limit {solid_by:.3f} s)")
     return passed
@@ -471,6 +512,200 @@ def check_cooling_times(melting, solid):
         passed &= faster
         print(f"05-3 single particle at {temperature:g} °C: {'PASS' if faster else 'FAIL'} "
               f"wait at 5/22/50 mm/s: marble {marble} s, silicone {silicone} s")
+    return passed
+
+
+def check_heat_transfer():
+    # Asymmetric neighborhoods, solid/liquid temperatures, a spoon pair in
+    # range of the poured group, and an isolated particle. No external baths.
+    p = np.array([[0, 0, 0], [0.5, 0, 0], [-0.6, 0, 0], [0, 0.7, 0],
+                  [0, 0, 0.6], [0, 0, 1.35], [4, 0, 0]])
+    spoon = np.array([False, False, False, False, True, True, False])
+    t = np.array([40., 95., 50., 70., 90., 30., 55.])
+    links = thermal_links(p, spoon)
+    passed = (np.allclose(links, links.T) and links.sum(axis=1).max() <= 1 + 1e-12
+              and not links[spoon][:, ~spoon].any() and not links[-1].any())
+    for conduction in (0., 0.5, 1.):
+        result = conduct(t, links, conduction)
+        passed &= (np.all(conduct(t * 0 + 80, links, conduction) == 80)
+                   and np.isclose(result[4], 90 - conduction * STEP * (1 - 0.25)**3 * 60)
+                   and np.all(result >= t.min()) and np.all(result <= t.max())
+                   and all(abs(result[group].sum() - t[group].sum()) < 1e-10 for group in (spoon, ~spoon))
+                   and (result[0] > t[0] if conduction else np.array_equal(result, t)))
+    print(f"15 insulated conduction: {'PASS' if passed else 'FAIL'} symmetric, conserved, bounded, "
+          "isothermal, isolated and separate spoon/poured groups at λ=0/0.5/1")
+    # Follow one real crossing. Suppress tray contact to isolate the air term.
+    probe = PourProbe(wax_parameters()["Runny"], 0.)
+    x = -BOWL_RADIUS
+    lip = probe.to_world(np.array([[x, spoon_floor(np.array([[x, 0.]]))[0], 0.]]))
+    probe.append(lip, LIMIT, True, np.zeros_like(lip))
+    probe.step()
+    crossed = not probe.contained[0] and probe.remaining[0] == FRESH_SECONDS
+    rates = []
+    for _ in range(round(FRESH_SECONDS / STEP) + 1):
+        before = probe.temperatures[0]
+        probe.step()
+        rates.append(-np.log((probe.temperatures[0] - AMBIENT) / (before - AMBIENT)) / STEP)
+    timed = (crossed and FRESH_SECONDS == 1.5 and np.allclose(rates[:-1], 0.11) and np.isclose(rates[-1], AIR)
+             and np.isclose(cooling_rate(0., MARBLE, 0., True), BULK)
+             and np.isclose(cooling_rate(1., MARBLE, 1., True), 0.22)
+             and np.isclose(cooling_rate(1., SILICONE, 1., True), 0.18))
+    print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)-1} steps {rates[0]:.3f}/s "
+          f"then {rates[-1]:.3f}/s, exposed tray marble/silicone {FRESH_AIR+FRESH_MARBLE:.2f}/"
+          f"{FRESH_AIR+FRESH_SILICONE:.2f}/s")
+    return passed and timed
+
+
+def check_reheat_boundary(wax):
+    # Two stationary, exposed solids straddling the heater edge. Only the
+    # illuminated particle uses the reheat rates. Do not tune production here.
+    heat = number(THERMAL, "ReheatExchange")
+    marble = number(THERMAL, "ReheatMarbleExchange")
+    links = thermal_links(np.array([[0., 0., 0.], [SPACING, 0., 0.]]), np.array([False, False]))
+
+    def sample(conduction, tray):
+        rate = np.array([AIR + MARBLE, LEGACY_AIR + heat + tray])
+        target = AMBIENT + np.array([0., heat * (LIMIT - AMBIENT)]) / rate
+        t = np.full(2, AMBIENT)
+        for _ in range(round(1 / STEP)):
+            t = conduct(t, links, conduction)
+            t = target + (t - target) * np.exp(-rate * STEP)
+        return t
+
+    passed = marble == 0.70
+    for conduction in (0., 0.5, 1.):
+        cold, lit = sample(conduction, marble)
+        passed &= AMBIENT <= cold < lit <= LIMIT
+        note = ""
+        if lit < wax.melting:
+            note = f", below remelt {wax.melting:g}°C, isolated 0.55/s trial lit={sample(conduction, 0.55)[1]:.2f}°C"
+        print(f"15 GlueGun heater edge, 1 s, λ={conduction:.1f}, marble={marble:.2f}/s "
+              f"unlit/lit={cold:.2f}/{lit:.2f}°C{note}")
+    return passed
+
+
+def drop_balance(wax, hot, timed, conduction):
+    probe = PourProbe(wax, MARBLE, timed, conduction)
+    probe.emit(0., hot)
+    landing = first = None
+    for step in range(1, round(40 / STEP) + 1):
+        probe.step()
+        if landing is None and np.any(~probe.contained & (probe.positions[:, 1] <= RADIUS + 0.001)):
+            landing = step
+            mean = probe.temperatures.mean()
+        if first is None and probe.solid.any():
+            first = step
+        if probe.solid.all():
+            if landing is None or probe.contained.any():
+                raise ValueError("Drop did not reach the tray")
+            span = np.ptp(probe.positions[:, ::2], axis=0)
+            return landing * STEP, mean, (first - landing) * STEP, (step - landing) * STEP, span
+    raise ValueError("Drop did not freeze within the existing 40 s observation limit")
+
+
+def release_geometry():
+    # Stationary sensitivity case, not the deforming 05-3 GPU trial. Two layers
+    # on the tray, five in the groove. Break ties by z, x, then lower layer.
+    radius = number(FLUID, "StampRadius")
+    width = number(FLUID, "DefaultGrooveWidth")
+    columns = sorted((x*x + z*z, z, x) for z in range(-32, 33) for x in range(-32, 33))
+    cells = [(x, y, z) for r2, z, x in columns
+             for y in range(5 if r2 * SPACING**2 < radius**2 and abs(x * SPACING) < width/2 else 2)][:5000]
+    index = {cell: i for i, cell in enumerate(cells)}
+    # Precompute a sparse stencil. All nonzero neighbors are at most one cell away per axis.
+    edges = [(i, j) for i, (x, y, z) in enumerate(cells)
+             for dx, dy, dz in product(range(-1, 2), repeat=3)
+             if (j := index.get((x+dx, y+dy, z+dz))) is not None and j != i]
+    i, j = np.array(edges).T
+    p = np.array(cells) * SPACING
+    offset = p[i] - p[j]
+    w = (1 - np.sum(offset**2, axis=1) / SUPPORT**2)**3
+    sums = np.bincount(i, w)
+    norm = np.maximum(1, sums)
+    links = w / np.maximum(norm[i], norm[j])
+    bias = np.array([np.bincount(i, w * axis) for axis in offset.T]) / (SPACING * norm)
+    sparse = 1 - smoothstep(2.2, 3.15, sums)
+    x, tray_gap, z = p.T
+    inside = x*x + z*z < radius**2
+    covered = x*x + z*z < (radius + RADIUS)**2
+    recess = number(FLUID, "GrooveDepth") * (inside & (np.abs(x) < width/2))
+    ceiling_gap = recess - 2 * RADIUS - tray_gap
+    lowered = number(FLUID, "RimPressGap")
+    contact = inside & (np.abs(lowered + ceiling_gap) < SPACING)
+
+    def geometry(height):
+        gap = np.where(covered, np.maximum(0, height + ceiling_gap), CONTACT)
+        vertical = bias[1] * np.clip(np.where(bias[1] < 0, tray_gap, gap) / SPACING, 0, 1)
+        lean = np.sqrt(bias[0]**2 + vertical**2 + bias[2]**2)
+        exposure = np.maximum(sparse * np.clip(np.maximum(tray_gap, gap) / SPACING, 0, 1),
+                              smoothstep(0.10, 0.30, lean))
+        return exposure, np.clip(1 - gap / CONTACT, 0, 1)
+
+    return geometry, tray_gap == 0, contact, i, j, links
+
+
+def release_balance(setup, waxes, hot, timed, conduction):
+    geometry, tray, contact, i, j, links = setup
+    demo = (ASSETS / "WaxFluidDemo.cs").read_text(encoding="utf-8")
+    start, speed = number(demo, "RaisedStampHeight"), number(demo, "DefaultPressSpeed")
+    lowered = number(FLUID, "RimPressGap")
+    pressed = round(1 / STEP) + int(np.ceil((start - lowered) / (speed * STEP)))
+    checks = (ASSETS / "WaxHeadReleaseChecks.cs").read_text(encoding="utf-8")
+    interval = int(number(checks, "SweepSampleSteps"))
+    threshold = number(FLUID, "DefaultHeadReleaseSolidFraction")
+    t = np.full(len(tray), hot)
+    exposure, head = geometry(start)
+    waits = {}
+    # Geometry and cooling are shared across waxes. Re-evaluate geometric E
+    # through the descent even for solids, as in the report's fixed model.
+    for step in range(1, pressed + round(40 / STEP) + 1):
+        if conduction:
+            t += conduction * STEP * np.bincount(i, links * (t[j] - t[i]))
+        if step <= pressed + 1:
+            height = max(lowered, start - speed * max(0., step * STEP - 1))
+            previous = exposure
+            exposure, head = geometry(height)
+            fresh = timed & (step <= round(FRESH_SECONDS / STEP)) & (head == 0)
+            rate = cooling_rate(previous, MARBLE, tray, fresh) + HEAD * head
+            decay = np.exp(-rate * STEP)
+        t = AMBIENT + (t - AMBIENT) * decay
+        if step < pressed or (step - pressed) % interval:
+            continue
+        for name, wax in waxes.items():
+            if name in waits:
+                continue
+            solid = t <= wax.solid
+            if solid.all() or (solid.mean() >= threshold and contact.any() and solid[contact].all()):
+                waits[name] = (step - pressed) * STEP
+        if len(waits) == len(waxes):
+            return waits
+    raise ValueError("Release criterion not reached in 40 s")
+
+
+def check_balance(waxes, hot):
+    passed = check_heat_transfer()
+    passed &= check_reheat_boundary(waxes["GlueGun"])
+    setup = release_geometry()
+    print(f"15 marble, {hot:.4f} °C: 12-particle drop (first/full from landing), "
+          f"separate fixed 5000-particle press ({setup[2].sum()} in contact, wait from full pressure). "
+          "Times and spans are observations.")
+    for conduction, timed in product((0., 0.5, 1.), (False, True)):
+        waits = release_balance(setup, waxes, hot, timed, conduction)
+        results = {}
+        for name, wax in waxes.items():
+            if wax not in results:  # GlitterTenacious and Tenacious have identical flow inputs.
+                drop = drop_balance(wax, hot, timed, conduction)
+                # Representative 05-1 offset, same starting temperatures as the GPU comparison.
+                start = INITIAL if INITIAL >= wax.melting + 10 else hot
+                temperatures, _, duration = pour(wax, MARBLE, 3., start, timed, conduction)
+                passed &= np.all(temperatures > wax.solid) and duration >= 0.1
+                results[wax] = drop, duration
+            (landing, mean, first, full, span), duration = results[wax]
+            passed &= (0 <= first <= full and AMBIENT <= mean <= LIMIT and np.isfinite(span).all())
+            print(f"15 {name} timed={int(timed)} λ={conduction:.1f} landing={landing:.3f}s/{mean:.2f}°C "
+                  f"first={first:.3f}s full={full:.3f}s spanXZ={span[0]:.3f}/{span[1]:.3f}mm "
+                  f"wait={waits[name]:.2f}s contact3mm={duration:.3f}s")
+    print(f"15 CPU heat transfer: {'PASS' if passed else 'FAIL'}")
     return passed
 
 
@@ -575,8 +810,9 @@ def main():
         spoon_pass &= check_spoon_heating(wax.melting)
         flow_pass &= check_poured_travel(wax, INITIAL, travel80)
         flow_pass &= check_poured_travel(wax, LIMIT, travel100)
-        cooling_pass &= check_post_landing_cooling(wax, INITIAL)
-        cooling_pass &= check_post_landing_cooling(wax, hot)
+        for timed in (False, True):
+            cooling_pass &= check_post_landing_cooling(wax, INITIAL, timed)
+            cooling_pass &= check_post_landing_cooling(wax, hot, timed)
         cooling_pass &= check_cooling_times(wax.melting, wax.solid)
 
         # Match RunPour: keep 80°C where it provides at least 10°C above melt.
@@ -601,7 +837,8 @@ def main():
           f"(spoon={spoon_pass}, poured travel={flow_pass}, cooling={cooling_pass}, curve={curve_pass}, "
           f"all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
-    return 0 if passed and bubble_pass else 1
+    balance_pass = check_balance(waxes, hot)
+    return 0 if passed and bubble_pass and balance_pass else 1
 
 
 if __name__ == "__main__":

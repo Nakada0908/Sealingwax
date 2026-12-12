@@ -8,6 +8,8 @@
 #pragma kernel ApplyCorrection
 #pragma kernel CalculateVelocity
 #pragma kernel ApplyViscosity
+#pragma kernel SampleThermalNeighbors
+#pragma kernel ConductHeat
 #pragma kernel UpdateTemperature
 #pragma kernel MoveSpoon
 #pragma kernel ExchangeColors
@@ -37,6 +39,8 @@ RWStructuredBuffer<int3> _GlitterUnits;
 // x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
+RWStructuredBuffer<float2> _ThermalNeighbors; // x = old temperature, y = same-region weight sum
+RWStructuredBuffer<float> _TemperatureDeltas;
 RWStructuredBuffer<float2> _BackgroundPourXZ; // Background tail, indexed after the mounted part.
 
 // Each principal axis stores its direction in xyz and the change from unit radius in w.
@@ -80,6 +84,10 @@ float _BulkCooling;
 float _SpoonExchange;
 float _HeadExchange;
 float _BaseExchange;
+int _FreshPourCooling;
+float _FreshAirCooling;
+float _FreshBaseExchange;
+float _HeatConduction;
 float _ReheatHeadExchange;
 float _ReheatBaseExchange;
 float _ThermalContactRange;
@@ -597,6 +605,69 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
 // -----------------------------------------------------------------------------
 // Thermal phase/viscosity update (dispatched before Predict), then velocity/position commit.
 // -----------------------------------------------------------------------------
+// Both passes traverse the committed all-particle list, including frozen wax.
+// A spoon wall separates contained wax from the poured batch even within support.
+float ThermalWeight(uint id, float4 particle, int neighbor)
+{
+    float4 other = _Positions[neighbor];
+    if (neighbor == (int)id || particle.w != other.w) return 0.0;
+    float3 offset = particle.xyz - other.xyz;
+    return Weight(dot(offset, offset));
+}
+
+[numthreads(64, 1, 1)]
+void SampleThermalNeighbors(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+    float4 particle = _Positions[id];
+    int3 center = CellOf(particle.xyz);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    float sum = 0.0;
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            sum += ThermalWeight(id, particle, neighbor);
+            neighbor = _Next[neighbor];
+        }
+    }
+    _ThermalNeighbors[id] = float2(_ThermalState[id].x, sum);
+}
+
+[numthreads(64, 1, 1)]
+void ConductHeat(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+    float4 particle = _Positions[id];
+    float2 self = _ThermalNeighbors[id];
+    int3 center = CellOf(particle.xyz);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    float delta = 0.0;
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float weight = ThermalWeight(id, particle, neighbor);
+            if (weight > 0.0)
+            {
+                // Equal masses: each pair uses the same denominator in both directions.
+                float2 other = _ThermalNeighbors[neighbor];
+                delta += weight / max(1.0, max(self.y, other.y)) * (other.x - self.x);
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+    _TemperatureDeltas[id] = (_HeatConduction * _Step) * delta;
+}
+
 [numthreads(64, 1, 1)]
 void UpdateTemperature(uint id : SV_DispatchThreadID)
 {
@@ -605,6 +676,8 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float3 position = _Positions[id].xyz;
     bool contained = _SpoonActive && _Positions[id].w < 0.5;
     float4 thermal = _ThermalState[id];
+    // At λ = 0 both passes are skipped. Never reuse the preceding step's delta.
+    if (_HeatConduction > 0.0) thermal.x += _TemperatureDeltas[id];
     float rate = _LegacyAirExchange;
     float weightedTemperature = _AmbientTemperature * rate;
     if (contained)
@@ -624,6 +697,12 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     {
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
             || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
+        float headGap = StampThermalGap(position);
+        // The shared slip timer starts at the rim, including flight. Ignore the
+        // floating-point remainder after 180 subtractions of 1/120 s.
+        bool fresh = _FreshPourCooling && _Velocities[id].w > 0.5 * _Step
+            && headGap >= _ThermalContactRange && _MountedPartCount == 0
+            && _ReheatSide == 0 && _EmbossHeat.x == 0.0;
         float trayGap = max(0.0, position.y - (_DomainMin.y + _Radius));
         if (reheating)
         {
@@ -634,21 +713,21 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         {
             // The previous viscosity pass measured exposure at these positions. Fresh particles
             // use bulk cooling for one step while the solver builds their neighborhood.
-            rate = lerp(_BulkCooling, _AirCooling, thermal.w);
+            rate = lerp(_BulkCooling, fresh ? _FreshAirCooling : _AirCooling, thermal.w);
             weightedTemperature = _AmbientTemperature * rate;
         }
         //通常の土台冷却は接触層に限定する。温め直しは従来の加熱条件を保つ。
         float trayRange = reheating ? _ThermalContactRange : _Spacing;
         float trayRate = saturate(1.0 - trayGap / trayRange)
-            * (reheating ? _ReheatBaseExchange : _BaseExchange);
+            * (reheating ? _ReheatBaseExchange : (fresh ? _FreshBaseExchange : _BaseExchange));
         rate += trayRate;
         weightedTemperature += trayRate * _BaseTemperature;
-        float headRate = saturate(1.0 - StampThermalGap(position) / _ThermalContactRange)
+        float headRate = saturate(1.0 - headGap / _ThermalContactRange)
             * (reheating ? _ReheatHeadExchange : _HeadExchange);
         rate += headRate;
         weightedTemperature += headRate * _HeadTemperature;
     }
-    // 仮: 室温と接触物への熱交換を解析積分する。近傍粒子間の熱伝導はまだ扱わない。
+    // 粒子間の交換後に室温と接触物への熱交換を解析積分する。
     float target = weightedTemperature / rate;
     // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
     float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;

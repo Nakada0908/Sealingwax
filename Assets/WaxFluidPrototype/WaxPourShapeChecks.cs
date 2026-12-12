@@ -28,6 +28,7 @@ namespace Sealingwax.Prototype
             using var stage = new WaxMeltingStage(null, lit, fluid);
             CheckPoolSelection();
             CheckMeasurements();
+            CheckExposureProbe();
             Observe(fluid, stage, 80f, false);
             Observe(fluid, stage, 80f, true);
             Observe(fluid, stage, 40f, false);
@@ -67,6 +68,7 @@ namespace Sealingwax.Prototype
             var firstSolid = new float[Directions];
             Array.Fill(firstSolid, float.NaN);
             float poolSolid = float.NaN;
+            float halfSolid = float.NaN, releaseFraction = float.NaN;
             float tilt = 0f;
             float offset = 0f;
             bool landed = false;
@@ -103,16 +105,25 @@ namespace Sealingwax.Prototype
                 {
                     Array.Fill(firstSolid, float.NaN);
                     poolSolid = float.NaN;
+                    halfSolid = releaseFraction = float.NaN;
                     Debug.Log($"[11-1] {trial} t={time:F2}s、最大の接地群が交代したため固化開始を再計測。");
                 }
                 previousMembers.Clear();
                 previousMembers.UnionWith(pool);
+                int frozen = 0;
+                foreach (int i in pool)
+                    if (thermal[i].z > 0.5f) frozen++;
+                float fraction = frozen / (float)pool.Count;
+                if (float.IsNaN(halfSolid) && fraction >= 0.5f) halfSolid = time;
+                if (float.IsNaN(releaseFraction) && fraction >= WaxFluidSimulation.DefaultHeadReleaseSolidFraction)
+                    releaseFraction = time;
                 bool log = !landed || changedPool || step % (5 * interval) == 0;
                 landed = true;
                 if (log) fluid.RedUnits.GetData(red, 0, 0, red.Length);
                 Measure(positions, thermal, red, pool, time, firstSolid, ref poolSolid, log
                     ? $"[11-1] {trial} t={time:F2}s、傾き {angle:F1}°、X={x:F1}mm、流出 {poured}粒子"
                         + $" ({poured * WaxBeadMelting.GramsPerParticle:F4}g)、主プール {pool.Count}粒子"
+                        + $" 固化 {fraction:P1}、50%/98%初観測 {halfSolid:F2}/{releaseFraction:F2}s"
                     : null);
             }
             Require(landed, "床につながった主プールを観測できませんでした。");
@@ -139,7 +150,7 @@ namespace Sealingwax.Prototype
         }
 
         // Flood from floor contacts only. Detached spray and smaller puddles never join the largest component.
-        private static List<int> MainPool(Vector4[] p, Vector4[] previous, out int poured)
+        internal static List<int> MainPool(Vector4[] p, Vector4[] previous, out int poured)
         {
             const float link = 1.4f * Spacing;
             Vector3Int Cell(int i) => Vector3Int.FloorToInt((Vector3)p[i] / link);
@@ -185,6 +196,104 @@ namespace Sealingwax.Prototype
                 if (group.Count > largest.Count) largest = group;
             }
             return largest;
+        }
+
+        // 押印前だけの診断。液体・固体とも現在位置からEを再計算し、GPUに保存された値と比べる。
+        // 支持半径内で各軸の正負45°以内に流出済みの近傍がある粒子を「内部候補」とする。
+        // 空気への連通そのものは判定できない。分類は描画・流動・熱交換へ戻さない。
+        private sealed class ExposureProbe
+        {
+            private const float Support = WaxFluidSimulation.Support;
+            private readonly Dictionary<Vector3Int, int> heads = new();
+            private readonly int[] next;
+            private readonly Vector4[] p;
+
+            internal ExposureProbe(Vector4[] positions)
+            {
+                p = positions;
+                next = new int[p.Length];
+                for (int i = 0; i < p.Length; i++)
+                {
+                    Vector3Int cell = Cell(i);
+                    next[i] = heads.TryGetValue(cell, out int head) ? head : -1;
+                    heads[cell] = i;
+                }
+            }
+
+            private Vector3Int Cell(int i) => Vector3Int.FloorToInt((Vector3)p[i] / Support);
+
+            internal (float sum, float exposure, bool inside, bool sparse) Sample(int i)
+            {
+                float sum = 0f;
+                int sides = 0;
+                Vector3 outward = Vector3.zero;
+                Vector3Int cell = Cell(i);
+                for (int z = -1; z <= 1; z++)
+                for (int y = -1; y <= 1; y++)
+                for (int x = -1; x <= 1; x++)
+                {
+                    if (!heads.TryGetValue(cell + new Vector3Int(x, y, z), out int head)) continue;
+                    for (int j = head; j >= 0; j = next[j])
+                    {
+                        Vector3 d = p[i] - p[j];
+                        float d2 = d.sqrMagnitude;
+                        if (j == i || d2 >= Support * Support) continue;
+                        float q = 1f - d2 / (Support * Support);
+                        float weight = q * q * q;
+                        sum += weight;
+                        outward += weight * d;
+                        if (p[j].w < 0.5f || d2 == 0f) continue;
+                        if (2f * d.x * d.x > d2) sides |= d.x > 0f ? 1 : 2;
+                        if (2f * d.y * d.y > d2) sides |= d.y > 0f ? 4 : 8;
+                        if (2f * d.z * d.z > d2) sides |= d.z > 0f ? 16 : 32;
+                    }
+                }
+                outward /= Mathf.Max(1f, sum) * Spacing;
+                if (outward.y < 0f) outward.y *= Mathf.Clamp01((p[i].y - Radius) / Spacing);
+                float sparse = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.2f, 3.15f, sum));
+                float lean = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.10f, 0.30f, outward.magnitude));
+                return (sum, Mathf.Max(sparse, lean), sides == 63, sparse > lean);
+            }
+        }
+
+        private static void CheckExposureProbe()
+        {
+            var p = new Vector4[27];
+            int index = 0;
+            for (int z = -1; z <= 1; z++)
+            for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+                p[index++] = new Vector4(x, y, z, 0f) * (1.15f * Spacing) + new Vector4(0f, 8f, 0f, 1f);
+            var center = new ExposureProbe(p).Sample(13);
+            Require(center.inside && center.sparse && center.exposure > 0.75f, "疎な内部候補を検出できません。");
+            Debug.Log($"[11-1] 1.15間隔の格子中心 S={center.sum:F4} E={center.exposure:F4}（露出診断の対照）");
+        }
+
+        internal static string ExposureReport(Vector4[] p, Vector4[] thermal, List<int> pool)
+        {
+            var probe = new ExposureProbe(p);
+            int inside = 0, high = 0, moderate = 0, solids = 0, covered = 0;
+            float sum = 0f, exposure = 0f, excess = 0f;
+            foreach (int i in pool)
+            {
+                var now = probe.Sample(i);
+                if (now.inside)
+                {
+                    inside++;
+                    sum += now.sum;
+                    exposure += now.exposure;
+                    if (now.exposure > 0.25f && now.exposure < 0.75f) moderate++;
+                    if (now.sparse && now.exposure >= 0.75f) high++;
+                }
+                if (thermal[i].z < 0.5f) continue;
+                solids++;
+                excess += Mathf.Max(0f, thermal[i].w - now.exposure);
+                if (thermal[i].w >= 0.75f && now.exposure <= 0.25f) covered++;
+            }
+            string averages = inside > 0 ? $"平均 S={sum / inside:F3} E={exposure / inside:F3}" : "該当なし";
+            return $"内部候補 {inside}/{pool.Count}（{averages}）、うち中露出 {moderate}、疎項でE≥0.75 {high}、"
+                + $"固化後の被覆候補（保存E≥0.75・現在E≤0.25）{covered}/{solids}、"
+                + $"固体の平均過剰露出 {excess / Mathf.Max(1, solids):F3}";
         }
 
         private static void Measure(Vector4[] p, Vector4[] thermal, int[] red, List<int> pool, float time,
@@ -272,7 +381,8 @@ namespace Sealingwax.Prototype
                 + $"円形度 {(max > 0f ? min / max : float.NaN):F4}、幅 X/Z {support[0] + support[8]:F3}/{support[4] + support[12]:F3}mm、"
                 + $"主軸 (+X→+Z) {axis:F2}°、リップ平均±σ {mean:F3}±{sigma:F3}mm ({count}/16)、"
                 + $"上位5平均±σ {fiveMean:F3}±{fiveSigma:F3}mm ({fiveCount}/16)、"
-                + $"平均 {heat.x:F2}℃、露出 {heat.y:F3}、固化開始 {poolSolid:F2}s\n{rows}\n"
+                + $"平均 {heat.x:F2}℃、露出 {heat.y:F3}、固化開始 {poolSolid:F2}s\n"
+                + ExposureReport(p, thermal, pool) + $"\n{rows}\n"
                 + ColorSection(p, red, pool, new Vector2(center.x, center.z), out _));
         }
 

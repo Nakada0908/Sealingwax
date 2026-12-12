@@ -371,6 +371,21 @@ namespace Sealingwax.Prototype
 
         private void DrawCoolingControls()
         {
+            bool fresh = fluid.FreshPourCooling;
+            float conduction = fluid.HeatConduction;
+            if (DrawButton(fresh ? "流出後1.5秒の冷却緩和（オン）" : "流出後1.5秒の冷却緩和（オフ）"))
+                fresh = !fresh;
+            GUILayout.BeginHorizontal();
+            DrawLabel("粒子間熱伝導 /秒");
+            if (DrawButton(conduction == 0f ? "● 0" : "0")) conduction = 0f;
+            if (DrawButton(conduction == 0.5f ? "● 0.5" : "0.5")) conduction = 0.5f;
+            if (DrawButton(conduction == 1f ? "● 1.0" : "1.0")) conduction = 1f;
+            GUILayout.EndHorizontal();
+            if (fresh != fluid.FreshPourCooling || conduction != fluid.HeatConduction)
+            {
+                fluid.SetHeatTransfer(fresh, conduction);
+                ResetMeasurements();
+            }
             const float minimum = WaxThermalModel.MinimumCoolingRate;
             const float maximum = WaxThermalModel.MaximumCoolingRate;
             float air = DrawTuningSlider(airCoolingText.Get(fluid.AirCooling,
