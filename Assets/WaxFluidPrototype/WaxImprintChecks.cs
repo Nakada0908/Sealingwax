@@ -539,7 +539,9 @@ namespace Sealingwax.Prototype
                 + $"ふちの平均高低差 {rimBefore / rimSections:F3} → {rimAfter / rimSections:F3} mm、"
                 + $"ふちの最大変化 {maxRimChange:F3} mm、輪郭の変化 {silhouetteChanges}画素。");
             Require(newRms <= Math.Max(0.012, oldRms * 0.60), "09-7 平面の高さのばらつきが十分に下がっていません。");
-            Require(before.profile.Detected && after.profile.RaisedSections == before.profile.RaisedSections
+            Require(before.profile.Detected,
+                $"09-7 研磨前の溝の検出が {before.profile.RaisedSections} 断面で、必要な 3 断面に届きませんでした。");
+            Require(after.profile.RaisedSections == before.profile.RaisedSections
                 && Mathf.Abs(after.profile.MeanHeight - before.profile.MeanHeight) <= 0.05f
                 && Mathf.Abs(after.profile.MaxHeight - before.profile.MaxHeight) <= 0.05f
                 && Mathf.Abs(after.profile.MeanWidth - before.profile.MeanWidth) <= 0.05f,
