@@ -7,6 +7,8 @@ released 0.75 s later from the given horizontal spoon offset. Each drop's
 temperature is sampled as a cohort at its first tray or pool contact. Merging
 is a liquid pair inside the 1.50 mm support radius once the first drop has
 reached the tray, sustained for at least 0.1 s in the 1.5 s after the second release.
+The cooling check follows one drop on marble from first contact to solidification
+and bounds cooling time for an unexposed core with no tray or head contact.
 The spoon heating check holds particles at three fixed heights to isolate heat
 transfer. The Unity spoon check covers the moving, gradually emitted batch.
 """
@@ -279,8 +281,44 @@ def warm_travel(scale, reference):
     return travel
 
 
+def check_post_landing_cooling():
+    probe = PourProbe(TENACIOUS_SCALE, number(THERMAL, "DefaultMarbleExchange"))
+    probe.emit(0)
+    for _ in range(round(1.5 / STEP)):
+        probe.step()
+        if np.any(~probe.contained & (probe.positions[:, 1] <= RADIUS + 0.001)):
+            break
+    else:
+        print("05-1 marble cooling: FAIL (no landing)")
+        return False
+
+    # Start the clock at first contact, so flight time cannot mask premature freezing.
+    for _ in range(round(2 / STEP)):
+        probe.step()
+    liquid = np.count_nonzero(probe.temperatures > SOLID)
+    mean = probe.temperatures.mean()
+    for _ in range(round(0.5 / STEP)):
+        probe.step()
+    frozen = np.count_nonzero(probe.temperatures <= SOLID)
+    count = len(probe.temperatures)
+
+    # Compare fixed, contact-free layers at the same initial temperature.
+    surface_seconds = np.log((INITIAL - AMBIENT) / (SOLID - AMBIENT)) / AIR
+    core = AMBIENT + (INITIAL - AMBIENT) * np.exp(-BULK * surface_seconds)
+    # With room-temperature contacts and no heat source, bulk alone gives the
+    # slowest possible cooling. Allow about 25% over the former 8.75 s at 85°C.
+    max_seconds = np.log((LIMIT - AMBIENT) / (SOLID - AMBIENT)) / BULK
+    passed = liquid == frozen == count and core >= MELTING and max_seconds <= 11
+    print(f"05-1 marble cooling: {'PASS' if passed else 'FAIL'} "
+          f"2 s after landing: {liquid}/{count} liquid at mean {mean:.2f} °C, "
+          f"2.5 s: {frozen}/{count} solid, core at surface freeze: {core:.2f} °C, "
+          f"{LIMIT:g}→{SOLID:g} °C bulk bound: {max_seconds:.2f} s")
+    return passed
+
+
 def main():
     spoon_pass = check_spoon_heating()
+    cooling_pass = check_post_landing_cooling()
     temperatures = np.array([80., 74., 72.5, 60., SOLID])
     new_mu = viscosity(temperatures, TENACIOUS_SCALE)
     runny_mu = viscosity(temperatures, RUNNY_SCALE, RUNNY)
@@ -305,9 +343,10 @@ def main():
             all_merge &= duration >= 0.1
             print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
                   f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
-    passed = spoon_pass and curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
+    passed = spoon_pass and cooling_pass and curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
     print(f"05-1 CPU viscosity/flow check: {'PASS' if passed else 'FAIL'} "
-          f"(spoon={spoon_pass}, curve={curve_pass}, all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
+          f"(spoon={spoon_pass}, cooling={cooling_pass}, curve={curve_pass}, "
+          f"all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
     return 0 if passed else 1
 
