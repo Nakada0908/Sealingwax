@@ -57,7 +57,7 @@ namespace Sealingwax.Prototype
         {
             fluid.MeasureTrappedAir(stampHeight < RaisedStampHeight, stampHeight,
                 stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
-            if (pressed) SaveCutMissingCells();
+            if (pressed && fullPressAt >= 0f && !blockedBySolid) SaveCutMissingCells();
             nextAirMeasurementTime = simulatedTime + AirMeasurementInterval;
         }
 

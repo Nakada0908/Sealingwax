@@ -10,6 +10,7 @@
 #pragma kernel ApplyViscosity
 #pragma kernel SampleThermalNeighbors
 #pragma kernel ConductHeat
+#pragma kernel FindSolidStampHeight
 #pragma kernel UpdateTemperature
 #pragma kernel UpdateBaseTemperature
 #pragma kernel MoveSpoon
@@ -47,6 +48,7 @@ RWStructuredBuffer<float> _TemperatureDeltas;
 // One uniform base. Store the rise above room temperature so tiny drops can warm it.
 RWStructuredBuffer<float> _BaseTemperatureRise;
 RWStructuredBuffer<int> _BaseHeat;
+RWStructuredBuffer<float> _SolidStampHeight;
 RWStructuredBuffer<float2> _BackgroundPourXZ; // Background tail, indexed after the mounted part.
 
 // Each principal axis stores its direction in xyz and the change from unit radius in w.
@@ -122,6 +124,7 @@ float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+int _CheckSolidStampHeight;
 float _TrappedAirStrength;
 float _TrappedAirPressureStart; // Local depth from the groove mouth to the start of the pressure ramp.
 static const int TrappedAirSectionCount = 5; // WaxTrappedAir.Sections.
@@ -203,18 +206,50 @@ float StampRecess(float2 stampXZ)
     return inGroove ? _GrooveDepth : 0.0;
 }
 
-float StampCeiling(float3 position)
+// One group covers the active prefix. Overwrite the result even for an empty
+// footprint, without a CPU clear or an inter-group synchronization point.
+groupshared float solidHeights[128];
+
+[numthreads(128, 1, 1)]
+void FindSolidStampHeight(uint lane : SV_GroupIndex)
 {
-    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-    return _StampHeight + _StampSlope * stampXZ.x - _Radius + StampRecess(stampXZ);
+    float height = 0.0; // All permitted floor gaps are positive.
+    float limit = _StampRadius + _Radius;
+    for (uint id = (uint)_MountedPartCount + lane; id < (uint)_ParticleCount; id += 128)
+    {
+        if (_ThermalState[id].z <= 0.5) continue;
+        float3 position = _Positions[id].xyz;
+        float2 xz = position.xz - float2(_StampOffset, 0.0);
+        if (dot(xz, xz) < limit * limit)
+            height = max(height, position.y + _Radius - _StampSlope * xz.x - StampRecess(xz));
+    }
+    solidHeights[lane] = height;
+    [unroll]
+    for (uint stride = 64; stride > 0; stride >>= 1)
+    {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < stride) solidHeights[lane] = max(solidHeights[lane], solidHeights[lane + stride]);
+    }
+    if (lane == 0) _SolidStampHeight[0] = solidHeights[0];
 }
 
-float StampThermalGap(float3 position)
+float StampCeiling(float3 position, float height)
+{
+    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    return height + _StampSlope * stampXZ.x - _Radius + StampRecess(stampXZ);
+}
+
+float StampCeiling(float3 position)
+{
+    return StampCeiling(position, _StampHeight);
+}
+
+float StampThermalGap(float3 position, float height)
 {
     float2 xz = position.xz - float2(_StampOffset, 0.0);
     float limit = _StampRadius + _Radius;
     return _StampActive && dot(xz, xz) < limit * limit
-        ? max(0.0, StampCeiling(position) - position.y) : _ThermalContactRange;
+        ? max(0.0, StampCeiling(position, height) - position.y) : _ThermalContactRange;
 }
 
 bool CanSpreadFreely(float4 particle)
@@ -293,7 +328,7 @@ void Predict(uint id : SV_DispatchThreadID)
     if (_ThermalState[id].z > 0.5)
     {
         // 固化部は重力・棒・ヘッドの投影で動かさない。スプーンの剛体移動だけは MoveSpoon が扱う。
-        // 位置指定のヘッドへの反力・破断は未対応。ヘッドと重なっても固定形状を優先する。
+        // 固化蝋との接触は Predict の前にヘッドの高さで解決済み。二度押しの装着部だけは追従する。
         float4 fixedWax = _Positions[id];
         if (id < (uint)_MountedPartCount) fixedWax.y += _MountedPartShift;
         _Predicted[id] = fixedWax;
@@ -712,7 +747,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     {
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
             || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
-        float headGap = StampThermalGap(position);
+        // Use the existing solid surface for heat transfer. Recheck the new phase before Predict.
+        float height = _CheckSolidStampHeight ? max(_StampHeight, _SolidStampHeight[0]) : _StampHeight;
+        float headGap = StampThermalGap(position, height);
         // Cooling continues after slip ends. Ignore tiny positive timer residuals.
         float remaining = _Velocities[id].w;
         bool fresh = _FreshPourCooling && (remaining > 0.5 * _Step || remaining < 0.0)
@@ -851,7 +888,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         //近傍の重心からの偏りで、斜めの面も同じ基準で扱う。平面の表層で約0.31粒子間隔。
         outward /= max(1.0, neighborWeightSum) * _Spacing;
         float trayGap = position.y - floor;
-        float headGap = StampThermalGap(position);
+        float headGap = StampThermalGap(position, _StampHeight);
         float gap = outward.y < 0.0 ? trayGap : headGap;
         outward.y *= saturate(gap / _Spacing);
         //孤立滴や薄い膜は両側が開いて偏りが打ち消される。平面1層の重み合計は約2.19。

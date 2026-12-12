@@ -150,6 +150,7 @@ namespace Sealingwax.Prototype
 
         private void RefreshParticlePhases(float? temperature = null)
         {
+            fixedPoolSurface = null;
             // 注ぎ済みの印と露出度を保つ。固化・再流動のしきい値の間では直前の相も保つ。
             ReadThermalState(measureHeadContact: false);
             for (int i = 0; i < Count; i++)
@@ -287,6 +288,7 @@ namespace Sealingwax.Prototype
 
         private void ResetPourCount()
         {
+            fixedPoolSurface = null;
             stateVersion++;
             solver.SetInt("_DebugHotParticleCount", 0);
             TrappedAir.Reset();

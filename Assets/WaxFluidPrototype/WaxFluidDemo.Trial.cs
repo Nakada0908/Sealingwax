@@ -58,9 +58,10 @@ namespace Sealingwax.Prototype
             {
                 if (pressed)
                 {
-                    if (fullPressAt < 0f || !fluid.TryDetachMountedPart()) return;
+                    // An obstructed second press can be withdrawn with the part still mounted.
+                    if (!blockedBySolid && (fullPressAt < 0f || !fluid.TryDetachMountedPart())) return;
                 }
-                else if (fluid.MountedPartCount == 0 || fluid.BackgroundCount == 0) return;
+                else if (releasing || fluid.MountedPartCount == 0 || fluid.BackgroundCount == 0) return;
             }
             if (pressed)
             {
@@ -72,7 +73,7 @@ namespace Sealingwax.Prototype
                     + $"{ReleaseSolidification}／平均 {fluid.Temperature:F1}℃／{ReleaseReadiness}\n"
                     + $"{HeadReleaseSettings}";
                 Debug.Log($"[05-3 離型開始の記録]\n{lastReleaseRecord}", this);
-                if (fullPressAt >= 0f)
+                if (fullPressAt >= 0f && !blockedBySolid)
                 {
                     cutImprintOffset = stampOffset;
                     cutImprintHeight = stampHeight;
@@ -86,7 +87,7 @@ namespace Sealingwax.Prototype
             else
             {
                 densityRenderer.ClearSurfaceCoatings();
-                fluid.ReadThermalSummary();
+                fluid.ReadPressStart(stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
                 if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
                     cutMissingCells = System.Array.Empty<Vector3>();
                 imprintMeasurement = null;
@@ -100,6 +101,7 @@ namespace Sealingwax.Prototype
                 releasing = false;
                 captureAtFullPress = !DoublePressActive;
             }
+            blockedBySolid = false;
             paused = false;
             accumulator = 0f;
             showHead = true;
@@ -296,6 +298,7 @@ namespace Sealingwax.Prototype
             simulatedTime = 0f;
             stampHeight = RaisedStampHeight;
             pressed = false;
+            blockedBySolid = false;
             releasing = false;
             pressBeganAt = -1f;
             fullPressAt = -1f;

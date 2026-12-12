@@ -95,7 +95,8 @@ namespace Sealingwax.Prototype
         private void DrawHeadReleaseStatus(GUIStyle wrappedLabelStyle, bool compact = false)
         {
             DrawLabel("ヘッドを外すタイミング（05-3・仮）", compact ? null : statusStyle);
-            DrawLabel(pressBeganAt < 0f ? "まだ押していません。"
+            DrawLabel(blockedBySolid ? "蝋が固まっているため、これ以上押せません"
+                : pressBeganAt < 0f ? "まだ押していません。"
                 : pressed ? releaseTimingText.Get((simulatedTime - pressBeganAt,
                     fullPressAt < 0f ? -1f : simulatedTime - fullPressAt),
                     static v => v.wait < 0f ? $"押し始めから {v.elapsed:F2}秒／押し途中"
@@ -142,7 +143,7 @@ namespace Sealingwax.Prototype
             DrawLabel(reheatText.Get((fluid.ReheatSide, fluid.TemperatureLimit), static v =>
                 $"片面温め直し：{(v.side == 0 ? "切" : v.side < 0 ? "左半分" : "右半分")}／熱源 {v.limit:F1}℃（仮）"));
             DrawLabel("固化部は押しても固定。スプーン内では形を保ってスプーンに追従します。\n"
-                + "ヘッドは位置指定の試験です。固化部の反力・破断は扱わず、重なる場合があります。\n"
+                + "ヘッドは直下の固化蝋に触れると止まります。\n"
                 + "粘度係数は大きいほど流れにくい（無次元）。", wrappedLabelStyle);
             DrawLabel(ThermalGuideText, wrappedLabelStyle);
         }
