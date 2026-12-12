@@ -67,9 +67,10 @@ namespace Sealingwax.Prototype
             Require(deformed, "温めた側に実際の変形がありません。");
             CheckTotals(fluid, initial.Length, (long)initial.Length * WaxParticleColor.Units);
             fluid.SetReheating(0);
-            Steps(fluid, 480, true);
+            // 100℃の熱源を切った後、上層も含めて再固化するまでのCPU予測は約4.3秒。
+            Steps(fluid, Mathf.RoundToInt(5f / WaxFluidSimulation.StepSeconds), true);
             fluid.ReadThermalSummary();
-            Require(fluid.SolidCount == fluid.Count, "片面加熱を止めて冷やしても全粒子が再固化しません。");
+            Require(fluid.SolidCount == fluid.Count, "片面加熱を止めて5秒以内に全粒子が再固化しません。");
             Vector4[] cooled = Positions(fluid);
             // ヘッドを押し込んでも、その後に力学上のヘッドがなくても、固化位置を保持する。
             Steps(fluid, 120, true, 1.1f);
@@ -84,16 +85,15 @@ namespace Sealingwax.Prototype
         private static void CheckCoolingAndHold(WaxFluidSimulation fluid)
         {
             Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, 80f);
-            // 大理石に密着した露出粒子は合計0.42→0.34/秒で、固化は約1.88→2.32秒。
-            // 旧判定時刻ではまだ流動でき、その後0.5秒以内に固まることを両方確認する。
-            Steps(fluid, Mathf.RoundToInt(2f / WaxFluidSimulation.StepSeconds));
+            // 大理石に密着した露出粒子は合計0.30/秒。80→50℃に約2.63秒かかる。
+            Steps(fluid, Mathf.RoundToInt(2.5f / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 0 && fluid.Temperature > WaxThermalModel.SolidificationTemperature,
-                "大理石に接した80℃の粒子が2秒以内に固まっています。");
-            Steps(fluid, Mathf.RoundToInt(0.5f / WaxFluidSimulation.StepSeconds));
+                "大理石に接した80℃の粒子が2.5秒以内に固まっています。");
+            Steps(fluid, Mathf.RoundToInt(0.25f / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
             Require(fluid.SolidCount == 1 && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
-                "大理石に接した80℃の粒子が2.5秒以内に固まりません。");
+                "大理石に接した80℃の粒子が2.75秒以内に固まりません。");
             Vector4[] fixedPoints = Positions(fluid);
             for (int step = 0; step < 360; step++)
                 fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);

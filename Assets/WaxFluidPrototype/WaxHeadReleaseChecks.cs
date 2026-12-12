@@ -137,7 +137,7 @@ namespace Sealingwax.Prototype
         private static void CheckCoolingTimes(WaxFluidSimulation fluid)
         {
             foreach (WaxKind wax in new[] { WaxKind.Runny, WaxKind.Tenacious })
-            foreach (float temperature in new[] { 60f, 80f })
+            foreach (float temperature in new[] { 60f, 80f, WaxThermalModel.DefaultTemperatureLimit })
             foreach (float speed in new[] { 5f, 22f, 50f })
             {
                 float marble = CoolingTime(fluid, wax, WaxBaseKind.Marble, temperature, speed);
@@ -162,14 +162,15 @@ namespace Sealingwax.Prototype
             }
             fluid.ReadThermalSummary(true);
             Require(!fluid.CanReleaseHead, "冷却前から離型可になっています。");
-            float wait = 0f;
-            // 仮の検証上限40秒・計測刻み0.5秒。表示の目安と同じ判定を使う。
-            for (int sample = 0; sample < 80 && !fluid.CanReleaseHead; sample++)
+            // 60℃では両方の土台が同じ0.5秒区間に入るため、離型比較と同じ0.05秒刻みで測る。
+            int waitSteps = 0;
+            while (waitSteps < MaximumWaitSteps && !fluid.CanReleaseHead)
             {
-                for (int step = 0; step < 60; step++) fluid.Step(true, height, 0f);
-                wait += 60 * WaxFluidSimulation.StepSeconds;
+                for (int step = 0; step < SweepSampleSteps; step++) fluid.Step(true, height, 0f);
+                waitSteps += SweepSampleSteps;
                 fluid.ReadThermalSummary(true);
             }
+            float wait = waitSteps * WaxFluidSimulation.StepSeconds;
             Require(fluid.CanReleaseHead && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
                 "自然冷却後に離型の目安に達しません。");
             Vector4[] cooled = Positions(fluid);
@@ -180,7 +181,8 @@ namespace Sealingwax.Prototype
             CheckTotals(fluid, 1, WaxParticleColor.Units);
             Debug.Log($"05-3 小配置の仮計測：{(wax == WaxKind.Runny ? "サラサラな蝋" : "粘り強い蝋")}／"
                 + $"{(substrate == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／初温 {temperature:F0}℃／"
-                + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%。計測刻み0.5秒。実物や1.5gの秒数ではありません。");
+                + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%。"
+                + $"計測刻み{SweepSampleSteps * WaxFluidSimulation.StepSeconds:F2}秒。実物や1.5gの秒数ではありません。");
             return wait;
         }
 
