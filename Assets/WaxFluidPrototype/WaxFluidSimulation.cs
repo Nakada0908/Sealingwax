@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
         internal const float HeadAdhesionTravel = GrooveDepth;
         // 仮置き: 03-1 の浅いスプーン。内面 y = 底 + 曲率 * (x² + z²)、単位 mm。
         internal const float SpoonRadius = 18f;
-        internal const float SpoonBaseHeight = 3f;
+        internal const float SpoonBaseHeight = 4f;
         internal const float SpoonCurvature = 0.025f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;

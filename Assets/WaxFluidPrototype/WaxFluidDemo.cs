@@ -10,16 +10,16 @@ namespace Sealingwax.Prototype
         internal const float VisualRadius = WaxFluidSimulation.Spacing * (0.66f / WaxFluidSimulation.PreviousSpacing); // 粒子表示の半径と表面深度の基準半径。衝突半径とは別。
         private const float StampThickness = 3f;
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
-        private const float StampTiltStepDegrees = 1f; // 仮置き: 1回の操作で 1°。
+        private const float StampTiltDegreesPerSecond = 2.5f;
         private const int MaxStepsPerFrame = 8;
         // 仮: スプーンの傾き範囲 (度)・角速度 (度/秒)、注ぐ位置の移動範囲・刻み (mm)。
         private const float MaxSpoonTiltDegrees = 75f;
         private const float SpoonTiltDegreesPerSecond = 80f;
         private const float MaxPourOffset = 6f;
         private const float PourOffsetStep = 2f;
-        // 仮: ヘッド中心を左右にずらす範囲・刻み (mm)、近接確認の表示範囲。
+        // 仮: ヘッド中心を左右にずらす範囲 (mm)・速さ (mm/s)、近接確認の表示範囲。
         private const float MaxStampOffset = 6f;
-        private const float StampOffsetStep = 2f;
+        private const float StampOffsetPerSecond = 2.5f;
         private const float CloseViewSize = 20f;
         // 仮: 棒の角速度 (rad/s)。既定は先端が約 18 mm/s で動く。
         private const float MinimumStirringSpeed = 1.5f;
@@ -117,8 +117,10 @@ namespace Sealingwax.Prototype
         private float stampHeight = RaisedStampHeight;
         private float stampTiltDegrees;
         private float stampOffset;
+        private int lastStampTiltFrame = -1;
+        private int lastStampOffsetFrame = -1;
         private int pressSpeedIndex = 1;
-        private int releaseSpeedIndex = 1; // 仮: 上げる速さも既存の 5 / 22 / 50 mm/s を使う。
+        private readonly int releaseSpeedIndex = 1; // ヘッドを上げる速さは 22 mm/s に固定。
         private int grooveWidthIndex;
         private int gapIndex = 1;
         private float simulatedTime;

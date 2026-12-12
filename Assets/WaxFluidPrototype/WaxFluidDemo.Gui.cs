@@ -36,6 +36,8 @@ namespace Sealingwax.Prototype
 
         private GUISkin panelSkin;
         private GUIStyle wrappedLabelStyle;
+        private GUIStyle summaryLabelStyle;
+        private GUIStyle summaryValueStyle;
         private readonly Dictionary<(string file, int line, int index), GUIContent> panelContent = new();
         private float scrollTop;
         private float scrollBottom;
@@ -46,6 +48,8 @@ namespace Sealingwax.Prototype
             panelSkin = GUI.skin;
             wrappedLabelStyle = new GUIStyle(panelSkin.label) { wordWrap = true };
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
+            summaryLabelStyle = new GUIStyle(statusStyle) { alignment = TextAnchor.MiddleCenter };
+            summaryValueStyle = new GUIStyle(summaryLabelStyle) { fontSize = 28, fontStyle = FontStyle.Bold };
         }
 
         private Vector2 BeginPanelScroll(Vector2 scroll, float panelHeight)
@@ -148,25 +152,25 @@ namespace Sealingwax.Prototype
             {
                 float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
+                DrawMeasurementSummary();
                 measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
-                if (meltingMode)
+                DrawThermalStatus(wrappedLabelStyle);
+                GUILayout.Space(8f);
+                if (meltingMode) DrawMeltingMass(wrappedLabelStyle);
+                else DrawHeadReleaseStatus(wrappedLabelStyle);
+                GUILayout.Space(8f);
+                DrawColorTotals(wrappedLabelStyle);
+                GUILayout.Space(8f);
+                DrawBubbleStatus(wrappedLabelStyle);
+                if (!meltingMode)
                 {
-                    DrawMeltingMass(wrappedLabelStyle);
-                }
-                else
-                {
-                    DrawLabel("蝋の流体試作 02-3 計測", statusStyle);
+                    GUILayout.Space(8f);
+                    DrawTrappedAirStatus(wrappedLabelStyle);
+                    GUILayout.Space(8f);
+                    DrawLabel("フレーム時間と画面設定（02-3）", statusStyle);
                     DrawFrameTimingStatus();
                 }
-                GUILayout.Space(4f);
-                DrawColorTotals(wrappedLabelStyle);
-                GUILayout.Space(4f);
-                DrawBubbleStatus(wrappedLabelStyle);
-                GUILayout.Space(4f);
-                DrawThermalStatus(wrappedLabelStyle);
-                if (!meltingMode) DrawHeadReleaseStatus(wrappedLabelStyle);
-                if (!meltingMode) DrawTrappedAirStatus(wrappedLabelStyle);
-                GUILayout.Space(4f);
+                GUILayout.Space(8f);
                 DrawFrameMeasurementButton();
                 DrawLabel(meltingMode
                     ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
@@ -297,28 +301,23 @@ namespace Sealingwax.Prototype
         {
             DrawLabel(stampElapsedText.Get(RoundDisplayTime(simulatedTime), static v => $"経過 {v:F1}秒"));
             GUILayout.Space(4f);
+            DrawLabel("Q／E と A／D は長押しで調整し、離すと角度と位置を保ちます。", wrappedLabelStyle);
             GUILayout.BeginHorizontal();
-            DrawLabel(stampTiltText.Get(stampTiltDegrees, static v => $"傾き {v:F0}°"), useValueWidth: true);
-            if (DrawButton("Q 傾き－"))
-            {
-                AdjustStampTilt(-StampTiltStepDegrees);
-            }
-            if (DrawButton("E 傾き＋"))
-            {
-                AdjustStampTilt(StampTiltStepDegrees);
-            }
+            DrawLabel(stampTiltText.Get(stampTiltDegrees, static v => $"傾き {v:F2}°"), useValueWidth: true);
+            bool decrease = GUILayout.RepeatButton("Q 傾き－");
+            bool increase = GUILayout.RepeatButton("E 傾き＋");
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            DrawLabel(stampOffsetText.Get(stampOffset, static v => $"押す位置 {v:F0}mm（仮）"), useValueWidth: true);
-            if (DrawButton("A 左へ"))
-            {
-                AdjustStampOffset(-StampOffsetStep);
-            }
-            if (DrawButton("D 右へ"))
-            {
-                AdjustStampOffset(StampOffsetStep);
-            }
+            DrawLabel(stampOffsetText.Get(stampOffset, static v => $"押す位置 {v:F2}mm（仮）"), useValueWidth: true);
+            bool left = GUILayout.RepeatButton("A 左へ");
+            bool right = GUILayout.RepeatButton("D 右へ");
             GUILayout.EndHorizontal();
+            // ボタンを離したイベントでは動かさない。
+            if (Event.current.type == EventType.Repaint)
+            {
+                HandleStampTilt(decrease, increase);
+                HandleStampOffset(left, right);
+            }
             GUILayout.BeginHorizontal();
             DrawLabel(pressSpeedText.Get(PressSpeeds[pressSpeedIndex], static v => $"押す速さ {v:F0}mm/s"), useValueWidth: true);
             if (DrawButton("S 速さ"))

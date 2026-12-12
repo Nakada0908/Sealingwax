@@ -59,7 +59,6 @@ namespace Sealingwax.Prototype
 
         private void DrawBubbleControls()
         {
-            DrawLabel("06-2 注ぐ前からある気泡（仮）");
             GUILayout.BeginHorizontal();
             if (DrawButton(showBubbles ? "気泡の透視表示を隠す" : "気泡を透視表示する"))
             {
@@ -79,6 +78,7 @@ namespace Sealingwax.Prototype
 
         private void DrawBubbleStatus(GUIStyle wrappedStyle, bool compact = false)
         {
+            DrawLabel("注ぐ前からある気泡（06-2・仮）", compact ? null : statusStyle);
             DrawBubbleControls();
             DrawLabel(bubbleCountsText.Get((fluid.MobileBubbleCount, fluid.FrozenBubbleCount, fluid.EscapedBubbleCount,
                 fluid.PouredBubbleCount, fluid.FrozenPouredBubbleCount), static v =>

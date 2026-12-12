@@ -6,7 +6,6 @@ namespace Sealingwax.Prototype
     // Operation panels for head release, surface finishing, melting, thermal settings and reheating.
     public sealed partial class WaxFluidDemo
     {
-        private readonly PanelText<float> releaseSpeedText = new();
         private readonly PanelText<float> releaseThresholdText = new();
         private readonly PanelText<(double time, bool paused)> meltingElapsedText = new();
         private readonly PanelText<float> stirringSpeedText = new();
@@ -54,11 +53,6 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
-            if (DrawButton(releaseSpeedText.Get(PressSpeeds[releaseSpeedIndex], static v => $"上げる速さ {v:F0}mm/s（仮・切替）")))
-            {
-                releaseSpeedIndex = (releaseSpeedIndex + 1) % PressSpeeds.Length;
-                ResetMeasurements();
-            }
             float threshold = DrawTuningSlider(releaseThresholdText.Get(fluid.HeadReleaseSolidFraction,
                 static v => $"離型に必要な全体固化率 {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
             fluid.SetHeadReleaseSolidFraction(Mathf.Round(threshold * 100f) / 100f);
