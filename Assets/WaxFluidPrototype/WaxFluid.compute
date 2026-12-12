@@ -197,6 +197,11 @@ float StampThermalGap(float3 position)
         ? max(0.0, StampCeiling(position) - position.y) : _ThermalContactRange;
 }
 
+bool CanSpreadFreely(float4 particle)
+{
+    return !_StampActive && _MountedPartCount == 0 && particle.w >= 0.5;
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
 float4 ProjectToContainer(uint id, float4 particle)
 {
@@ -425,7 +430,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     float ownLambda = _Lambdas[id];
     // The broad backing contracts abruptly with the usual pooling attraction.
     float cohesionStrength = _MountedPartCount > 0 ? 0.075 : 0.75;
-    bool canSpread = !_StampActive && _MountedPartCount == 0 && particle.w >= 0.5;
+    bool canSpread = CanSpreadFreely(particle);
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -663,12 +668,13 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         _Velocities[id] = 0.0;
         return;
     }
-    float3 position = _Predicted[id].xyz;
+    float4 particle = _Predicted[id];
+    float3 position = particle.xyz;
     float3 velocity = _Scratch[id].xyz;
     float3 exchange = 0.0;
     float neighborWeightSum = 0.0;
     float3 outward = 0.0;
-    bool contained = _SpoonActive && _Predicted[id].w < 0.5;
+    bool contained = _SpoonActive && particle.w < 0.5;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -716,12 +722,14 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     _ThermalState[id] = thermal;
     if (_ExchangeEnabled) _ColorWeights[id] = neighborWeightSum;
     float viscosity = _Viscosity[id];
-    // 仮: 既存の減衰を μ=0.42 の基準とし、粘度に応じて連続的に変える。
-    // XSPH だけでは一様な流れに差が出にくいため、既存の流動抵抗にも同じ係数を使う。
-    //注ぐときはスプーン内の一様な流れへの抵抗を下げ、粒子間の粘性は保つ。
+    // 濡れ広がる蝋だけ水平の速度保持率を上げる。100℃の粘り強い蝋では
+    // 接触・粒子間の抵抗を除く水平速度の半減期が 120 Hz で約28 msから51 msになる。
+    static const float PouredHorizontalRetention = 0.87;
+    float horizontalRetention = CanSpreadFreely(particle) ? PouredHorizontalRetention : 0.78;
+    // 注ぐときはスプーン内の一様な流れへの抵抗を下げ、粒子間の粘性は保つ。
     float drag = contained && _PourEnabled ? 0.5 : 1.0;
     velocity = (velocity + viscosity * exchange / (1.0 + neighborWeightSum))
-        * pow(float3(0.78, 0.92, 0.78), drag * viscosity / 0.42);
+        * pow(float3(horizontalRetention, 0.92, horizontalRetention), drag * viscosity / 0.42);
     if (contactPosition.y < floor + 0.001)
     {
         float3 normal = contained

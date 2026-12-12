@@ -7,6 +7,8 @@ released 0.75 s later from the given horizontal spoon offset. Each drop's
 temperature is sampled as a cohort at its first tray or pool contact. Merging
 is a liquid pair inside the 1.50 mm support radius once the first drop has
 reached the tray, sustained for at least 0.1 s in the 1.5 s after the second release.
+Isolated poured particles also receive a 16 mm/s kick on marble and in flight
+to check horizontal damping separately from neighbor interactions.
 The cooling checks follow 80°C and fully heated drops on marble, bound cooling
 time for an unexposed core and compare 05-3 single-particle contact times.
 The spoon heating check holds particles at three fixed heights to isolate heat
@@ -24,6 +26,7 @@ import numpy as np
 ASSETS = Path(__file__).resolve().parents[1] / "Assets" / "WaxFluidPrototype"
 THERMAL = (ASSETS / "WaxThermalModel.cs").read_text(encoding="utf-8")
 FLUID = (ASSETS / "WaxFluidSimulation.cs").read_text(encoding="utf-8")
+SHADER = (ASSETS / "WaxFluid.compute").read_text(encoding="utf-8")
 
 
 def number(source, name):
@@ -62,6 +65,7 @@ BOWL_RADIUS = number(FLUID, "SpoonRadius")
 BOWL_HEIGHT = number(FLUID, "SpoonBaseHeight")
 CURVATURE = number(FLUID, "SpoonCurvature")
 SPOON_DAMPING = number(FLUID, "DefaultSpoonCorrectionDamping")
+POURED_RETENTION = number(SHADER, "PouredHorizontalRetention")
 TILT = radians(75)
 ROTATION = np.array([[cos(TILT), sin(TILT), 0], [-sin(TILT), cos(TILT), 0], [0, 0, 1]])
 LIFT = BOWL_RADIUS * sin(TILT)
@@ -227,7 +231,9 @@ class PourProbe:
         mu = viscosity(self.temperatures, self.scale, self.reference)[:, None]
         exchange = weight @ velocity - weight_sum * velocity
         drag = np.where(self.contained[:, None], 0.5, 1.0)
-        velocity = (velocity + mu * exchange / (1 + weight_sum)) * np.power([0.78, 0.92, 0.78], drag * mu / 0.42)
+        retention = np.where(self.contained[:, None], [0.78, 0.92, 0.78],
+                             [POURED_RETENTION, 0.92, POURED_RETENTION])
+        velocity = (velocity + mu * exchange / (1 + weight_sum)) * np.power(retention, drag * mu / 0.42)
         local = self.to_local(predicted)
         floor_gap = np.where(self.contained, local[:, 1] - spoon_floor(local[:, ::2]), predicted[:, 1] - RADIUS)
         contact = floor_gap < 0.001
@@ -286,6 +292,22 @@ def warm_travel(scale, reference):
     return travel
 
 
+def check_poured_travel(scale, reference, solid, temperature, expected):
+    # Same independent X and Z kicks as 05-1 CheckPouredTravel. Only the first
+    # particle experiences the tray's additional tangential damping.
+    probe = PourProbe(scale, MARBLE, reference, solid)
+    probe.append([[0., RADIUS, 0.], [0., 8., 0.]], temperature, False, [[16., 0., 0.], [0., 0., 16.]])
+    for _ in range(round(0.1 / STEP)):
+        probe.step()
+    travel = probe.positions[[0, 1], [0, 2]]
+    passed = np.all(np.abs(travel - expected) < 0.001)
+    mu = viscosity(temperature, scale, reference)
+    drag = -np.log(POURED_RETENTION) * mu / (0.42 * STEP)
+    print(f"05-1 poured travel at {temperature:g} °C: {'PASS' if passed else 'FAIL'} "
+          f"initial free drag {drag:.2f}/s, marble/air at 0.1 s {travel} mm (expected {expected})")
+    return passed
+
+
 def check_post_landing_cooling(temperature, scale, reference, solid):
     probe = PourProbe(scale, MARBLE, reference, solid)
     probe.emit(0, temperature)
@@ -307,7 +329,7 @@ def check_post_landing_cooling(temperature, scale, reference, solid):
     liquid = np.count_nonzero(probe.temperatures > solid)
     mean = probe.temperatures.mean()
     count = len(probe.temperatures)
-    # The hottest Runny drop forms a patch with shielded particles even on the tray.
+    # Depending on how the drop spreads, even tray particles can be shielded.
     # Use the least exposed particle in the settled drop for the last freeze time.
     slowest = BULK + (AIR - BULK) * probe.exposure.min() + MARBLE
     solid_by = loss / slowest + 0.125
@@ -369,6 +391,7 @@ def check_cooling_times(melting, solid):
 
 def main():
     spoon_pass = True
+    flow_pass = True
     cooling_pass = RUNNY_MELTING < TENACIOUS_MELTING and SOLIDIFICATION_OFFSET == 10
     # Long heating balances spoon input and ambient loss, as in the 25 s Unity check.
     hot = (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR)
@@ -379,6 +402,11 @@ def main():
         solid = melting - SOLIDIFICATION_OFFSET
         print(f"{name}: melt/remelt {melting:g} °C, freeze {solid:g} °C")
         spoon_pass &= check_spoon_heating(melting)
+        runny = reference == RUNNY
+        flow_pass &= check_poured_travel(scale, reference, solid, INITIAL,
+                                         [0.373, 1.211] if runny else [0.317, 0.770])
+        flow_pass &= check_poured_travel(scale, reference, solid, LIMIT,
+                                         [0.397, 1.438] if runny else [0.338, 0.920])
         cooling_pass &= check_post_landing_cooling(INITIAL, scale, reference, solid)
         cooling_pass &= check_post_landing_cooling(hot, scale, reference, solid)
         cooling_pass &= check_cooling_times(melting, solid)
@@ -396,7 +424,8 @@ def main():
                   and np.allclose(viscosity(np.array([0, 250]), TENACIOUS_SCALE), [0.94, 0.03]))
     old_travel = warm_travel(40, 0.60)
     new_travel = warm_travel(TENACIOUS_SCALE, TENACIOUS)
-    print(f"Tenacious 75→72°C travel after 16 mm/s kick: {old_travel:.4f} → {new_travel:.4f} mm")
+    print(f"Tenacious 75→72°C travel after 16 mm/s kick (old → current μ curve, same damping): "
+          f"{old_travel:.4f} → {new_travel:.4f} mm")
     all_land_liquid = True
     all_merge = True
     print(f"Liquid contact: < {SUPPORT:.2f} mm for at least 0.1 s")
@@ -407,9 +436,10 @@ def main():
             all_merge &= duration >= 0.1
             print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
                   f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")
-    passed = spoon_pass and cooling_pass and curve_pass and all_land_liquid and all_merge and new_travel > old_travel > 0
+    passed = (spoon_pass and flow_pass and cooling_pass and curve_pass
+              and all_land_liquid and all_merge and new_travel > old_travel > 0)
     print(f"05-1 CPU viscosity/flow check: {'PASS' if passed else 'FAIL'} "
-          f"(spoon={spoon_pass}, cooling={cooling_pass}, curve={curve_pass}, "
+          f"(spoon={spoon_pass}, poured travel={flow_pass}, cooling={cooling_pass}, curve={curve_pass}, "
           f"all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
     return 0 if passed else 1
