@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 #if UNITY_EDITOR
+using System.Globalization;
+using System.Text;
 using Unity.Collections;
 using UnityEditor;
 using UnityEngine.Rendering;
@@ -15,6 +17,8 @@ namespace Sealingwax.Prototype
     {
         internal const int SectionCount = 5;
         private const float MinimumRelief = 0.5f;
+        internal const float StripWidth = 2.5f;
+        internal const float FirstZ = -SectionCount * StripWidth * 0.5f;
 
         internal readonly int RaisedSections;
         internal readonly float MeanHeight;
@@ -23,23 +27,58 @@ namespace Sealingwax.Prototype
         internal readonly float? RaisedTop; // Particle height after removing the stamp slope.
         internal bool Detected => RaisedSections >= 3;
 
-        private WaxImprintProfile(int raisedSections, float meanHeight, float maxHeight, float meanWidth, float? raisedTop)
+        // Optional measurements for the validation menus, including strips that fail detection.
+        internal readonly Section[] Sections;
+
+        internal sealed class Section
+        {
+            internal readonly (float y, float x, float z, int count)[] Peaks;
+            internal float Left, Right;
+            internal float Shoulder = float.NaN;
+            internal float Top = float.NegativeInfinity;
+            internal float Height = float.NaN, Width = float.NaN;
+            internal bool Raised;
+
+            // As in 09-7, sample 4 <= |x| <= 7 mm. Average occupied column tops so
+            // the lower particle layers do not pull the flat reference down.
+            private const int FlatBinsPerSide = 4;
+            internal readonly float[] FlatTops = new float[2 * FlatBinsPerSide];
+
+            internal Section(int bins)
+            {
+                Peaks = new (float, float, float, int)[bins];
+                Array.Fill(FlatTops, float.NegativeInfinity);
+            }
+
+            internal void RecordFlat(float x, float y)
+            {
+                float distance = Mathf.Abs(x);
+                if (!(distance >= 4f && distance <= 7f)) return;
+                int bin = Mathf.Min(FlatBinsPerSide - 1, Mathf.FloorToInt((distance - 4f) * FlatBinsPerSide / 3f));
+                if (x > 0f) bin += FlatBinsPerSide;
+                FlatTops[bin] = Mathf.Max(FlatTops[bin], y);
+            }
+        }
+
+        private WaxImprintProfile(int raisedSections, float meanHeight, float maxHeight, float meanWidth, float? raisedTop,
+            Section[] sections)
         {
             RaisedSections = raisedSections;
             MeanHeight = meanHeight;
             MaxHeight = maxHeight;
             MeanWidth = meanWidth;
             RaisedTop = raisedTop;
+            Sections = sections;
         }
 
         internal string Summary => $"{(Detected ? "凸部あり" : "凸部を確認できず")} "
             + $"（{RaisedSections}/{SectionCount}断面、高さ {MeanHeight:F2} mm／幅 {MeanWidth:F2} mm）";
 
-        internal static WaxImprintProfile Read(WaxFluidSimulation fluid, float offset, float tilt)
+        internal static WaxImprintProfile Read(WaxFluidSimulation fluid, float offset, float tilt, bool captureSections = false)
         {
             var positions = new Vector4[fluid.Count];
             fluid.Positions.GetData(positions, 0, 0, positions.Length);
-            return Measure(positions, fluid.GrooveWidth, offset, tilt);
+            return Measure(positions, fluid.GrooveWidth, offset, tilt, captureSections);
         }
 
 #if UNITY_EDITOR
@@ -48,7 +87,7 @@ namespace Sealingwax.Prototype
         {
             // The validation camera looks straight down at the centered, level imprint.
             float pixelSize = 2f * halfSize / height;
-            return Measure(SurfacePositions(), grooveWidth, 0f, 0f);
+            return Measure(SurfacePositions(), grooveWidth, 0f, 0f, captureSections: true);
 
             IEnumerable<Vector4> SurfacePositions()
             {
@@ -64,7 +103,8 @@ namespace Sealingwax.Prototype
         }
 #endif
 
-        private static WaxImprintProfile Measure(IEnumerable<Vector4> positions, float width, float offset, float tilt)
+        private static WaxImprintProfile Measure(IEnumerable<Vector4> positions, float width, float offset, float tilt,
+            bool captureSections)
         {
             // Walk five transverse strips in the center of the stamp. Compare top
             // heights against the higher of the two adjacent shoulders.
@@ -72,20 +112,32 @@ namespace Sealingwax.Prototype
             int bins = grooveBins + 4;
             float binWidth = width / grooveBins;
             float left = -width * 0.5f - 2f * binWidth;
-            const float stripWidth = 2.5f;
-            const float firstZ = -SectionCount * stripWidth * 0.5f;
             float slope = Mathf.Tan(tilt);
             var tops = new float[SectionCount * bins];
             Array.Fill(tops, float.NegativeInfinity);
+            var sections = captureSections ? new Section[SectionCount] : null;
+            if (sections != null)
+                for (int i = 0; i < SectionCount; i++) sections[i] = new Section(bins);
 
             foreach (Vector4 position in positions)
             {
                 float x = position.x - offset;
                 int bin = Mathf.FloorToInt((x - left) / binWidth);
-                int section = Mathf.FloorToInt((position.z - firstZ) / stripWidth);
-                if ((uint)bin >= (uint)bins || (uint)section >= (uint)SectionCount) continue;
+                int section = Mathf.FloorToInt((position.z - FirstZ) / StripWidth);
+                if ((uint)section >= (uint)SectionCount) continue;
+                float y = position.y - slope * x;
+                var detail = sections?[section];
+                if (detail != null && (float.IsNaN(y) || float.IsInfinity(y))) detail = null;
+                detail?.RecordFlat(x, y);
+                if ((uint)bin >= (uint)bins) continue;
                 int index = section * bins + bin;
-                tops[index] = Mathf.Max(tops[index], position.y - slope * x);
+                tops[index] = Mathf.Max(tops[index], y);
+                if (detail != null)
+                {
+                    ref var peak = ref detail.Peaks[bin];
+                    peak.count++;
+                    if (y == tops[index]) (peak.y, peak.x, peak.z) = (y, x, position.z);
+                }
             }
 
             int raisedSections = 0;
@@ -96,8 +148,17 @@ namespace Sealingwax.Prototype
                 int index = section * bins;
                 float leftShoulder = Mathf.Max(tops[index], tops[index + 1]);
                 float rightShoulder = Mathf.Max(tops[index + bins - 2], tops[index + bins - 1]);
+                var detail = sections?[section];
+                if (detail != null)
+                {
+                    detail.Left = leftShoulder;
+                    detail.Right = rightShoulder;
+                    for (int bin = 2; bin < 2 + grooveBins; bin++)
+                        detail.Top = Mathf.Max(detail.Top, tops[index + bin]);
+                }
                 if (float.IsNegativeInfinity(leftShoulder) || float.IsNegativeInfinity(rightShoulder)) continue;
                 float shoulder = Mathf.Max(leftShoulder, rightShoulder);
+                if (detail != null) detail.Shoulder = shoulder;
 
                 int run = 0, longestRun = 0;
                 float height = 0f;
@@ -110,9 +171,15 @@ namespace Sealingwax.Prototype
                 }
                 maxHeight = Mathf.Max(maxHeight, height);
                 float raisedWidth = longestRun * binWidth;
+                if (detail != null && !float.IsNegativeInfinity(detail.Top))
+                {
+                    detail.Height = height;
+                    detail.Width = raisedWidth;
+                }
                 // Count a ridge only if at least half the designed width rises
                 // above both shoulders. A stray high particle cannot pass a 3 mm groove.
                 if (longestRun * 2 < grooveBins) continue;
+                if (detail != null) detail.Raised = true;
                 raisedSections++;
                 raisedTop = Mathf.Max(raisedTop ?? float.NegativeInfinity, shoulder + height);
                 heightTotal += height;
@@ -120,7 +187,7 @@ namespace Sealingwax.Prototype
             }
 
             float divisor = Mathf.Max(1, raisedSections);
-            return new WaxImprintProfile(raisedSections, heightTotal / divisor, maxHeight, widthTotal / divisor, raisedTop);
+            return new WaxImprintProfile(raisedSections, heightTotal / divisor, maxHeight, widthTotal / divisor, raisedTop, sections);
         }
     }
 
@@ -136,11 +203,11 @@ namespace Sealingwax.Prototype
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
             fluid.SetWaxKind(WaxKind.Runny);
-            PressAndRelease(fluid);
-            var profile = WaxImprintProfile.Read(fluid, 0f, 0f);
+            var profile = PressAndRelease(fluid);
+            if (!profile.Detected) LogSections("凹凸", "粒子判定で終了", profile);
             Require(profile.Detected, $"押印・固化・離型後の断面：{profile.Summary}");
             Debug.Log($"解像度の検証に合格しました。幅3 mmの溝で{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
-            ReportRenderedRelief(fluid);
+            ReportRenderedRelief(fluid, profile);
         }
 
         [MenuItem("シーリングワックス/検証/09-7 表面の滑らかさ")]
@@ -152,8 +219,8 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
-            PressAndRelease(fluid);
-            ReportRenderedRelief(fluid, checkPolish: true);
+            var particles = PressAndRelease(fluid);
+            ReportRenderedRelief(fluid, particles, checkPolish: true);
         }
 
         [MenuItem("シーリングワックス/検証/09-8 ふちの滑らかさ")]
@@ -165,11 +232,11 @@ namespace Sealingwax.Prototype
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
-            PressAndRelease(fluid);
-            ReportRenderedRelief(fluid, checkRim: true);
+            var particles = PressAndRelease(fluid);
+            ReportRenderedRelief(fluid, particles, checkRim: true);
         }
 
-        private static void PressAndRelease(WaxFluidSimulation fluid)
+        private static WaxImprintProfile PressAndRelease(WaxFluidSimulation fluid)
         {
             fluid.ResetTrappedAirTrial(false);
             Require(!WaxImprintProfile.Read(fluid, 0f, 0f).Detected, "押す前の平らな蝋を凸部として検出しました。");
@@ -200,9 +267,69 @@ namespace Sealingwax.Prototype
             Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m
                 && fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits,
                 "押印・離型で質量または色の総量が変わりました。");
+            return WaxImprintProfile.Read(fluid, 0f, 0f, captureSections: true);
         }
 
-        private static void ReportRenderedRelief(WaxFluidSimulation fluid, bool checkPolish = false, bool checkRim = false)
+        private static void LogSections(string tag, string method, WaxImprintProfile particles, WaxImprintProfile depth = default)
+        {
+            var log = new StringBuilder($"[{tag} 診断] {method}（mm、左→右 Y@(X,Z)#有効数、肩=左/右/基準、"
+                + "平坦=4≤|X|≤7 の区画最高点平均、Δ=深度−粒子、NA=欠測）");
+            for (int i = 0; i < WaxImprintProfile.SectionCount; i++)
+            {
+                float z = WaxImprintProfile.FirstZ + i * WaxImprintProfile.StripWidth;
+                var p = particles.Sections[i];
+                log.AppendLine().Append($"帯{i + 1} Z=[{Mm(z)},{Mm(z + WaxImprintProfile.StripWidth)}) 粒子 ");
+                AppendSection(p);
+                if (depth.Sections == null) continue;
+                var d = depth.Sections[i];
+                log.Append(" | 深度 ");
+                AppendSection(d);
+                log.Append($" | Δ頂/肩/高={Mm(d.Top - p.Top)}/{Mm(d.Shoulder - p.Shoulder)}/{Mm(d.Height - p.Height)}");
+            }
+            Debug.Log(log.ToString());
+
+            void AppendSection(WaxImprintProfile.Section section)
+            {
+                int occupied = 0, samples = 0;
+                foreach (var peak in section.Peaks)
+                {
+                    if (peak.count == 0)
+                    {
+                        log.Append("NA#0 ");
+                        continue;
+                    }
+                    log.Append($"{Mm(peak.y)}@({Mm(peak.x)},{Mm(peak.z)})#{peak.count} ");
+                    occupied++;
+                    samples += peak.count;
+                }
+
+                var left = section.Peaks[0];
+                var right = section.Peaks[^1];
+                float outerLeft = left.count > 0 ? left.y : float.NaN;
+                float outerRight = right.count > 0 ? right.y : float.NaN;
+                float outer = left.count > 0 && right.count > 0 ? Mathf.Max(outerLeft, outerRight) : float.NaN;
+                float sum = 0f;
+                int count = 0;
+                foreach (float top in section.FlatTops)
+                {
+                    if (float.IsNegativeInfinity(top)) continue;
+                    sum += top;
+                    count++;
+                }
+                float flat = count > 0 ? sum / count : float.NaN;
+                log.Append($"有効={occupied}/{section.Peaks.Length}区画({samples}点) 頂={Mm(section.Top)}")
+                    .Append($" 現行肩={Mm(section.Left)}/{Mm(section.Right)}/{Mm(section.Shoulder)}")
+                    .Append($" 高={Mm(section.Height)} 連続幅={Mm(section.Width)} 検出={section.Raised}")
+                    .Append($" 外側肩={Mm(outerLeft)}/{Mm(outerRight)}/{Mm(outer)} 頂−外側={Mm(section.Top - outer)}")
+                    .Append($" 平坦={Mm(flat)}({count}/{section.FlatTops.Length}) 頂−平坦={Mm(section.Top - flat)}");
+            }
+
+            string Mm(float value) => float.IsNaN(value) || float.IsInfinity(value)
+                ? "NA" : value.ToString("F4", CultureInfo.InvariantCulture);
+        }
+
+        private static void ReportRenderedRelief(WaxFluidSimulation fluid, WaxImprintProfile particles,
+            bool checkPolish = false, bool checkRim = false)
         {
             // Keep the same pixel pitch, with more room for the full rim of an elongated seal.
             int size = checkRim ? 640 : 512;
@@ -230,13 +357,13 @@ namespace Sealingwax.Prototype
                 if (checkRim)
                 {
                     Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-8 の検証カメラを URP で描画できません。");
-                    ComparePressedRim(camera, request, fluid, halfSize, cameraY);
+                    ComparePressedRim(camera, request, fluid, halfSize, cameraY, particles);
                     return;
                 }
                 if (checkPolish)
                 {
                     Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-7 の検証カメラを URP で描画できません。");
-                    ComparePressedSurface(camera, request, fluid, halfSize, cameraY);
+                    ComparePressedSurface(camera, request, fluid, halfSize, cameraY, particles);
                     return;
                 }
                 if (!SystemInfo.supportsAsyncGPUReadback || !RenderPipeline.SupportsRenderRequest(camera, request))
@@ -320,6 +447,7 @@ namespace Sealingwax.Prototype
                     }
                     var profile = WaxImprintProfile.ReadSurface(readback.GetData<Vector2>(), depth.width, depth.height,
                         halfSize, cameraY, fluid.GrooveWidth);
+                    LogSections("凹凸", method, particles, profile);
                     Debug.Log($"描画後の幅3 mm溝（{method}）：{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
                 }
             }
@@ -331,7 +459,7 @@ namespace Sealingwax.Prototype
         }
 
         private static void ComparePressedSurface(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
-            WaxFluidSimulation fluid, float halfSize, float cameraY)
+            WaxFluidSimulation fluid, float halfSize, float cameraY, WaxImprintProfile particles)
         {
             const float headHeight = WaxFluidDemo.AirTrialEndHeight;
             using var density = new WaxDensityFieldRenderer(camera, fluid)
@@ -434,13 +562,14 @@ namespace Sealingwax.Prototype
                 readback.WaitForCompletion();
                 Require(!readback.hasError, "09-7 の描画深度を読み取れません。");
                 NativeArray<Vector2> pixels = readback.GetData<Vector2>();
-                return (WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth),
-                    pixels.ToArray());
+                var profile = WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth);
+                LogSections("09-7", $"面研磨 {polish:F2}", particles, profile);
+                return (profile, pixels.ToArray());
             }
         }
 
         private static void ComparePressedRim(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
-            WaxFluidSimulation fluid, float halfSize, float cameraY)
+            WaxFluidSimulation fluid, float halfSize, float cameraY, WaxImprintProfile particles)
         {
             const int sections = 256;
             const int minimumSamples = 100;
@@ -456,10 +585,10 @@ namespace Sealingwax.Prototype
             Require(density.Error == null, density.Error);
             density.EnableDepthCapture();
             density.SetPressedSurface(WaxFluidDemo.AirTrialEndHeight, 0f, 0f, fluid.GrooveWidth);
-            var before = Capture(originalRadius, false);
-            var widerOnly = Capture(defaultRadius, false);
-            var originalPolished = Capture(originalRadius, true);
-            var after = Capture(defaultRadius, true);
+            var before = Capture("A", originalRadius, false);
+            var widerOnly = Capture("B", defaultRadius, false);
+            var originalPolished = Capture("C", originalRadius, true);
+            var after = Capture("D", defaultRadius, true);
             int size = density.CapturedDepth.height;
             float pixelSize = 2f * halfSize / size;
             for (int i = 0; i < size; i++)
@@ -494,6 +623,21 @@ namespace Sealingwax.Prototype
             Debug.Log($"[09-8] 合格基準：ふちの高さ RMS は {originalRadius:F3} mm／オフの {maximumRmsRatio:P0} 以下、"
                 + $"溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持、"
                 + $"ふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、輪郭の変化は 0 画素。");
+            // Evaluate every comparison before the first failed Require can hide later results.
+            Debug.Log($"[09-8 診断] RMS(mm) A={Full(legacy.rms)} B={Full(wide.rms)} C={Full(legacyPolished.rms)} D={Full(current.rms)}"
+                + $" C/A={Ratio(legacyPolished.rms)} D/A={Ratio(current.rms)} A>0={legacy.rms > 0.0}\n"
+                + $"点数 A={legacy.samples} B={wide.samples} C={legacyPolished.samples} D={current.samples}"
+                + $" {minimumSamples}点以上(A/B)={legacy.samples >= minimumSamples}/{wide.samples >= minimumSamples}"
+                + $" Aと同数(C/D)={legacyPolished.samples == legacy.samples}/{current.samples == legacy.samples}\n"
+                + $"A溝検出={before.profile.Detected} C/D判定 RMS≤{maximumRmsRatio:P0}="
+                + $"{PassesRms(legacyPolished.rms)}/{PassesRms(current.rms)}"
+                + $" 溝維持={PreservesGroove(originalPolished.profile)}/{PreservesGroove(after.profile)}"
+                + $" ふち高={legacyPolished.heightChange <= rimHeightTolerance}/{current.heightChange <= rimHeightTolerance}"
+                + $" 輪郭={legacyPolished.silhouetteChanges == 0}/{current.silhouetteChanges == 0}\n"
+                + "Aからの欠測差（+欠測増/-欠測減、方位0〜255@内側mm）"
+                + $" B {MissingChanges(wide.heights, wide.rmsValid)}"
+                + $" C {MissingChanges(legacyPolished.heights, legacyPolished.rmsValid)}"
+                + $" D {MissingChanges(current.heights, current.rmsValid)}");
             Require(legacy.samples >= minimumSamples && wide.samples >= minimumSamples
                 && legacyPolished.samples == legacy.samples && current.samples == legacy.samples,
                 $"[09-8] ふちの測定に共通する高さが不足しています（{minimumSamples} 点以上、オンと旧半径オフは同数）。");
@@ -507,6 +651,32 @@ namespace Sealingwax.Prototype
             Require(legacyPolished.silhouetteChanges == 0 && current.silhouetteChanges == 0,
                 "[09-8] 輪郭の変化が 0 画素ではありません。");
             Debug.Log("[09-8] PASS ふちの滑らかさ、溝の凹凸、ふちの高さ、輪郭。");
+
+            string Full(double value) => value.ToString("G17", CultureInfo.InvariantCulture);
+            string Ratio(double rms) => legacy.rms > 0.0 ? Full(rms / legacy.rms) : "NA";
+            bool PassesRms(double rms) => legacy.rms > 0.0 && rms <= legacy.rms * maximumRmsRatio;
+
+            // A missing height can also invalidate neighboring residuals. Equal sample
+            // counts do not imply that the same angular positions were measured.
+            string MissingChanges(float[,] heights, bool[,] rmsValid)
+            {
+                var heightChanges = new List<string>();
+                var rmsChanges = new List<string>();
+                for (int section = 0; section < sections; section++)
+                for (int track = 0; track < insets.Length; track++)
+                {
+                    bool missing = float.IsNaN(heights[section, track]);
+                    if (missing != float.IsNaN(reference[section, track]))
+                        heightChanges.Add(Position(missing));
+                    if (rmsValid[section, track] != legacy.rmsValid[section, track])
+                        rmsChanges.Add(Position(!rmsValid[section, track]));
+
+                    string Position(bool lost) => (lost ? "+" : "-") + section + "@"
+                        + insets[track].ToString("F2", CultureInfo.InvariantCulture);
+                }
+                return $"高さ={heightChanges.Count}[{string.Join(",", heightChanges)}]"
+                    + $" RMS={rmsChanges.Count}[{string.Join(",", rmsChanges)}]";
+            }
 
             bool PreservesGroove(WaxImprintProfile profile) => before.profile.Detected
                 && profile.RaisedSections == before.profile.RaisedSections
@@ -543,10 +713,11 @@ namespace Sealingwax.Prototype
                 return cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z);
             }
 
-            (double rms, int samples, float heightChange, int silhouetteChanges) Report(
+            (double rms, int samples, float heightChange, int silhouetteChanges, float[,] heights, bool[,] rmsValid) Report(
                 (WaxImprintProfile profile, Vector2[] depth) frame, float radius, bool polish)
             {
                 var heights = RimHeights(frame.depth);
+                var rmsValid = new bool[sections, insets.Length];
                 double squares = 0;
                 int samples = 0, silhouetteChanges = 0;
                 float maxHeightChange = 0f;
@@ -565,6 +736,7 @@ namespace Sealingwax.Prototype
                     float inner = At(-2) + At(2), outer = At(-4) + At(4);
                     float residual = height - (4f * inner + outer) / 10f;
                     if (float.IsNaN(residual)) continue;
+                    rmsValid[section, track] = true;
                     squares += residual * residual;
                     samples++;
 
@@ -576,10 +748,10 @@ namespace Sealingwax.Prototype
                     + $"最大高 {frame.profile.MaxHeight:F3} mm、平均幅 {frame.profile.MeanWidth:F3} mm、"
                     + $"断面 {frame.profile.RaisedSections}／旧設定からふちの最大高さ変化 {maxHeightChange:F3} mm、"
                     + $"輪郭の変化 {silhouetteChanges} 画素。");
-                return (rms, samples, maxHeightChange, silhouetteChanges);
+                return (rms, samples, maxHeightChange, silhouetteChanges, heights, rmsValid);
             }
 
-            (WaxImprintProfile profile, Vector2[] depth) Capture(float radius, bool polish)
+            (WaxImprintProfile profile, Vector2[] depth) Capture(string label, float radius, bool polish)
             {
                 density.BlurRadius = radius;
                 density.UsePressedRimPolish = polish;
@@ -591,8 +763,9 @@ namespace Sealingwax.Prototype
                 readback.WaitForCompletion();
                 Require(!readback.hasError, "[09-8] 描画深度を読み取れません。");
                 NativeArray<Vector2> pixels = readback.GetData<Vector2>();
-                return (WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth),
-                    pixels.ToArray());
+                var profile = WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth);
+                LogSections("09-8", $"{label} 半径 {radius:F3} mm／ふち研磨 {(polish ? "オン" : "オフ")}", particles, profile);
+                return (profile, pixels.ToArray());
             }
         }
     }
