@@ -70,6 +70,7 @@ float _Step;
 float _Gravity;
 float _AmbientTemperature;
 float _TemperatureLimit;
+int _DebugHotParticleCount;
 float _SpoonTemperature;
 float _HeadTemperature;
 float _BaseTemperature;
@@ -636,7 +637,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     }
     // 仮: 室温と接触物への熱交換を解析積分する。近傍粒子間の熱伝導はまだ扱わない。
     float target = weightedTemperature / rate;
-    float temperature = min(_TemperatureLimit, target + (thermal.x - target) * exp(-rate * _Step));
+    // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
+    float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;
+    float temperature = min(limit, target + (thermal.x - target) * exp(-rate * _Step));
     float solid = thermal.z;
     if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
     else if (temperature >= _RemeltingTemperature) solid = 0.0;

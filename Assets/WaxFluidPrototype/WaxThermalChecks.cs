@@ -32,6 +32,58 @@ namespace Sealingwax.Prototype
             CheckViscosityCurve(fluid);
         }
 
+        [MenuItem("シーリングワックス/検証/05-1 デバッグ温度設定")]
+        public static void RunDebugTemperature()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            fluid.ResetMelting();
+            var pair = new[] { new Vector4(0f, 8f, 0f, 0f), new Vector4(6f, 8f, 0f, 1f) };
+            Require(fluid.TryAppendParticles(pair, pair.Length), "温度設定用の粒子を準備できません。");
+            var thermal = new[] { new Vector4(80f, 0f, 0f, 0f), new Vector4(25f, 1f, 1f, 0.75f) };
+            fluid.ThermalState.SetData(thermal);
+
+            void Check(float temperature, int spoonSolid, int pouredSolid)
+            {
+                fluid.SetAllParticleTemperaturesForDebug(temperature);
+                fluid.ThermalState.GetData(thermal, 0, 0, pair.Length);
+                Same(new Vector4(temperature, 0f, spoonSolid, 0f), thermal[0], $"スプーン内の熱状態が不正です（{temperature}℃）。");
+                Same(new Vector4(temperature, 1f, pouredSolid, 0.75f), thermal[1], $"注いだ蝋の熱状態が不正です（{temperature}℃）。");
+                Require(fluid.Temperature == temperature && fluid.PouredTemperature == temperature
+                    && fluid.ThermalPouredCount == 1 && fluid.SolidCount == spoonSolid + pouredSolid,
+                    "温度設定直後の表示値が粒子の状態と一致しません。");
+            }
+
+            Check(55f, 0, 1);
+            Check(50f, 1, 1);
+            Check(60f, 0, 0);
+            Check(100f, 0, 0);
+
+            // 後から加わる粒子は通常の上限に従い、設定済みの2粒子は100℃から冷える。
+            Require(fluid.TemperatureLimit == WaxThermalModel.DefaultTemperatureLimit
+                && fluid.TryAppendParticles(new[] { new Vector4(-6f, 8f, 0f, 0f) }, 1, temperature: 100f),
+                "通常の温度上限または追加粒子の準備が不正です。");
+            fluid.Step(false, 28f, 0f);
+            var after = new Vector4[fluid.Count];
+            var viscosity = new float[fluid.Count];
+            fluid.ThermalState.GetData(after, 0, 0, fluid.Count);
+            fluid.Viscosities.GetData(viscosity, 0, 0, fluid.Count);
+            for (int i = 0; i < pair.Length; i++)
+            {
+                Require(after[i].x > fluid.TemperatureLimit && after[i].x < 100f
+                    && Mathf.Abs(viscosity[i] - WaxThermalModel.ViscosityAt(after[i].x, fluid.Kind)) < 0.00001f,
+                    $"デバッグ設定後の粒子{i}の冷却または粘度が不正です。");
+            }
+            Require(after[2].x <= fluid.TemperatureLimit, "追加した粒子が温度上限を超えています。");
+            fluid.SetTemperatureLimit(WaxThermalModel.InitialWaxTemperature);
+            fluid.Step(false, 28f, 0f);
+            Require(ReadTemperature(fluid) <= fluid.TemperatureLimit, "温度上限の変更が反映されません。");
+            Debug.Log("05-1 デバッグ温度設定の検証に合格しました。");
+        }
+
         [MenuItem("シーリングワックス/検証/05-1 スプーン内の加熱")]
         public static void RunSpoonHeating()
         {

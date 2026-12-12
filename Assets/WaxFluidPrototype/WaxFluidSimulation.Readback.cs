@@ -81,7 +81,13 @@ namespace Sealingwax.Prototype
 
         internal void ReadThermalSummary(bool measureHeadContact = false)
         {
-            // A pending, older async sample must not replace the synchronous release snapshot.
+            ReadThermalState(measureHeadContact);
+            SummarizeThermalState(Count);
+        }
+
+        private void ReadThermalState(bool measureHeadContact)
+        {
+            // A pending, older async sample must not replace the synchronous snapshot.
             thermalReadbackVersion = -1;
             headContactPose = null;
             if (Count > 0)
@@ -96,7 +102,6 @@ namespace Sealingwax.Prototype
                     SummarizeHeadContact(Count, pose.Value);
                 }
             }
-            SummarizeThermalState(Count);
         }
 
         private void SummarizeHeadContact(int count, (float height, float slope, float offset, float width) pose)
