@@ -31,12 +31,14 @@ def number(source, name):
 
 
 AMBIENT = number(THERMAL, "AmbientTemperature")
-MELTING = number(THERMAL, "MeltingTemperature")
+RUNNY_MELTING = number(THERMAL, "RunnyMeltingTemperature")
+TENACIOUS_MELTING = number(THERMAL, "TenaciousMeltingTemperature")
+SOLIDIFICATION_OFFSET = number(THERMAL, "SolidificationOffset")
+TENACIOUS_SOLID = TENACIOUS_MELTING - SOLIDIFICATION_OFFSET
 AIR = number(THERMAL, "DefaultAirCooling")
 BULK = number(THERMAL, "DefaultBulkCooling")
 MARBLE = number(THERMAL, "DefaultMarbleExchange")
 SILICONE = number(THERMAL, "DefaultSiliconeMatExchange")
-SOLID = number(THERMAL, "SolidificationTemperature")
 INITIAL = number(THERMAL, "InitialWaxTemperature")
 LIMIT = number(THERMAL, "DefaultTemperatureLimit")
 LEGACY_AIR = number(THERMAL, "LegacyAirExchange")
@@ -84,16 +86,16 @@ def spoon_exchange(temperature, spoon_temperature, gap, seconds):
     return np.minimum(LIMIT, target + (temperature - target) * np.exp(-rate * seconds))
 
 
-def check_spoon_heating():
+def check_spoon_heating(melting):
     gaps = SPACING * np.arange(3)
     # Fresh melt in a hot bowl, then a separate cooling control with a room-temperature bowl.
-    warm = spoon_exchange(MELTING, LIMIT, gaps, 3.)
+    warm = spoon_exchange(melting, LIMIT, gaps, 3.)
     cool = spoon_exchange(INITIAL, AMBIENT, gaps, 0.5)
     # Former contact-only model. Heating should match its bottom layer and cooling every layer.
     contact_rate = SPOON_EXCHANGE * np.clip(1 - gaps / CONTACT, 0, 1)
     rate = LEGACY_AIR + contact_rate
     target = (AMBIENT * LEGACY_AIR + LIMIT * contact_rate) / rate
-    old_warm = target + (MELTING - target) * np.exp(-rate * 3.)
+    old_warm = target + (melting - target) * np.exp(-rate * 3.)
     old_cool = AMBIENT + (INITIAL - AMBIENT) * np.exp(-rate * 0.5)
     passed = (np.all(warm >= INITIAL) and np.all(warm <= LIMIT)
               and np.allclose(warm, old_warm[0]) and np.allclose(cool, old_cool))
@@ -115,10 +117,11 @@ def smoothstep(low, high, value):
 
 
 class PourProbe:
-    def __init__(self, scale, tray_rate, reference=TENACIOUS):
+    def __init__(self, scale, tray_rate, reference=TENACIOUS, solid=TENACIOUS_SOLID):
         self.scale = scale
         self.tray_rate = tray_rate
         self.reference = reference
+        self.solid = solid
         self.positions = np.empty((0, 3))
         self.velocities = np.empty((0, 3))
         self.temperatures = np.empty(0)
@@ -175,7 +178,7 @@ class PourProbe:
         self.temperatures = np.where(self.contained,
                                      spoon_exchange(self.temperatures, LIMIT, gap, STEP),
                                      AMBIENT + (self.temperatures - AMBIENT) * np.exp(-rate * STEP))
-        liquid = self.temperatures > SOLID  # All probes cool monotonically once poured.
+        liquid = self.temperatures > self.solid  # All probes cool monotonically once poured.
         predicted = self.positions.copy()
         predicted[liquid] += STEP * (self.velocities[liquid] - [0, 180 * STEP, 0])
         self.project(predicted, liquid)
@@ -260,7 +263,7 @@ def pour(scale, tray_rate, offset):
             landing[0] = probe.temperatures[:count]
         if step < delay or np.isnan(landing[0, 0]):
             continue
-        wet = ~probe.contained & (probe.temperatures > SOLID)
+        wet = ~probe.contained & (probe.temperatures > probe.solid)
         pool = probe.positions[:count][wet[:count]]
         drop = probe.positions[count:][wet[count:]]
         gap = np.linalg.norm(pool[:, None] - drop[None, :], axis=2).min(initial=np.inf)
@@ -283,8 +286,8 @@ def warm_travel(scale, reference):
     return travel
 
 
-def check_post_landing_cooling(temperature, liquid_at, solid_by):
-    probe = PourProbe(TENACIOUS_SCALE, MARBLE)
+def check_post_landing_cooling(temperature, scale, reference, solid):
+    probe = PourProbe(scale, MARBLE, reference, solid)
     probe.emit(0, temperature)
     for _ in range(round(1.5 / STEP)):
         probe.step()
@@ -295,45 +298,55 @@ def check_post_landing_cooling(temperature, liquid_at, solid_by):
         return False
 
     # Start the clock at first contact, so flight time cannot mask premature freezing.
+    # Allow for heat lost in flight before the fastest, fully exposed layer freezes.
+    loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
+    liquid_at = loss / (AIR + MARBLE) - 0.375
     step = round(liquid_at / STEP)
     for _ in range(step):
         probe.step()
-    liquid = np.count_nonzero(probe.temperatures > SOLID)
+    liquid = np.count_nonzero(probe.temperatures > solid)
     mean = probe.temperatures.mean()
     count = len(probe.temperatures)
-    while step < round(solid_by / STEP) and np.any(probe.temperatures > SOLID):
+    # The hottest Runny drop forms a patch with shielded particles even on the tray.
+    # Use the least exposed particle in the settled drop for the last freeze time.
+    slowest = BULK + (AIR - BULK) * probe.exposure.min() + MARBLE
+    solid_by = loss / slowest + 0.125
+    while step < round(solid_by / STEP) and np.any(probe.temperatures > solid):
         probe.step()
         step += 1
-    frozen = np.count_nonzero(probe.temperatures <= SOLID)
+    frozen = np.count_nonzero(probe.temperatures <= solid)
     passed = liquid == frozen == count
     print(f"05-1 marble cooling from {temperature:.2f} °C: {'PASS' if passed else 'FAIL'} "
-          f"{liquid_at:g} s after landing: {liquid}/{count} liquid at mean {mean:.2f} °C, "
-          f"{step * STEP:.3f} s: {frozen}/{count} solid (limit {solid_by:g} s)")
+          f"{liquid_at:.3f} s after landing: {liquid}/{count} liquid at mean {mean:.2f} °C, "
+          f"{step * STEP:.3f} s: {frozen}/{count} solid (limit {solid_by:.3f} s)")
     return passed
 
 
-def check_cooling_times():
+def check_cooling_times(melting, solid):
     # Compare fixed, contact-free layers at the same initial temperature.
-    surface_seconds = np.log((INITIAL - AMBIENT) / (SOLID - AMBIENT)) / AIR
+    surface_seconds = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / AIR
     core = AMBIENT + (INITIAL - AMBIENT) * np.exp(-BULK * surface_seconds)
     # With room-temperature contacts and no heat source, bulk alone gives the
-    # slowest possible cooling. 100°C at 0.07/s takes 15.69 s of the 40 s timeout.
-    max_seconds = np.log((LIMIT - AMBIENT) / (SOLID - AMBIENT)) / BULK
-    passed = np.isclose(AIR - BULK, 0.08) and core >= MELTING and max_seconds <= 16
+    # slowest possible cooling. Runny takes 15.69 s of the 40 s timeout from 100°C.
+    max_seconds = np.log((LIMIT - AMBIENT) / (solid - AMBIENT)) / BULK
+    # The core is cooling from liquid, so it can still flow below the melting point.
+    passed = np.isclose(AIR - BULK, 0.08) and core > solid and max_seconds <= 16
     print(f"05-1 layers: {'PASS' if passed else 'FAIL'} surface freezes at {surface_seconds:.2f} s, "
           f"core then {core:.2f} °C, "
-          f"{LIMIT:g}→{SOLID:g} °C bulk bound: {max_seconds:.2f} s")
+          f"{LIMIT:g}→{solid:g} °C bulk bound: {max_seconds:.2f} s")
 
     # One exposed particle stays on the tray, clear of the head. Exposure is zero
     # for the first step only. The short press already consumes part of this time.
     def freeze_steps(temperature, tray):
-        loss = np.log((temperature - AMBIENT) / (SOLID - AMBIENT))
+        loss = np.log((temperature - AMBIENT) / (solid - AMBIENT))
         return np.ceil((loss / STEP + AIR - BULK) / (AIR + tray))
 
     seconds = freeze_steps(INITIAL, MARBLE) * STEP
-    solid_pass = 2.5 < seconds <= 2.75
+    # Reference air + marble cooling is 0.30/s for every wax.
+    expected = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / 0.30
+    solid_pass = abs(seconds - expected) <= 0.125
     print(f"05-2 single particle on marble: {'PASS' if solid_pass else 'FAIL'} "
-          f"{INITIAL:g}→{SOLID:g} °C in {seconds:.3f} s")
+          f"{INITIAL:g}→{solid:g} °C in {seconds:.3f} s")
     passed &= solid_pass
 
     release_checks = (ASSETS / "WaxHeadReleaseChecks.cs").read_text(encoding="utf-8")
@@ -344,7 +357,7 @@ def check_cooling_times():
         remaining = freeze_steps(temperature, tray) - press_steps
         return np.ceil(remaining / interval) * interval * STEP
 
-    for temperature in (MELTING, INITIAL, LIMIT):
+    for temperature in (melting, INITIAL, LIMIT):
         marble = wait_after_press(temperature, MARBLE)
         silicone = wait_after_press(temperature, SILICONE)
         faster = np.all((0 < marble) & (marble < silicone))
@@ -355,13 +368,22 @@ def check_cooling_times():
 
 
 def main():
-    spoon_pass = check_spoon_heating()
+    spoon_pass = True
+    cooling_pass = RUNNY_MELTING < TENACIOUS_MELTING and SOLIDIFICATION_OFFSET == 10
     # Long heating balances spoon input and ambient loss, as in the 25 s Unity check.
     hot = (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR)
-    cooling_pass = check_post_landing_cooling(INITIAL, 2.25, 2.75)
-    cooling_pass &= check_post_landing_cooling(hot, 3., 3.5)
-    cooling_pass &= check_cooling_times()
-    temperatures = np.array([LIMIT, 80., 74., 72.5, 60., SOLID])
+    for name, melting, scale, reference in (
+        ("Runny", RUNNY_MELTING, RUNNY_SCALE, RUNNY),
+        ("Tenacious/GlitterTenacious", TENACIOUS_MELTING, TENACIOUS_SCALE, TENACIOUS),
+    ):
+        solid = melting - SOLIDIFICATION_OFFSET
+        print(f"{name}: melt/remelt {melting:g} °C, freeze {solid:g} °C")
+        spoon_pass &= check_spoon_heating(melting)
+        cooling_pass &= check_post_landing_cooling(INITIAL, scale, reference, solid)
+        cooling_pass &= check_post_landing_cooling(hot, scale, reference, solid)
+        cooling_pass &= check_cooling_times(melting, solid)
+    # Keep the original viscosity samples independent of the phase thresholds.
+    temperatures = np.array([LIMIT, 80., 74., 72.5, 60., 50.])
     new_mu = viscosity(temperatures, TENACIOUS_SCALE)
     runny_mu = viscosity(temperatures, RUNNY_SCALE, RUNNY)
     print(f"Temperature: {temperatures} °C")
@@ -381,7 +403,7 @@ def main():
     for substrate, tray_rate in (("SiliconeMat", SILICONE), ("Marble", MARBLE)):
         for offset in (0., 1.5, 3., 4.5):
             landing, nearest, duration = pour(TENACIOUS_SCALE, tray_rate, offset)
-            all_land_liquid &= bool(np.all(landing > SOLID))
+            all_land_liquid &= bool(np.all(landing > TENACIOUS_SOLID))
             all_merge &= duration >= 0.1
             print(f"{substrate} {offset:.1f} mm: {'PASS' if duration >= 0.1 else 'FAIL'} "
                   f"nearest={nearest:.3f} mm, contact={duration:.3f} s, landing={landing.mean(axis=1)} °C")

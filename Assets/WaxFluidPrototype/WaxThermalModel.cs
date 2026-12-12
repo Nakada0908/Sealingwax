@@ -10,7 +10,10 @@ namespace Sealingwax.Prototype
     {
         // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
         internal const float AmbientTemperature = 25f;
-        internal const float MeltingTemperature = 60f;
+        // 従来の融点をサラサラな蝋に残し、粘り強い蝋はラメの有無によらず高めに設定する。
+        private const float RunnyMeltingTemperature = 60f;
+        private const float TenaciousMeltingTemperature = 70f;
+        private const float SolidificationOffset = 10f;
         internal const float InitialWaxTemperature = 80f;
         internal const float DefaultTemperatureLimit = 100f;
         internal const float MaximumTemperatureLimit = 100f;
@@ -21,7 +24,7 @@ namespace Sealingwax.Prototype
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
         internal const float LegacyAirExchange = 0.035f;
-        // 外気と大理石の両方に接する薄膜は80→50℃に約2.63秒、
+        // Runny の場合、外気と大理石の両方に接する薄膜は80→50℃に約2.63秒、
         // 接触のない内部は100→50℃に約15.69秒。表面と内部の速度差は0.08/秒を保つ。
         internal const float DefaultAirCooling = 0.15f;
         internal const float DefaultBulkCooling = 0.07f;
@@ -34,14 +37,18 @@ namespace Sealingwax.Prototype
         internal const float SpoonExchange = 1f;
         internal const float DefaultSpoonHeatingExchange = 0.6f;
         internal const float SpoonCoolingExchange = 0.2f;
-        // 仮: 50℃以下で固定、60℃以上で再流動。中間温度では直前の相を保ち、ちらつきを防ぐ。
-        internal const float SolidificationTemperature = 50f;
-        internal const float RemeltingTemperature = MeltingTemperature;
         // 仮: 片面ヒーターの熱交換速度 (/秒)。直接照射する半分だけに適用する。
         internal const float ReheatExchange = 3f;
         // 仮の押印温度帯。操作を制限せず、固化判定にも使わない。
         internal const float StampReadyMaximum = 75f;
         internal const float StampReadyMinimum = 55f;
+
+        internal static float MeltingTemperature(WaxKind kind) => kind == WaxKind.Runny
+            ? RunnyMeltingTemperature : TenaciousMeltingTemperature;
+
+        // 固化温度以下で固定、融点以上で再流動。その間は直前の相を保つ。
+        internal static float SolidificationTemperature(WaxKind kind) => MeltingTemperature(kind) - SolidificationOffset;
+        internal static float RemeltingTemperature(WaxKind kind) => MeltingTemperature(kind);
 
         internal static float ReferenceViscosity(WaxKind kind) => kind == WaxKind.Runny ? 0.16f : 0.48f;
 

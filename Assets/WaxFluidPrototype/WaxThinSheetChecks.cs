@@ -170,11 +170,11 @@ namespace Sealingwax.Prototype
             {
                 if (before[i].x < sheet.SplitX)
                 {
-                    Require(thermal[i].x < WaxThermalModel.SolidificationTemperature && thermal[i].z > 0.5f,
+                    Require(thermal[i].x < fluid.SolidificationTemperature && thermal[i].z > 0.5f,
                         "膜が載っていない側まで加熱しました。");
                     cool++;
                 }
-                else if (thermal[i].x >= WaxThermalModel.RemeltingTemperature)
+                else if (thermal[i].x >= fluid.RemeltingTemperature)
                 {
                     warmed++;
                     if (thermal[i].x > thermal[hottest].x) hottest = i;

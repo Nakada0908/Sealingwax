@@ -86,7 +86,7 @@ namespace Sealingwax.Prototype
             beads.Heating = true;
             for (int step = 0; step < 2400 && beads.SolidGrams > 0m; step++)
             {
-                beads.Step(WaxFluidSimulation.StepSeconds, emit);
+                beads.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emit);
                 fluid.SetSpoonTemperature(beads.SpoonTemperature);
                 fluid.Step(false, RaisedHeight, 0f);
                 Require(beads.SolidGrams + fluid.Count * WaxBeadMelting.GramsPerParticle == beads.InputGrams,

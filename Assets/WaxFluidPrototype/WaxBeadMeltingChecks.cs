@@ -45,7 +45,7 @@ namespace Sealingwax.Prototype
             {
                 for (int step = 0; step < count; step++)
                 {
-                    model.Step(WaxFluidSimulation.StepSeconds, sink);
+                    model.Step(WaxFluidSimulation.StepSeconds, WaxKind.Runny, sink);
                     checkMass();
                 }
             };

@@ -258,7 +258,7 @@ namespace Sealingwax.Prototype
         {
             if (meltingMode)
             {
-                beadMelting.Step(WaxFluidSimulation.StepSeconds, emitMeltedParticles);
+                beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
                 fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
                 meltingStage.StepStirrer(stirring, stirringSpeed);
                 fluid.Step(false, RaisedStampHeight, 0f);

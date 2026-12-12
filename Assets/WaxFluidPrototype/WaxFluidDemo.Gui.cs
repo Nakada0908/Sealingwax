@@ -387,9 +387,10 @@ namespace Sealingwax.Prototype
 
         private void DrawDebugTemperatureControls()
         {
+            debugWaxTemperature = Mathf.Max(debugWaxTemperature, fluid.SolidificationTemperature);
             debugWaxTemperature = Mathf.Round(DrawTuningSlider(debugWaxTemperatureText.Get(debugWaxTemperature,
                 static v => $"蝋の温度（デバッグ） {v:F0}℃"), debugWaxTemperature,
-                WaxThermalModel.SolidificationTemperature, WaxThermalModel.MaximumTemperatureLimit));
+                fluid.SolidificationTemperature, WaxThermalModel.MaximumTemperatureLimit));
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && fluid.Count > 0;
             if (DrawButton("全粒子に一度だけ適用（スプーン内・注いだ蝋）"))

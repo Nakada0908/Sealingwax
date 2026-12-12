@@ -72,8 +72,6 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ViscosityReferenceTemperature", WaxThermalModel.ReferenceTemperature);
             solver.SetFloat("_MinimumViscosity", WaxThermalModel.MinimumViscosity);
             solver.SetFloat("_MaximumViscosity", WaxThermalModel.MaximumViscosity);
-            solver.SetFloat("_SolidificationTemperature", WaxThermalModel.SolidificationTemperature);
-            solver.SetFloat("_RemeltingTemperature", WaxThermalModel.RemeltingTemperature);
             solver.SetFloat("_ReheatExchange", WaxThermalModel.ReheatExchange);
             SetTemperatureLimit(TemperatureLimit);
             SetWaxKind(Kind);

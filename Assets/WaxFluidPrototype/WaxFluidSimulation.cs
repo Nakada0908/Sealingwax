@@ -118,6 +118,9 @@ namespace Sealingwax.Prototype
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
         internal WaxKind Kind { get; private set; } = WaxKind.Tenacious;
+        internal float MeltingTemperature => WaxThermalModel.MeltingTemperature(Kind);
+        internal float SolidificationTemperature => WaxThermalModel.SolidificationTemperature(Kind);
+        internal float RemeltingTemperature => WaxThermalModel.RemeltingTemperature(Kind);
         internal WaxBaseKind BaseKind { get; private set; } = WaxBaseKind.Marble;
         internal float TemperatureLimit { get; private set; } = WaxThermalModel.DefaultTemperatureLimit;
         internal float AirCooling { get; private set; } = WaxThermalModel.DefaultAirCooling;
@@ -169,11 +172,17 @@ namespace Sealingwax.Prototype
 
         internal void SetWaxKind(WaxKind kind)
         {
+            bool phaseThresholdsChanged = MeltingTemperature != WaxThermalModel.MeltingTemperature(kind);
             Kind = kind;
+            solver.SetFloat("_SolidificationTemperature", SolidificationTemperature);
+            solver.SetFloat("_RemeltingTemperature", RemeltingTemperature);
             solver.SetFloat("_ReferenceViscosity", WaxThermalModel.ReferenceViscosity(kind));
             solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale(kind));
-            // Recompute from the last sample as well when switching while paused.
-            SummarizeThermalState(thermalSummaryCount);
+            // 一時停止中の切り替えでも、現在温度を変えずに相と表示を更新する。
+            if (phaseThresholdsChanged && Count > 0)
+                RefreshParticlePhases();
+            else
+                SummarizeThermalState(thermalSummaryCount);
         }
 
         internal void SetBaseKind(WaxBaseKind kind)

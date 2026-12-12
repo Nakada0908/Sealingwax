@@ -40,7 +40,7 @@ namespace Sealingwax.Prototype
             {
                 while (fluid.Count < targetCount && steps < 2400)
                 {
-                    beads.Step(WaxFluidSimulation.StepSeconds, emit);
+                    beads.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emit);
                     fluid.SetSpoonTemperature(beads.SpoonTemperature);
                     fluid.Step(false, 28f, 0f);
                     int solid = (int)(beads.SolidGrams / WaxBeadMelting.GramsPerParticle);

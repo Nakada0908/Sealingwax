@@ -22,9 +22,10 @@ namespace Sealingwax.Prototype
                 // 計画書どおり、赤ベース＋金フィルムより先に単色の片面試験を行う。
                 CheckOneSidedReheat(fluid, -1);
                 CheckOneSidedReheat(fluid, 1);
-                CheckCoolingAndHold(fluid);
                 CheckSolidLiquidContact(fluid);
                 CheckSpoonMotion(fluid);
+                foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
+                    CheckCoolingAndHold(fluid, kind);
                 CheckWaitingBeforePress(fluid);
                 CheckBatchConservationAndReset(fluid);
             }
@@ -53,13 +54,13 @@ namespace Sealingwax.Prototype
             {
                 if (initial[i].x * side > 0f)
                 {
-                    Require(thermal[i].z == 0f && thermal[i].x >= WaxThermalModel.RemeltingTemperature,
+                    Require(thermal[i].z == 0f && thermal[i].x >= fluid.RemeltingTemperature,
                         "照射した側が再流動しません。");
                     deformed |= Vector3.Distance(initial[i], hot[i]) > 0.05f;
                 }
                 else
                 {
-                    Require(thermal[i].z == 1f && thermal[i].x < WaxThermalModel.SolidificationTemperature,
+                    Require(thermal[i].z == 1f && thermal[i].x < fluid.SolidificationTemperature,
                         "照射していない側まで溶けています。");
                     Same(initial[i], hot[i], "片面を温めると反対側の固化蝋まで移動しました。");
                 }
@@ -82,18 +83,22 @@ namespace Sealingwax.Prototype
             Require(fluid.ReheatSide == 0 && Thermal(fluid)[0].z == 1f, "再実行に加熱や相の履歴が残っています。");
         }
 
-        private static void CheckCoolingAndHold(WaxFluidSimulation fluid)
+        private static void CheckCoolingAndHold(WaxFluidSimulation fluid, WaxKind kind)
         {
-            Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, 80f);
-            // 大理石に密着した露出粒子は合計0.30/秒。80→50℃に約2.63秒かかる。
-            Steps(fluid, Mathf.RoundToInt(2.5f / WaxFluidSimulation.StepSeconds));
+            const float start = WaxThermalModel.InitialWaxTemperature;
+            const float ambient = WaxThermalModel.AmbientTemperature;
+            Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) }, start, kind);
+            // 大理石上の露出粒子が固化温度に達する予測時刻の前後を調べる。
+            float solid = fluid.SolidificationTemperature;
+            float seconds = Mathf.Log((start - ambient) / (solid - ambient)) / (fluid.AirCooling + fluid.MarbleExchange);
+            Steps(fluid, Mathf.RoundToInt((seconds - 0.125f) / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
-            Require(fluid.SolidCount == 0 && fluid.Temperature > WaxThermalModel.SolidificationTemperature,
-                "大理石に接した80℃の粒子が2.5秒以内に固まっています。");
+            Require(fluid.SolidCount == 0 && fluid.Temperature > solid,
+                $"{kind} が大理石上で予測より早く固まりました（予測 {seconds:F3}秒）。");
             Steps(fluid, Mathf.RoundToInt(0.25f / WaxFluidSimulation.StepSeconds));
             fluid.ReadThermalSummary();
-            Require(fluid.SolidCount == 1 && fluid.Temperature <= WaxThermalModel.SolidificationTemperature,
-                "大理石に接した80℃の粒子が2.75秒以内に固まりません。");
+            Require(fluid.SolidCount == 1 && fluid.Temperature <= solid,
+                $"{kind} が大理石上で予測どおりに固まりません（予測 {seconds:F3}秒）。");
             Vector4[] fixedPoints = Positions(fluid);
             for (int step = 0; step < 360; step++)
                 fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);
@@ -243,11 +248,12 @@ namespace Sealingwax.Prototype
                 "固化・再融解で赤0.6g・金0.9gの総量が変わりました。");
         }
 
-        private static void Prepare(WaxFluidSimulation fluid, Vector4[] positions, float temperature)
+        private static void Prepare(WaxFluidSimulation fluid, Vector4[] positions, float temperature,
+            WaxKind kind = WaxKind.Runny)
         {
             fluid.ResetMelting();
             fluid.SetBaseKind(WaxBaseKind.Marble);
-            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetWaxKind(kind);
             fluid.SetGrooveWidth(WaxFluidSimulation.DefaultGrooveWidth);
             var colors = new int[positions.Length];
             Array.Fill(colors, WaxParticleColor.Units);
