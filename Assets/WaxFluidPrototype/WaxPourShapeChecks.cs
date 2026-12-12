@@ -32,7 +32,7 @@ namespace Sealingwax.Prototype
             Observe(fluid, stage, 80f, false);
             Observe(fluid, stage, 80f, true);
             Observe(fluid, stage, 40f, false);
-            Debug.Log("[11-1] 次の試行と同条件の変更前PC実測（比較用、合否判定なし）"
+            Debug.Log("[11-1] 旧固定台での変更前PC実測（比較用、合否判定なし）"
                 + " t=12.00s、重心X 1.290mm、円形度 0.7320、リップ頂部 4.790±1.506mm。");
             Observe(fluid, stage, 80f, false, returnAt: 2f);
         }
@@ -41,6 +41,9 @@ namespace Sealingwax.Prototype
             float returnAt = 12f)
         {
             const float dt = WaxFluidSimulation.StepSeconds;
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetBaseThermal(WaxThermalModel.DefaultBaseTemperature, WaxThermalModel.DefaultBaseCapacityRatio,
+                WaxThermalModel.DefaultBaseCooling);
             fluid.ResetMelting();
             stage.ResetTools();
             var beads = new WaxBeadMelting { Heating = true };
@@ -55,9 +58,12 @@ namespace Sealingwax.Prototype
             for (int step = 0; step < 2400 && beads.SolidGrams > 0m; step++) Advance();
             Require(beads.SolidGrams == 0m, "診断用のビーズが溶け切りません。");
             fluid.ReadThermalSummary();
+            Require(fluid.BaseTemperature == fluid.BaseInitialTemperature, "11-1 試行の流出前に台が予熱されています。");
             string trial = $"{speed}°/s、X={(move ? "1秒時点で+2mm移動" : "0mm固定")}";
             trial += $"、{returnAt:F1}秒まで傾ける";
             Debug.Log($"[11-1] {trial}、0→75°で保持、戻す場合は同じ速さ、{fluid.Kind} / {fluid.BaseKind}、"
+                + $"台の初温 {fluid.BaseTemperature:F1}℃（予熱なし）、容量比 {fluid.BaseCapacityRatio:F2}、放熱 {fluid.BaseCooling:F3}/秒、"
+                + $"接触 {fluid.MarbleExchange:F2}/秒、冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F1}、"
                 + $"傾け始め t=0、初温 {fluid.Temperature:F2}℃、投入 {beads.InputGrams}g。"
                 + "0.10秒刻みの初観測を固化開始とする。幅と支持半径は粒子中心、リップは各扇形の外端から1.5mm以内。"
                 + "リップが5粒子未満の方位は上位5平均とそのσから除外。赤比率は混色後の赤の質量割合。");
@@ -123,12 +129,14 @@ namespace Sealingwax.Prototype
                 Measure(positions, thermal, red, pool, time, firstSolid, ref poolSolid, log
                     ? $"[11-1] {trial} t={time:F2}s、傾き {angle:F1}°、X={x:F1}mm、流出 {poured}粒子"
                         + $" ({poured * WaxBeadMelting.GramsPerParticle:F4}g)、主プール {pool.Count}粒子"
-                        + $" 固化 {fraction:P1}、50%/98%初観測 {halfSolid:F2}/{releaseFraction:F2}s"
+                        + $" 台 {fluid.ReadBaseTemperature():F2}℃、固化 {fraction:P1}、50%/98%初観測 {halfSolid:F2}/{releaseFraction:F2}s"
                     : null);
             }
             Require(landed, "床につながった主プールを観測できませんでした。");
+            float finalBase = fluid.ReadBaseTemperature();
+            Require(finalBase > fluid.BaseInitialTemperature, "11-1 主プールから台へ熱が伝わりません。");
             Debug.Log($"[11-1] {trial}、流出を観測した時刻 {firstOut:F2}～{lastOut:F2}s、"
-                + $"12秒時点 {lastCount}粒子 ({lastCount * WaxBeadMelting.GramsPerParticle:F4}g)。");
+                + $"12秒時点 台 {finalBase:F2}℃、{lastCount}粒子 ({lastCount * WaxBeadMelting.GramsPerParticle:F4}g)。");
         }
 
         private static void CheckPoolSelection()

@@ -29,6 +29,7 @@ namespace Sealingwax.Prototype
 
         private string HeadReleaseSettings => $"{WaxKindLabel(fluid.Kind)}／"
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
+            + $"台の初温 {fluid.BaseInitialTemperature:F1}℃・離型時 {fluid.BaseTemperature:F2}℃／"
             + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
             + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
             + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
@@ -39,6 +40,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(int width, int height, float scale)> resolutionText = new();
         private readonly PanelText<int> particleCountText = new();
         private readonly PanelText<float> waxTemperatureText = new();
+        private readonly PanelText<float> baseTemperatureText = new();
         private readonly PanelText<(float spoon, float beads, float melt)> spoonTemperatureText = new();
         private readonly PanelText<(string kind, float melt, float solid, float remelt)> thermalThresholdsText = new();
         private readonly PanelText<float> viscosityText = new();
@@ -51,7 +53,7 @@ namespace Sealingwax.Prototype
 
         private static readonly string ThermalGuideText =
             $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃のうち固化温度を上回る範囲。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
-            + $"室温・土台・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測。";
+            + $"室温・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測し、表示には遅れがあります。";
         private static readonly string BeadMassGuideText =
             $"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F4}g\n"
             + "未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
@@ -117,6 +119,7 @@ namespace Sealingwax.Prototype
         private void DrawThermalStatus(GUIStyle wrappedLabelStyle)
         {
             DrawLabel("温度・粘度と固まり方（05-1／05-2・仮）", statusStyle);
+            DrawLabel(baseTemperatureText.Get(fluid.BaseTemperature, static v => $"台の温度（全体） {v:F2}℃"));
             if (fluid.ThermalPouredCount > 0)
             {
                 string readiness = fluid.PouredTemperature > WaxThermalModel.StampReadyMaximum ? "まだ熱い"
@@ -300,6 +303,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"viscosity_80={WaxThermalModel.ReferenceViscosity(fluid.Kind):F3} viscosity_scale_c={WaxThermalModel.ViscosityTemperatureScale(fluid.Kind):F1}\n")
                 + FormattableString.Invariant($"temperature_limit_c={fluid.TemperatureLimit:F1} spoon_heating_per_s={beadMelting.HeatingExchange:F2} spoon_correction_damping={fluid.SpoonCorrectionDamping:F2} color_diffusion_per_s={fluid.ColorDiffusion:F3} color_stirring_per_s={fluid.ColorStirringExchange:F2}\n")
                 + FormattableString.Invariant($"air_cooling_per_s={fluid.AirCooling:F3} bulk_cooling_per_s={fluid.BulkCooling:F3} base_kind={fluid.BaseKind} marble_contact_per_s={fluid.MarbleExchange:F3} silicone_mat_contact_per_s={fluid.SiliconeMatExchange:F3} head_contact_per_s={fluid.HeadExchange:F3}\n")
+                + FormattableString.Invariant($"base_initial_c={fluid.BaseInitialTemperature:F2} base_c={fluid.BaseTemperature:F3} base_capacity_ratio={fluid.BaseCapacityRatio:F3} base_cooling_per_s={fluid.BaseCooling:F4}\n")
                 + FormattableString.Invariant($"fresh_pour_cooling={fluid.FreshPourCooling} heat_conduction_per_s={fluid.HeatConduction:F2}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
                 + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"

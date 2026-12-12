@@ -41,18 +41,21 @@ namespace Sealingwax.Prototype
         {
             if (thermalReadbackPending)
             {
-                if (!thermalReadbackRequest.done || (headContactReadbackPose.HasValue && !headContactReadbackRequest.done))
+                if (!baseReadbackRequest.done || (thermalReadbackCount > 0 && !thermalReadbackRequest.done)
+                    || (headContactReadbackPose.HasValue && !headContactReadbackRequest.done))
                     return;
                 if (thermalReadbackVersion == stateVersion)
                 {
-                    if (thermalReadbackRequest.hasError
+                    if (baseReadbackRequest.hasError || (thermalReadbackCount > 0 && thermalReadbackRequest.hasError)
                         || (headContactReadbackPose.HasValue && headContactReadbackRequest.hasError))
                     {
                         ReadThermalSummary(measureHeadContact);
                     }
                     else
                     {
-                        CopyParticleVectors(thermalReadbackRequest, thermalReadback, thermalReadbackCount);
+                        baseRiseReadback[0] = baseReadbackRequest.GetData<float>()[0];
+                        if (thermalReadbackCount > 0)
+                            CopyParticleVectors(thermalReadbackRequest, thermalReadback, thermalReadbackCount);
                         SummarizeThermalState(thermalReadbackCount);
                         headContactPose = null;
                         if (measureHeadContact && headContactReadbackPose.HasValue
@@ -66,14 +69,15 @@ namespace Sealingwax.Prototype
                 thermalReadbackPending = false;
             }
             // 仮の表示更新間隔 (秒)。リセット前の要求は stateVersion で破棄する。
-            if (Count == 0 || Time.unscaledTime < nextThermalReadbackTime) return;
+            if (Time.unscaledTime < nextThermalReadbackTime) return;
             nextThermalReadbackTime = Time.unscaledTime + 0.2f;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 thermalReadbackCount = Count;
                 thermalReadbackVersion = stateVersion;
-                thermalReadbackRequest = RequestParticleVectors(ThermalState, thermalReadbackCount);
-                headContactReadbackPose = measureHeadContact ? CurrentHeadContactPose : null;
+                baseReadbackRequest = AsyncGPUReadback.Request(baseTemperatureRise);
+                if (Count > 0) thermalReadbackRequest = RequestParticleVectors(ThermalState, thermalReadbackCount);
+                headContactReadbackPose = Count > 0 && measureHeadContact ? CurrentHeadContactPose : null;
                 if (headContactReadbackPose.HasValue)
                 {
                     // Queue the pose, positions and phase data at the same solver step.
@@ -94,10 +98,17 @@ namespace Sealingwax.Prototype
             SummarizeThermalState(Count);
         }
 
+        // For trial snapshots and diagnostics only. Solver steps read the GPU buffer directly.
+        internal float ReadBaseTemperature()
+        {
+            thermalReadbackVersion = -1;
+            baseTemperatureRise.GetData(baseRiseReadback);
+            return BaseTemperature;
+        }
+
         private void ReadThermalState(bool measureHeadContact)
         {
-            // A pending, older async sample must not replace the synchronous snapshot.
-            thermalReadbackVersion = -1;
+            ReadBaseTemperature();
             headContactPose = null;
             if (Count > 0)
             {
