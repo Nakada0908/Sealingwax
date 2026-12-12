@@ -15,10 +15,14 @@ time for an unexposed core and compare 05-3 single-particle contact times.
 The spoon heating check holds particles at three fixed heights to isolate heat
 transfer. The Unity spoon check covers the moving, gradually emitted batch.
 11-1 also checks the low rim and the time/temperature limits on fresh-pour slip.
+14 checks emission rates. Pass --bubble-traces DIR to replay the 5,000-particle
+CPU model's 0.csv, 4.csv and 10.csv candidate logs from bubble-count-14-cpu.zip.
 """
 
+import argparse
+import csv
 from itertools import product
-from math import cos, radians, sin
+from math import cos, expm1, radians, sin
 from pathlib import Path
 import re
 from typing import NamedTuple
@@ -470,7 +474,71 @@ def check_cooling_times(melting, solid):
     return passed
 
 
+def check_bubble_counts(traces):
+    source = (ASSETS / "WaxFluidSimulation.Bubbles.cs").read_text(encoding="utf-8")
+    beads = (ASSETS / "WaxBeadMelting.cs").read_text(encoding="utf-8")
+    per_bead = number(beads, "ParticlesPerBead")
+    particles = number(beads, "BeadsPerBatch") * per_bead
+    mass = float(re.search(r"GramsPerBead = ([\d.]+)m;", beads)[1]) / per_bead / 0.001
+    slots = number(source, "BubbleCapacity")
+    factor = number(source, "ElectricFurnaceBubbleRateFactor")
+
+    def rate(name):
+        return float(re.search(rf"\b{name} = ([\d.]+)f \* RelativeParticleMass;", source)[1]) * mass
+
+    stirring, pouring = rate("BubbleStirringRate"), rate("BubblePouringRate")
+    # TryEmitBubble samples one host per empty slot. Estimate rim crossings with
+    # all slots free, and stirring with the CPU model's mean influence × speed.
+    def probability(expected):
+        return -expm1(-expected * particles / slots)
+
+    pour = slots * probability(pouring) * np.array([3000, 5000]) / particles
+    born = slots * probability(stirring * 0.078 * 4)
+    passed = (factor == 0.70 and 1 <= pour[0] <= pour[1] <= 3 and 0 < born <= 10)
+    print(f"14 emission estimates: {'PASS' if passed else 'FAIL'} "
+          f"3000/5000 crossings={pour.round(3)}, 4 s stirred={born:.3f}, electric factor={factor}")
+    if traces is None:
+        return passed
+
+    # Candidate trajectories are independent of the rates. The trace contains
+    # every successful pre-14 draw, including draws for already occupied slots.
+    legacy = (0.12 * 0.30, 0.018 * 0.30)
+    if particles != 5000 or slots != 256 or STEP != 1 / 120 or stirring > legacy[0] or pouring > legacy[1]:
+        raise ValueError("Regenerate the bubble traces for this batch size, capacity or emission range")
+    for seconds in (0, 4, 10):
+        with (traces / f"{seconds}.csv").open(encoding="utf-8") as stream:
+            rows = sorted(csv.DictReader(stream), key=lambda row: int(row["step"]))
+        if {int(r["seed"]) for r in rows} != set(range(6202, 6210)):
+            raise ValueError("Expected candidate records for seeds 6202–6209")
+        for label, (mix, rim) in (("before", legacy), ("after", (stirring, pouring))):
+            counts = np.zeros((8, 4), dtype=int)
+            used = set()
+            for row in rows:  # time order, first accepted draw wins even if the bubble later escaped
+                seed, slot = int(row["seed"]), int(row["slot"])
+                if int(row["seconds"]) != seconds or not 0 <= slot < slots:
+                    raise ValueError("Unexpected bubble trial or slot")
+                before = int(row["step"]) < round(seconds / STEP)
+                expected = mix * float(row["agitation"]) * STEP if before else rim
+                if (seed, slot) in used or float(row["random"]) >= probability(expected):
+                    continue
+                used.add((seed, slot))
+                frozen = int(row["frozen"])
+                surface = frozen and abs(float(row["y"]) - float(row["top"])) <= 0.75
+                counts[seed - 6202] += (before, int(row["poured"]), frozen, surface)
+            mean = counts.mean(axis=0)
+            print(f"14 CPU {label} {seconds}s [born, poured, frozen, surface] seeds 6202–6209 "
+                  f"{counts.tolist()} mean={mean}")
+            passed &= bool(np.all(counts[:, 1] >= counts[:, 2]) and mean[1] > 0)
+            if label == "after" and seconds == 4:
+                passed &= bool(0 < mean[0] <= 10 and 0 < mean[3] <= 2)
+    print(f"14 CPU bubble replay: {'PASS' if passed else 'FAIL'}")
+    return passed
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
+    bubble_pass = check_bubble_counts(parser.parse_args().bubble_traces)
     # Independent regression samples: melt, μ(T), then marble/air travel at 80°C and 100°C.
     temperatures = np.array([100., 80., 74., 72.5, 60., 50.])
     tenacious = (70, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], [0.317, 0.770], [0.338, 0.920])
@@ -533,7 +601,7 @@ def main():
           f"(spoon={spoon_pass}, poured travel={flow_pass}, cooling={cooling_pass}, curve={curve_pass}, "
           f"all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
-    return 0 if passed else 1
+    return 0 if passed and bubble_pass else 1
 
 
 if __name__ == "__main__":

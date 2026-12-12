@@ -27,11 +27,13 @@ namespace Sealingwax.Prototype
 
         // 仮: 1仕込みにつき最大256件。脱出後も同じ番号で記録し、再利用しない。
         internal const int BubbleCapacity = 256;
-        // 仮: 混ぜる時の粒子あたり発生頻度 (/秒)、縁を越える時の発生率、半径(mm)、浮上速度(mm/秒)。
-        // Keep the default expected emissions per gram when the batch has more particles.
+        // 粒子数を変えても質量あたりの発生期待値を保つ。現在は 0.0003g / 0.001g = 0.30。
         private const float RelativeParticleMass = (float)(WaxBeadMelting.GramsPerParticle / 0.001m);
-        internal const float BubbleStirringRate = 0.12f * RelativeParticleMass;
-        internal const float BubblePouringRate = 0.018f * RelativeParticleMass;
+        // 14 暫定値。CPUモデルの平均攪拌量0.078で4秒混ぜると、5000粒子 × 0.018 × 0.30 × 0.078 × 4 ≈ 8.4個（空き枠補正前）。
+        // 係数0.012では8シードとも表面に残らなかったため、0.018まで戻した。
+        internal const float BubbleStirringRate = 0.018f * RelativeParticleMass;
+        // 越境1粒子あたり 0.0012 × 0.30 = 0.00036。3000～5000粒子の注ぎで約1.08～1.80個。
+        internal const float BubblePouringRate = 0.0012f * RelativeParticleMass;
         // 10-1: 仮の気泡耐性 +30% に対し、発生率をろうそく炉の70%にする。
         internal const float ElectricFurnaceBubbleRateFactor = 0.70f;
         internal const float BubbleMinimumRadius = 0.18f;

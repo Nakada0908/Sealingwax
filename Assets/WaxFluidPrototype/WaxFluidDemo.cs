@@ -109,7 +109,8 @@ namespace Sealingwax.Prototype
         private Material bubbleMaterial;
         private MaterialPropertyBlock bubbleProperties;
         private string bubbleDisplayError;
-        private bool showBubbles = true;
+        // 06-2 の透視表示は内部の泡も描くため、確認するときだけオンにする。
+        private bool showBubbles;
         private bool frozenBubblesOnly;
         private int selectedBubble = -1;
         private GraphicsBuffer sphereVertices;
