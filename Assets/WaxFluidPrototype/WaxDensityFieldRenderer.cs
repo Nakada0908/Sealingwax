@@ -17,7 +17,8 @@ namespace Sealingwax.Prototype
         internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultBlurRadius = MaxBlurRadius;
         internal const float DefaultSpoonBlurStrength = 0.85f; // 仮: スプーンのボウル内の追加ぼかし。
-        internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
+        internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 2f;
+        internal const float LegacyRimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultColorSmoothing = 1f;
         internal const float DefaultColorCutoff = 1f;
@@ -67,6 +68,8 @@ namespace Sealingwax.Prototype
         internal float RimWidth { get; set; } = DefaultRimWidth;
         internal float RimStrength { get; set; } = DefaultRimStrength;
         internal bool UsePressedRimPolish { get; set; } = true;
+        // Share the rim polish toggle and descent fade. The stage check can isolate the outline warp.
+        internal float? OutlineSmoothingOverride { get; set; }
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
@@ -190,6 +193,7 @@ namespace Sealingwax.Prototype
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishWeight;
             pass.PressedRimBlurRadius = PressedRimBlurRadius;
+            pass.OutlineSmoothing = Mathf.Clamp01(OutlineSmoothingOverride ?? pass.PressedRimPolish);
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);

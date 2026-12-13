@@ -17,6 +17,8 @@
 #pragma kernel PolishPressedSurface
 #pragma kernel ProjectPressedRim
 #pragma kernel PolishPressedRim
+#pragma kernel MeasureOutlineRadii
+#pragma kernel ApplyOutlineWarp
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -56,6 +58,8 @@ float _StampRadius;
 float _PressedSurfacePolish;
 float _PressedRimPolish;
 float _RimProfileRadius;
+float _OutlineCenterX;
+float _OutlineSmoothing;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean red / color contrast / fill level / spoon blend.
@@ -77,6 +81,7 @@ RWByteAddressBuffer _WaxEdgeDistances;
 RWStructuredBuffer<float4> _WaxShoulders; // Height above the stamp plane, highest dense voxel Y, blend weight.
 RWStructuredBuffer<float> _WaxPressedPlane; // Fitted height offset from the stamp plane in mm.
 RWStructuredBuffer<float4> _WaxRimColumns; // Top crossing in voxel indices, density drop, blend weight, highest dense voxel.
+RWStructuredBuffer<float2> _WaxOutlineRadii; // Current and target radii in mm.
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
@@ -90,7 +95,7 @@ static const float ShoulderFeather = 0.75; // mm
 static const float GrooveProfileGuard = 1.5; // mm reserved by the rim filters and relief measurement
 static const float RimBlurGuard = 5.25; // mm, includes the upstream separable taps and the rim flank.
 static const float RimBlurFeather = 0.75; // mm
-static const float RimHeightTravel = 0.016; // mm, leaves room for ray refinement in the 0.03 mm height budget.
+static const float RimHeightTravel = 0.03; // mm, leaves room for ray refinement in the provisional 0.05 mm height budget.
 
 #ifdef WAX_GLITTER
 uint3 GlitterSize()
@@ -969,6 +974,145 @@ void PolishPressedRim(uint3 voxel : SV_DispatchThreadID)
         travel = clamp(travel, min(0.0, margin - crossing), max(0.0, 1.0 - margin - crossing));
         field.r += travel * rim.y;
         field.a = max(field.a, abs(travel)); // Resolve the treated crossing between ray steps.
+    }
+    _WaxDensityVolume[voxel] = field;
+}
+
+static const uint OutlineSections = 256u;
+static const uint OutlineModes = 9u;
+static const uint LanesPerMode = 16u;
+static const float FullTurn = 6.28318530718;
+static const float MaxOutlineShift = 1.0; // mm
+groupshared float outlineRadii[OutlineSections];
+groupshared float2 outlineModeSums[OutlineModes * LanesPerMode];
+groupshared float2 outlineModes[OutlineModes];
+groupshared float2 outlineLimits[OutlineSections]; // Largest shift and any invalid azimuth.
+
+float OutlineColumnMax(float2 xz, float3 size)
+{
+    float density = 0.0;
+    [loop]
+    for (uint y = 0u; y < (uint)size.y; y++)
+        density = max(density, ReadBlurInput(float3(xz.x, y + 0.5, xz.y), size).r);
+    return density;
+}
+
+float MeasureOutlineRadius(float2 direction)
+{
+    float4 grid = _WaxGrid[0];
+    float3 size = _WaxGrid[1].xyz;
+    float2 center = (float2(_OutlineCenterX, 0.0) - grid.xz) / grid.w;
+    float2 upper = size.xz - 0.5;
+    if (any(center < 0.5) || any(center > upper)) return 0.0;
+
+    float2 reach = lerp(center - 0.5, upper - center, step(0.0, direction));
+    float2 boundary = reach / max(abs(direction), 1e-6);
+    float outer = min(boundary.x, boundary.y);
+    float outside = OutlineColumnMax(center + outer * direction, size);
+    if (outside >= _DensityThreshold) return 0.0;
+
+    // Start at the last active voxel centers and work inward so even a detached outer
+    // feature can define the silhouette. Refine the first bracket of the threshold.
+    [loop]
+    while (outer > 0.0)
+    {
+        float inner = max(0.0, outer - 0.5);
+        float density = OutlineColumnMax(center + inner * direction, size);
+        if (density >= _DensityThreshold)
+        {
+            float crossing = lerp(inner, outer, (density - _DensityThreshold) / (density - outside));
+            return crossing * grid.w;
+        }
+        outer = inner;
+        outside = density;
+    }
+    return 0.0;
+}
+
+float2 OutlineHarmonic(uint mode, uint section)
+{
+    float sine, cosine;
+    sincos(FullTurn * (mode * section) / OutlineSections, sine, cosine);
+    return float2(cosine, sine);
+}
+
+// One group measures and filters the final display density each frame. Particle state is unchanged.
+[numthreads(256, 1, 1)]
+void MeasureOutlineRadii(uint lane : SV_GroupIndex)
+{
+    float current = MeasureOutlineRadius(OutlineHarmonic(1u, lane));
+    outlineRadii[lane] = current;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Share each of the nine Fourier sums across 16 lanes.
+    if (lane < OutlineModes * LanesPerMode)
+    {
+        uint mode = lane / LanesPerMode;
+        float2 sum = 0.0;
+        [loop]
+        for (uint section = lane % LanesPerMode; section < OutlineSections; section += LanesPerMode)
+            sum += outlineRadii[section] * OutlineHarmonic(mode, section);
+        outlineModeSums[lane] = sum;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < OutlineModes)
+    {
+        float2 sum = 0.0;
+        for (uint i = 0u; i < LanesPerMode; i++)
+            sum += outlineModeSums[lane * LanesPerMode + i];
+        outlineModes[lane] = sum * ((lane == 0u ? 1.0 : 2.0) / OutlineSections);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Remove only modes 3–8, keeping the mean, offset, ellipticity and finer detail.
+    float lobes = 0.0;
+    for (uint mode = 3u; mode < OutlineModes; mode++)
+        lobes += dot(outlineModes[mode], OutlineHarmonic(mode, lane));
+    float shift = -0.75 * _OutlineSmoothing * lobes;
+    outlineLimits[lane] = float2(abs(shift), current <= 0.0 ? 1.0 : 0.0);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = OutlineSections / 2u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride) outlineLimits[lane] = max(outlineLimits[lane], outlineLimits[lane + stride]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    float2 limits = outlineLimits[0];
+    // Cap the largest shift by scaling the entire correction. Clipping individual
+    // azimuths would mix the removed lobes back into the modes this filter preserves.
+    float scale = limits.y > 0.0 ? 0.0 : MaxOutlineShift / max(MaxOutlineShift, limits.x);
+    _WaxOutlineRadii[lane] = float2(current, current + shift * scale);
+}
+
+[numthreads(4, 4, 4)]
+void ApplyOutlineWarp(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+
+    float4 grid = _WaxGrid[0];
+    float3 center = (float3)voxel + 0.5;
+    float2 rel = grid.xz + center.xz * grid.w - float2(_OutlineCenterX, 0.0);
+    float radius = length(rel);
+    float4 field = _BlurInput.Load(int4(voxel, 0));
+    if (radius > 0.0)
+    {
+        float section = frac(atan2(rel.y, rel.x) / FullTurn) * OutlineSections;
+        uint first = (uint)section % OutlineSections;
+        uint next = (first + 1u) % OutlineSections;
+        float2 radii = lerp(_WaxOutlineRadii[first], _WaxOutlineRadii[next], frac(section));
+        float shift = radii.y - radii.x;
+        float distance = abs(radius - radii.x);
+        [branch]
+        if (shift != 0.0 && distance < 3.0)
+        {
+            float weight = 1.0 - smoothstep(1.0, 3.0, distance);
+            float travel = min(radius, shift * weight);
+            center.xz -= rel * (travel / (radius * grid.w));
+            // Same Y and azimuth. Clamp to the written extent before trilinear sampling.
+            float3 uvw = clamp(center, 0.5, size - 0.5) / _VolumeSize;
+            field = _BlurInput.SampleLevel(sampler_BlurInput, uvw, 0);
+        }
     }
     _WaxDensityVolume[voxel] = field;
 }

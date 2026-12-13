@@ -277,11 +277,12 @@ namespace Sealingwax.Prototype
                 var request = ConfigureImprintCamera(camera, target, halfSize, cameraY: 50f);
                 Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-9 の検証カメラを URP で描画できません。");
                 // Use one density renderer setup across the pour, press, wait and lift.
-                // Leave the press-specific rendering effects off so the capture tracks the wax itself.
+                // Isolate outline smoothing from the pressed-surface blur and polish.
                 using var density = new WaxDensityFieldRenderer(camera, fluid)
                 {
                     Enabled = true,
-                    BlurRadius = WaxDensityFieldRenderer.RimProfileBlurRadius,
+                    BlurRadius = WaxDensityFieldRenderer.LegacyRimProfileBlurRadius,
+                    OutlineSmoothingOverride = 0f,
                     UseMatteRim = false
                 };
                 Require(density.Error == null, density.Error);
@@ -295,6 +296,7 @@ namespace Sealingwax.Prototype
                 string MeasureStages()
                 {
                     var log = new StringBuilder("[09-9] 診断のみ（合否なし）。注ぎ・押し出しで生じたうねりと冷却待ち中の増加を比較。");
+                    log.AppendLine().Append("輪郭平滑化は注ぎ完了時はオフ、押印直後からヘッド上昇後までオン。");
                     // Azimuth is 0° at +X (spout side) and increases toward +Z. The centered groove
                     // spans |X| < GrooveWidth / 2, so its ends lie at 90° and 270°.
                     log.AppendLine().Append("方位 0°=+X（注ぎ口側）、90°=+Z、溝端=90°/270°。半径・高さ・差分=mm、Δpress=押印直後との差。")
@@ -334,6 +336,7 @@ namespace Sealingwax.Prototype
                     // Poll the actual solid fractions each solver step. Capture the first observation at
                     // or above each threshold and lift as soon as the usual head-contact rule allows it.
                     // Several thresholds reached in the same step share one capture and label.
+                    density.OutlineSmoothingOverride = 1f;
                     var thresholds = new[] { 0.25f, 0.50f, 0.75f, fluid.HeadReleaseSolidFraction };
                     int nextThreshold = 0;
                     int waitSteps = 0;
@@ -699,10 +702,10 @@ namespace Sealingwax.Prototype
                 density.UseEdgePreservingBlur = false;
                 foreach (var (strength, radius) in new[]
                 {
-                    (0f, WaxDensityFieldRenderer.RimProfileBlurRadius),
-                    (0.5f, WaxDensityFieldRenderer.RimProfileBlurRadius),
-                    (0.75f, WaxDensityFieldRenderer.RimProfileBlurRadius),
-                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.RimProfileBlurRadius),
+                    (0f, WaxDensityFieldRenderer.LegacyRimProfileBlurRadius),
+                    (0.5f, WaxDensityFieldRenderer.LegacyRimProfileBlurRadius),
+                    (0.75f, WaxDensityFieldRenderer.LegacyRimProfileBlurRadius),
+                    (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.LegacyRimProfileBlurRadius),
                     (WaxDensityFieldRenderer.DefaultBlurStrength, WaxDensityFieldRenderer.MaxBlurRadius)
                 })
                 {
@@ -786,7 +789,7 @@ namespace Sealingwax.Prototype
             using var density = new WaxDensityFieldRenderer(camera, fluid)
             {
                 Enabled = true,
-                BlurRadius = WaxDensityFieldRenderer.RimProfileBlurRadius,
+                BlurRadius = WaxDensityFieldRenderer.LegacyRimProfileBlurRadius,
                 UsePressedRimPolish = false
             };
             Require(density.Error == null, density.Error);
@@ -910,72 +913,112 @@ namespace Sealingwax.Prototype
         {
             const int sections = RimOutlineSections;
             const int minimumSamples = 100;
-            const double maximumRmsRatio = 0.95;
+            const double minimumSampleRatio = 0.95;
             const float reliefTolerance = 0.05f; // Same mean, peak and width tolerances as 09-7.
-            const float rimHeightTolerance = 0.03f;
+            // R-1 through R-5 are provisional (仮) pending PC measurements.
+            const double lobeRatio = 0.5;
+            const double outlineLobeLimit = 0.12;
+            const double meanRadiusTolerance = 0.25;
+            const float maxRadiusTolerance = 1f;
+            const double mode2Ratio = 1.1;
+            const double mode2Epsilon = 0.01;
+            const float rimHeightTolerance = 0.05f;
+            const double heightLobeLimit = 0.10;
+            const int firstRimTrack = 2, lastRimTrack = 4;
             var insets = new[] { 0.18f, 0.40f, 0.75f, 1.10f, 1.45f, 1.80f, 2.15f, 2.50f };
-            const float originalRadius = WaxDensityFieldRenderer.RimProfileBlurRadius;
+            const float originalRadius = WaxDensityFieldRenderer.LegacyRimProfileBlurRadius;
             using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
             float defaultRadius = density.BlurRadius;
-            Require(Mathf.Abs(defaultRadius - 1.5f) < 1e-6f, "[09-8] ぼかし半径の既定値は 1.500 mm です。");
-            Require(Mathf.Abs(fluid.GrooveWidth - 3f) < 1e-6f, "[09-8] 検証には幅 3.00 mm の溝が必要です。");
-            Require(density.Error == null, density.Error);
+            if (density.Error != null) throw new InvalidOperationException(density.Error);
             density.EnableDepthCapture();
             density.SetPressedSurface(WaxFluidDemo.AirTrialEndHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+            bool polishSwitchesCorrect = true;
             var before = Capture("A", originalRadius, false);
             var widerOnly = Capture("B", defaultRadius, false);
             var originalPolished = Capture("C", originalRadius, true);
             var after = Capture("D", defaultRadius, true);
             int size = density.CapturedDepth.height;
             float pixelSize = 2f * halfSize / size;
-            Require(OutlineFitsFrame(before.depth, size), "[09-8] 検証カメラにふちの全周が収まっていません。");
             var directions = RimOutlineDirections();
 
-            // Use the baseline edge for all height samples so the sampled ring stays fixed.
-            var referenceRadii = OutlineRadii(before.depth);
-            var reference = RimHeights(before.depth);
-            var legacy = Report(before, originalRadius, false);
-            var wide = Report(widerOnly, defaultRadius, false);
-            var legacyPolished = Report(originalPolished, originalRadius, true);
-            var current = Report(after, defaultRadius, true);
-            Debug.Log("[09-8 診断] 輪郭半径のうねり RMS（周方向 3〜8 周期、mm）"
-                + $" A={OutlineLobeRms(referenceRadii):F4} B={OutlineLobeRms(OutlineRadii(widerOnly.depth)):F4}"
-                + $" C={OutlineLobeRms(OutlineRadii(originalPolished.depth)):F4} D={OutlineLobeRms(OutlineRadii(after.depth)):F4}。");
-            Debug.Log($"[09-8] 合格基準：ふちの高さ RMS は {originalRadius:F3} mm／オフの {maximumRmsRatio:P0} 以下、"
-                + $"溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持、"
-                + $"ふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、輪郭の変化は 0 画素。");
-            // Evaluate every comparison before the first failed Require can hide later results.
-            Debug.Log($"[09-8 診断] RMS(mm) A={Full(legacy.rms)} B={Full(wide.rms)} C={Full(legacyPolished.rms)} D={Full(current.rms)}"
-                + $" C/A={Ratio(legacyPolished.rms)} D/A={Ratio(current.rms)} A>0={legacy.rms > 0.0}\n"
-                + $"点数 A={legacy.samples} B={wide.samples} C={legacyPolished.samples} D={current.samples}"
-                + $" {minimumSamples}点以上(A/B)={legacy.samples >= minimumSamples}/{wide.samples >= minimumSamples}"
-                + $" Aと同数(C/D)={legacyPolished.samples == legacy.samples}/{current.samples == legacy.samples}\n"
-                + $"A溝検出={before.profile.Detected} C/D判定 RMS≤{maximumRmsRatio:P0}="
-                + $"{PassesRms(legacyPolished.rms)}/{PassesRms(current.rms)}"
-                + $" 溝維持={PreservesGroove(originalPolished.profile)}/{PreservesGroove(after.profile)}"
-                + $" ふち高={legacyPolished.heightChange <= rimHeightTolerance}/{current.heightChange <= rimHeightTolerance}"
-                + $" 輪郭={legacyPolished.silhouetteChanges == 0}/{current.silhouetteChanges == 0}\n"
+            var radiiA = OutlineRadii(before.depth);
+            var radiiB = OutlineRadii(widerOnly.depth);
+            var radiiC = OutlineRadii(originalPolished.depth);
+            var radiiD = OutlineRadii(after.depth);
+            // Follow each capture's edge so radial motion and height change are measured separately.
+            var reference = RimHeights(before.depth, radiiA);
+            var legacy = Report(before, reference, originalRadius, false);
+            var wide = Report(widerOnly, RimHeights(widerOnly.depth, radiiB), defaultRadius, false);
+            var legacyPolished = Report(originalPolished, RimHeights(originalPolished.depth, radiiC), originalRadius, true);
+            var current = Report(after, RimHeights(after.depth, radiiD), defaultRadius, true);
+            double outlineA = OutlineLobeRms(radiiA), outlineB = OutlineLobeRms(radiiB);
+            double outlineC = OutlineLobeRms(radiiC), outlineD = OutlineLobeRms(radiiD);
+            double meanA = OutlineMeanRadius(radiiA), meanB = OutlineMeanRadius(radiiB);
+            double meanC = OutlineMeanRadius(radiiC), meanD = OutlineMeanRadius(radiiD);
+            double mode2A = OutlineMode2Amplitude(radiiA), mode2B = OutlineMode2Amplitude(radiiB);
+            double mode2C = OutlineMode2Amplitude(radiiC), mode2D = OutlineMode2Amplitude(radiiD);
+            double meanRadiusChange = Math.Abs(meanD - meanA);
+            float maxRadiusChange = MaxOutlineRadiusChange(radiiA, radiiD);
+            double heightA = HeightLobeRms(legacy.heights), heightB = HeightLobeRms(wide.heights);
+            double heightC = HeightLobeRms(legacyPolished.heights), heightD = HeightLobeRms(current.heights);
+
+            bool passesR1 = outlineD <= lobeRatio * outlineA && outlineD <= outlineLobeLimit;
+            bool passesR2 = meanRadiusChange <= meanRadiusTolerance && maxRadiusChange <= maxRadiusTolerance;
+            bool passesR3 = mode2D <= mode2Ratio * mode2A + mode2Epsilon;
+            bool passesR4 = legacyPolished.heightChange <= rimHeightTolerance && current.heightChange <= rimHeightTolerance;
+            bool passesR5 = heightD <= lobeRatio * heightA && heightD <= heightLobeLimit;
+            // As the edge moves, some insets enter or leave the valid region near the groove ends.
+            bool samplesC = legacyPolished.samples >= minimumSamples && legacyPolished.samples >= minimumSampleRatio * legacy.samples;
+            bool samplesD = current.samples >= minimumSamples && current.samples >= minimumSampleRatio * legacy.samples;
+            bool grooveC = PreservesGroove(originalPolished.profile), grooveD = PreservesGroove(after.profile);
+
+            Debug.Log($"[09-8] 合格基準（R-1〜R-5 は仮）：D の輪郭うねり RMS は A の {lobeRatio:P0} 以下かつ {outlineLobeLimit:F2} mm 以下、"
+                + $"A→D の平均半径差は {meanRadiusTolerance:F2} mm 以下、最大半径差は {maxRadiusTolerance:F2} mm 以下、"
+                + $"D の楕円成分は A の {mode2Ratio:F1} 倍＋{mode2Epsilon:F2} mm 以下、"
+                + $"C/D のふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、"
+                + $"D のふち高うねり RMS は A の {lobeRatio:P0} 以下かつ {heightLobeLimit:F2} mm 以下。"
+                + $" 溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持。"
+                + $" 測定点は各 {minimumSamples} 点以上で C/D は A の {minimumSampleRatio:P0} 以上。");
+            Debug.Log($"[09-8 診断] R-1 (仮) {Result(passesR1)} 輪郭半径のうねり RMS（3〜8 周期、mm）"
+                + $" A={outlineA:F4} B={outlineB:F4} C={outlineC:F4} D={outlineD:F4} D上限={Math.Min(lobeRatio * outlineA, outlineLobeLimit):F4}\n"
+                + $"R-2 (仮) {Result(passesR2)} 平均半径（mm） A={meanA:F4} B={meanB:F4} C={meanC:F4} D={meanD:F4}"
+                + $" A→D 平均差={meanRadiusChange:F4}/{meanRadiusTolerance:F2} 最大差={maxRadiusChange:F4}/{maxRadiusTolerance:F2}\n"
+                + $"R-3 (仮) {Result(passesR3)} 楕円成分（2 周期、mm） A={mode2A:F4} B={mode2B:F4} C={mode2C:F4} D={mode2D:F4}"
+                + $" D上限={mode2Ratio * mode2A + mode2Epsilon:F4}\n"
+                + $"R-4 (仮) {Result(passesR4)} ふちの最大高さ変化（mm） C={legacyPolished.heightChange:F4} D={current.heightChange:F4}"
+                + $" 上限={rimHeightTolerance:F2}\n"
+                + $"R-5 (仮) {Result(passesR5)} ふち高のうねり RMS（3〜8 周期、mm）"
+                + $" A={heightA:F4} B={heightB:F4} C={heightC:F4} D={heightD:F4} D上限={Math.Min(lobeRatio * heightA, heightLobeLimit):F4}");
+            // The warp moves the sampling tracks, mixing short-wave residual changes with edge motion.
+            // Keep the detrended RMS for comparison and use R-5 for the height waviness gate.
+            Debug.Log($"[09-8 診断] 短波長 RMS(mm) A={Full(legacy.rms)} B={Full(wide.rms)} C={Full(legacyPolished.rms)} D={Full(current.rms)}"
+                + $" C/A={Ratio(legacyPolished.rms)} D/A={Ratio(current.rms)}\n"
+                + $"点数 A={legacy.samples} B={wide.samples} C={legacyPolished.samples} D={current.samples} C/D判定={samplesC}/{samplesD}\n"
+                + $"A溝検出={before.profile.Detected} C/D溝維持={grooveC}/{grooveD}\n"
                 + "Aからの欠測差（+欠測増/-欠測減、方位0〜255@内側mm）"
                 + $" B {MissingChanges(wide.heights, wide.rmsValid)}"
                 + $" C {MissingChanges(legacyPolished.heights, legacyPolished.rmsValid)}"
                 + $" D {MissingChanges(current.heights, current.rmsValid)}");
-            Require(legacy.samples >= minimumSamples && wide.samples >= minimumSamples
-                && legacyPolished.samples == legacy.samples && current.samples == legacy.samples,
-                $"[09-8] ふちの測定に共通する高さが不足しています（{minimumSamples} 点以上、オンと旧半径オフは同数）。");
-            Require(legacy.rms > 0.0 && legacyPolished.rms <= legacy.rms * maximumRmsRatio
-                && current.rms <= legacy.rms * maximumRmsRatio,
-                $"[09-8] ふちの高さ RMS が旧半径オフの {maximumRmsRatio:P0} 以下になりませんでした。");
-            Require(PreservesGroove(originalPolished.profile) && PreservesGroove(after.profile),
+            Require(Mathf.Abs(defaultRadius - 1.5f) < 1e-6f, "[09-8] ぼかし半径の既定値は 1.500 mm です。");
+            Require(Mathf.Abs(fluid.GrooveWidth - 3f) < 1e-6f, "[09-8] 検証には幅 3.00 mm の溝が必要です。");
+            Require(polishSwitchesCorrect, "[09-8] 押印ふち平滑化のオン／オフを切り替えられません。");
+            Require(OutlineFitsFrame(before.depth, size) && OutlineFitsFrame(widerOnly.depth, size)
+                && OutlineFitsFrame(originalPolished.depth, size) && OutlineFitsFrame(after.depth, size),
+                "[09-8] 検証カメラにふちの全周が収まっていません。");
+            Require(legacy.samples >= minimumSamples && wide.samples >= minimumSamples && samplesC && samplesD,
+                $"[09-8] ふちの高さ測定点が不足しています（各 {minimumSamples} 点以上、C/D は A の {minimumSampleRatio:P0} 以上）。");
+            Require(grooveC && grooveD,
                 $"[09-8] ふちの平滑化で溝の高さ、幅、または検出断面数が変わりました（許容 {reliefTolerance:F2} mm）。");
-            Require(legacyPolished.heightChange <= rimHeightTolerance && current.heightChange <= rimHeightTolerance,
-                $"[09-8] ふちの高さが {rimHeightTolerance:F2} mm を超えて変わりました。");
-            Require(legacyPolished.silhouetteChanges == 0 && current.silhouetteChanges == 0,
-                "[09-8] 輪郭の変化が 0 画素ではありません。");
-            Debug.Log("[09-8] PASS ふちの滑らかさ、溝の凹凸、ふちの高さ、輪郭。");
+            Require(passesR1, "[09-8] R-1 輪郭半径のうねり RMS が仮の基準を満たしませんでした。");
+            Require(passesR2, "[09-8] R-2 平均半径差または最大半径差が仮の基準を満たしませんでした。");
+            Require(passesR3, "[09-8] R-3 輪郭の楕円成分が仮の基準を満たしませんでした。");
+            Require(passesR4, "[09-8] R-4 ふちの最大高さ変化が仮の基準を満たしませんでした。");
+            Require(passesR5, "[09-8] R-5 ふち高のうねり RMS が仮の基準を満たしませんでした。");
+            Debug.Log("[09-8] PASS R-1〜R-5、溝の凹凸、測定点数。");
 
             string Full(double value) => value.ToString("G17", CultureInfo.InvariantCulture);
             string Ratio(double rms) => legacy.rms > 0.0 ? Full(rms / legacy.rms) : "NA";
-            bool PassesRms(double rms) => legacy.rms > 0.0 && rms <= legacy.rms * maximumRmsRatio;
+            string Result(bool passes) => passes ? "PASS" : "FAIL";
 
             // A missing height can also invalidate neighboring residuals. Equal sample
             // counts do not imply that the same angular positions were measured.
@@ -1009,14 +1052,14 @@ namespace Sealingwax.Prototype
 
             float[] OutlineRadii(Vector2[] depth) => ReadOutlineRadii(depth, size, halfSize, directions, insets[^1]);
 
-            float[,] RimHeights(Vector2[] depth)
+            float[,] RimHeights(Vector2[] depth, float[] radii)
             {
                 var heights = new float[sections, insets.Length];
                 for (int section = 0; section < sections; section++)
                 for (int track = 0; track < insets.Length; track++)
                 {
                     Vector2 direction = directions[section];
-                    Vector2 edge = direction * referenceRadii[section];
+                    Vector2 edge = direction * radii[section];
                     // The two groove ends interrupt the rim. Skip the full stack of tracks there.
                     float grooveInset = Mathf.Abs(edge.x) - insets[^1] * Mathf.Abs(direction.x) - 0.5f * fluid.GrooveWidth;
                     heights[section, track] = grooveInset > 2.25f
@@ -1036,14 +1079,38 @@ namespace Sealingwax.Prototype
                 return cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z);
             }
 
-            (double rms, int samples, float heightChange, int silhouetteChanges, float[,] heights, bool[,] rmsValid) Report(
-                (WaxImprintProfile profile, Vector2[] depth) frame, float radius, bool polish)
+            double HeightLobeRms(float[,] heights)
             {
-                var heights = RimHeights(frame.depth);
+                var samples = new float[sections];
+                double squares = 0.0;
+                for (int track = firstRimTrack; track <= lastRimTrack; track++)
+                {
+                    double sum = 0.0;
+                    int valid = 0;
+                    for (int section = 0; section < sections; section++)
+                    {
+                        float height = heights[section, track];
+                        samples[section] = height;
+                        if (float.IsNaN(height)) continue;
+                        sum += height;
+                        valid++;
+                    }
+                    if (valid == 0) return double.NaN;
+                    // Approximate a full-circle DFT across the gaps at the groove ends.
+                    // Subtract the valid mean and scale the valid sums by sections / valid.
+                    double rms = LobeRms(samples, sum / valid, valid);
+                    squares += rms * rms;
+                }
+                return Math.Sqrt(squares / (lastRimTrack - firstRimTrack + 1));
+            }
+
+            (double rms, int samples, float heightChange, float[,] heights, bool[,] rmsValid) Report(
+                (WaxImprintProfile profile, Vector2[] depth) frame, float[,] heights, float radius, bool polish)
+            {
                 var rmsValid = new bool[sections, insets.Length];
                 double squares = 0;
                 int samples = 0;
-                float maxHeightChange = 0f;
+                float maxHeightChange = float.NaN;
                 int silhouetteChanges = CountSilhouetteChanges(before.depth, frame.depth);
 
                 for (int section = 0; section < sections; section++)
@@ -1051,10 +1118,11 @@ namespace Sealingwax.Prototype
                 {
                     float height = heights[section, track];
                     float change = Mathf.Abs(height - reference[section, track]);
-                    if (!float.IsNaN(change)) maxHeightChange = Mathf.Max(maxHeightChange, change);
+                    if (!float.IsNaN(change) && (float.IsNaN(maxHeightChange) || change > maxHeightChange))
+                        maxHeightChange = change;
                     // Detrend the rounded flank (0.75 to 1.45 mm inward) along the rim.
                     // The symmetric neighbors remove slow changes of the local height.
-                    if (track < 2 || track > 4) continue;
+                    if (track < firstRimTrack || track > lastRimTrack) continue;
                     float inner = At(-2) + At(2), outer = At(-4) + At(4);
                     float residual = height - (4f * inner + outer) / 10f;
                     if (float.IsNaN(residual)) continue;
@@ -1070,14 +1138,14 @@ namespace Sealingwax.Prototype
                     + $"最大高 {frame.profile.MaxHeight:F3} mm、平均幅 {frame.profile.MeanWidth:F3} mm、"
                     + $"断面 {frame.profile.RaisedSections}／旧設定からふちの最大高さ変化 {maxHeightChange:F3} mm、"
                     + $"輪郭の変化 {silhouetteChanges} 画素。");
-                return (rms, samples, maxHeightChange, silhouetteChanges, heights, rmsValid);
+                return (rms, samples, maxHeightChange, heights, rmsValid);
             }
 
             (WaxImprintProfile profile, Vector2[] depth) Capture(string label, float radius, bool polish)
             {
                 density.BlurRadius = radius;
                 density.UsePressedRimPolish = polish;
-                Require(density.PressedRimPolishActive == polish, "[09-8] 押印ふち平滑化のオン／オフを切り替えられません。");
+                polishSwitchesCorrect &= density.PressedRimPolishActive == polish;
                 var pixels = ReadImprintDepth(camera, request, density, "09-8", out int depthSize);
                 var profile = WaxImprintProfile.ReadSurface(pixels, depthSize, depthSize, halfSize, cameraY, fluid.GrooveWidth);
                 LogSections("09-8", $"{label} 半径 {radius:F3} mm／ふち研磨 {(polish ? "オン" : "オフ")}", particles, profile);
@@ -1121,22 +1189,57 @@ namespace Sealingwax.Prototype
 
         private static double OutlineLobeRms(float[] radii)
         {
-            if (Array.IndexOf(radii, 0f) >= 0) return double.NaN;
-            int sections = radii.Length;
+            return Array.IndexOf(radii, 0f) >= 0 ? double.NaN : LobeRms(radii, 0.0, radii.Length);
+        }
+
+        private static double OutlineMeanRadius(float[] radii)
+        {
+            double sum = 0.0;
+            foreach (float radius in radii)
+            {
+                if (radius == 0f) return double.NaN;
+                sum += radius;
+            }
+            return sum / radii.Length;
+        }
+
+        private static double OutlineMode2Amplitude(float[] radii)
+        {
+            return Array.IndexOf(radii, 0f) >= 0 ? double.NaN : 2.0 * Math.Sqrt(HarmonicPower(radii, 2, 0.0)) / radii.Length;
+        }
+
+        private static float MaxOutlineRadiusChange(float[] reference, float[] radii)
+        {
+            float change = 0f;
+            for (int section = 0; section < radii.Length; section++)
+            {
+                if (reference[section] == 0f || radii[section] == 0f) return float.NaN;
+                change = Mathf.Max(change, Mathf.Abs(radii[section] - reference[section]));
+            }
+            return change;
+        }
+
+        private static double LobeRms(float[] samples, double mean, int validCount)
+        {
             // Use modes 3–8 to omit the mean and the first two angular modes.
             double power = 0.0;
             for (int mode = 3; mode <= 8; mode++)
+                power += HarmonicPower(samples, mode, mean);
+            return Math.Sqrt(2.0 * power) / validCount;
+        }
+
+        private static double HarmonicPower(float[] samples, int mode, double mean)
+        {
+            double cosine = 0.0, sine = 0.0;
+            for (int section = 0; section < samples.Length; section++)
             {
-                double cosine = 0.0, sine = 0.0;
-                for (int section = 0; section < sections; section++)
-                {
-                    double phase = 2.0 * Math.PI * mode * section / sections;
-                    cosine += radii[section] * Math.Cos(phase);
-                    sine += radii[section] * Math.Sin(phase);
-                }
-                power += cosine * cosine + sine * sine;
+                if (float.IsNaN(samples[section])) continue;
+                double value = samples[section] - mean;
+                double phase = 2.0 * Math.PI * mode * section / samples.Length;
+                cosine += value * Math.Cos(phase);
+                sine += value * Math.Sin(phase);
             }
-            return Math.Sqrt(2.0 * power) / sections;
+            return cosine * cosine + sine * sine;
         }
 
         private static bool OutlineFitsFrame(Vector2[] depth, int size)
