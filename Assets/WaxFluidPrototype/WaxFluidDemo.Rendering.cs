@@ -26,18 +26,23 @@ namespace Sealingwax.Prototype
                 densityRenderer.UseMatteRim = matteRim;
                 densityRenderer.SetFinish(surfaceRenderer.Gloss, surfaceRenderer.Rim, surfaceRenderer.Relief);
                 float spoonStrength = 0f;
-                if (meltingMode && spoonTiltDegrees == 0f)
+                if (meltingMode)
                 {
                     float meltFraction = fluid.Count / (float)WaxBeadMelting.MaximumParticles;
                     // SplatParticle と NormalizeVoxel が同じ重みで粒子密度から水平な液面へ移行する。
                     float melted = Mathf.InverseLerp(0.50f, 0.80f, meltFraction);
                     float warm = Mathf.InverseLerp(fluid.MeltingTemperature,
                         fluid.MeltingTemperature + 5f, beadMelting.Temperature);
-                    spoonStrength = Mathf.SmoothStep(0f, 1f, Mathf.Min(melted, warm));
+                    spoonStrength = Mathf.SmoothStep(0f, 1f, Mathf.Min(melted, warm)) * SpoonSurfaceTiltWeight(spoonTiltDegrees);
                 }
-                Vector3 spoonFloor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * WaxFluidSimulation.SpoonBaseHeight);
-                densityRenderer.SetLevelSpoon(spoonFloor, spoonStrength);
+                densityRenderer.SetSpoonSurfaceStrength(spoonStrength);
             }
+        }
+
+        internal static float SpoonSurfaceTiltWeight(float tiltDegrees)
+        {
+            // Full through 45°, easing to zero at 75° as wax flows over the lip.
+            return Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(45f, MaxSpoonTiltDegrees, tiltDegrees));
         }
 
         private void UpdateImprintPresentation()
