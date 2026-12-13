@@ -27,9 +27,10 @@ namespace Sealingwax.Prototype
         internal const float DefaultStirringSpeed = 2.25f;
         private const float MaximumStirringSpeed = 6f;
 
-        // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
+        // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は遅い。
         internal const float DefaultPressSpeed = 22f;
         private static readonly float[] PressSpeeds = { 5f, DefaultPressSpeed, 50f };
+        private const int DefaultPressSpeedIndex = 0;
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
         // 比較試験は先頭の隙間を使用し、通常の押印は 1.8 mm から始める。
@@ -129,7 +130,7 @@ namespace Sealingwax.Prototype
         private float pressStartOffset;
         private int lastStampTiltFrame = -1;
         private int lastStampOffsetFrame = -1;
-        private int pressSpeedIndex = 1;
+        private int pressSpeedIndex = DefaultPressSpeedIndex;
         private readonly int releaseSpeedIndex = 1; // ヘッドを上げる速さは 22 mm/s に固定。
         private int grooveWidthIndex;
         private int gapIndex = 1;
