@@ -98,6 +98,14 @@ namespace Sealingwax.Prototype
             SummarizeThermalState(Count);
         }
 
+        // Call immediately after a synchronous thermal summary, before stepping the solver again.
+        internal void ReadParticleSnapshot(Vector4[] positions, Vector4[] thermal)
+        {
+            if (Count == 0) return;
+            Positions.GetData(positions, 0, 0, Count);
+            System.Array.Copy(thermalReadback, thermal, Count);
+        }
+
         // For trial snapshots and diagnostics only. Solver steps read the GPU buffer directly.
         internal float ReadBaseTemperature()
         {

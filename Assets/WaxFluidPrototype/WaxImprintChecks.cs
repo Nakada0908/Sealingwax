@@ -287,13 +287,31 @@ namespace Sealingwax.Prototype
                 Require(density.Error == null, density.Error);
                 density.EnableDepthCapture();
                 var directions = RimOutlineDirections();
+                var positions = new Vector4[fluid.Capacity];
+                var thermal = new Vector4[fluid.Capacity];
+                float grooveHalfWidth = fluid.GrooveWidth * 0.5f;
                 Debug.Log(MeasureStages());
 
                 string MeasureStages()
                 {
                     var log = new StringBuilder("[09-9] 診断のみ（合否なし）。注ぎ・押し出しで生じたうねりと冷却待ち中の増加を比較。");
+                    // Azimuth is 0° at +X (spout side) and increases toward +Z. The centered groove
+                    // spans |X| < GrooveWidth / 2, so its ends lie at 90° and 270°.
+                    log.AppendLine().Append("方位 0°=+X（注ぎ口側）、90°=+Z、溝端=90°/270°。半径・高さ・差分=mm、Δpress=押印直後との差。")
+                        .AppendLine().Append(FormattableString.Invariant($"Δ=粒子中心−描画（生値）。固化=粒子数/固化率/平均℃、溝=|x|<{grooveHalfWidth:0.##}mm。"));
+                    fluid.ReadThermalSummary(measureHeadContact: true);
+                    var (pourRms, _, _, pourRadii) = Capture();
                     log.AppendLine().Append(FormattableString.Invariant(
-                        $"注ぎ完了（トレイ） RMS {Mm(Capture().rms)} 平均 {fluid.Temperature:F1}℃（{fluid.Count}粒子）"));
+                        $"注ぎ完了（トレイ） RMS {Mm(pourRms)} 平均 {fluid.Temperature:F1}℃（{fluid.Count}粒子）"));
+                    // Save the pour diagnostics now and print them once the press baseline is known.
+                    var pourParticles = new StringBuilder();
+                    AppendParticleRimDiagnostics(pourParticles, positions, thermal, fluid.Count, pourRadii, grooveHalfWidth, pourComplete: true);
+
+                    void AppendPourDiagnostics(float[] baseline)
+                    {
+                        AppendRenderedRimDiagnostics(log, pourRadii, baseline);
+                        log.Append(pourParticles);
+                    }
 
                     // Like 24, use the normal two-stage descent from PR #90, including the final 2 mm.
                     // 09-8's short, pinned 22 mm/s stroke is specific to its comparison fixture.
@@ -307,7 +325,10 @@ namespace Sealingwax.Prototype
                         float candidate = Mathf.MoveTowards(height, gap, speed * dt);
                         height = fluid.Step(true, candidate, 0f);
                         if (height > candidate)
+                        {
+                            AppendPourDiagnostics(null);
                             return log.AppendLine().Append("所見 未計測（固化蝋でヘッドが止まり、押し切りに未到達）").ToString();
+                        }
                     }
 
                     // Poll the actual solid fractions each solver step. Capture the first observation at
@@ -317,6 +338,7 @@ namespace Sealingwax.Prototype
                     int nextThreshold = 0;
                     int waitSteps = 0;
                     double pressRms = double.NaN, peakRms = double.NegativeInfinity;
+                    float[] pressRadii = null;
                     (double rms, int size, Vector2[] depth) beforeLift;
                     while (true)
                     {
@@ -332,15 +354,22 @@ namespace Sealingwax.Prototype
                         if (phase.Length > 0)
                         {
                             var frame = Capture();
-                            if (waitSteps == 0) pressRms = frame.rms;
+                            if (waitSteps == 0)
+                            {
+                                pressRms = frame.rms;
+                                pressRadii = frame.radii;
+                                AppendPourDiagnostics(pressRadii);
+                            }
                             peakRms = Math.Max(peakRms, frame.rms);
                             string contact = fluid.HeadContactSolidFraction?.ToString("0.0%", CultureInfo.InvariantCulture) ?? "NA";
                             log.AppendLine().Append(FormattableString.Invariant($"{phase} {waitSteps * dt:F2}s RMS {Mm(frame.rms)}"))
                                 .Append(FormattableString.Invariant($" 平均 {fluid.Temperature:F1}℃ SolidFraction={fluid.SolidFraction:0.0%}"))
                                 .Append($" HeadContactSolidFraction={contact}");
+                            AppendRenderedRimDiagnostics(log, frame.radii, pressRadii);
+                            AppendParticleRimDiagnostics(log, positions, thermal, fluid.Count, frame.radii, grooveHalfWidth);
                             if (release)
                             {
-                                beforeLift = frame;
+                                beforeLift = (frame.rms, frame.size, frame.depth);
                                 break;
                             }
                         }
@@ -355,10 +384,13 @@ namespace Sealingwax.Prototype
                         height = Mathf.MoveTowards(height, raisedHeight, WaxFluidDemo.DefaultPressSpeed * dt);
                         fluid.Step(height < raisedHeight, height, 0f, releasing: true);
                     }
+                    fluid.ReadThermalSummary(measureHeadContact: true);
                     var raised = Capture();
                     string liftChange = beforeLift.size != raised.size || double.IsNaN(beforeLift.rms) || double.IsNaN(raised.rms)
                         ? "比較不可" : $"{CountSilhouetteChanges(beforeLift.depth, raised.depth)}画素";
                     log.AppendLine().Append($"ヘッド上昇後 RMS {Mm(raised.rms)} 輪郭差 {liftChange}");
+                    AppendRenderedRimDiagnostics(log, raised.radii, pressRadii);
+                    AppendParticleRimDiagnostics(log, positions, thermal, fluid.Count, raised.radii, grooveHalfWidth);
 
                     // Use the half-pixel radial sampling step for the descriptive verdict.
                     double resolution = halfSize / beforeLift.size;
@@ -372,15 +404,15 @@ namespace Sealingwax.Prototype
                     return log.AppendLine().Append($"所見 {atPress}／{atWait}（待機中の最大増分 {Mm(growth)}）").ToString();
                 }
 
-                (double rms, int size, Vector2[] depth) Capture()
+                (double rms, int size, Vector2[] depth, float[] radii) Capture()
                 {
+                    fluid.ReadParticleSnapshot(positions, thermal);
                     var depth = ReadImprintDepth(camera, request, density, "09-9", out int depthSize).ToArray();
                     // Keep the groove-end azimuths, as in 09-8's outline check. The Fourier modes
                     // use uniform samples around the whole outline. Any groove-end cut-ins count as silhouette.
-                    double rms = OutlineFitsFrame(depth, depthSize)
-                        ? OutlineLobeRms(ReadOutlineRadii(depth, depthSize, halfSize, directions, innerRadius: 2.5f))
-                        : double.NaN;
-                    return (rms, depthSize, depth);
+                    var radii = OutlineFitsFrame(depth, depthSize)
+                        ? ReadOutlineRadii(depth, depthSize, halfSize, directions, innerRadius: 2.5f) : null;
+                    return (radii != null ? OutlineLobeRms(radii) : double.NaN, depthSize, depth, radii);
                 }
 
                 string Mm(double value) => double.IsNaN(value) ? "NA" : FormattableString.Invariant($"{value:F4}mm");
@@ -390,6 +422,133 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);
             }
+        }
+
+        private static void AppendRenderedRimDiagnostics(StringBuilder log, float[] radii, float[] pressRadii)
+        {
+            log.AppendLine().Append("描画 A0–8=");
+            if (radii == null || Array.IndexOf(radii, 0f) >= 0)
+            {
+                log.Append("NA R[min,max]=NA Δpress[min,max]=NA");
+                return;
+            }
+
+            for (int mode = 0; mode <= 8; mode++)
+            {
+                double cosine = 0.0, sine = 0.0;
+                for (int section = 0; section < radii.Length; section++)
+                {
+                    double phase = 2.0 * Math.PI * mode * section / radii.Length;
+                    cosine += radii[section] * Math.Cos(phase);
+                    sine += radii[section] * Math.Sin(phase);
+                }
+                double amplitude = mode == 0 ? cosine : 2.0 * Math.Sqrt(cosine * cosine + sine * sine);
+                if (mode > 0) log.Append('/');
+                log.Append((amplitude / radii.Length).ToString("F4", CultureInfo.InvariantCulture));
+            }
+
+            int minRadius = 0, maxRadius = 0, minDelta = 0, maxDelta = 0;
+            bool hasBaseline = pressRadii != null && Array.IndexOf(pressRadii, 0f) < 0;
+            for (int section = 1; section < radii.Length; section++)
+            {
+                if (radii[section] < radii[minRadius]) minRadius = section;
+                if (radii[section] > radii[maxRadius]) maxRadius = section;
+                if (!hasBaseline) continue;
+                if (Delta(section) < Delta(minDelta)) minDelta = section;
+                if (Delta(section) > Delta(maxDelta)) maxDelta = section;
+            }
+            log.Append(FormattableString.Invariant($" R[min,max]={radii[minRadius]:F4}@{RimAzimuth(minRadius)}/{radii[maxRadius]:F4}@{RimAzimuth(maxRadius)} Δpress[min,max]="));
+            log.Append(hasBaseline ? $"{SignedRimRadiusAt(Delta(minDelta), minDelta)}/{SignedRimRadiusAt(Delta(maxDelta), maxDelta)}" : "NA");
+
+            float Delta(int section) => radii[section] - pressRadii[section];
+        }
+
+        private static void AppendParticleRimDiagnostics(StringBuilder log, Vector4[] positions, Vector4[] thermal,
+            int count, float[] renderedRadii, float grooveHalfWidth, bool pourComplete = false)
+        {
+            var radii = new float[RimOutlineSections];
+            RimThermalRegion interior = default, middle = default, rim = default;
+            RimThermalRegion bottom = default, midHeight = default, top = default;
+            RimThermalRegion groove = default, outsideGroove = default;
+            // The pour pool is about 3 mm thick. Once pressed, split the 1.8 mm gap in half.
+            float bottomHeight = pourComplete ? 1f : WaxFluidSimulation.RimPressGap * 0.5f;
+            for (int i = 0; i < count; i++)
+            {
+                Vector4 state = thermal[i];
+                if (state.y < 0.5f) continue;
+                Vector4 position = positions[i];
+                float radius = Mathf.Sqrt(position.x * position.x + position.z * position.z);
+                // Round atan2 to the nearest 09-9 outline direction about world XZ (0,0).
+                double turns = Math.Atan2(position.z, position.x) / (2.0 * Math.PI);
+                int section = (int)Math.Floor((turns + 1.0) * radii.Length + 0.5) % radii.Length;
+                radii[section] = Mathf.Max(radii[section], radius);
+
+                if (radius <= 6f) interior.Add(state);
+                else if (radius <= 10f) middle.Add(state);
+                else rim.Add(state);
+
+                if (position.y < bottomHeight) bottom.Add(state);
+                else if (pourComplete && position.y < 2f) midHeight.Add(state);
+                else top.Add(state);
+
+                if (Mathf.Abs(position.x) < grooveHalfWidth) groove.Add(state);
+                else outsideGroove.Add(state);
+            }
+
+            // The rendered 0.5-density contour sits roughly one particle radius beyond the raw
+            // centres (~0.44 mm visual, ~0.355 mm collision). Compare stage changes using raw radii.
+            double total = 0.0, deltaTotal = 0.0, deltaPower = 0.0, peakDelta = 0.0;
+            int occupied = 0, paired = 0, peakSection = 0;
+            for (int section = 0; section < radii.Length; section++)
+            {
+                if (radii[section] == 0f) continue;
+                total += radii[section];
+                occupied++;
+                if (renderedRadii == null || renderedRadii[section] == 0f) continue;
+                double delta = (double)radii[section] - renderedRadii[section];
+                deltaTotal += delta;
+                deltaPower += delta * delta;
+                if (paired == 0 || Math.Abs(delta) > Math.Abs(peakDelta))
+                {
+                    peakDelta = delta;
+                    peakSection = section;
+                }
+                paired++;
+            }
+
+            // Empty sectors have no measured radius. The DFT requires a complete set of samples.
+            string mean = occupied == 0 ? "NA" : (total / occupied).ToString("F4", CultureInfo.InvariantCulture);
+            double rms = OutlineLobeRms(radii);
+            string rmsText = double.IsNaN(rms) ? "NA" : rms.ToString("F4", CultureInfo.InvariantCulture);
+            log.AppendLine().Append($"粒子 Rmean={mean} RMS3–8={rmsText} bins={occupied}/{radii.Length} pairs={paired}");
+            log.Append(paired == 0 ? " Δmean=NA ΔRMS=NA Δpeak=NA"
+                : FormattableString.Invariant($" Δmean={deltaTotal / paired:+0.0000;-0.0000;0.0000} ΔRMS={Math.Sqrt(deltaPower / paired):F4} Δpeak={SignedRimRadiusAt(peakDelta, peakSection)}"));
+            log.AppendLine().Append($"固化 r≤6={interior} 6<r≤10={middle} r>10={rim}")
+                .AppendLine().Append(pourComplete ? $"固化 y<1={bottom} 1≤y<2={midHeight} y≥2={top}"
+                    : $"固化 y<0.9={bottom} y≥0.9={top}")
+                .AppendLine().Append($"固化 溝={groove} 溝外={outsideGroove}");
+        }
+
+        private static string RimAzimuth(int section) =>
+            FormattableString.Invariant($"{section * (360.0 / RimOutlineSections):F1}°");
+
+        private static string SignedRimRadiusAt(double value, int section) =>
+            FormattableString.Invariant($"{value:+0.0000;-0.0000;0.0000}@{RimAzimuth(section)}");
+
+        private struct RimThermalRegion
+        {
+            private int count, solid;
+            private double temperature;
+
+            internal void Add(Vector4 state)
+            {
+                count++;
+                if (state.z > 0.5f) solid++;
+                temperature += state.x;
+            }
+
+            public override string ToString() => count == 0 ? "0/NA/NA"
+                : FormattableString.Invariant($"{count}/{solid / (double)count:0.0%}/{temperature / count:F1}");
         }
 
         private static WaxImprintProfile PressAndRelease(WaxFluidSimulation fluid)
