@@ -236,6 +236,162 @@ namespace Sealingwax.Prototype
             ReportRenderedRelief(fluid, particles, checkRim: true);
         }
 
+        [MenuItem("シーリングワックス/検証/09-9 ふちのうねりの発生段階")]
+        public static void RunRimOutlineStages()
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
+                "09-9 の計測には Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "スプーンのシェーダーが見つかりません。");
+
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            // Reuse the 15 pour setup. The prearranged 09-8 block cannot measure waviness from pouring.
+            using (var stage = new WaxMeltingStage(null, lit, fluid))
+                WaxThermalChecks.PrepareSpoonPour(fluid, stage, WaxKind.Tenacious);
+            const float dt = WaxFluidSimulation.StepSeconds;
+            const float raisedHeight = WaxFluidDemo.RaisedStampHeight;
+            float tilt = 0f;
+            for (int step = 1; step <= Mathf.RoundToInt(4f / dt); step++)
+            {
+                if (tilt < 75f)
+                {
+                    tilt = Mathf.Min(75f, 80f * (step * dt));
+                    fluid.SetSpoonPose(tilt, 0f);
+                }
+                fluid.Step(false, raisedHeight, 0f);
+            }
+            Require(fluid.CapturePouredWax(), "[09-9] トレイに注いだ蝋がありません。");
+            // Use the normal handoff to the press. It keeps the poured positions, velocity and heat.
+            fluid.Reset();
+
+            const float halfSize = 35f;
+            const int size = 896; // Same pixel pitch as 09-8, with space for the full tray pour.
+            var cameraObject = new GameObject("09-9 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32);
+            try
+            {
+                var camera = cameraObject.GetComponent<Camera>();
+                var request = ConfigureImprintCamera(camera, target, halfSize, cameraY: 50f);
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-9 の検証カメラを URP で描画できません。");
+                // Use one density renderer setup across the pour, press, wait and lift.
+                // Leave the press-specific rendering effects off so the capture tracks the wax itself.
+                using var density = new WaxDensityFieldRenderer(camera, fluid)
+                {
+                    Enabled = true,
+                    BlurRadius = WaxDensityFieldRenderer.RimProfileBlurRadius,
+                    UseMatteRim = false
+                };
+                Require(density.Error == null, density.Error);
+                density.EnableDepthCapture();
+                var directions = RimOutlineDirections();
+                Debug.Log(MeasureStages());
+
+                string MeasureStages()
+                {
+                    var log = new StringBuilder("[09-9] 診断のみ（合否なし）。注ぎ・押し出しで生じたうねりと冷却待ち中の増加を比較。");
+                    log.AppendLine().Append(FormattableString.Invariant(
+                        $"注ぎ完了（トレイ） RMS {Mm(Capture().rms)} 平均 {fluid.Temperature:F1}℃（{fluid.Count}粒子）"));
+
+                    // Like 24, use the normal two-stage descent from PR #90, including the final 2 mm.
+                    // 09-8's short, pinned 22 mm/s stroke is specific to its comparison fixture.
+                    // The centered, level fixture leaves the user's rim bounds for offset presses untested.
+                    const float gap = WaxFluidSimulation.RimPressGap;
+                    float height = raisedHeight;
+                    fluid.ReadPressStart(0f, 0f);
+                    while (height > gap)
+                    {
+                        float speed = WaxFluidDemo.PressApproachSpeed(height, gap, WaxFluidDemo.DefaultPressSpeed);
+                        float candidate = Mathf.MoveTowards(height, gap, speed * dt);
+                        height = fluid.Step(true, candidate, 0f);
+                        if (height > candidate)
+                            return log.AppendLine().Append("所見 未計測（固化蝋でヘッドが止まり、押し切りに未到達）").ToString();
+                    }
+
+                    // Poll the actual solid fractions each solver step. Capture the first observation at
+                    // or above each threshold and lift as soon as the usual head-contact rule allows it.
+                    // Several thresholds reached in the same step share one capture and label.
+                    var thresholds = new[] { 0.25f, 0.50f, 0.75f, fluid.HeadReleaseSolidFraction };
+                    int nextThreshold = 0;
+                    int waitSteps = 0;
+                    double pressRms = double.NaN, peakRms = double.NegativeInfinity;
+                    (double rms, int size, Vector2[] depth) beforeLift;
+                    while (true)
+                    {
+                        fluid.ReadThermalSummary(measureHeadContact: true);
+                        string phase = waitSteps == 0 ? "押印直後・待機開始" : "";
+                        while (nextThreshold < thresholds.Length && fluid.SolidFraction >= thresholds[nextThreshold])
+                        {
+                            phase += (phase.Length == 0 ? "待機 " : "・")
+                                + thresholds[nextThreshold++].ToString("0%", CultureInfo.InvariantCulture);
+                        }
+                        bool release = fluid.CanReleaseHead;
+                        if (release) phase += phase.Length == 0 ? "離型直前" : "・離型直前";
+                        if (phase.Length > 0)
+                        {
+                            var frame = Capture();
+                            if (waitSteps == 0) pressRms = frame.rms;
+                            peakRms = Math.Max(peakRms, frame.rms);
+                            string contact = fluid.HeadContactSolidFraction?.ToString("0.0%", CultureInfo.InvariantCulture) ?? "NA";
+                            log.AppendLine().Append(FormattableString.Invariant($"{phase} {waitSteps * dt:F2}s RMS {Mm(frame.rms)}"))
+                                .Append(FormattableString.Invariant($" 平均 {fluid.Temperature:F1}℃ SolidFraction={fluid.SolidFraction:0.0%}"))
+                                .Append($" HeadContactSolidFraction={contact}");
+                            if (release)
+                            {
+                                beforeLift = frame;
+                                break;
+                            }
+                        }
+                        if (waitSteps >= WaxHeadReleaseChecks.MaximumWaitSteps)
+                            return log.AppendLine().Append("所見 未計測（40秒で離型条件に未到達）").ToString();
+                        fluid.Step(true, gap, 0f);
+                        waitSteps++;
+                    }
+
+                    while (height < raisedHeight)
+                    {
+                        height = Mathf.MoveTowards(height, raisedHeight, WaxFluidDemo.DefaultPressSpeed * dt);
+                        fluid.Step(height < raisedHeight, height, 0f, releasing: true);
+                    }
+                    var raised = Capture();
+                    string liftChange = beforeLift.size != raised.size || double.IsNaN(beforeLift.rms) || double.IsNaN(raised.rms)
+                        ? "比較不可" : $"{CountSilhouetteChanges(beforeLift.depth, raised.depth)}画素";
+                    log.AppendLine().Append($"ヘッド上昇後 RMS {Mm(raised.rms)} 輪郭差 {liftChange}");
+
+                    // Use the half-pixel radial sampling step for the descriptive verdict.
+                    double resolution = halfSize / beforeLift.size;
+                    double growth = peakRms - pressRms;
+                    string atPress = double.IsNaN(pressRms) ? "押印直後の輪郭欠測"
+                        : pressRms > resolution ? "押印直後にうねりあり（注ぎ＋押し出しの段階）"
+                        : "押印直後のうねりは計測刻み以内";
+                    string atWait = waitSteps == 0 ? "押し切り時点で離型条件に到達"
+                        : double.IsNaN(growth) ? "待機中の増加を比較できず"
+                        : growth > resolution ? "冷却待ち中に増加" : "冷却待ち中の増加は計測刻み以内";
+                    return log.AppendLine().Append($"所見 {atPress}／{atWait}（待機中の最大増分 {Mm(growth)}）").ToString();
+                }
+
+                (double rms, int size, Vector2[] depth) Capture()
+                {
+                    var depth = ReadImprintDepth(camera, request, density, "09-9", out int depthSize).ToArray();
+                    // Keep the groove-end azimuths, as in 09-8's outline check. The Fourier modes
+                    // use uniform samples around the whole outline. Any groove-end cut-ins count as silhouette.
+                    double rms = OutlineFitsFrame(depth, depthSize)
+                        ? OutlineLobeRms(ReadOutlineRadii(depth, depthSize, halfSize, directions, innerRadius: 2.5f))
+                        : double.NaN;
+                    return (rms, depthSize, depth);
+                }
+
+                string Mm(double value) => double.IsNaN(value) ? "NA" : FormattableString.Invariant($"{value:F4}mm");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
         private static WaxImprintProfile PressAndRelease(WaxFluidSimulation fluid)
         {
             fluid.ResetTrappedAirTrial(false);
@@ -340,20 +496,7 @@ namespace Sealingwax.Prototype
             try
             {
                 var camera = cameraObject.GetComponent<Camera>();
-                camera.enabled = false;
-                camera.orthographic = true;
-                camera.orthographicSize = halfSize;
-                camera.nearClipPlane = 0.1f;
-                camera.farClipPlane = 100f;
-                camera.cullingMask = 0;
-                camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.allowHDR = false;
-                camera.allowMSAA = false;
-                camera.transform.SetPositionAndRotation(Vector3.up * cameraY, Quaternion.Euler(90f, 0f, 0f));
-                camera.targetTexture = target;
-                camera.GetUniversalAdditionalCameraData();
-
-                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                var request = ConfigureImprintCamera(camera, target, halfSize, cameraY);
                 if (checkRim)
                 {
                     Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-8 の検証カメラを URP で描画できません。");
@@ -456,6 +599,24 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);
             }
+        }
+
+        private static UniversalRenderPipeline.SingleCameraRequest ConfigureImprintCamera(
+            Camera camera, RenderTexture target, float halfSize, float cameraY)
+        {
+            camera.enabled = false;
+            camera.orthographic = true;
+            camera.orthographicSize = halfSize;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 100f;
+            camera.cullingMask = 0;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.allowHDR = false;
+            camera.allowMSAA = false;
+            camera.transform.SetPositionAndRotation(Vector3.up * cameraY, Quaternion.Euler(90f, 0f, 0f));
+            camera.targetTexture = target;
+            camera.GetUniversalAdditionalCameraData();
+            return new UniversalRenderPipeline.SingleCameraRequest { destination = target };
         }
 
         private static void ComparePressedSurface(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
@@ -588,7 +749,7 @@ namespace Sealingwax.Prototype
         private static void ComparePressedRim(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
             WaxFluidSimulation fluid, float halfSize, float cameraY, WaxImprintProfile particles)
         {
-            const int sections = 256;
+            const int sections = RimOutlineSections;
             const int minimumSamples = 100;
             const double maximumRmsRatio = 0.95;
             const float reliefTolerance = 0.05f; // Same mean, peak and width tolerances as 09-7.
@@ -608,16 +769,8 @@ namespace Sealingwax.Prototype
             var after = Capture("D", defaultRadius, true);
             int size = density.CapturedDepth.height;
             float pixelSize = 2f * halfSize / size;
-            for (int i = 0; i < size; i++)
-                Require(before.depth[i].x <= 0f && before.depth[(size - 1) * size + i].x <= 0f
-                    && before.depth[i * size].x <= 0f && before.depth[i * size + size - 1].x <= 0f,
-                    "[09-8] 検証カメラにふちの全周が収まっていません。");
-            var directions = new Vector2[sections];
-            for (int section = 0; section < sections; section++)
-            {
-                float angle = 2f * Mathf.PI * section / sections;
-                directions[section] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            }
+            Require(OutlineFitsFrame(before.depth, size), "[09-8] 検証カメラにふちの全周が収まっていません。");
+            var directions = RimOutlineDirections();
 
             // Use the baseline edge for all height samples so the sampled ring stays fixed.
             var referenceRadii = OutlineRadii(before.depth);
@@ -695,43 +848,7 @@ namespace Sealingwax.Prototype
 
             Vector2 ToTexel(Vector2 world) => world / pixelSize + Vector2.one * (0.5f * size - 0.5f);
 
-            float[] OutlineRadii(Vector2[] depth)
-            {
-                var radii = new float[sections];
-                for (int section = 0; section < sections; section++)
-                {
-                    Vector2 direction = directions[section];
-                    float far = (halfSize - pixelSize) / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
-                    for (float radius = far; radius > insets[^1]; radius -= 0.5f * pixelSize)
-                    {
-                        Vector2 texel = ToTexel(direction * radius);
-                        int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
-                        if (depth[z * size + x].x <= 0f) continue;
-                        radii[section] = radius;
-                        break;
-                    }
-                }
-                return radii;
-            }
-
-            double OutlineLobeRms(float[] radii)
-            {
-                if (Array.IndexOf(radii, 0f) >= 0) return double.NaN;
-                // Use modes 3–8 to omit the mean and the first two angular modes.
-                double power = 0.0;
-                for (int mode = 3; mode <= 8; mode++)
-                {
-                    double cosine = 0.0, sine = 0.0;
-                    for (int section = 0; section < sections; section++)
-                    {
-                        double phase = 2.0 * Math.PI * mode * section / sections;
-                        cosine += radii[section] * Math.Cos(phase);
-                        sine += radii[section] * Math.Sin(phase);
-                    }
-                    power += cosine * cosine + sine * sine;
-                }
-                return Math.Sqrt(2.0 * power) / sections;
-            }
+            float[] OutlineRadii(Vector2[] depth) => ReadOutlineRadii(depth, size, halfSize, directions, insets[^1]);
 
             float[,] RimHeights(Vector2[] depth)
             {
@@ -766,10 +883,9 @@ namespace Sealingwax.Prototype
                 var heights = RimHeights(frame.depth);
                 var rmsValid = new bool[sections, insets.Length];
                 double squares = 0;
-                int samples = 0, silhouetteChanges = 0;
+                int samples = 0;
                 float maxHeightChange = 0f;
-                for (int index = 0; index < frame.depth.Length; index++)
-                    if ((frame.depth[index].x > 0f) != (before.depth[index].x > 0f)) silhouetteChanges++;
+                int silhouetteChanges = CountSilhouetteChanges(before.depth, frame.depth);
 
                 for (int section = 0; section < sections; section++)
                 for (int track = 0; track < insets.Length; track++)
@@ -803,17 +919,94 @@ namespace Sealingwax.Prototype
                 density.BlurRadius = radius;
                 density.UsePressedRimPolish = polish;
                 Require(density.PressedRimPolishActive == polish, "[09-8] 押印ふち平滑化のオン／オフを切り替えられません。");
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                var depth = density.CapturedDepth;
-                Require(depth != null && depth.width == depth.height, "[09-8] 正方形の描画深度が見つかりません。");
-                var readback = AsyncGPUReadback.Request(depth);
-                readback.WaitForCompletion();
-                Require(!readback.hasError, "[09-8] 描画深度を読み取れません。");
-                NativeArray<Vector2> pixels = readback.GetData<Vector2>();
-                var profile = WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth);
+                var pixels = ReadImprintDepth(camera, request, density, "09-8", out int depthSize);
+                var profile = WaxImprintProfile.ReadSurface(pixels, depthSize, depthSize, halfSize, cameraY, fluid.GrooveWidth);
                 LogSections("09-8", $"{label} 半径 {radius:F3} mm／ふち研磨 {(polish ? "オン" : "オフ")}", particles, profile);
                 return (profile, pixels.ToArray());
             }
+        }
+
+        private const int RimOutlineSections = 256;
+
+        private static Vector2[] RimOutlineDirections()
+        {
+            var directions = new Vector2[RimOutlineSections];
+            for (int section = 0; section < directions.Length; section++)
+            {
+                float angle = 2f * Mathf.PI * section / directions.Length;
+                directions[section] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            }
+            return directions;
+        }
+
+        private static float[] ReadOutlineRadii(Vector2[] depth, int size, float halfSize, Vector2[] directions, float innerRadius)
+        {
+            float pixelSize = 2f * halfSize / size;
+            Vector2 center = Vector2.one * (0.5f * size - 0.5f);
+            var radii = new float[directions.Length];
+            for (int section = 0; section < radii.Length; section++)
+            {
+                Vector2 direction = directions[section];
+                float far = (halfSize - pixelSize) / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                for (float radius = far; radius > innerRadius; radius -= 0.5f * pixelSize)
+                {
+                    Vector2 texel = direction * radius / pixelSize + center;
+                    int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
+                    if (depth[z * size + x].x <= 0f) continue;
+                    radii[section] = radius;
+                    break;
+                }
+            }
+            return radii;
+        }
+
+        private static double OutlineLobeRms(float[] radii)
+        {
+            if (Array.IndexOf(radii, 0f) >= 0) return double.NaN;
+            int sections = radii.Length;
+            // Use modes 3–8 to omit the mean and the first two angular modes.
+            double power = 0.0;
+            for (int mode = 3; mode <= 8; mode++)
+            {
+                double cosine = 0.0, sine = 0.0;
+                for (int section = 0; section < sections; section++)
+                {
+                    double phase = 2.0 * Math.PI * mode * section / sections;
+                    cosine += radii[section] * Math.Cos(phase);
+                    sine += radii[section] * Math.Sin(phase);
+                }
+                power += cosine * cosine + sine * sine;
+            }
+            return Math.Sqrt(2.0 * power) / sections;
+        }
+
+        private static bool OutlineFitsFrame(Vector2[] depth, int size)
+        {
+            for (int i = 0; i < size; i++)
+                if (!(depth[i].x <= 0f && depth[(size - 1) * size + i].x <= 0f
+                    && depth[i * size].x <= 0f && depth[i * size + size - 1].x <= 0f)) return false;
+            return true;
+        }
+
+        private static int CountSilhouetteChanges(Vector2[] before, Vector2[] after)
+        {
+            int changes = 0;
+            for (int i = 0; i < after.Length; i++)
+                if ((before[i].x > 0f) != (after[i].x > 0f)) changes++;
+            return changes;
+        }
+
+        private static NativeArray<Vector2> ReadImprintDepth(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+            WaxDensityFieldRenderer density, string tag, out int size)
+        {
+            RenderPipeline.SubmitRenderRequest(camera, request);
+            var depth = density.CapturedDepth;
+            Require(depth != null && depth.width == depth.height, $"[{tag}] 正方形の描画深度が見つかりません。");
+            size = depth.width;
+            var readback = AsyncGPUReadback.Request(depth);
+            readback.WaitForCompletion();
+            Require(!readback.hasError, $"[{tag}] 描画深度を読み取れません。");
+            return readback.GetData<Vector2>();
         }
     }
 

@@ -313,7 +313,7 @@ namespace Sealingwax.Prototype
             Debug.Log($"[15] {tray} 6種類×6設定の合流と離型判定を確認。広がり・固化時刻・待ち時間は比較用。");
         }
 
-        private static void ObservePress(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
+        internal static float PrepareSpoonPour(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(kind);
@@ -324,7 +324,12 @@ namespace Sealingwax.Prototype
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
                 Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, hot), "比較用の1.5gを準備できません。");
             for (int i = 0; i < Mathf.RoundToInt(1f / Dt); i++) fluid.Step(false, Raised, 0f);
+            return hot;
+        }
 
+        private static void ObservePress(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
+        {
+            float hot = PrepareSpoonPour(fluid, stage, kind);
             float baseBefore = fluid.ReadBaseTemperature();
             Require(baseBefore == WaxThermalModel.DefaultBaseTemperature, "流出前に台の温度が変化しています。");
             // 傾け始めから4秒間。流出群の初固化には飛沫も含め、幅は11-1の主プールだけで測る。
