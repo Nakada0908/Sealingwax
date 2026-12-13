@@ -6,7 +6,11 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
-        private bool HasFinishedImprint => !meltingMode && !DoublePressActive && fullPressAt >= 0f && fluid.ReheatSide == 0;
+        private const float RimFadeStartGap = 3.5f;
+        private const float RimFadeEndGap = 0.5f;
+
+        private bool CanShowImprint => !meltingMode && !DoublePressActive && fluid.ReheatSide == 0;
+        private bool HasFinishedImprint => fullPressAt >= 0f && CanShowImprint;
         private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
 
         private void UpdateTrialPresentation()
@@ -42,7 +46,8 @@ namespace Sealingwax.Prototype
             float? imprintHeight = pressed ? stampHeight : cutImprintHeight;
             float imprintOffset = pressed ? stampOffset : cutImprintOffset ?? stampOffset;
             float imprintTilt = (pressed ? stampTiltDegrees : cutImprintTilt) * Mathf.Deg2Rad;
-            float? polishedHeight = HasFinishedImprint ? imprintHeight : null;
+            bool finished = HasFinishedImprint;
+            float? polishedHeight = finished || (pressed && CanShowImprint) ? imprintHeight : null;
             var details = polishedHeight.HasValue
                 ? new WaxSurfaceDetails(pressWrinkleStrength, imprintOffset, polishedHeight.Value, imprintTilt, fluid.GrooveWidth)
                 : default;
@@ -53,7 +58,16 @@ namespace Sealingwax.Prototype
             densityRenderer.MatteStamp = (pressed || fullPressAt >= 0f) && imprintHeight.HasValue
                 ? new Vector4(imprintOffset, imprintHeight.Value, Mathf.Tan(imprintTilt), WaxFluidSimulation.StampRadius)
                 : Vector4.zero;
-            densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, imprintOffset, fluid.GrooveWidth);
+
+            float rimFade = 0f;
+            if (finished) rimFade = 1f;
+            else if (polishedHeight.HasValue)
+            {
+                // Measure clearance from the final contact plane, using the same tilt as the live head.
+                float gap = stampHeight - MinimumStampHeight(imprintTilt);
+                rimFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
+            }
+            densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, imprintOffset, fluid.GrooveWidth, rimFade);
         }
 
         private void CreateStage()

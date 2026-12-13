@@ -133,6 +133,7 @@ namespace Sealingwax.Prototype
             internal Vector4 PressedSurface { get; set; }
             internal float PressedSurfacePolish { get; set; }
             internal float PressedRimPolish { get; set; }
+            internal float PressedRimBlurRadius { get; set; }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -250,7 +251,7 @@ namespace Sealingwax.Prototype
                     properties.SetVector(Id.SpoonFloor, SpoonFloor);
                 }
                 blurStrength = Mathf.Clamp01(strength);
-                blurRadius = blurStrength > 0f ? Mathf.Clamp(radius, MinBlurRadius, MaxBlurRadius) : 0f;
+                blurRadius = radius;
                 activeBlurKernel = useEdgePreservingBlur && blurStrength > 0f ? bilateralBlurKernel : blurKernel;
                 // Scale the Gaussian exponent. Zero gives unit range weights at every tap.
                 blurRangeScale = Mathf.Clamp01(edgePreservationStrength) * (0.5f / (MinRangeSigma * MinRangeSigma));
@@ -374,9 +375,6 @@ namespace Sealingwax.Prototype
                 internal TextureHandle GlitterVolume;
                 internal int ShaderPass;
             }
-
-            private float ProtectedRimBlurRadius => PressedRimPolish > 0f && blurRadius > RimProfileBlurRadius
-                ? RimProfileBlurRadius : 0f;
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
@@ -751,7 +749,7 @@ namespace Sealingwax.Prototype
                 data.RangeScale = blurRangeScale;
                 data.RimWidth = rimWidth;
                 data.RimStrength = rimStrength;
-                data.RimProfileRadius = ProtectedRimBlurRadius;
+                data.RimProfileRadius = PressedRimBlurRadius;
                 data.PressedSurface = PressedSurface;
                 data.ColorCutoff = ColorCutoff;
                 builder.UseBuffer(grid, AccessFlags.Read);

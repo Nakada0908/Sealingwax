@@ -470,7 +470,7 @@ namespace Sealingwax.Prototype
             };
             Require(density.Error == null, density.Error);
             density.EnableDepthCapture();
-            density.SetPressedSurface(headHeight, 0f, 0f, fluid.GrooveWidth);
+            density.SetPressedSurface(headHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
             var before = Capture(0f);
             var after = Capture(WaxDensityFieldRenderer.DefaultPressedSurfacePolish);
             int size = density.CapturedDepth.height;
@@ -586,7 +586,7 @@ namespace Sealingwax.Prototype
             Require(Mathf.Abs(fluid.GrooveWidth - 3f) < 1e-6f, "[09-8] 検証には幅 3.00 mm の溝が必要です。");
             Require(density.Error == null, density.Error);
             density.EnableDepthCapture();
-            density.SetPressedSurface(WaxFluidDemo.AirTrialEndHeight, 0f, 0f, fluid.GrooveWidth);
+            density.SetPressedSurface(WaxFluidDemo.AirTrialEndHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
             var before = Capture("A", originalRadius, false);
             var widerOnly = Capture("B", defaultRadius, false);
             var originalPolished = Capture("C", originalRadius, true);
@@ -811,49 +811,84 @@ namespace Sealingwax.Prototype
 
         private void CheckFinishedImprintPhases()
         {
+            var properties = new MaterialPropertyBlock();
+            UpdateImprintPresentation();
+            CheckRim("待機中", 0f);
+
             TogglePress();
             stampOffset = 1.25f;
             stampTiltDegrees = 3f;
             float tilt = stampTiltDegrees * Mathf.Deg2Rad;
-            stampHeight = MinimumStampHeight(tilt);
+            float fullHeight = MinimumStampHeight(tilt);
             // The recorded pose can still belong to an earlier press at the full-press endpoint.
-            cutImprintHeight = stampHeight + 1f;
+            cutImprintHeight = fullHeight + 1f;
             cutImprintOffset = -stampOffset;
             cutImprintTilt = -stampTiltDegrees;
+
+            CheckDescent("下降開始", 0f);
+            var descent = new (float gap, float fade)[]
+            {
+                (4f, 0f), (2.75f, 0.15625f), (2f, 0.5f), (1.25f, 0.84375f), (0.5f, 1f), (0.03f, 1f)
+            };
+            foreach (var (gap, fade) in descent)
+            {
+                stampHeight = fullHeight + gap;
+                CheckDescent($"下降中（押し切り面まで {gap:F2} mm）", fade);
+            }
+
             Advance();
             Require(pressed && fullPressAt >= 0f, "[24] 押し切りに到達しませんでした。");
 
-            var expectedPlane = new Vector4(stampOffset, stampHeight, Mathf.Tan(tilt), fluid.GrooveWidth * 0.5f);
-            var properties = new MaterialPropertyBlock();
-            CheckPhase("押印中", released: false);
+            Vector4 finishedPlane = LivePlane();
+            CheckPhase("押印中", finishedPlane, 1f, finished: true, released: false);
 
             TogglePress();
             // The head can move horizontally and tilt independently of the recorded imprint.
             stampOffset += 1f;
             stampTiltDegrees = 0f;
             Advance();
-            Require(releasing && stampHeight > expectedPlane.y, "[24] ヘッドの上昇を確認できませんでした。");
-            CheckPhase("上昇中", released: false);
+            Require(releasing && stampHeight > finishedPlane.y, "[24] ヘッドの上昇を確認できませんでした。");
+            CheckPhase("上昇中", finishedPlane, 1f, finished: true, released: false);
 
             float travel = PressSpeeds[releaseSpeedIndex] * WaxFluidSimulation.StepSeconds;
             int steps = Mathf.CeilToInt((RaisedStampHeight - stampHeight) / travel) + 1;
             for (int step = 0; step < steps && releasing; step++) Advance();
             Require(!releasing && stampHeight == RaisedStampHeight, "[24] ヘッドが待機位置に戻りませんでした。");
-            CheckPhase("上昇後", released: true);
-            Debug.Log("[24] PASS 全段階で面研磨・ふち研磨・表面詳細が有効で、押印面の姿勢が一致しました。");
+            CheckPhase("上昇後", finishedPlane, 1f, finished: true, released: true);
+            Debug.Log("[24] PASS 下降中にふち研磨とぼかし半径が滑らかに変化し、押し切り後は完成時の効果と押印面の姿勢が維持されました。");
 
-            void CheckPhase(string phase, bool released)
+            Vector4 LivePlane() => new(stampOffset, stampHeight, Mathf.Tan(tilt), fluid.GrooveWidth * 0.5f);
+
+            void CheckDescent(string phase, float fade)
+            {
+                Require(pressed && fullPressAt < 0f && stampHeight > fullHeight, $"[24] {phase}のヘッドが下降中の状態にありません。");
+                CheckPhase(phase, LivePlane(), fade, finished: false, released: false);
+            }
+
+            void CheckPhase(string phase, Vector4 expectedPlane, float fade, bool finished, bool released)
             {
                 UpdateImprintPresentation();
-                Require(densityRenderer.PressedSurfacePolishActive && densityRenderer.PressedRimPolishActive,
-                    $"[24] {phase}に面研磨またはふち研磨が無効です。");
+                Require(densityRenderer.PressedSurfacePolishActive, $"[24] {phase}に面研磨が無効です。");
+                CheckRim(phase, fade);
                 Same(expectedPlane, densityRenderer.PressedSurfacePlane, $"[24] {phase}の研磨面の姿勢が異なります。");
                 Require(!densityRenderer.Details.Equals(default(WaxSurfaceDetails))
                     && densityRenderer.Details.Equals(surfaceRenderer.Details), $"[24] {phase}の表面詳細が正しく設定されていません。");
                 densityRenderer.Details.ApplyTo(properties);
                 Same(expectedPlane, properties.GetVector("_WaxImprint"), $"[24] {phase}の表面詳細に使う押印面の姿勢が異なります。");
+                Require(HasFinishedImprint == finished, $"[24] {phase}の完成表示の条件が異なります。");
                 Require(HasReleasedImprint == released, $"[24] {phase}の離型後診断の条件が異なります。");
-                Debug.Log($"[24] {phase}：面研磨・ふち研磨オン、表面詳細あり、高さ {expectedPlane.y:F3} mm、位置 {expectedPlane.x:F3} mm。");
+            }
+
+            void CheckRim(string phase, float fade)
+            {
+                float weight = densityRenderer.PressedRimPolishWeight;
+                float radius = densityRenderer.PressedRimBlurRadius;
+                float expectedRadius = Mathf.Lerp(WaxDensityFieldRenderer.DefaultBlurRadius, WaxDensityFieldRenderer.RimProfileBlurRadius, fade);
+                Require(densityRenderer.PressedRimPolishActive == (fade > 0f) && Mathf.Abs(weight - fade) < 1e-5f,
+                    $"[24] {phase}のふち研磨の重みは {fade:F5} のはずですが {weight:F5} でした。");
+                Require(Mathf.Abs(radius - expectedRadius) < 1e-5f,
+                    $"[24] {phase}のふちのぼかし半径は {expectedRadius:F5} mm のはずですが {radius:F5} mm でした。");
+                Debug.Log($"[24] {phase}：ふち研磨の重み {weight:F3}、ふちのぼかし半径 {radius:F3} mm。");
             }
         }
     }

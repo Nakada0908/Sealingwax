@@ -37,6 +37,7 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cutGlitterUnits;
         private Vector4 spoonFloor;
         private Vector4 pressedSurface;
+        private float pressedRimFade;
         private (float gloss, float rim, float relief)? finish;
 
         internal bool Enabled { get; set; }
@@ -64,13 +65,25 @@ namespace Sealingwax.Prototype
         internal float RimWidth { get; set; } = DefaultRimWidth;
         internal float RimStrength { get; set; } = DefaultRimStrength;
         internal bool UsePressedRimPolish { get; set; } = true;
-        internal bool PressedRimPolishActive => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
+        internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
+        internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
-            && BlurStrength > 0f;
+            && BlurStrength > 0f ? Mathf.Clamp01(RimStrength) * pressedRimFade : 0f;
+        internal float PressedRimBlurRadius
+        {
+            get
+            {
+                float radius = EffectiveBlurRadius;
+                return PressedRimPolishActive
+                    ? Mathf.Lerp(radius, Mathf.Min(radius, RimProfileBlurRadius), pressedRimFade)
+                    : radius;
+            }
+        }
         internal float PressedSurfacePolish { get; set; } = DefaultPressedSurfacePolish;
         internal bool PressedSurfacePolishActive => pressedSurface.w > 0f && cutParticleCount == 0
             && PressedSurfacePolish > 0f;
         internal string Error { get; }
+        private float EffectiveBlurRadius => BlurStrength > 0f ? Mathf.Clamp(BlurRadius, MinBlurRadius, MaxBlurRadius) : 0f;
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
         {
@@ -125,11 +138,12 @@ namespace Sealingwax.Prototype
             spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
         }
 
-        internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth)
+        internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
             pressedSurface = height.HasValue
                 ? new Vector4(offset, height.Value, Mathf.Tan(tilt), 0.5f * grooveWidth)
                 : Vector4.zero;
+            pressedRimFade = Mathf.Clamp01(rimFade);
         }
 
         internal void ClearSurfaceCoatings()
@@ -170,8 +184,9 @@ namespace Sealingwax.Prototype
             pass.SetSpoonContact(fluid.SpoonActive && !showingCutParticles, fluid.SpoonToWorld);
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
-            pass.PressedRimPolish = PressedRimPolishActive ? Mathf.Clamp01(RimStrength) : 0f;
-            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, BlurRadius, BlurStrength,
+            pass.PressedRimPolish = PressedRimPolishWeight;
+            pass.PressedRimBlurRadius = PressedRimBlurRadius;
+            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
         }

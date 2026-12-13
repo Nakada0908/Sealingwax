@@ -680,18 +680,19 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
     float radius = _BlurRadius;
     float pressedBlend = 0.0;
     bool smoothPressed = _BlurAxis.y > 0.0 && _PressedSurface.w > 0.0;
+    bool narrowRim = _RimProfileRadius < _BlurRadius;
     [branch]
-    if (_RimProfileRadius > 0.0 || smoothPressed)
+    if (narrowRim || smoothPressed)
     {
         float4 grid = _WaxGrid[0];
         float localX = StampLocalX(voxel.x + 0.5, grid);
         float grooveInset = abs(localX) - _PressedSurface.w;
         float rimInterior = smoothstep(RimBlurGuard, RimBlurGuard + RimBlurFeather, distance * grid.w);
         float grooveGuard = GrooveProfileGuard + ShoulderFeather;
-        if (_RimProfileRadius > 0.0)
+        if (narrowRim)
             radius = lerp(_RimProfileRadius, radius, rimInterior * smoothstep(grooveGuard, grooveGuard + ShoulderFeather, grooveInset));
 
-        // Relax only the vertical density weights near the released plane. Leave an
+        // Relax only the vertical density weights near the contact plane. Leave an
         // interpolation margin beyond the groove shoulders used to measure relief.
         [branch]
         if (smoothPressed && rimInterior > 0.0 && grooveInset > grooveGuard)

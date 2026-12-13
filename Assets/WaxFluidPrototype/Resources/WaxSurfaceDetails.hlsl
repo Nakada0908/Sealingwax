@@ -1,7 +1,7 @@
 #ifndef WAX_SURFACE_DETAILS_INCLUDED
 #define WAX_SURFACE_DETAILS_INCLUDED
 
-float4 _WaxImprint; // Released head: X offset, height, slope, half groove width.
+float4 _WaxImprint; // Contact plane: X offset, height, slope, half groove width.
 float4 _WaxDetailStrength; // Wrinkle strength, head radius (mm), pit strength.
 float4 _WaxEscapePit; // One escaped bubble: world XYZ and radius (mm).
 
