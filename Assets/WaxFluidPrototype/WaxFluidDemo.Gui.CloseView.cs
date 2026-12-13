@@ -8,6 +8,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<int> raymarchStepsText = new();
         private readonly PanelText<float> blurStrengthText = new();
         private readonly PanelText<float> blurRadiusText = new();
+        private readonly PanelText<float> spoonBlurStrengthText = new();
         private readonly PanelText<float> edgeStrengthText = new();
         private readonly PanelText<float> rimWidthText = new();
         private readonly PanelText<float> rimStrengthText = new();
@@ -98,6 +99,10 @@ namespace Sealingwax.Prototype
             DrawLabel(blurRadiusText.Get(radius, static v => $"密度ぼかし半径 {v:F3} mm"));
             radius = GUILayout.HorizontalSlider(radius, WaxDensityFieldRenderer.MinBlurRadius, WaxDensityFieldRenderer.MaxBlurRadius);
             GUILayout.EndHorizontal();
+            float spoonBlur = densityRenderer.SpoonBlurStrength;
+            if (meltingMode)
+                spoonBlur = DrawTuningSlider(spoonBlurStrengthText.Get(spoonBlur,
+                    static v => $"傾けたスプーンの追加ぼかし（仮） {v:F2}"), spoonBlur, 0f, 1f);
             colorSmoothing = DrawTuningSlider(raymarchColorSmoothingText.Get(colorSmoothing,
                 static v => $"色の平滑化 {v:F2}"), colorSmoothing, 0f, 1f);
             colorCutoff = DrawTuningSlider(raymarchColorCutoffText.Get(colorCutoff,
@@ -130,6 +135,7 @@ namespace Sealingwax.Prototype
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
                 && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength
+                && spoonBlur == densityRenderer.SpoonBlurStrength
                 && edgePreserving == densityRenderer.UseEdgePreservingBlur
                 && edgeStrength == densityRenderer.EdgePreservationStrength
                 && rimRounding == densityRenderer.UseRimRounding && rimWidth == densityRenderer.RimWidth
@@ -140,6 +146,7 @@ namespace Sealingwax.Prototype
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
             densityRenderer.BlurStrength = strength;
+            densityRenderer.SpoonBlurStrength = spoonBlur;
             densityRenderer.UseEdgePreservingBlur = edgePreserving;
             densityRenderer.EdgePreservationStrength = edgeStrength;
             densityRenderer.UseRimRounding = rimRounding;

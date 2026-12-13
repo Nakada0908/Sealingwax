@@ -16,6 +16,7 @@ namespace Sealingwax.Prototype
         internal const float MinBlurRadius = WaxFluidSimulation.Spacing * 0.5f;
         internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultBlurRadius = MaxBlurRadius;
+        internal const float DefaultSpoonBlurStrength = 0.85f; // 仮: 傾斜したボウル内の追加ぼかし。
         internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultColorSmoothing = 1f;
@@ -35,7 +36,7 @@ namespace Sealingwax.Prototype
         private readonly DensityPass pass;
         private int cutParticleCount;
         private ComputeBuffer cutGlitterUnits;
-        private float spoonSurfaceStrength;
+        private Vector4 spoonFloor;
         private Vector4 pressedSurface;
         private float pressedRimFade;
         private (float gloss, float rim, float relief)? finish;
@@ -51,6 +52,7 @@ namespace Sealingwax.Prototype
         internal int RaymarchSteps { get; set; } = 64;
         internal float BlurRadius { get; set; } = DefaultBlurRadius;
         internal float BlurStrength { get; set; } = DefaultBlurStrength;
+        internal float SpoonBlurStrength { get; set; } = DefaultSpoonBlurStrength;
         internal float ColorSmoothing { get; set; } = DefaultColorSmoothing;
         internal float ColorCutoff { get; set; } = DefaultColorCutoff;
         internal float GlitterBrightness { get; set; } = WaxGlitter.DefaultBrightness;
@@ -133,7 +135,10 @@ namespace Sealingwax.Prototype
             material.SetFloat("_WaxRelief", relief);
         }
 
-        internal void SetSpoonSurfaceStrength(float strength) => spoonSurfaceStrength = Mathf.Clamp01(strength);
+        internal void SetLevelSpoon(Vector3 floor, float strength)
+        {
+            spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
+        }
 
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
@@ -150,11 +155,7 @@ namespace Sealingwax.Prototype
         }
 
 #if UNITY_EDITOR
-        internal void EnableDepthCapture(bool spoonSurface = false)
-        {
-            pass.CaptureDepth = true;
-            pass.CaptureSpoonSurface = spoonSurface;
-        }
+        internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
         internal Vector4 PressedSurfacePlane => pressedSurface;
 #endif
@@ -181,7 +182,10 @@ namespace Sealingwax.Prototype
                 GlitterTransmissionDepth, GlitterAuroraShift);
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
             pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
-            pass.SetSpoon(fluid.SpoonActive && !showingCutParticles, fluid.SpoonToWorld, spoonSurfaceStrength);
+            pass.SpoonFloor = spoonFloor;
+            bool spoonActive = fluid.SpoonActive && !showingCutParticles;
+            pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);
+            pass.SpoonBlurStrength = spoonActive ? TiltedSpoonBlurWeight() : 0f;
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishWeight;
@@ -189,6 +193,15 @@ namespace Sealingwax.Prototype
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+        }
+
+        private float TiltedSpoonBlurWeight()
+        {
+            // 仮: 水平から 10° で全量にし、主流が始まる 64° までに追加ぼかしを切る。
+            float tilt = Vector3.Angle(Vector3.up, fluid.SpoonToWorld.GetColumn(1));
+            float fadeIn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 10f, tilt));
+            float fadeOut = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(60f, 64f, tilt));
+            return Mathf.Clamp01(SpoonBlurStrength) * Mathf.Clamp01(BlurStrength) * fadeIn * fadeOut;
         }
 
         public void Dispose()
