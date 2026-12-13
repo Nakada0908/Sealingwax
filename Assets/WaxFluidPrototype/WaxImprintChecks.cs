@@ -462,6 +462,7 @@ namespace Sealingwax.Prototype
             WaxFluidSimulation fluid, float halfSize, float cameraY, WaxImprintProfile particles)
         {
             const float headHeight = WaxFluidDemo.AirTrialEndHeight;
+            const float shoulderHeightLimit = 0.40f;
             using var density = new WaxDensityFieldRenderer(camera, fluid)
             {
                 Enabled = true,
@@ -476,7 +477,9 @@ namespace Sealingwax.Prototype
             int size = density.CapturedDepth.height;
             float pixelSize = 2f * halfSize / size;
             int silhouetteChanges = 0, shoulderPixels = 0, rimSections = 0;
+            int offPlaneBefore = 0, offPlaneAfter = 0;
             double sumBefore = 0, squaresBefore = 0, sumAfter = 0, squaresAfter = 0;
+            float maxDeviationBefore = 0f, maxDeviationAfter = 0f;
             float rimBefore = 0f, rimAfter = 0f, maxRimChange = 0f;
 
             for (int z = 0; z < size; z++)
@@ -493,12 +496,21 @@ namespace Sealingwax.Prototype
                     left = Mathf.Min(left, x);
                     right = x;
                     float absX = Mathf.Abs((x + 0.5f - size * 0.5f) * pixelSize);
-                    // Measure the same covered shoulder pixels in both renders, clear
-                    // of the groove transition, rim and deep defects in the baseline.
+                    if (Mathf.Abs(worldZ) > 5f || absX < 4f || absX > 7f || newDepth <= 0f) continue;
                     float oldY = cameraY - oldDepth - headHeight;
-                    if (Mathf.Abs(worldZ) > 5f || absX < 4f || absX > 7f
-                        || Mathf.Abs(oldY) > 0.40f || newDepth <= 0f) continue;
                     float newY = cameraY - newDepth - headHeight;
+                    // Include pronounced height excursions in the diagnostics while
+                    // keeping the existing RMS acceptance sample.
+                    float oldDeviation = Mathf.Abs(oldY), newDeviation = Mathf.Abs(newY);
+                    maxDeviationBefore = Mathf.Max(maxDeviationBefore, oldDeviation);
+                    maxDeviationAfter = Mathf.Max(maxDeviationAfter, newDeviation);
+                    if (newDeviation > shoulderHeightLimit) offPlaneAfter++;
+                    if (oldDeviation > shoulderHeightLimit)
+                    {
+                        offPlaneBefore++;
+                        continue;
+                    }
+
                     sumBefore += oldY;
                     squaresBefore += oldY * oldY;
                     sumAfter += newY;
@@ -531,6 +543,9 @@ namespace Sealingwax.Prototype
             Require(shoulderPixels > 100 && rimSections > 10, "09-7 の平面またはふちの測定範囲に十分な蝋がありません。");
             double oldRms = Rms(sumBefore, squaresBefore);
             double newRms = Rms(sumAfter, squaresAfter);
+            Debug.Log($"[09-7 診断] 肩の基準面からの最大偏差 {maxDeviationBefore:F3} → {maxDeviationAfter:F3} mm、"
+                + $"偏差 {shoulderHeightLimit:F2} mm 超 {offPlaneBefore} → {offPlaneAfter} 画素"
+                + "（両方の描画に蝋がある位置、4≤|X|≤7 mm、|Z|≤5 mm）。");
             Debug.Log($"[09-7] 平面の高さ RMS {oldRms:F4} → {newRms:F4} mm（{shoulderPixels}画素）／"
                 + $"溝の平均高 {before.profile.MeanHeight:F3} → {after.profile.MeanHeight:F3} mm、"
                 + $"最大高 {before.profile.MaxHeight:F3} → {after.profile.MaxHeight:F3} mm、幅 "
@@ -597,31 +612,23 @@ namespace Sealingwax.Prototype
                 Require(before.depth[i].x <= 0f && before.depth[(size - 1) * size + i].x <= 0f
                     && before.depth[i * size].x <= 0f && before.depth[i * size + size - 1].x <= 0f,
                     "[09-8] 検証カメラにふちの全周が収まっていません。");
-            var referenceEdges = new Vector2[sections];
             var directions = new Vector2[sections];
             for (int section = 0; section < sections; section++)
             {
                 float angle = 2f * Mathf.PI * section / sections;
-                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-                directions[section] = direction;
-                float far = (halfSize - pixelSize) / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
-                // Locate the outer edge from the baseline's coverage, then take all heights at
-                // the same world positions. Moving the sampled ring could hide a profile change.
-                for (float radius = far; radius > insets[^1]; radius -= 0.5f * pixelSize)
-                {
-                    Vector2 texel = ToTexel(direction * radius);
-                    int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
-                    if (before.depth[z * size + x].x <= 0f) continue;
-                    referenceEdges[section] = direction * radius;
-                    break;
-                }
+                directions[section] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
             }
 
+            // Use the baseline edge for all height samples so the sampled ring stays fixed.
+            var referenceRadii = OutlineRadii(before.depth);
             var reference = RimHeights(before.depth);
             var legacy = Report(before, originalRadius, false);
             var wide = Report(widerOnly, defaultRadius, false);
             var legacyPolished = Report(originalPolished, originalRadius, true);
             var current = Report(after, defaultRadius, true);
+            Debug.Log("[09-8 診断] 輪郭半径のうねり RMS（周方向 3〜8 周期、mm）"
+                + $" A={OutlineLobeRms(referenceRadii):F4} B={OutlineLobeRms(OutlineRadii(widerOnly.depth)):F4}"
+                + $" C={OutlineLobeRms(OutlineRadii(originalPolished.depth)):F4} D={OutlineLobeRms(OutlineRadii(after.depth)):F4}。");
             Debug.Log($"[09-8] 合格基準：ふちの高さ RMS は {originalRadius:F3} mm／オフの {maximumRmsRatio:P0} 以下、"
                 + $"溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持、"
                 + $"ふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、輪郭の変化は 0 画素。");
@@ -688,6 +695,44 @@ namespace Sealingwax.Prototype
 
             Vector2 ToTexel(Vector2 world) => world / pixelSize + Vector2.one * (0.5f * size - 0.5f);
 
+            float[] OutlineRadii(Vector2[] depth)
+            {
+                var radii = new float[sections];
+                for (int section = 0; section < sections; section++)
+                {
+                    Vector2 direction = directions[section];
+                    float far = (halfSize - pixelSize) / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                    for (float radius = far; radius > insets[^1]; radius -= 0.5f * pixelSize)
+                    {
+                        Vector2 texel = ToTexel(direction * radius);
+                        int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
+                        if (depth[z * size + x].x <= 0f) continue;
+                        radii[section] = radius;
+                        break;
+                    }
+                }
+                return radii;
+            }
+
+            double OutlineLobeRms(float[] radii)
+            {
+                if (Array.IndexOf(radii, 0f) >= 0) return double.NaN;
+                // Use modes 3–8 to omit the mean and the first two angular modes.
+                double power = 0.0;
+                for (int mode = 3; mode <= 8; mode++)
+                {
+                    double cosine = 0.0, sine = 0.0;
+                    for (int section = 0; section < sections; section++)
+                    {
+                        double phase = 2.0 * Math.PI * mode * section / sections;
+                        cosine += radii[section] * Math.Cos(phase);
+                        sine += radii[section] * Math.Sin(phase);
+                    }
+                    power += cosine * cosine + sine * sine;
+                }
+                return Math.Sqrt(2.0 * power) / sections;
+            }
+
             float[,] RimHeights(Vector2[] depth)
             {
                 var heights = new float[sections, insets.Length];
@@ -695,7 +740,7 @@ namespace Sealingwax.Prototype
                 for (int track = 0; track < insets.Length; track++)
                 {
                     Vector2 direction = directions[section];
-                    Vector2 edge = referenceEdges[section];
+                    Vector2 edge = direction * referenceRadii[section];
                     // The two groove ends interrupt the rim. Skip the full stack of tracks there.
                     float grooveInset = Mathf.Abs(edge.x) - insets[^1] * Mathf.Abs(direction.x) - 0.5f * fluid.GrooveWidth;
                     heights[section, track] = grooveInset > 2.25f

@@ -436,6 +436,7 @@ namespace Sealingwax.Prototype
         private static string ColorSection(Vector4[] p, int[] red, List<int> pool, Vector2 center, out float maxRise)
         {
             maxRise = float.NaN;
+            float maxStep = float.NaN;
             Vector2 Delta(int i) => new(p[i].x - center.x, p[i].z - center.y);
             Vector2 redSum = Vector2.zero, goldSum = Vector2.zero;
             float redMass = 0f, goldMass = 0f;
@@ -477,13 +478,16 @@ namespace Sealingwax.Prototype
                 if (bins.TryGetValue(k - 2, out SectionBin left) && bins.TryGetValue(k + 3, out SectionBin right))
                 {
                     float rise = Mathf.Max(bin.Height, next.Height) - Mathf.Max(left.Height, right.Height);
+                    float step = Mathf.Abs(left.Height - right.Height);
                     maxRise = float.IsNaN(maxRise) ? rise : Mathf.Max(maxRise, rise);
-                    crossings.Append($"（両側2mm先の高い方との差 {rise:F3}mm）");
+                    maxStep = float.IsNaN(maxStep) ? step : Mathf.Max(maxStep, step);
+                    crossings.Append($"（境界の盛り上がり {rise:F3}mm、両側2mm先の高さの差 {step:F3}mm）");
                 }
                 else crossings.Append("（両側の高さ不足）");
             }
             profile.Append(crossings.Length == 0 ? " 赤→金の50%交差なし" : crossings.ToString());
-            if (!float.IsNaN(maxRise)) profile.Append($" 最大高低差 {maxRise:F3}mm（1mm以上{(maxRise >= 1f ? "あり" : "なし")}）");
+            if (!float.IsNaN(maxRise))
+                profile.Append($" maxRise {maxRise:F3}mm（1mm以上{(maxRise >= 1f ? "あり" : "なし")}）、最大段差 {maxStep:F3}mm");
             return profile.ToString();
         }
 
