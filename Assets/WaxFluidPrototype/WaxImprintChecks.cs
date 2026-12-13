@@ -839,7 +839,6 @@ namespace Sealingwax.Prototype
             try
             {
                 var demo = host.AddComponent<WaxFluidDemo>();
-                demo.pressSpeedIndex = Array.IndexOf(PressSpeeds, DefaultPressSpeed);
                 demo.fluid = simulation;
                 demo.demoCamera = host.AddComponent<Camera>();
                 using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);

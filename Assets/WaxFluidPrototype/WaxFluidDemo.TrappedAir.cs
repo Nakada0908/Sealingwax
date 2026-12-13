@@ -17,7 +17,7 @@ namespace Sealingwax.Prototype
             stampTiltDegrees = 0f;
             stampOffset = 0f;
             grooveWidthIndex = gapIndex = 0;
-            pressSpeedIndex = DefaultPressSpeedIndex;
+            pressSpeedIndex = 1;
             fluid.SetWaxKind(WaxKind.Runny);
             fluid.SetBaseKind(WaxBaseKind.Marble);
             fluid.ResetTrappedAirTrial(closed);
@@ -71,7 +71,7 @@ namespace Sealingwax.Prototype
         {
             // 比較ボタンの標準設定から変えた試験は、同一条件の履歴に混ぜない。
             if (!fluid.IsTrappedAirTrial || grooveWidthIndex != 0 || gapIndex != 0 || stampTiltDegrees != 0f
-                || stampOffset != 0f || pressSpeedIndex != DefaultPressSpeedIndex || fluid.Kind != WaxKind.Runny
+                || stampOffset != 0f || pressSpeedIndex != 1 || fluid.Kind != WaxKind.Runny
                 || fluid.BaseKind != WaxBaseKind.Marble || fluid.ReheatSide != 0) return;
             string record = $"有効 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
                 + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／空気圧の強さ {fluid.TrappedAirPressureStrength:F2}／"
@@ -101,7 +101,7 @@ namespace Sealingwax.Prototype
             if (DrawButton("開放試験を再生（1.5g）")) StartTrappedAirTrial(false);
             if (DrawButton("閉塞試験を再生（1.5g）")) StartTrappedAirTrial(true);
             GUILayout.EndHorizontal();
-            DrawLabel("比較ボタンは同じ配置・幅3mm・隙間2.3mm・水平・5mm/sで押します。", wrappedLabelStyle);
+            DrawLabel("比較ボタンは同じ配置・幅3mm・隙間2.3mm・水平・普通の速さで押します。", wrappedLabelStyle);
         }
 
         private void DrawTrappedAirStatus(GUIStyle wrappedLabelStyle, bool compact = false)
