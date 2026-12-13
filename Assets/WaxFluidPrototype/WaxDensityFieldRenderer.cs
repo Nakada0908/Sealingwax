@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
         private readonly DensityPass pass;
         private int cutParticleCount;
         private ComputeBuffer cutGlitterUnits;
-        private Vector4 spoonFloor;
+        private float spoonSurfaceStrength;
         private Vector4 pressedSurface;
         private float pressedRimFade;
         private (float gloss, float rim, float relief)? finish;
@@ -133,10 +133,7 @@ namespace Sealingwax.Prototype
             material.SetFloat("_WaxRelief", relief);
         }
 
-        internal void SetLevelSpoon(Vector3 floor, float strength)
-        {
-            spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
-        }
+        internal void SetSpoonSurfaceStrength(float strength) => spoonSurfaceStrength = Mathf.Clamp01(strength);
 
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
@@ -153,7 +150,11 @@ namespace Sealingwax.Prototype
         }
 
 #if UNITY_EDITOR
-        internal void EnableDepthCapture() => pass.CaptureDepth = true;
+        internal void EnableDepthCapture(bool spoonSurface = false)
+        {
+            pass.CaptureDepth = true;
+            pass.CaptureSpoonSurface = spoonSurface;
+        }
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
         internal Vector4 PressedSurfacePlane => pressedSurface;
 #endif
@@ -180,8 +181,7 @@ namespace Sealingwax.Prototype
                 GlitterTransmissionDepth, GlitterAuroraShift);
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
             pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
-            pass.SpoonFloor = spoonFloor;
-            pass.SetSpoonContact(fluid.SpoonActive && !showingCutParticles, fluid.SpoonToWorld);
+            pass.SetSpoon(fluid.SpoonActive && !showingCutParticles, fluid.SpoonToWorld, spoonSurfaceStrength);
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishWeight;

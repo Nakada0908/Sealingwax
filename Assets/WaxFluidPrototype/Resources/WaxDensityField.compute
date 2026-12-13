@@ -38,6 +38,8 @@ float _ColorCutoff;
 float _ColorFilterOffset;
 float4 _SpoonFloor; // World position of the bottom, and requested surface blend.
 float4 _SpoonShape; // Curvature, volume per particle, meniscus width, inverse batch count.
+float _SpoonRadius;
+float4x4 _WorldToSpoon;
 float _DensityThreshold;
 float3 _BlurAxis;
 float _BlurRadius;
@@ -54,7 +56,9 @@ float _PressedRimPolish;
 float _RimProfileRadius;
 
 RWStructuredBuffer<float4> _GridOutput;
-StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
+// [0] origin / voxel size, [1] dimensions / contained count,
+// [2] mean red / color contrast / world-Y fill level relative to the spoon floor / spoon blend.
+StructuredBuffer<float4> _WaxGrid;
 RWBuffer<uint> _VolumeDispatch;
 
 RWTexture3D<uint> _DensitySum;
@@ -80,6 +84,9 @@ groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
 groupshared float3 colorAndFill[256];
 groupshared float2 shoulderSums[256];
+static const uint SpoonHeightBins = 128;
+groupshared float2 containedHeightRange[256];
+groupshared uint containedHeights[SpoonHeightBins];
 
 static const float ShoulderGuard = 1.0; // mm next to the groove and the pressed/unpressed boundary
 static const float ShoulderFeather = 0.75; // mm
@@ -129,12 +136,48 @@ void SplatGlitter(float3 position, int3 units)
 }
 #endif
 
+float2 SpoonSlope()
+{
+    // World Y gained per mm along the spoon's local X and Z.
+    return float2(_WorldToSpoon[0].y, _WorldToSpoon[2].y);
+}
+
+void IncludeTiltedSpoon(float level, float2 slope, float support, inout float3 lo, inout float3 hi)
+{
+    float upY = _WorldToSpoon[1].y;
+    float curvatureY = _SpoonShape.x * upY;
+    // Completing the square gives the wet disk under the plane in spoon XZ.
+    // Intersect its bounds with the physical rim and find the lowest wet bowl point.
+    float2 center = -slope / (2.0 * curvatureY);
+    float radius = sqrt(max(0.0, level / curvatureY + dot(center, center)));
+    float2 wetMin = max(-_SpoonRadius, center - radius);
+    float2 wetMax = min(_SpoonRadius, center + radius);
+    float2 lowest = center * min(1.0, _SpoonRadius / length(center));
+    float bottom = dot(slope, lowest) + curvatureY * dot(lowest, lowest);
+    if (level <= bottom) return;
+
+    // Bound the pool in (local X, world Y, local Z), then project into world space.
+    // At fixed world Y, moving in local X/Z also changes local Y along the plane.
+    float3 up = _WorldToSpoon[1].xyz / upY;
+    float3 alongX = _WorldToSpoon[0].xyz - up * slope.x;
+    float3 alongZ = _WorldToSpoon[2].xyz - up * slope.y;
+    float2 middle = 0.5 * (wetMin + wetMax);
+    float2 halfWidth = 0.5 * (wetMax - wetMin);
+    float3 worldCenter = _SpoonFloor.xyz + alongX * middle.x + alongZ * middle.y + up * (0.5 * (bottom + level));
+    float3 extent = abs(alongX) * halfWidth.x + abs(alongZ) * halfWidth.y + abs(up) * (0.5 * (level - bottom));
+    lo = min(lo, worldCenter - extent - support);
+    hi = max(hi, worldCenter + extent + support);
+}
+
 [numthreads(256, 1, 1)]
 void FindBounds(uint lane : SV_GroupIndex)
 {
     float3 lo = 1e20;
     float3 hi = -1e20;
     float3 totals = 0.0;
+    float2 slope = SpoonSlope();
+    bool estimateTiltedLevel = _SpoonFloor.w > 0.0 && any(slope != 0.0);
+    float2 containedRange = float2(1e20, -1e20);
     // One group reduces the active prefix, including spoon particles and shifted cut copies.
     for (uint i = lane; i < _ParticleCount; i += 256)
     {
@@ -142,11 +185,15 @@ void FindBounds(uint lane : SV_GroupIndex)
         lo = min(lo, particle.xyz);
         hi = max(hi, particle.xyz);
         float red = _WaxRedUnits[i] * _WaxColorUnitInverse;
-        totals += float3(red, red * red, particle.w < 0.5 ? 1.0 : 0.0);
+        bool contained = particle.w < 0.5;
+        totals += float3(red, red * red, contained ? 1.0 : 0.0);
+        if (estimateTiltedLevel && contained)
+            containedRange = float2(min(containedRange.x, particle.y), max(containedRange.y, particle.y));
     }
     boundsMin[lane] = lo;
     boundsMax[lane] = hi;
     colorAndFill[lane] = totals;
+    if (estimateTiltedLevel) containedHeightRange[lane] = containedRange;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128; stride > 0; stride >>= 1)
     {
@@ -155,8 +202,50 @@ void FindBounds(uint lane : SV_GroupIndex)
             boundsMin[lane] = min(boundsMin[lane], boundsMin[lane + stride]);
             boundsMax[lane] = max(boundsMax[lane], boundsMax[lane + stride]);
             colorAndFill[lane] += colorAndFill[lane + stride];
+            if (estimateTiltedLevel)
+            {
+                float2 a = containedHeightRange[lane];
+                float2 b = containedHeightRange[lane + stride];
+                containedHeightRange[lane] = float2(min(a.x, b.x), max(a.y, b.y));
+            }
         }
         GroupMemoryBarrierWithGroupSync();
+    }
+
+    float contained = colorAndFill[0].z;
+    float spoonBlend = _SpoonFloor.w * smoothstep(0.05, 0.20, contained * _SpoonShape.w);
+    float level = sqrt(2.0 * _SpoonShape.x * _SpoonShape.y * contained / 3.14159265);
+    // The histogram uses only wax still in the spoon. Reading it in the same group
+    // avoids a buffer and keeps poured drops and isolated high particles out of the estimate.
+    if (estimateTiltedLevel)
+    {
+        containedRange = containedHeightRange[0];
+        float binWidth = (containedRange.y - containedRange.x) / SpoonHeightBins;
+        if (lane < SpoonHeightBins) containedHeights[lane] = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint i = lane; i < _ParticleCount; i += 256)
+        {
+            float4 particle = _WaxPositions[i];
+            if (particle.w >= 0.5) continue;
+            uint bin = min(SpoonHeightBins - 1u, (uint)((particle.y - containedRange.x) / max(1e-6, binWidth)));
+            InterlockedAdd(containedHeights[bin], 1u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0 && spoonBlend > 0.0)
+        {
+            uint rank = (uint)ceil(0.95 * contained);
+            uint count = 0;
+            uint bin = 0;
+            for (; bin < SpoonHeightBins - 1u; bin++)
+            {
+                count += containedHeights[bin];
+                if (count >= rank) break;
+            }
+            // Add 0.50 mm for the outer half-density surface above the top centers
+            // and the percentile's inset. Ease away from the level formula over 0–15°.
+            float fittedLevel = (containedRange.x - _SpoonFloor.y) + (bin + 0.5) * binWidth + 0.50;
+            level = lerp(level, fittedLevel, smoothstep(0.0, 0.258819, length(slope)));
+        }
     }
 
     if (lane == 0)
@@ -168,16 +257,18 @@ void FindBounds(uint lane : SV_GroupIndex)
         float meanRed = colorAndFill[0].x / _ParticleCount;
         float variance = max(0.0, colorAndFill[0].y / _ParticleCount - meanRed * meanRed);
         float contrast = smoothstep(0.025, 0.12, sqrt(variance));
-        float contained = colorAndFill[0].z;
-        // Very small remnants still use their particle surface. The level pool uses a
-        // paraboloid's volume, V = pi * h^2 / (2 * curvature), to set its free surface.
-        float spoonBlend = _SpoonFloor.w * smoothstep(0.05, 0.20, contained * _SpoonShape.w);
-        float level = sqrt(2.0 * _SpoonShape.x * _SpoonShape.y * contained / 3.14159265);
+        // Very small remnants still use their particle surface.
         if (spoonBlend > 0.0)
         {
-            float radius = sqrt(level / _SpoonShape.x);
-            lo = min(lo, _SpoonFloor.xyz - float3(radius, 0.0, radius) - support);
-            hi = max(hi, _SpoonFloor.xyz + float3(radius, level, radius) + support);
+            if (estimateTiltedLevel)
+                IncludeTiltedSpoon(level, slope, support, lo, hi);
+            else
+            {
+                // Preserve the level cap and its original bounds, V = pi * h^2 / (2 * curvature).
+                float radius = sqrt(level / _SpoonShape.x);
+                lo = min(lo, _SpoonFloor.xyz - float3(radius, 0.0, radius) - support);
+                hi = max(hi, _SpoonFloor.xyz + float3(radius, level, radius) + support);
+            }
         }
         // The extra cell on each side covers fractional blur taps while keeping a zero border.
         float padding = spread > 0.0 ? 2.0 : 1.0;
@@ -188,7 +279,7 @@ void FindBounds(uint lane : SV_GroupIndex)
         float3 origin = (floor(lo / voxel) - padding) * voxel;
         uint3 size = (uint3)ceil((hi - origin) / voxel) + (uint)padding;
         _GridOutput[0] = float4(origin, voxel);
-        _GridOutput[1] = float4(size, 0.0);
+        _GridOutput[1] = float4(size, contained);
         _GridOutput[2] = float4(meanRed, contrast, level, spoonBlend);
         // All volume passes use 4x4x4 groups.
         uint3 groups = (size + 3) / 4;
@@ -288,13 +379,16 @@ void NormalizeVoxel(uint3 voxel)
     if (composition.w > 0.0)
     {
         float4 grid = _WaxGrid[0];
-        float3 local = (float3(voxel) + 0.5) * grid.w + (grid.xyz - _SpoonFloor.xyz);
+        float3 fromFloor = (float3(voxel) + 0.5) * grid.w + (grid.xyz - _SpoonFloor.xyz);
+        float3 local = mul((float3x3)_WorldToSpoon, fromFloor);
         float bowlHeight = _SpoonShape.x * dot(local.xz, local.xz);
         float aboveBowl = (local.y - bowlHeight) * rsqrt(1.0 + 4.0 * _SpoonShape.x * bowlHeight);
-        float belowSurface = composition.z - local.y;
+        float belowSurface = composition.z - fromFloor.y;
         float radius = _SpoonShape.z;
         float edgeBlend = saturate(1.0 - abs(aboveBowl - belowSurface) / radius);
         float inside = min(aboveBowl, belowSurface) - 0.25 * radius * edgeBlend * edgeBlend;
+        if (any(SpoonSlope() != 0.0))
+            inside = min(inside, _SpoonRadius - length(local.xz));
         density += composition.w * (2.0 * _DensityThreshold) * smoothstep(-grid.w, grid.w, inside);
     }
     float colorWeight = _ColorWeightInput.Load(address) / FixedScale;
