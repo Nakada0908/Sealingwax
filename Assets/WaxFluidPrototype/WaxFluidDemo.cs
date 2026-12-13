@@ -30,6 +30,11 @@ namespace Sealingwax.Prototype
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         internal const float DefaultPressSpeed = 22f;
         private static readonly float[] PressSpeeds = { 5f, DefaultPressSpeed, 50f };
+        // Wax squeezes in the final 2 mm. The slow approach allows up to ~0.4 s there (~8x the ~0.05 s baseline squeeze).
+        // Default press time grows from 1.19 s to ~1.5 s (+0.3 s). PR #88 slowed the full descent to 5.24 s.
+        // After 0.4 s of head contact, modeled wax temperatures drop from 90°C to ~72°C or from 80°C to ~65°C.
+        // Both stay above the 60°C solidification point during the slow approach.
+        private const float SlowApproachDistance = 2f;
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
         // 比較試験は先頭の隙間を使用し、通常の押印は 1.8 mm から始める。
@@ -309,8 +314,10 @@ namespace Sealingwax.Prototype
             float stampTiltRadians = stampTiltDegrees * Mathf.Deg2Rad;
             float minimumStampHeight = MinimumStampHeight(stampTiltRadians);
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
-            float speed = pressed ? (DoublePressActive ? DoublePressSpeed : PressSpeeds[pressSpeedIndex])
-                : PressSpeeds[releaseSpeedIndex];
+            float speed = !pressed ? PressSpeeds[releaseSpeedIndex]
+                : DoublePressActive ? DoublePressSpeed
+                : stampHeight > minimumStampHeight + SlowApproachDistance ? PressSpeeds[pressSpeedIndex]
+                : PressSpeeds[0];
             float candidate = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             candidate = Mathf.Max(candidate, minimumStampHeight);
