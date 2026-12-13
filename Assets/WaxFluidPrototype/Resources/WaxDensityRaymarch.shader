@@ -264,7 +264,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float4 grid = _WaxGrid[0];
             float4 composition = _WaxGrid[2];
             #if defined(WAX_SPOON_CONTACT)
-            float particleContact = _SpoonContact.x > 0.0 && _WaxGrid[1].w > 0.0 ? 1.0 - composition.w : 0.0;
+            // A nonzero analytic height also signals that the bowl still contains particles.
+            float particleContact = _SpoonContact.x > 0.0 && composition.z > 0.0 ? 1.0 - composition.w : 0.0;
             #else
             // Compile out spoon contact at every march, refinement and normal tap for stamps.
             const float particleContact = 0.0;
@@ -367,20 +368,14 @@ Shader "Sealingwax/Prototype Density Raymarch"
             [branch]
             if (composition.w > 0.0)
             {
-                float3 fromFloor = hit * grid.w + (grid.xyz - _SpoonFloor.xyz);
-                float3 local = mul((float3x3)_WorldToSpoon, fromFloor);
+                float3 local = hit * grid.w + (grid.xyz - _SpoonFloor.xyz);
                 float bowlHeight = _SpoonCurvature * dot(local.xz, local.xz);
                 float spoonSurface = composition.w * smoothstep(-0.40, 0.15, local.y - bowlHeight);
-                if (_WorldToSpoon[0].y != 0.0 || _WorldToSpoon[2].y != 0.0)
-                {
-                    spoonSurface *= smoothstep(-0.4, 0.0, _SpoonContact.x - length(local.xz));
-                    spoonSurface *= 1.0 - smoothstep(0.5, 1.5, fromFloor.y - composition.z);
-                }
                 // Sample the advected color just below the reconstructed free surface.
                 float colorDepth = clamp(local.y - bowlHeight - 0.5, 0.0, 0.75);
                 colorPosition.y -= spoonSurface * (colorDepth / grid.w);
                 // A nearby light gives even the flat part of the pool a visible highlight.
-                float3 softbox = normalize(float3(-11.0, 26.0, 17.0) - fromFloor);
+                float3 softbox = normalize(float3(-11.0, 26.0, 17.0) - local);
                 float highlight = saturate(dot(reflected, softbox));
                 float3 liquidReflection = float3(1.0, 0.93, 0.82) * (0.56 * pow(highlight, 16.0)
                     + 0.18 * pow(highlight, 4.0)) + float3(0.69, 0.82, 1.0) * (0.16 * fresnel);
@@ -514,11 +509,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #pragma fragment CaptureFragment
 
             half4 CaptureFragment(RayVaryings input, out float depth : SV_Depth,
-                out float4 captured : SV_Target1) : SV_Target0
+                out float2 captured : SV_Target1) : SV_Target0
             {
                 float eyeDepth;
                 half4 color = Raymarch(input, eyeDepth, depth);
-                captured = float4(eyeDepth, 0.0, _WaxGrid[2].zw);
+                captured = float2(eyeDepth, 0.0);
                 return color;
             }
             ENDHLSL
