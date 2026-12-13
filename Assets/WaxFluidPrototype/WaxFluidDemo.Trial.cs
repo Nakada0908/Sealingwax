@@ -182,8 +182,13 @@ namespace Sealingwax.Prototype
             float maximum = MaxStampOffset;
             if (pressed)
             {
-                minimum = Mathf.Max(minimum, pressStartOffset - ProvisionalPressOffsetLimit);
-                maximum = Mathf.Min(maximum, pressStartOffset + ProvisionalPressOffsetLimit);
+                float threshold = fluid.HeadReleaseSolidFraction;
+                float remaining = threshold > 0f ? 1f - fluid.SolidFraction / threshold : 0f;
+                float limit = ProvisionalPressOffsetLimit * Mathf.Max(0f, remaining);
+                minimum = Mathf.Max(minimum, pressStartOffset - limit);
+                maximum = Mathf.Min(maximum, pressStartOffset + limit);
+                // If the range shrinks past the head, hold it where the wax set.
+                if (stampOffset < minimum || stampOffset > maximum) return;
             }
             float adjusted = Mathf.Clamp(stampOffset + change, minimum, maximum);
             if (adjusted == stampOffset) return;
