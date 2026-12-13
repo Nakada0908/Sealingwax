@@ -171,7 +171,8 @@ namespace Sealingwax.Prototype
             Advance();
             Require(blockedBySolid && Mathf.Abs(stampHeight - grooveStop) <= StampTolerance, "溝の深さまたは判定円が不正です。");
             Require(solid[0].y + radius <= stampHeight + StampThickness, "溝直下の固化蝋がヘッド上面を超えました。");
-            AdjustStampOffset(1f);
+            // Test the stop geometry at a known pose. The liquid input range is tested separately.
+            stampOffset = 1f;
             AdjustStampTilt(10f);
             Advance();
             float rise = (solid[1].x - 1f) * Mathf.Tan(10f * Mathf.Deg2Rad);
@@ -186,7 +187,7 @@ namespace Sealingwax.Prototype
             float travel = PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds;
             float returnHeight = stampHeight - travel;
             AdjustStampTilt(10f);
-            AdjustStampOffset(-1f);
+            stampOffset = 0f;
             Advance();
             Require(!blockedBySolid && Mathf.Abs(stampHeight - returnHeight) <= StampTolerance,
                 "高い縁から戻したとき、設定速度どおりに降下しませんでした。");
@@ -238,6 +239,7 @@ namespace Sealingwax.Prototype
 
         private void CheckPressOffsetLimit()
         {
+            fluid.Reset(usePresetAmount: true);
             AdjustStampOffset(2f);
             TogglePress();
             Require(pressed, "横移動制限の確認に必要な押印を開始できません。");

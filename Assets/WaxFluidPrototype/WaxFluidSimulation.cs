@@ -440,6 +440,8 @@ namespace Sealingwax.Prototype
             if (!releasing || !wasReleasing) headReleaseTravel = 0f;
             float adhesionLift = Mathf.Min(lift, Mathf.Max(0f, HeadAdhesionTravel - headReleaseTravel));
             headReleaseTravel += lift;
+            // The first active step establishes contact at its initial offset.
+            float stickShift = previousStampActive ? stampOffset - previousStampOffset : 0f;
             previousStampHeight = stampHeight;
             previousStampSlope = slope;
             previousStampOffset = stampOffset;
@@ -451,6 +453,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_HeadLift", lift);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
             solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
+            solver.SetFloat("_StampStickShift", stickShift);
             mountedHeight = stampHeight;
             solver.Dispatch(predict, particleGroups, 1, 1);
 

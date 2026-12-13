@@ -136,6 +136,7 @@ float _MountedPartShift;
 float _HeadLift;
 float _HeadAdhesionLift;
 float _HeadAdhesionRange;
+float _StampStickShift;
 int _SpoonActive;
 float _SpoonRadius;
 float _SpoonBaseHeight;
@@ -320,7 +321,7 @@ float4 ProjectToContainer(uint id, float4 particle)
 }
 
 // -----------------------------------------------------------------------------
-// Motion prediction and spoon pose changes. Solid particles keep their positions.
+// Motion prediction and spoon pose changes.
 // -----------------------------------------------------------------------------
 [numthreads(64, 1, 1)]
 void Predict(uint id : SV_DispatchThreadID)
@@ -332,10 +333,16 @@ void Predict(uint id : SV_DispatchThreadID)
 
     if (_ThermalState[id].z > 0.5)
     {
-        // 固化部は重力・棒・ヘッドの投影で動かさない。スプーンの剛体移動だけは MoveSpoon が扱う。
-        // 固化蝋との接触は Predict の前にヘッドの高さで解決済み。二度押しの装着部だけは追従する。
+        // 固化部は重力・棒・ヘッドの投影を受けず、装着部とヘッド接触層だけがここで追従する。
         float4 fixedWax = _Positions[id];
         if (id < (uint)_MountedPartCount) fixedWax.y += _MountedPartShift;
+        else if (_StampActive && _StampStickShift != 0.0)
+        {
+            float3 position = fixedWax.xyz;
+            float2 xz = position.xz - float2(_StampOffset, 0.0);
+            if (dot(xz, xz) < _StampRadius * _StampRadius && abs(StampCeiling(position) - position.y) < _HeadAdhesionRange)
+                fixedWax.x += _StampStickShift;
+        }
         _Predicted[id] = fixedWax;
         return;
     }
