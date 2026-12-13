@@ -19,6 +19,7 @@ namespace Sealingwax.Prototype
         private const float PourOffsetStep = 2f;
         // 仮: ヘッド中心を左右にずらす範囲 (mm)・速さ (mm/s)、近接確認の表示範囲。
         private const float MaxStampOffset = 6f;
+        private const float ProvisionalPressOffsetLimit = 1f; // 暫定値 (mm)。押印中も開始位置の左右に小さく調整できるようにする。
         private const float StampOffsetPerSecond = 2.5f;
         private const float CloseViewSize = 20f;
         // 仮: 棒の角速度 (rad/s)。既定は先端が約 18 mm/s で動く。
@@ -125,6 +126,7 @@ namespace Sealingwax.Prototype
         private float stampHeight = RaisedStampHeight;
         private float stampTiltDegrees;
         private float stampOffset;
+        private float pressStartOffset;
         private int lastStampTiltFrame = -1;
         private int lastStampOffsetFrame = -1;
         private int pressSpeedIndex = 1;
