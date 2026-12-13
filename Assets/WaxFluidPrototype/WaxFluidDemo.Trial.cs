@@ -97,6 +97,7 @@ namespace Sealingwax.Prototype
                     ? WaxSurfaceDetails.WrinkleStrength(pressInitialTemperature, fluid.SolidificationTemperature) : 0f;
                 pressBeganAt = simulatedTime;
                 fullPressAt = -1f;
+                pressStartOffset = stampOffset;
                 pressed = true;
                 releasing = false;
                 captureAtFullPress = !DoublePressActive;
@@ -177,7 +178,16 @@ namespace Sealingwax.Prototype
         private void AdjustStampOffset(float change)
         {
             if (DoublePressActive) return;
-            stampOffset = Mathf.Clamp(stampOffset + change, -MaxStampOffset, MaxStampOffset);
+            float minimum = -MaxStampOffset;
+            float maximum = MaxStampOffset;
+            if (pressed)
+            {
+                minimum = Mathf.Max(minimum, pressStartOffset - ProvisionalPressOffsetLimit);
+                maximum = Mathf.Min(maximum, pressStartOffset + ProvisionalPressOffsetLimit);
+            }
+            float adjusted = Mathf.Clamp(stampOffset + change, minimum, maximum);
+            if (adjusted == stampOffset) return;
+            stampOffset = adjusted;
             if (closeView) PositionCamera();
             ResetMeasurements();
         }

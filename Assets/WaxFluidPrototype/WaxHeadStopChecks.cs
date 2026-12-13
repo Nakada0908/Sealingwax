@@ -34,6 +34,8 @@ namespace Sealingwax.Prototype
                     demo.CheckFreezingStep();
                 }
                 demo.CheckFixedPoolChanges();
+                demo.CheckRimOverlap();
+                demo.CheckPressOffsetLimit();
                 demo.CheckPartialStampStop();
                 demo.CheckBlockedSecondPress();
             }
@@ -42,7 +44,8 @@ namespace Sealingwax.Prototype
                 Object.DestroyImmediate(host);
             }
             Debug.Log($"23 合格：押し面から{WaxFluidSimulation.SolidStampZoneDepth:F1}mm上のゾーンで停止。"
-                + "単色6層・隙間1.8/2.3mm・全3速度、降下中の固化、部分固化、傾き・ずれ・溝、再上昇と二度押しを確認。");
+                + "単色6層・隙間1.8/2.3mm・全3速度、降下中の固化、部分固化、傾き・溝・縁の重なり、"
+                + "横移動後の停止高さの追従、押印中の横移動制限、再上昇と二度押しを確認。");
         }
 
         private const float StampTolerance = 0.00001f; // mm, single-precision arithmetic
@@ -153,7 +156,7 @@ namespace Sealingwax.Prototype
             var solid = new[]
             {
                 new Vector4(0f, 6f, 0f, 1f),       // Under the groove at zero offset.
-                new Vector4(3.5f, 8f, 12.7f, 1f),  // In the collision annulus only after the offset.
+                new Vector4(2.5f, 8f, 12.7f, 1f),  // In the collision annulus only at +1 mm.
                 new Vector4(0f, 15f, 13f, 1f)      // Always outside the judgment circle.
             };
             fluid.ResetMelting();
@@ -168,24 +171,30 @@ namespace Sealingwax.Prototype
             Advance();
             Require(blockedBySolid && Mathf.Abs(stampHeight - grooveStop) <= StampTolerance, "溝の深さまたは判定円が不正です。");
             Require(solid[0].y + radius <= stampHeight + StampThickness, "溝直下の固化蝋がヘッド上面を超えました。");
-            AdjustStampOffset(3f);
+            AdjustStampOffset(1f);
             AdjustStampTilt(10f);
             Advance();
-            float rise = 0.5f * Mathf.Tan(10f * Mathf.Deg2Rad);
+            float rise = (solid[1].x - 1f) * Mathf.Tan(10f * Mathf.Deg2Rad);
             float edgeStop = solid[1].y + radius - WaxFluidSimulation.SolidStampZoneDepth;
-            Require(Mathf.Abs(stampHeight - (edgeStop - rise)) <= StampTolerance, "傾き・横移動後の判定端が不正です。");
+            Require(blockedBySolid && Mathf.Abs(stampHeight - (edgeStop - rise)) <= StampTolerance,
+                "傾き・横移動後の判定端が不正です。");
             TogglePause();
             AdjustStampTilt(-20f);
             RefreshStampPose();
             Require(Mathf.Abs(stampHeight - (edgeStop + rise)) <= StampTolerance, "一時停止中の傾き変更で停止ゾーンを越えました。");
             TogglePause();
+            float travel = PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds;
+            float returnHeight = stampHeight - travel;
+            AdjustStampTilt(10f);
+            AdjustStampOffset(-1f);
+            Advance();
+            Require(!blockedBySolid && Mathf.Abs(stampHeight - returnHeight) <= StampTolerance,
+                "高い縁から戻したとき、設定速度どおりに降下しませんでした。");
             var current = Positions(fluid);
             for (int i = 0; i < solid.Length; i++) Same(solid[i], current[i], "部分固化した蝋が移動しました。");
             CheckRaiseAfterStop();
 
             // Leave only an outside solid. A liquid press must reach the configured gap on time.
-            AdjustStampTilt(10f);
-            AdjustStampOffset(-3f);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(new[] { solid[2] }, 1, null, WaxThermalModel.AmbientTemperature)
                 && fluid.TryAppendParticles(new[] { new Vector4(-4f, 2f, 0f, 1f) }, 1)
@@ -195,8 +204,7 @@ namespace Sealingwax.Prototype
             float expected = RaisedStampHeight;
             while (expected > WaxFluidSimulation.RimPressGap)
             {
-                expected = Mathf.MoveTowards(expected, WaxFluidSimulation.RimPressGap,
-                    PressSpeeds[pressSpeedIndex] * WaxFluidSimulation.StepSeconds);
+                expected = Mathf.MoveTowards(expected, WaxFluidSimulation.RimPressGap, travel);
                 Advance();
                 Require(stampHeight == expected && !blockedBySolid && (fullPressAt >= 0f) == (expected == WaxFluidSimulation.RimPressGap),
                     "円外の固化粒子が通常の降下または押し切り時刻を変えました。");
@@ -206,6 +214,56 @@ namespace Sealingwax.Prototype
             Require(cutImprintHeight == WaxFluidSimulation.RimPressGap, "液体の押し切り高さを記録していません。");
             for (int i = 0; releasing && i < 200; i++) Advance();
             Require(!releasing && stampHeight == RaisedStampHeight, "通常の押印後に待機位置に戻りません。");
+        }
+
+        private void CheckRimOverlap()
+        {
+            const float radius = WaxFluidSimulation.ParticleRadius;
+            const float minimum = WaxFluidSimulation.RimPressGap;
+            var rim = new[]
+            {
+                new Vector4(3f, 2.6f - radius, 12f, 1f),   // 低い縁はずらす前から判定円内。
+                new Vector4(2.5f, 3.3f - radius, 12.7f, 1f) // 高い縁は +1 mm ずらすと判定円に入る。
+            };
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(rim, rim.Length, null, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), "縁への重なり試験を準備できません。");
+            fluid.Reset();
+            Require(fluid.PreviewStampHeight(minimum, 0f, 0f) == minimum,
+                "押し面より 0.8mm 高い縁で最小高さまで降りません。");
+            float shiftedHeight = fluid.PreviewStampHeight(minimum, 0f, 1f);
+            Require(Mathf.Abs(shiftedHeight - 2.3f) <= StampTolerance,
+                $"上面 3.3mm の縁に重なると 2.3mm で止まるはずです。停止 {shiftedHeight:F6}mm。");
+        }
+
+        private void CheckPressOffsetLimit()
+        {
+            AdjustStampOffset(2f);
+            TogglePress();
+            Require(pressed, "横移動制限の確認に必要な押印を開始できません。");
+            AdjustStampOffset(0.25f);
+            Require(stampOffset == 2.25f, "押印中の小さな横移動ができません。");
+            AdjustStampOffset(6f);
+            Require(stampOffset == 3f, "押印開始位置から右に 1mm を超えて動きました。");
+            AdjustStampOffset(-6f);
+            Require(stampOffset == 1f, "押印開始位置から左に 1mm を超えて動きました。");
+            Advance();
+            CheckRaiseAfterStop();
+
+            AdjustStampOffset(-12f);
+            Require(stampOffset == -6f, "ヘッドを上げた後、左端の -6mm まで動きません。");
+            AdjustStampOffset(13f);
+            Require(stampOffset == 6f, "ヘッドを上げた後、右端の +6mm まで動きません。");
+            AdjustStampOffset(-0.5f);
+            TogglePress();
+            Require(pressed, "横移動後に押印を開始できません。");
+            AdjustStampOffset(6f);
+            Require(stampOffset == 6f, "押印中に全体の右端 +6mm を超えました。");
+            AdjustStampOffset(-6f);
+            Require(stampOffset == 4.5f, "二回目の押印開始位置 +5.5mm を横移動の基準にしていません。");
+            Advance();
+            CheckRaiseAfterStop();
+            AdjustStampOffset(-stampOffset);
         }
 
         private void CheckBlockedSecondPress()
@@ -222,6 +280,8 @@ namespace Sealingwax.Prototype
             fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
             cutImprintHeight = cutImprintOffset = null;
             TogglePress();
+            AdjustStampOffset(0.5f);
+            Require(stampOffset == 0f, "二度押し中にヘッドが横へ動きました。");
             for (int i = 0; i < 100 && !blockedBySolid; i++) Advance();
             float stopHeight = 2f * WaxFluidSimulation.ParticleRadius + 2f * WaxFluidSimulation.PreviousSpacing
                 + 4f * WaxFluidSimulation.Spacing - WaxFluidSimulation.SolidStampZoneDepth;

@@ -113,7 +113,6 @@ namespace Sealingwax.Prototype
         {
             if (left == right || lastStampOffsetFrame == Time.frameCount) return;
             lastStampOffsetFrame = Time.frameCount;
-            if (right ? stampOffset >= MaxStampOffset : stampOffset <= -MaxStampOffset) return;
             float distance = StampOffsetPerSecond * Time.unscaledDeltaTime;
             AdjustStampOffset(right ? distance : -distance);
         }

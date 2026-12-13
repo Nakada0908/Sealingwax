@@ -17,7 +17,8 @@ namespace Sealingwax.Prototype
         internal const float RimPressGap = 1.8f;
         internal const float DefaultGrooveWidth = 3f; // 仮置き: 02-3 の試験用寸法。
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
-        internal const float SolidStampZoneDepth = 2f; // 押し面または溝天井から停止判定面までの高さ (mm)。ヘッド上面が上限。
+        // 固化した縁へのめり込みを抑えるため、押し面または溝天井からの停止ゾーンを 2 mm から 1 mm に浅くした。ヘッド上面が上限。
+        internal const float SolidStampZoneDepth = 1f;
         internal const float StampThickness = 3f; // 描画側の WaxFluidDemo.cs の StampThickness と同じ値にする。
         // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。
         internal const float HeadAdhesionRange = Spacing;
