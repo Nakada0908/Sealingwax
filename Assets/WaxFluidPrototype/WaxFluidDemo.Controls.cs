@@ -353,7 +353,7 @@ namespace Sealingwax.Prototype
                 float heating = DrawTuningSlider(heatingExchangeText.Get(beadMelting.HeatingExchange,
                     static v => $"スプーン加熱速度 {v:F2}/秒"), beadMelting.HeatingExchange, 0.35f, 0.9f);
                 float damping = DrawTuningSlider(spoonDampingText.Get(fluid.SpoonCorrectionDamping,
-                    static v => $"粒子補正の減衰（水平時） {v:F2}"), fluid.SpoonCorrectionDamping, 0f, 1f);
+                    static v => $"粒子補正の減衰 {v:F2}"), fluid.SpoonCorrectionDamping, 0f, 1f);
                 if (heating != beadMelting.HeatingExchange || damping != fluid.SpoonCorrectionDamping)
                 {
                     beadMelting.HeatingExchange = heating;
