@@ -102,7 +102,7 @@ namespace Sealingwax.Prototype
             float spoonBlur = densityRenderer.SpoonBlurStrength;
             if (meltingMode)
                 spoonBlur = DrawTuningSlider(spoonBlurStrengthText.Get(spoonBlur,
-                    static v => $"傾けたスプーンの追加ぼかし（仮） {v:F2}"), spoonBlur, 0f, 1f);
+                    static v => $"スプーンの追加ぼかし（仮） {v:F2}"), spoonBlur, 0f, 1f);
             colorSmoothing = DrawTuningSlider(raymarchColorSmoothingText.Get(colorSmoothing,
                 static v => $"色の平滑化 {v:F2}"), colorSmoothing, 0f, 1f);
             colorCutoff = DrawTuningSlider(raymarchColorCutoffText.Get(colorCutoff,
