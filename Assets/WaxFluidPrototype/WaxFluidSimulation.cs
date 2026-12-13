@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;
         internal const float StirrerLength = 12f;
-        private const float DefaultSpoonCorrectionDamping = 0.65f;
+        private const float DefaultSpoonCorrectionDamping = 0.45f;
         private const float StirrerDrag = 80f;
         private const float PourReadbackInterval = 0.2f;
         internal const float Support = Spacing * 2f;
