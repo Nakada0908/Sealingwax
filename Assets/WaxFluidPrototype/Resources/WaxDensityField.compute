@@ -712,8 +712,8 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
             float worldZ = grid.z + (voxel.z + 0.5) * grid.w;
             float radialInset = _StampRadius - length(float2(localX, worldZ));
             float stampInterior = smoothstep(GrooveProfileGuard, GrooveProfileGuard + ShoulderFeather, radialInset);
-            float nearPlane = 1.0 - smoothstep(0.375, 0.75, abs(worldY - StampPlaneY(localX)));
-            pressedBlend = 0.25 * rimInterior * grooveInterior * stampInterior * nearPlane;
+            float nearPlane = 1.0 - smoothstep(0.375, 1.125, abs(worldY - StampPlaneY(localX)));
+            pressedBlend = 0.5 * rimInterior * grooveInterior * stampInterior * nearPlane;
         }
     }
     WriteBilateralBlur(voxel, size, rimBlend * _RimStrength, radius, pressedBlend);
@@ -842,14 +842,14 @@ void PolishPressedSurface(uint3 voxel : SV_DispatchThreadID)
         float offset = _WaxPressedPlane[0];
         // Keep real dents and underfilled patches. At full weight the same linear
         // density ramp crosses the fitted plane in every neighboring column.
-        float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.30, 0.60, abs(shoulder.x - offset)));
+        float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.45, 0.75, abs(shoulder.x - offset)));
         float4 grid = _WaxGrid[0];
         float localX = StampLocalX(voxel.x + 0.5, grid);
         float grooveInset = abs(localX) - _PressedSurface.w;
         // Keep small corrections on the shoulders that define the groove height,
         // including the neighboring column used by trilinear sampling.
         float reliefGuard = GrooveProfileGuard + grid.w;
-        float travel = lerp(0.025, 1.5 * grid.w, smoothstep(reliefGuard, reliefGuard + ShoulderFeather, grooveInset));
+        float travel = lerp(0.025, 2.0 * grid.w, smoothstep(reliefGuard, reliefGuard + ShoulderFeather, grooveInset));
         float targetOffset = shoulder.x + clamp(offset - shoulder.x, -travel, travel);
         float planeY = StampPlaneY(localX);
         float lowerY = grid.y + (shoulder.y - 0.5) * grid.w;
