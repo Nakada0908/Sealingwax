@@ -513,7 +513,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float eyeDepth;
                 half4 color = Raymarch(input, eyeDepth, depth);
-                captured = float2(eyeDepth, 0.0);
+                captured = float2(eyeDepth, _WaxGrid[2].w);
                 return color;
             }
             ENDHLSL

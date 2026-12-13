@@ -11,6 +11,7 @@
 #pragma kernel BlurVolumeBilateral
 #pragma kernel BlurVolumeBilateralRim
 #pragma kernel BlurVolumeBilateralRimFullCutoff WAX_FULL_CUTOFF
+#pragma kernel BlurTiltedSpoonDensity
 #pragma kernel ProjectPressedShoulders
 #pragma kernel FitPressedShoulders
 #pragma kernel PolishPressedSurface
@@ -38,6 +39,9 @@ float _ColorCutoff;
 float _ColorFilterOffset;
 float4 _SpoonFloor; // World position of the bottom, and requested surface blend.
 float4 _SpoonShape; // Curvature, volume per particle, meniscus width, inverse batch count.
+float4 _SpoonContact; // Bowl radius, particle radius, splat radius, base height.
+float4x4 _WorldToSpoon;
+float _SpoonBlurStrength;
 float _DensityThreshold;
 float3 _BlurAxis;
 float _BlurRadius;
@@ -54,7 +58,7 @@ float _PressedRimPolish;
 float _RimProfileRadius;
 
 RWStructuredBuffer<float4> _GridOutput;
-StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions, [2] mean red / color contrast / fill level / spoon blend.
+StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean red / color contrast / fill level / spoon blend.
 RWBuffer<uint> _VolumeDispatch;
 
 RWTexture3D<uint> _DensitySum;
@@ -78,7 +82,7 @@ RWStructuredBuffer<float4> _WaxRimColumns; // Top crossing in voxel indices, den
 static const float FixedScale = 65536.0;
 groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
-groupshared float3 colorAndFill[256];
+groupshared float4 colorAndFill[256]; // Red sum, red squared sum, contained count, highest poured Y.
 groupshared float2 shoulderSums[256];
 
 static const float ShoulderGuard = 1.0; // mm next to the groove and the pressed/unpressed boundary
@@ -134,7 +138,7 @@ void FindBounds(uint lane : SV_GroupIndex)
 {
     float3 lo = 1e20;
     float3 hi = -1e20;
-    float3 totals = 0.0;
+    float4 totals = float4(0.0, 0.0, 0.0, -1e20);
     // One group reduces the active prefix, including spoon particles and shifted cut copies.
     for (uint i = lane; i < _ParticleCount; i += 256)
     {
@@ -142,7 +146,8 @@ void FindBounds(uint lane : SV_GroupIndex)
         lo = min(lo, particle.xyz);
         hi = max(hi, particle.xyz);
         float red = _WaxRedUnits[i] * _WaxColorUnitInverse;
-        totals += float3(red, red * red, particle.w < 0.5 ? 1.0 : 0.0);
+        totals.xyz += float3(red, red * red, particle.w < 0.5 ? 1.0 : 0.0);
+        if (particle.w >= 0.5) totals.w = max(totals.w, particle.y);
     }
     boundsMin[lane] = lo;
     boundsMax[lane] = hi;
@@ -154,7 +159,9 @@ void FindBounds(uint lane : SV_GroupIndex)
         {
             boundsMin[lane] = min(boundsMin[lane], boundsMin[lane + stride]);
             boundsMax[lane] = max(boundsMax[lane], boundsMax[lane + stride]);
-            colorAndFill[lane] += colorAndFill[lane + stride];
+            float4 current = colorAndFill[lane];
+            float4 other = colorAndFill[lane + stride];
+            colorAndFill[lane] = float4(current.xyz + other.xyz, max(current.w, other.w));
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -188,7 +195,9 @@ void FindBounds(uint lane : SV_GroupIndex)
         float3 origin = (floor(lo / voxel) - padding) * voxel;
         uint3 size = (uint3)ceil((hi - origin) / voxel) + (uint)padding;
         _GridOutput[0] = float4(origin, voxel);
-        _GridOutput[1] = float4(size, 0.0);
+        // The extra blur must leave any height reached by poured density untouched.
+        float pouredReachY = colorAndFill[0].w + _SplatRadius + _BlurRadius;
+        _GridOutput[1] = float4(size, pouredReachY);
         _GridOutput[2] = float4(meanRed, contrast, level, spoonBlend);
         // All volume passes use 4x4x4 groups.
         uint3 groups = (size + 3) / 4;
@@ -708,6 +717,50 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
         }
     }
     WriteBilateralBlur(voxel, size, rimBlend * _RimStrength, radius, pressedBlend);
+}
+
+[numthreads(4, 4, 4)]
+void BlurTiltedSpoonDensity(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+    float4 field = _BlurInput.Load(int4(voxel, 0));
+    float4 composition = _WaxGrid[2];
+    float4 grid = _WaxGrid[0];
+    float3 voxelCenter = float3(voxel) + 0.5;
+    float3 world = grid.xyz + voxelCenter * grid.w;
+    float3 local = mul(_WorldToSpoon, float4(world, 1.0)).xyz;
+    float r2 = dot(local.xz, local.xz);
+    float bowlHeight = _SpoonShape.x * r2;
+    float gap = (local.y - _SpoonContact.w - bowlHeight) * rsqrt(1.0 + 4.0 * _SpoonShape.x * bowlHeight);
+    const float TapOffset = 0.9375; // 仮: mm along each horizontal axis.
+    const float Feather = 0.75; // 仮: mm.
+    // Keep a voxel margin around the metal, lip and poured density for trilinear reads.
+    float guard = max(TapOffset, 2.0 * grid.w);
+    float inset = min(min(gap, _SpoonContact.x - sqrt(r2)), world.y - _WaxGrid[1].w);
+    float weight = _SpoonBlurStrength * smoothstep(guard, guard + Feather, inset);
+    [branch]
+    if (composition.z > 0.0 && composition.w == 0.0 && weight > 0.0)
+    {
+        // A horizontal binomial filter smooths height ripples without widening the vertical kernel.
+        // Keep the color weights from the original blur to preserve thin red/gold streaks.
+        float reach = TapOffset / grid.w;
+        float sum = 4.0 * field.r;
+        [unroll]
+        for (int z = -1; z <= 1; z++)
+        {
+            [unroll]
+            for (int x = -1; x <= 1; x++)
+            {
+                if (x == 0 && z == 0) continue;
+                float tapWeight = (2 - abs(x)) * (2 - abs(z));
+                float3 offset = float3(x * reach, 0.0, z * reach);
+                sum += tapWeight * ReadBlurInput(voxelCenter + offset, size).r;
+            }
+        }
+        field.r = lerp(field.r, sum / 16.0, weight);
+    }
+    _WaxDensityVolume[voxel] = field;
 }
 
 [numthreads(8, 8, 1)]

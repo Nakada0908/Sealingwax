@@ -23,6 +23,8 @@ namespace Sealingwax.Prototype
             private static readonly Vector4 SpoonShape = new(WaxFluidSimulation.SpoonCurvature,
                 WaxFluidSimulation.Spacing * WaxFluidSimulation.Spacing * WaxFluidSimulation.Spacing,
                 SpoonMeniscusWidth, 1f / WaxBeadMelting.MaximumParticles);
+            private static readonly Vector4 SpoonContact = new(WaxFluidSimulation.SpoonRadius,
+                WaxFluidSimulation.ParticleRadius, SplatRadius, WaxFluidSimulation.SpoonBaseHeight);
             private static readonly float InverseRestDensity = 1f / CalculateRestDensity();
 
             private static class Id
@@ -63,6 +65,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int RimStrength = Shader.PropertyToID("_RimStrength");
                 internal static readonly int RimWidth = Shader.PropertyToID("_RimWidth");
                 internal static readonly int SplatRadius = Shader.PropertyToID("_SplatRadius");
+                internal static readonly int SpoonBlurStrength = Shader.PropertyToID("_SpoonBlurStrength");
+                internal static readonly int SpoonContact = Shader.PropertyToID("_SpoonContact");
                 internal static readonly int SpoonFloor = Shader.PropertyToID("_SpoonFloor");
                 internal static readonly int SpoonShape = Shader.PropertyToID("_SpoonShape");
                 internal static readonly int StampRadius = Shader.PropertyToID("_StampRadius");
@@ -81,6 +85,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int WaxRedUnits = Shader.PropertyToID("_WaxRedUnits");
                 internal static readonly int WaxRimColumns = Shader.PropertyToID("_WaxRimColumns");
                 internal static readonly int WaxShoulders = Shader.PropertyToID("_WaxShoulders");
+                internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
             }
 
             private readonly ComputeShader compute;
@@ -99,6 +104,7 @@ namespace Sealingwax.Prototype
             private readonly int bilateralBlurKernel;
             private readonly int rimBlurKernel;
             private readonly int fullCutoffRimBlurKernel;
+            private readonly int spoonBlurKernel;
             private readonly int projectShouldersKernel;
             private readonly int fitShouldersKernel;
             private readonly int polishSurfaceKernel;
@@ -125,11 +131,13 @@ namespace Sealingwax.Prototype
             private Vector4? lastSpoonFloor;
             private bool? spoonContactActive;
             private Matrix4x4 lastSpoonPose;
+            private Matrix4x4 worldToSpoon;
 
             internal int ParticleCount { get; set; }
             internal float ColorSmoothing { get; set; }
             internal float ColorCutoff { get; set; }
             internal Vector4 SpoonFloor { get; set; }
+            internal float SpoonBlurStrength { get; set; }
             internal Vector4 PressedSurface { get; set; }
             internal float PressedSurfacePolish { get; set; }
             internal float PressedRimPolish { get; set; }
@@ -157,6 +165,7 @@ namespace Sealingwax.Prototype
                 bilateralBlurKernel = compute.FindKernel("BlurVolumeBilateral");
                 rimBlurKernel = compute.FindKernel("BlurVolumeBilateralRim");
                 fullCutoffRimBlurKernel = compute.FindKernel("BlurVolumeBilateralRimFullCutoff");
+                spoonBlurKernel = compute.FindKernel("BlurTiltedSpoonDensity");
                 projectShouldersKernel = compute.FindKernel("ProjectPressedShoulders");
                 fitShouldersKernel = compute.FindKernel("FitPressedShoulders");
                 polishSurfaceKernel = compute.FindKernel("PolishPressedSurface");
@@ -224,14 +233,15 @@ namespace Sealingwax.Prototype
                     spoonContactActive = active;
                     if (active) material.EnableKeyword(SpoonContactKeyword);
                     else material.DisableKeyword(SpoonContactKeyword);
-                    properties.SetVector("_SpoonContact", active
-                        ? new Vector4(WaxFluidSimulation.SpoonRadius, WaxFluidSimulation.ParticleRadius,
-                            SplatRadius, WaxFluidSimulation.SpoonBaseHeight)
-                        : Vector4.zero);
+                    properties.SetVector(Id.SpoonContact, active ? SpoonContact : Vector4.zero);
                 }
                 else if (!active || lastSpoonPose.Equals(spoonToWorld)) return;
                 lastSpoonPose = spoonToWorld;
-                if (active) properties.SetMatrix("_WorldToSpoon", spoonToWorld.inverse);
+                if (active)
+                {
+                    worldToSpoon = spoonToWorld.inverse;
+                    properties.SetMatrix(Id.WorldToSpoon, worldToSpoon);
+                }
             }
 
             internal void SetRaymarchSettings(float threshold, int steps, float radius, float strength,
@@ -320,6 +330,18 @@ namespace Sealingwax.Prototype
                 internal float RimProfileRadius;
                 internal Vector4 PressedSurface;
                 internal float ColorCutoff;
+            }
+
+            private sealed class SpoonBlurData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal BufferHandle Grid;
+                internal BufferHandle DispatchArgs;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal Matrix4x4 WorldToSpoon;
+                internal float Strength;
             }
 
             private sealed class RimData
@@ -516,6 +538,11 @@ namespace Sealingwax.Prototype
                     AddBlurPass(graph, grid, dispatch, blurDistances, volume, filtered);
                     scratch = volume;
                     volume = filtered;
+                    if (SpoonBlurStrength > 0f)
+                    {
+                        AddSpoonBlurPass(graph, grid, dispatch, volume, scratch);
+                        (volume, scratch) = (scratch, volume);
+                    }
                 }
                 if (polishSurface)
                 {
@@ -791,6 +818,37 @@ namespace Sealingwax.Prototype
                 cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, Id.BlurInput, source);
                 cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, Id.WaxDensityVolume, destination);
                 cmd.DispatchCompute(blur.Compute, blur.Kernel, (GraphicsBuffer)blur.DispatchArgs, 0);
+            }
+
+            private void AddSpoonBlurPass(RenderGraph graph, BufferHandle grid, BufferHandle dispatch,
+                TextureHandle source, TextureHandle destination)
+            {
+                using var builder = graph.AddComputePass<SpoonBlurData>("Wax density: tilted spoon blur", out var data);
+                data.Compute = compute;
+                data.Kernel = spoonBlurKernel;
+                data.Grid = grid;
+                data.DispatchArgs = dispatch;
+                data.Source = source;
+                data.Destination = destination;
+                data.WorldToSpoon = worldToSpoon;
+                data.Strength = SpoonBlurStrength;
+                builder.UseBuffer(grid, AccessFlags.Read);
+                builder.UseBuffer(dispatch, AccessFlags.Read);
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.SetRenderFunc(static (SpoonBlurData blur, ComputeGraphContext context) =>
+                {
+                    var cmd = context.cmd;
+                    cmd.SetComputeVectorParam(blur.Compute, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                    cmd.SetComputeMatrixParam(blur.Compute, Id.WorldToSpoon, blur.WorldToSpoon);
+                    cmd.SetComputeVectorParam(blur.Compute, Id.SpoonContact, SpoonContact);
+                    cmd.SetComputeVectorParam(blur.Compute, Id.SpoonShape, SpoonShape);
+                    cmd.SetComputeFloatParam(blur.Compute, Id.SpoonBlurStrength, blur.Strength);
+                    cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, Id.WaxGrid, (GraphicsBuffer)blur.Grid);
+                    cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, Id.BlurInput, blur.Source);
+                    cmd.SetComputeTextureParam(blur.Compute, blur.Kernel, Id.WaxDensityVolume, blur.Destination);
+                    cmd.DispatchCompute(blur.Compute, blur.Kernel, (GraphicsBuffer)blur.DispatchArgs, 0);
+                });
             }
 
             private static TextureDesc VolumeDesc(string name, GraphicsFormat format, FilterMode filter,
