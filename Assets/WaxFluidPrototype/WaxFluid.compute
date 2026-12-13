@@ -562,12 +562,10 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         }
     }
     // 固液境界では密度補正だけに頼らず、固化粒子の衝突球から液体を押し出す。
-    // 固体の位置と温度はこのパス中に変わらない。固定部に反作用を適用しない。
+    // 読み取りはこのパス中に変わらない _Predicted のみ。固定部に反作用を適用しない。
     [branch]
     if (_CellHeads[2 * _CellCount] != 0)
     {
-        // 固化直後は投影を弱め、WaxThermalModel.SolidificationOffset と同じ温度幅で全強度に戻す。
-        static const float SolidBoundarySoftenRange = 10.0f;
         float3 candidate = position + correction;
         for (int sz = first.z; sz <= last.z; sz++)
         for (int sy = first.y; sy <= last.y; sy++)
@@ -582,9 +580,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
                 {
                     float distance = sqrt(d2);
                     float3 normal = distance > 0.0001 ? offset / distance : float3(0.0, 1.0, 0.0);
-                    float solidTemperature = _ThermalState[solid].x;
-                    float projectionStrength = saturate((_SolidificationTemperature - solidTemperature) / SolidBoundarySoftenRange);
-                    candidate += normal * (2.0 * _Radius - distance) * projectionStrength;
+                    candidate += normal * (2.0 * _Radius - distance);
                 }
                 solid = _Next[solid + _ParticleCapacity];
             }
