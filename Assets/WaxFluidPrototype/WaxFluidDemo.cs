@@ -300,6 +300,9 @@ namespace Sealingwax.Prototype
             stampHeight = Mathf.Max(stampHeight, limit);
         }
 
+        internal static float PressApproachSpeed(float height, float minimumHeight, float approachSpeed)
+            => height > minimumHeight + SlowApproachDistance ? approachSpeed : PressSpeeds[0];
+
         private void Advance()
         {
             if (meltingMode)
@@ -316,8 +319,7 @@ namespace Sealingwax.Prototype
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
             float speed = !pressed ? PressSpeeds[releaseSpeedIndex]
                 : DoublePressActive ? DoublePressSpeed
-                : stampHeight > minimumStampHeight + SlowApproachDistance ? PressSpeeds[pressSpeedIndex]
-                : PressSpeeds[0];
+                : PressApproachSpeed(stampHeight, minimumStampHeight, PressSpeeds[pressSpeedIndex]);
             float candidate = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             candidate = Mathf.Max(candidate, minimumStampHeight);
