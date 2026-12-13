@@ -16,7 +16,7 @@ namespace Sealingwax.Prototype
         internal const float MinBlurRadius = WaxFluidSimulation.Spacing * 0.5f;
         internal const float MaxBlurRadius = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultBlurRadius = MaxBlurRadius;
-        internal const float DefaultSpoonBlurStrength = 0.85f; // 仮: 傾斜したボウル内の追加ぼかし。
+        internal const float DefaultSpoonBlurStrength = 0.85f; // 仮: スプーンのボウル内の追加ぼかし。
         internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
         internal const float DefaultColorSmoothing = 1f;
@@ -185,7 +185,7 @@ namespace Sealingwax.Prototype
             pass.SpoonFloor = spoonFloor;
             bool spoonActive = fluid.SpoonActive && !showingCutParticles;
             pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);
-            pass.SpoonBlurStrength = spoonActive ? TiltedSpoonBlurWeight() : 0f;
+            pass.SpoonBlurStrength = spoonActive ? SpoonBlurWeight() : 0f;
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishWeight;
@@ -195,13 +195,12 @@ namespace Sealingwax.Prototype
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
         }
 
-        private float TiltedSpoonBlurWeight()
+        private float SpoonBlurWeight()
         {
-            // 仮: 水平から 10° で全量にし、主流が始まる 64° までに追加ぼかしを切る。
+            // 仮: 水平から全量を適用し、主流が始まる 64° までに追加ぼかしを切る。
             float tilt = Vector3.Angle(Vector3.up, fluid.SpoonToWorld.GetColumn(1));
-            float fadeIn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 10f, tilt));
             float fadeOut = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(60f, 64f, tilt));
-            return Mathf.Clamp01(SpoonBlurStrength) * Mathf.Clamp01(BlurStrength) * fadeIn * fadeOut;
+            return Mathf.Clamp01(SpoonBlurStrength) * Mathf.Clamp01(BlurStrength) * fadeOut;
         }
 
         public void Dispose()

@@ -59,8 +59,8 @@ namespace Sealingwax.Prototype
                     fluid.ResetMelting();
                     fluid.SetSpoonPose(tilt, SpoonOffset);
                     Vector3 floor = fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * BaseHeight);
-                    float level = SeedPool(fluid, tilt, floor);
-                    density.SetLevelSpoon(floor, tilt == 0f ? 1f : 0f);
+                    float level = SeedPool(fluid, tilt, floor, seedRipples: true);
+                    density.SetLevelSpoon(floor, 0f);
                     AimAt(floor);
                     var before = Capture(0f);
                     var after = Capture(WaxDensityFieldRenderer.DefaultSpoonBlurStrength);
@@ -71,7 +71,7 @@ namespace Sealingwax.Prototype
                 // Drive the regular solver through a pour and compare both settings on each frozen frame.
                 fluid.ResetMelting();
                 fluid.SetSpoonPose(0f, SpoonOffset);
-                SeedPool(fluid, 0f, fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * BaseHeight));
+                SeedPool(fluid, 0f, fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * BaseHeight), seedRipples: false);
                 fluid.SetSpoonTemperature(fluid.TemperatureLimit);
                 int stepsPerSecond = Mathf.RoundToInt(1f / WaxFluidSimulation.StepSeconds);
                 for (int step = 1; step <= stepsPerSecond; step++)
@@ -79,7 +79,6 @@ namespace Sealingwax.Prototype
                     fluid.SetSpoonPose(75f * step / stepsPerSecond, SpoonOffset);
                     fluid.Step(false, 28f, 0f);
                 }
-                density.SetLevelSpoon(fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.up * BaseHeight), 0f);
                 AimAt(Vector3.zero);
                 CheckPourFrame();
                 int firstPoured = fluid.ReadPouredCount();
@@ -89,7 +88,7 @@ namespace Sealingwax.Prototype
                 Require(poured > 0 && poured >= firstPoured, $"27 75° で流出を確認できません（{firstPoured} → {poured}粒子）。");
                 CheckPourFrame();
                 Debug.Log($"[27] 75° 流出 {firstPoured} → {poured}/{fluid.Count}粒子、両時点の描画深度は追加ぼかし OFF/ON で一致。");
-                Debug.Log("[27] PASS 水平の解析液面、傾斜時の高さ RMS、トレイ上の蝋、75° の注ぎ。");
+                Debug.Log("[27] PASS 水平・傾斜時の粒子液面と高さ RMS、トレイ上の蝋、75° の注ぎ。");
 
                 void AimAt(Vector3 center)
                 {
@@ -113,7 +112,7 @@ namespace Sealingwax.Prototype
                 {
                     var before = Capture(0f);
                     var after = Capture(WaxDensityFieldRenderer.DefaultSpoonBlurStrength);
-                    CheckBlend(75f, before, 0f);
+                    CheckParticleSurface(75f, before);
                     Require(before.AsSpan().SequenceEqual(after), "27 75° の注ぎの描画深度が OFF/ON で異なります。");
                 }
             }
@@ -124,13 +123,13 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static float SeedPool(WaxFluidSimulation fluid, float tilt, Vector3 floor)
+        private static float SeedPool(WaxFluidSimulation fluid, float tilt, Vector3 floor, bool seedRipples)
         {
             float sin = Mathf.Sin(tilt * Mathf.Deg2Rad);
             float cos = Mathf.Cos(tilt * Mathf.Deg2Rad);
             float lowX = -Mathf.Min(Radius, sin / (2f * Curvature * cos));
             float bottom = sin * lowX + cos * Curvature * lowX * lowX;
-            float height = tilt == 0f ? LegacyLevel(WaxBeadMelting.MaximumParticles) : 5.5f;
+            float height = tilt == 0f ? WaxMeltingStage.PoolSurfaceY(WaxBeadMelting.MaximumParticles) - BaseHeight : 5.5f;
             var worldToSpoon = fluid.SpoonToWorld.inverse;
             var particles = new List<Vector4>();
             int reach = Mathf.CeilToInt(2f * Radius / Spacing);
@@ -140,7 +139,7 @@ namespace Sealingwax.Prototype
             for (int x = -reach; x <= reach; x++)
             {
                 // Keep the world-grid top plane horizontal, with small gaps to resolve its particle-scale ripples.
-                if (tilt > 0f && layer == 0 && (x + reach) % 5 < 2 && (z + reach) % 5 < 2) continue;
+                if (seedRipples && layer == 0 && (x + reach) % 5 < 2 && (z + reach) % 5 < 2) continue;
                 var world = floor + new Vector3(x * Spacing, bottom + height - (layer + 0.5f) * Spacing, z * Spacing);
                 Vector3 local = worldToSpoon.MultiplyPoint3x4(world);
                 float r2 = local.x * local.x + local.z * local.z;
@@ -156,14 +155,13 @@ namespace Sealingwax.Prototype
             }
             Require(fluid.TryAppendParticles(particles.ToArray(), particles.Count, temperature: fluid.TemperatureLimit),
                 $"27 {tilt}° の粒子を配置できません。");
-            return tilt == 0f ? LegacyLevel(particles.Count) : bottom + height;
+            return bottom + height;
         }
 
         private static void CheckSurface(float tilt, Matrix4x4 worldToSpoon, Vector3 floor, float level, Vector2[] before, Vector2[] after)
         {
-            float expectedBlend = tilt == 0f ? 1f : 0f;
-            CheckBlend(tilt, before, expectedBlend);
-            CheckBlend(tilt, after, expectedBlend);
+            CheckParticleSurface(tilt, before);
+            CheckParticleSurface(tilt, after);
             const float guard = 3f * Spacing; // Exclude the meniscus, lip and bowl wall from the RMS.
             double sumBefore = 0, sumAfter = 0, squaresBefore = 0, squaresAfter = 0;
             int count = 0;
@@ -188,25 +186,18 @@ namespace Sealingwax.Prototype
             double meanAfter = sumAfter / count;
             double rmsBefore = Math.Sqrt(Math.Max(0, squaresBefore / count - meanBefore * meanBefore));
             double rmsAfter = Math.Sqrt(Math.Max(0, squaresAfter / count - meanAfter * meanAfter));
-            Debug.Log($"[27] {tilt}° spoonBlend={expectedBlend:F1}、高さ RMS OFF/ON {rmsBefore:F4}/{rmsAfter:F4} mm、"
+            Debug.Log($"[27] {tilt}° spoonBlend=0.0、高さ RMS OFF/ON {rmsBefore:F4}/{rmsAfter:F4} mm、"
                 + $"平均高 {meanBefore:F3}/{meanAfter:F3} mm（{count}画素）。");
-            if (tilt == 0f)
-            {
-                Require(before.AsSpan().SequenceEqual(after), "27 水平時の解析液面の描画深度が OFF/ON で異なります。");
-                Require(rmsAfter <= 0.02 && Math.Abs(meanAfter - level) <= 0.5f * Spacing,
-                    "27 水平時の液面が従来の平らな液面高と一致しません。");
-                return;
-            }
             Require(rmsAfter > 0.001 && rmsAfter <= 0.9 * rmsBefore,
                 $"27 {tilt}° の追加ぼかしで粒子の起伏を残しつつ高さ RMS が 10% 以上減りませんでした。");
             Require(Math.Abs(meanAfter - meanBefore) <= 0.25f * Spacing, $"27 {tilt}° の平均液面高が許容差を超えて変化しました。");
         }
 
-        private static void CheckBlend(float tilt, Vector2[] pixels, float expected)
+        private static void CheckParticleSurface(float tilt, Vector2[] pixels)
         {
             int hit = Array.FindIndex(pixels, pixel => pixel.x > 0f);
             Require(hit >= 0, $"27 {tilt}° の液面が描画されません。");
-            Require(pixels[hit].y == expected, $"27 {tilt}° spoonBlend={pixels[hit].y:F4} / {expected:F4}");
+            Require(pixels[hit].y == 0f, $"27 {tilt}° spoonBlend={pixels[hit].y:F4} / 0.0000");
         }
 
         private static void CheckTrayPatch(Vector2[] before, Vector2[] after)
@@ -231,8 +222,6 @@ namespace Sealingwax.Prototype
 
         private static float BowlGap(Vector3 local, float r2)
             => (local.y - BaseHeight - Curvature * r2) / Mathf.Sqrt(1f + 4f * Curvature * Curvature * r2);
-
-        private static float LegacyLevel(int count) => Mathf.Sqrt(2f * Curvature * (Spacing * Spacing * Spacing) * count / Mathf.PI);
     }
 }
 #endif
