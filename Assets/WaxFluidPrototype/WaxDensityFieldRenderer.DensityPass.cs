@@ -52,6 +52,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int MatteStamp = Shader.PropertyToID("_MatteStamp");
                 internal static readonly int OutlineCenterX = Shader.PropertyToID("_OutlineCenterX");
                 internal static readonly int OutlineSmoothing = Shader.PropertyToID("_OutlineSmoothing");
+                internal static readonly int OutlineSmoothingStrength = Shader.PropertyToID("_OutlineSmoothingStrength");
                 internal static readonly int WaxThermalState = Shader.PropertyToID("_WaxThermalState");
                 internal static readonly int WaxCellHeads = Shader.PropertyToID("_WaxCellHeads");
                 internal static readonly int WaxNext = Shader.PropertyToID("_WaxNext");
@@ -149,6 +150,7 @@ namespace Sealingwax.Prototype
             internal float PressedRimPolish { get; set; }
             internal float PressedRimBlurRadius { get; set; }
             internal float OutlineSmoothing { get; set; }
+            internal float OutlineSmoothingStrength { get; set; } = DefaultOutlineSmoothingStrength;
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -419,6 +421,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Destination;
                 internal float CenterX;
                 internal float Strength;
+                internal float SmoothingStrength;
                 internal float DensityThreshold;
             }
 
@@ -804,6 +807,7 @@ namespace Sealingwax.Prototype
                 data.Destination = destination;
                 data.CenterX = PressedSurface.x; // Zero when there is no pressed surface.
                 data.Strength = OutlineSmoothing;
+                data.SmoothingStrength = OutlineSmoothingStrength;
                 data.DensityThreshold = densityThreshold;
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(dispatch, AccessFlags.Read);
@@ -816,6 +820,7 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, outline.CenterX);
                     cmd.SetComputeFloatParam(shader, Id.OutlineSmoothing, outline.Strength);
+                    cmd.SetComputeFloatParam(shader, Id.OutlineSmoothingStrength, outline.SmoothingStrength);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, outline.DensityThreshold);
                     cmd.SetComputeBufferParam(shader, outline.MeasureKernel, Id.WaxGrid, (GraphicsBuffer)outline.Grid);
                     cmd.SetComputeBufferParam(shader, outline.MeasureKernel, Id.WaxOutlineRadii, (GraphicsBuffer)outline.Radii);

@@ -60,6 +60,7 @@ float _PressedRimPolish;
 float _RimProfileRadius;
 float _OutlineCenterX;
 float _OutlineSmoothing;
+float _OutlineSmoothingStrength;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean red / color contrast / fill level / spoon blend.
@@ -1068,7 +1069,7 @@ void MeasureOutlineRadii(uint lane : SV_GroupIndex)
     float lobes = 0.0;
     for (uint mode = 3u; mode < OutlineModes; mode++)
         lobes += dot(outlineModes[mode], OutlineHarmonic(mode, lane));
-    float shift = -0.75 * _OutlineSmoothing * lobes;
+    float shift = -_OutlineSmoothingStrength * _OutlineSmoothing * lobes;
     outlineLimits[lane] = float2(abs(shift), current <= 0.0 ? 1.0 : 0.0);
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = OutlineSections / 2u; stride > 0u; stride >>= 1u)

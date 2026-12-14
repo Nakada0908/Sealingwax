@@ -296,7 +296,7 @@ namespace Sealingwax.Prototype
                 string MeasureStages()
                 {
                     var log = new StringBuilder("[09-9] 診断のみ（合否なし）。注ぎ・押し出しで生じたうねりと冷却待ち中の増加を比較。");
-                    log.AppendLine().Append("輪郭平滑化は注ぎ完了時はオフ、押印直後からヘッド上昇後までオン。");
+                    log.AppendLine().Append(FormattableString.Invariant($"輪郭平滑化は注ぎ完了時はオフ、押印直後からヘッド上昇後までオン（強さ {density.OutlineSmoothingStrength:F2}、既定 {WaxDensityFieldRenderer.DefaultOutlineSmoothingStrength:F2}）。"));
                     // Azimuth is 0° at +X (spout side) and increases toward +Z. The centered groove
                     // spans |X| < GrooveWidth / 2, so its ends lie at 90° and 270°.
                     log.AppendLine().Append("方位 0°=+X（注ぎ口側）、90°=+Z、溝端=90°/270°。半径・高さ・差分=mm、Δpress=押印直後との差。")
@@ -978,7 +978,8 @@ namespace Sealingwax.Prototype
                 + $"C/D のふちの最大高さ変化は {rimHeightTolerance:F2} mm 以下、"
                 + $"D のふち高うねり RMS は A の {lobeRatio:P0} 以下かつ {heightLobeLimit:F2} mm 以下。"
                 + $" 溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持。"
-                + $" 測定点は各 {minimumSamples} 点以上で C/D は A の {minimumSampleRatio:P0} 以上。");
+                + $" 測定点は各 {minimumSamples} 点以上で C/D は A の {minimumSampleRatio:P0} 以上。"
+                + $" 輪郭平滑化の強さ {density.OutlineSmoothingStrength:F2}（既定 {WaxDensityFieldRenderer.DefaultOutlineSmoothingStrength:F2}）。");
             Debug.Log($"[09-8 診断] R-1 (仮) {Result(passesR1)} 輪郭半径のうねり RMS（3〜8 周期、mm）"
                 + $" A={outlineA:F4} B={outlineB:F4} C={outlineC:F4} D={outlineD:F4} D上限={Math.Min(lobeRatio * outlineA, outlineLobeLimit):F4}\n"
                 + $"R-2 (仮) {Result(passesR2)} 平均半径（mm） A={meanA:F4} B={meanB:F4} C={meanC:F4} D={meanD:F4}"

@@ -29,8 +29,11 @@ namespace Sealingwax.Prototype
         internal const float DefaultRimWidth = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultRimStrength = 1f;
         internal const float DefaultPressedSurfacePolish = 1f;
+        internal const float DefaultOutlineSmoothingStrength = 0.75f; // 仮: 輪郭平滑化（モード3〜8）の強さ。GUI スライダーの既定値。
+        internal const float MaxOutlineSmoothingStrength = 1.5f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
+        private const string OutlineSmoothingStrengthKey = "WaxOutlineSmoothingStrength";
         private readonly Camera camera;
         private readonly WaxFluidSimulation fluid;
         private readonly Material material;
@@ -70,6 +73,8 @@ namespace Sealingwax.Prototype
         internal bool UsePressedRimPolish { get; set; } = true;
         // Share the rim polish toggle and descent fade. The stage check can isolate the outline warp.
         internal float? OutlineSmoothingOverride { get; set; }
+        // 検証メニューは自分のレンダラーを作るため PlayerPrefs 経由で共有する。既定の 0.75 は PR #95 と同じ挙動。
+        internal float OutlineSmoothingStrength { get; set; } = LoadOutlineSmoothingStrength();
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
@@ -89,6 +94,15 @@ namespace Sealingwax.Prototype
             && PressedSurfacePolish > 0f;
         internal string Error { get; }
         private float EffectiveBlurRadius => BlurStrength > 0f ? Mathf.Clamp(BlurRadius, MinBlurRadius, MaxBlurRadius) : 0f;
+
+        internal static float LoadOutlineSmoothingStrength() =>
+            Mathf.Clamp(PlayerPrefs.GetFloat(OutlineSmoothingStrengthKey, DefaultOutlineSmoothingStrength), 0f, MaxOutlineSmoothingStrength);
+
+        internal static void SaveOutlineSmoothingStrength(float value)
+        {
+            PlayerPrefs.SetFloat(OutlineSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxOutlineSmoothingStrength));
+            PlayerPrefs.Save();
+        }
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
         {
@@ -194,6 +208,7 @@ namespace Sealingwax.Prototype
             pass.PressedRimPolish = PressedRimPolishWeight;
             pass.PressedRimBlurRadius = PressedRimBlurRadius;
             pass.OutlineSmoothing = Mathf.Clamp01(OutlineSmoothingOverride ?? pass.PressedRimPolish);
+            pass.OutlineSmoothingStrength = Mathf.Clamp(OutlineSmoothingStrength, 0f, MaxOutlineSmoothingStrength);
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
