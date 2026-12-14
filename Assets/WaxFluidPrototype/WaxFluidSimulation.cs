@@ -442,6 +442,7 @@ namespace Sealingwax.Prototype
             headReleaseTravel += lift;
             // The first active step establishes contact at its initial offset.
             float stickShift = previousStampActive ? stampOffset - previousStampOffset : 0f;
+            bool nearSolidWait = active && previousStampActive && !releasing && !(stampHeight < previousStampHeight);
             previousStampHeight = stampHeight;
             previousStampSlope = slope;
             previousStampOffset = stampOffset;
@@ -451,6 +452,7 @@ namespace Sealingwax.Prototype
             if (Count == 0) return stampHeight; // A zero-group dispatch is invalid on some graphics APIs.
             SetTrappedAirPressureForStep(active && !releasing);
             solver.SetFloat("_HeadLift", lift);
+            solver.SetInt("_NearSolidWait", nearSolidWait ? 1 : 0);
             solver.SetFloat("_HeadAdhesionLift", adhesionLift);
             solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
             solver.SetFloat("_StampStickShift", stickShift);

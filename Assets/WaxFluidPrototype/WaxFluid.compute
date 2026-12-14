@@ -126,6 +126,7 @@ float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
 int _StampActive;
+int _NearSolidWait;
 int _CheckSolidStampHeight;
 float _TrappedAirStrength;
 float _TrappedAirPressureStart; // Local depth from the groove mouth to the start of the pressure ramp.
@@ -159,6 +160,9 @@ float _GlitterDiffusion;
 float _GlitterStirring;
 
 static const float PI = 3.14159265359;
+// 仮: 固化直前の帯の幅と、帯の下端で残す補正の割合(項目39)。
+static const float NearSolidBandWidth = 5.0;
+static const float NearSolidCorrectionFloor = 0.30;
 
 // -----------------------------------------------------------------------------
 // Shared helpers: neighbor grid, PBF weights and tool/container boundaries.
@@ -559,6 +563,18 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             // that drives wax out from under the head. Solid contacts are resolved below.
             float gap = _StampHeight + _StampSlope * stampXZ.x + StampRecess(stampXZ) - _DomainMin.y;
             correction.y *= lerp(0.55, 1.0, smoothstep(_RimPressGap, _ReferencePressGap, gap));
+        }
+    }
+    // 項目39(仮): 押し切り後の固定待ちでは、露出縁の液体だけ固化直前の PBF 補正を温度で漸減する。
+    // 固化球投影は後段で従来どおり全強度でかける。
+    if (_NearSolidWait != 0 && _MountedPartCount == 0)
+    {
+        float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+        if (dot(stampXZ, stampXZ) >= limit * limit)
+        {
+            float factor = lerp(NearSolidCorrectionFloor, 1.0,
+                smoothstep(_SolidificationTemperature, _SolidificationTemperature + NearSolidBandWidth, _ThermalState[id].x));
+            correction *= factor;
         }
     }
     // 固液境界では密度補正だけに頼らず、固化粒子の衝突球から液体を押し出す。
