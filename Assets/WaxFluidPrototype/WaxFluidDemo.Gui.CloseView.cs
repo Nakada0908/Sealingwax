@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<int> normalStepPixelsText = new();
         private readonly PanelText<float> anisotropyStrengthText = new();
         private readonly PanelText<float> pressedSurfacePolishText = new();
+        private readonly PanelText<float> outlineSmoothingStrengthText = new();
 
         private void DrawCloseViewControls()
         {
@@ -86,6 +87,7 @@ namespace Sealingwax.Prototype
             float colorSmoothing = densityRenderer.ColorSmoothing;
             float colorCutoff = densityRenderer.ColorCutoff;
             float pressedSurfacePolish = densityRenderer.PressedSurfacePolish;
+            float outlineSmoothingStrength = densityRenderer.OutlineSmoothingStrength;
 
             GUILayout.BeginHorizontal();
             DrawLabel(densityThresholdText.Get(threshold, static v => $"密度しきい値 {v:F2}"));
@@ -132,6 +134,10 @@ namespace Sealingwax.Prototype
             if (!meltingMode)
                 pressedSurfacePolish = DrawTuningSlider(pressedSurfacePolishText.Get(pressedSurfacePolish,
                     static v => $"押印面の平滑化 {v:F2}"), pressedSurfacePolish, 0f, 1f);
+            if (!meltingMode)
+                outlineSmoothingStrength = DrawTuningSlider(outlineSmoothingStrengthText.Get(outlineSmoothingStrength,
+                    static v => $"輪郭の平滑化（仮） {v:F2}"), outlineSmoothingStrength, 0f,
+                    WaxDensityFieldRenderer.MaxOutlineSmoothingStrength);
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
                 && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength
@@ -141,7 +147,8 @@ namespace Sealingwax.Prototype
                 && rimRounding == densityRenderer.UseRimRounding && rimWidth == densityRenderer.RimWidth
                 && rimStrength == densityRenderer.RimStrength && colorSmoothing == densityRenderer.ColorSmoothing
                 && colorCutoff == densityRenderer.ColorCutoff
-                && pressedSurfacePolish == densityRenderer.PressedSurfacePolish) return;
+                && pressedSurfacePolish == densityRenderer.PressedSurfacePolish
+                && outlineSmoothingStrength == densityRenderer.OutlineSmoothingStrength) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
@@ -155,6 +162,8 @@ namespace Sealingwax.Prototype
             densityRenderer.ColorSmoothing = colorSmoothing;
             densityRenderer.ColorCutoff = colorCutoff;
             densityRenderer.PressedSurfacePolish = pressedSurfacePolish;
+            densityRenderer.OutlineSmoothingStrength = outlineSmoothingStrength;
+            WaxDensityFieldRenderer.SaveOutlineSmoothingStrength(outlineSmoothingStrength);
             ResetMeasurements();
         }
 
