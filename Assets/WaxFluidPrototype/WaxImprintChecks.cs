@@ -922,10 +922,11 @@ namespace Sealingwax.Prototype
                     if (depth.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat)
                     {
                         var rgba = readback.GetData<Vector4>();
-                        using var converted = new NativeArray<Vector2>(rgba.Length, Allocator.Temp);
+                        var converted = new NativeArray<Vector2>(rgba.Length, Allocator.Temp);
                         for (int i = 0; i < rgba.Length; i++) converted[i] = new Vector2(rgba[i].x, 0f);
                         profile = WaxImprintProfile.ReadSurface(converted, depth.width, depth.height,
                             halfSize, cameraY, fluid.GrooveWidth);
+                        converted.Dispose();
                     }
                     else
                     {
