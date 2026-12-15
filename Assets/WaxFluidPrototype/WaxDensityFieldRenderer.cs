@@ -29,7 +29,7 @@ namespace Sealingwax.Prototype
         internal const float DefaultRimWidth = WaxFluidSimulation.Spacing * 2f;
         internal const float DefaultRimStrength = 1f;
         internal const float DefaultPressedSurfacePolish = 1f;
-        internal const float DefaultOutlineSmoothingStrength = 0.75f; // 仮: 輪郭平滑化（モード3以上）の強さ。GUI スライダーの既定値。
+        internal const float DefaultOutlineSmoothingStrength = 1.00f; // 仮: 輪郭平滑化（モード3以上）の強さ。GUI スライダーの既定値。
         internal const float MaxOutlineSmoothingStrength = 1.5f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
@@ -73,7 +73,7 @@ namespace Sealingwax.Prototype
         internal bool UsePressedRimPolish { get; set; } = true;
         // Share the rim polish toggle and descent fade. The stage check can isolate the outline warp.
         internal float? OutlineSmoothingOverride { get; set; }
-        // 検証メニューは自分のレンダラーを作るため PlayerPrefs 経由で共有する。既定値の 0.75 は PR #95 から引き継ぐ。
+        // 検証メニューは自分のレンダラーを作るため PlayerPrefs 経由で共有する。未保存時は既定値 1.00（対象成分の完全相殺）。
         internal float OutlineSmoothingStrength { get; set; } = LoadOutlineSmoothingStrength();
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0

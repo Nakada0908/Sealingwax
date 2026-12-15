@@ -268,13 +268,14 @@ namespace Sealingwax.Prototype
             fluid.Reset();
 
             const float halfSize = 35f;
+            const float cameraY = 50f;
             const int size = 896; // Same pixel pitch as 09-8, with space for the full tray pour.
             var cameraObject = new GameObject("09-9 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
             var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32);
             try
             {
                 var camera = cameraObject.GetComponent<Camera>();
-                var request = ConfigureImprintCamera(camera, target, halfSize, cameraY: 50f);
+                var request = ConfigureImprintCamera(camera, target, halfSize, cameraY);
                 Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-9 の検証カメラを URP で描画できません。");
                 // Use one density renderer setup across the pour, press, wait and lift.
                 // Isolate outline smoothing from the pressed-surface blur and polish.
@@ -302,7 +303,7 @@ namespace Sealingwax.Prototype
                     log.AppendLine().Append("方位 0°=+X（注ぎ口側）、90°=+Z、溝端=90°/270°。半径・高さ・差分=mm、Δpress=押印直後との差。")
                         .AppendLine().Append(FormattableString.Invariant($"Δ=粒子中心−描画（生値）。固化=粒子数/固化率/平均℃、溝=|x|<{grooveHalfWidth:0.##}mm。"));
                     fluid.ReadThermalSummary(measureHeadContact: true);
-                    var (pourRms, _, _, pourRadii) = Capture();
+                    var (pourRms, _, _, pourRadii, pourHeights) = Capture();
                     log.AppendLine().Append(FormattableString.Invariant(
                         $"注ぎ完了（トレイ） RMS {Mm(pourRms)} 平均 {fluid.Temperature:F1}℃（{fluid.Count}粒子）"));
                     // Save the pour diagnostics now and print them once the press baseline is known.
@@ -312,6 +313,7 @@ namespace Sealingwax.Prototype
                     void AppendPourDiagnostics(float[] baseline)
                     {
                         AppendRenderedRimDiagnostics(log, pourRadii, baseline);
+                        AppendRenderedRimHeightDiagnostics(log, pourHeights);
                         log.Append(pourParticles);
                     }
 
@@ -369,6 +371,7 @@ namespace Sealingwax.Prototype
                                 .Append(FormattableString.Invariant($" 平均 {fluid.Temperature:F1}℃ SolidFraction={fluid.SolidFraction:0.0%}"))
                                 .Append($" HeadContactSolidFraction={contact}");
                             AppendRenderedRimDiagnostics(log, frame.radii, pressRadii);
+                            AppendRenderedRimHeightDiagnostics(log, frame.heights);
                             AppendParticleRimDiagnostics(log, positions, thermal, fluid.Count, frame.radii, grooveHalfWidth);
                             if (release)
                             {
@@ -393,6 +396,7 @@ namespace Sealingwax.Prototype
                         ? "比較不可" : $"{CountSilhouetteChanges(beforeLift.depth, raised.depth)}画素";
                     log.AppendLine().Append($"ヘッド上昇後 RMS {Mm(raised.rms)} 輪郭差 {liftChange}");
                     AppendRenderedRimDiagnostics(log, raised.radii, pressRadii);
+                    AppendRenderedRimHeightDiagnostics(log, raised.heights);
                     AppendParticleRimDiagnostics(log, positions, thermal, fluid.Count, raised.radii, grooveHalfWidth);
 
                     // Use the half-pixel radial sampling step for the descriptive verdict.
@@ -407,7 +411,7 @@ namespace Sealingwax.Prototype
                     return log.AppendLine().Append($"所見 {atPress}／{atWait}（待機中の最大増分 {Mm(growth)}）").ToString();
                 }
 
-                (double rms, int size, Vector2[] depth, float[] radii) Capture()
+                (double rms, int size, Vector2[] depth, float[] radii, float[] heights) Capture()
                 {
                     fluid.ReadParticleSnapshot(positions, thermal);
                     var depth = ReadImprintDepth(camera, request, density, "09-9", out int depthSize).ToArray();
@@ -415,7 +419,32 @@ namespace Sealingwax.Prototype
                     // use uniform samples around the whole outline. Any groove-end cut-ins count as silhouette.
                     var radii = OutlineFitsFrame(depth, depthSize)
                         ? ReadOutlineRadii(depth, depthSize, halfSize, directions, innerRadius: 2.5f) : null;
-                    return (radii != null ? OutlineLobeRms(radii) : double.NaN, depthSize, depth, radii);
+                    return (radii != null ? OutlineLobeRms(radii) : double.NaN, depthSize, depth, radii,
+                        ReadRimHeights(depth, depthSize, radii));
+                }
+
+                float[] ReadRimHeights(Vector2[] depth, int depthSize, float[] radii)
+                {
+                    if (radii == null || Array.IndexOf(radii, 0f) >= 0) return null;
+
+                    // Sample the shoulder 0.75 mm inside each measured edge. Its height is less sensitive
+                    // to pixel-scale shifts than the steep silhouette slope, and represents the visible rim from the side.
+                    const float shoulderInset = 0.75f;
+                    float pixelSize = 2f * halfSize / depthSize;
+                    Vector2 center = Vector2.one * (0.5f * depthSize - 0.5f);
+                    var heights = new float[radii.Length];
+                    for (int section = 0; section < heights.Length; section++)
+                    {
+                        Vector2 texel = directions[section] * (radii[section] - shoulderInset) / pixelSize + center;
+                        int x = Mathf.FloorToInt(texel.x), z = Mathf.FloorToInt(texel.y);
+                        int index = z * depthSize + x;
+                        float a = depth[index].x, b = depth[index + 1].x;
+                        float c = depth[index + depthSize].x, d = depth[index + depthSize + 1].x;
+                        // A missing shoulder sample invalidates the full-circle spectrum.
+                        if (!(a > 0f && b > 0f && c > 0f && d > 0f)) return null;
+                        heights[section] = cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z);
+                    }
+                    return heights;
                 }
 
                 string Mm(double value) => double.IsNaN(value) ? "NA" : FormattableString.Invariant($"{value:F4}mm");
@@ -481,6 +510,39 @@ namespace Sealingwax.Prototype
                 for (int mode = first; mode <= last; mode++)
                     power += (mode == nyquist ? 1.0 : 2.0) * HarmonicPower(radii, mode, 0.0);
                 return power;
+            }
+        }
+
+        private static void AppendRenderedRimHeightDiagnostics(StringBuilder log, float[] heights)
+        {
+            log.AppendLine().Append("描画 ふち高さ A0–8=");
+            if (heights == null)
+            {
+                log.Append("NA");
+                log.AppendLine().Append("描画 ふち高さ RMS 3–8=NA 9–16=NA 17–32=NA 33–128=NA");
+                return;
+            }
+
+            double sum = 0.0;
+            foreach (float height in heights) sum += height;
+            log.Append((sum / heights.Length).ToString("F4", CultureInfo.InvariantCulture));
+            for (int mode = 1; mode <= 8; mode++)
+            {
+                double amplitude = 2.0 * Math.Sqrt(HarmonicPower(heights, mode, 0.0)) / heights.Length;
+                log.Append('/').Append(amplitude.ToString("F4", CultureInfo.InvariantCulture));
+            }
+
+            int nyquist = heights.Length / 2;
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"描画 ふち高さ RMS 3–8={BandRms(3, 8):F4}mm 9–16={BandRms(9, 16):F4}mm 17–32={BandRms(17, 32):F4}mm 33–128={BandRms(33, nyquist):F4}mm"));
+
+            double BandRms(int first, int last)
+            {
+                double power = 0.0;
+                // Only the Nyquist bin has no distinct negative-frequency partner in these bands.
+                for (int mode = first; mode <= last; mode++)
+                    power += (mode == nyquist ? 1.0 : 2.0) * HarmonicPower(heights, mode, 0.0);
+                return Math.Sqrt(power) / heights.Length;
             }
         }
 
