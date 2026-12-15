@@ -31,8 +31,8 @@ namespace Sealingwax.Prototype
         private float debugWaxTemperature = WaxThermalModel.DefaultTemperatureLimit;
         private readonly PanelText<float> raymarchColorSmoothingText = new();
         private readonly PanelText<float> raymarchColorCutoffText = new();
-        private static readonly string ParticleSpacingText =
-            $"粒子間隔 {WaxFluidSimulation.Spacing:F2}mm | 衝突半径 {WaxFluidSimulation.ParticleRadius:F2}mm";
+        private string ParticleSpacingText => $"粒子間隔 {fluid.ParticleSpacing:F2}mm | 衝突半径 {fluid.CollisionRadius:F2}mm"
+            + (fluid.FineParticles ? "（実験用・暫定）" : "");
 
         private GUISkin panelSkin;
         private GUIStyle wrappedLabelStyle;
@@ -258,7 +258,7 @@ namespace Sealingwax.Prototype
                 case ControlTab.Tests:
                     DrawDebugTemperatureControls();
                     DrawSolidificationControls();
-                    if (!meltingMode) DrawTrappedAirControls(wrappedLabelStyle);
+                    if (!meltingMode && !fluid.UsesPatternStamp) DrawTrappedAirControls(wrappedLabelStyle);
                     break;
                 case ControlTab.Tools:
                     DrawSpoonControls();
@@ -273,15 +273,15 @@ namespace Sealingwax.Prototype
         {
             if (DoublePressActive)
             {
-                DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount), static v =>
-                    $"封蝋の蝋 {v.count * WaxBeadMelting.GramsPerParticle:F3}g／端材 {v.offcuts * WaxBeadMelting.GramsPerParticle:F3}g"));
+                DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount), v =>
+                    $"封蝋の蝋 {v.count * fluid.ParticleGrams:F3}g／端材 {v.offcuts * fluid.ParticleGrams:F3}g"));
             }
             else
             {
                 DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
                     : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
                     : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋" : lowAmount ? "少量" : "十分"),
-                        static v => $"蝋：{v.amount} {v.count * WaxBeadMelting.GramsPerParticle:F3}g | {v.count:N0} 粒子"));
+                        v => $"蝋：{v.amount} {v.count * fluid.ParticleGrams:F3}g | {v.count:N0} 粒子"));
                 DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
                     : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
                     : fluid.HasPouredInitialState
@@ -334,11 +334,13 @@ namespace Sealingwax.Prototype
             }
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
-            if (DrawButton("G 溝幅"))
+            if (!fluid.UsesPatternStamp)
             {
-                CycleGrooveWidth();
+                DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
+                if (DrawButton("G 溝幅")) CycleGrooveWidth();
             }
+            else DrawLabel("雪の結晶テスト | 深さ 0.60mm", useValueWidth: true);
+            if (DrawButton(fluid.UsesPatternStamp ? "直溝に切替" : "雪の結晶テストに切替")) TogglePatternStamp();
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);

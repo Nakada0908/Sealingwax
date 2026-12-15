@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
         private void DrawSurfaceCoatingControls()
         {
             DrawPowderControls();
-            DrawPenControls();
+            if (!fluid.UsesPatternStamp) DrawPenControls();
         }
 
         private void DrawPowderControls()

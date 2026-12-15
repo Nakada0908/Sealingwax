@@ -55,8 +55,8 @@ namespace Sealingwax.Prototype
             material.SetColor("_WaxRed", WaxParticleColor.Red);
             material.SetColor("_WaxGold", WaxParticleColor.Gold);
             material.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
-            material.SetFloat("_WaxDepthDiscontinuity", WaxFluidSimulation.Spacing * 1.25f);
-            material.SetFloat("_WaxColorDepthSigma", WaxFluidSimulation.Spacing * 0.5f);
+            material.SetFloat("_WaxDepthDiscontinuity", fluid.ParticleSpacing * 1.25f);
+            material.SetFloat("_WaxColorDepthSigma", fluid.ParticleSpacing * 0.5f);
             pass = new SurfacePass(material, fluid);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
@@ -136,6 +136,9 @@ namespace Sealingwax.Prototype
             internal RTHandle CapturedDepth;
 #endif
 
+            private readonly float particleSpacing;
+            private readonly float visualRadius;
+
             internal SurfacePass(Material material, WaxFluidSimulation fluid)
             {
                 this.material = material;
@@ -144,7 +147,9 @@ namespace Sealingwax.Prototype
                 requiresIntermediateTexture = true;
                 SetParticleBuffers(fluid.Positions, fluid.RedUnits);
                 depthProperties.SetBuffer("_WaxSurfaceAnisotropy", fluid.SurfaceAnisotropy);
-                depthProperties.SetFloat("_VisualRadius", WaxFluidDemo.VisualRadius);
+                particleSpacing = fluid.ParticleSpacing;
+                visualRadius = WaxFluidDemo.VisualRadius * particleSpacing / WaxFluidSimulation.Spacing;
+                depthProperties.SetFloat("_VisualRadius", visualRadius);
             }
 
             internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits)
@@ -166,7 +171,7 @@ namespace Sealingwax.Prototype
             internal void SetSmoothing(int iterations, float depthRadiusScale, int normalStep, float anisotropy)
             {
                 curvatureIterations = Mathf.Clamp(iterations, 0, MaxCurvatureIterations);
-                float radius = WaxFluidDemo.VisualRadius * Mathf.Clamp(depthRadiusScale, 1f, MaxDepthRadiusScale);
+                float radius = visualRadius * Mathf.Clamp(depthRadiusScale, 1f, MaxDepthRadiusScale);
                 depthProperties.SetFloat(DepthRadius, radius);
                 depthProperties.SetFloat(Anisotropy, anisotropy);
                 compositeProperties.SetFloat(NormalStencilStep, Mathf.Clamp(normalStep, 1, MaxNormalStepPixels));
@@ -247,8 +252,8 @@ namespace Sealingwax.Prototype
                 Vector4 texels = new(1f / descriptor.width, 1f / descriptor.height, descriptor.width, descriptor.height);
                 float pixelsPerUnit = Mathf.Abs(cameraData.camera.projectionMatrix.m11) * descriptor.height * 0.5f;
                 // Span neighboring caps with the shape filter and keep the local color footprint.
-                float shapeSupport = Mathf.Max(1f, 1.5f * WaxFluidSimulation.Spacing * pixelsPerUnit);
-                float colorSupport = Mathf.Clamp(WaxFluidDemo.VisualRadius * pixelsPerUnit, 1f, 24f) * 0.25f;
+                float shapeSupport = Mathf.Max(1f, 1.5f * particleSpacing * pixelsPerUnit);
+                float colorSupport = Mathf.Clamp(visualRadius * pixelsPerUnit, 1f, 24f) * 0.25f;
                 ConfigureBlur(horizontalProperties, new Vector4(texels.x, 0f, 0f, 0f), shapeSupport, colorSupport);
                 ConfigureBlur(verticalProperties, new Vector4(0f, texels.y, 0f, 0f), shapeSupport, colorSupport);
                 AddScreenPass(graph, "Wax surface: bilateral horizontal", raw, horizontal, horizontalProperties, BilateralPass);
@@ -312,11 +317,11 @@ namespace Sealingwax.Prototype
                 return current;
             }
 
-            private static void ConfigureBlur(MaterialPropertyBlock properties, Vector4 axis, float shapeSupport,
+            private void ConfigureBlur(MaterialPropertyBlock properties, Vector4 axis, float shapeSupport,
                 float colorSupport)
             {
                 properties.SetVector(BlurStep, axis * (shapeSupport / 4f));
-                properties.SetFloat(BlurSigma, WaxFluidSimulation.Spacing * 0.8f);
+                properties.SetFloat(BlurSigma, particleSpacing * 0.8f);
                 // 赤成分の差0.12を境界の目安にして細い筋を残す。
                 properties.SetVector(ColorBlurStep, axis * (colorSupport / 4f));
                 properties.SetFloat(ColorBlurSigma, 0.12f);

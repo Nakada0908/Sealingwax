@@ -41,7 +41,7 @@ namespace Sealingwax.Prototype
 
         private void UpdateTrappedAirMeasurements()
         {
-            if (meltingMode || paused) return;
+            if (meltingMode || paused || fluid.UsesPatternStamp) return;
             bool sampleDue = simulatedTime >= nextAirMeasurementTime;
             if (!fluid.ClosedGrooveEnds && !fluid.IsTrappedAirTrial && SystemInfo.supportsAsyncGPUReadback)
             {
@@ -75,7 +75,7 @@ namespace Sealingwax.Prototype
                 || fluid.BaseKind != WaxBaseKind.Marble || fluid.ReheatSide != 0) return;
             string record = $"有効 {fluid.TrappedAir.FillFraction:P1}／粒子のみ {fluid.TrappedAir.RawFillFraction:P1}／"
                 + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／空気圧の強さ {fluid.TrappedAirPressureStrength:F2}／"
-                + $"{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g";
+                + $"{fluid.Count * fluid.ParticleGrams:F3}g";
             if (fluid.ClosedGrooveEnds) lastClosedAirRecord = record;
             else lastOpenAirRecord = record;
             Debug.Log($"[06-1 比較試験・仮] {(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}：{record}", this);

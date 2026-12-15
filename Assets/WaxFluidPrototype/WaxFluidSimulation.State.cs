@@ -64,7 +64,7 @@ namespace Sealingwax.Prototype
 
         internal void ResetMelting(bool keepBaseHeat = false)
         {
-            if (WaxBeadMelting.MaximumParticles > Capacity)
+            if (BatchParticleCount > Capacity)
             {
                 throw new InvalidOperationException("The melting batch exceeds the fixed fluid capacity.");
             }
@@ -102,8 +102,8 @@ namespace Sealingwax.Prototype
         {
             pouredInitialBubbles = null;
             pouredInitialGlitter = null;
-            const int layers = 6;
-            int perLayer = (WaxBeadMelting.MaximumParticles + layers - 1) / layers;
+            int layers = FineParticles ? 9 : 6;
+            int perLayer = (BatchParticleCount + layers - 1) / layers;
             var candidates = new System.Collections.Generic.List<Vector3>();
             int extent = Mathf.CeilToInt(Mathf.Sqrt(perLayer / Mathf.PI));
             for (int z = -extent; z <= extent; z++)
@@ -114,15 +114,15 @@ namespace Sealingwax.Prototype
                 int z = a.z.CompareTo(b.z);
                 return radius != 0 ? radius : z != 0 ? z : a.x.CompareTo(b.x);
             });
-            int count = WaxBeadMelting.MaximumParticles;
+            int count = BatchParticleCount;
             pouredInitialPositions = new Vector4[count];
             pouredInitialVelocities = new Vector4[count];
             pouredInitialColors = new int[count];
             pouredInitialThermalState = new Vector4[count];
             for (int i = 0; i < count; i++)
             {
-                Vector3 point = candidates[i % perLayer] * Spacing;
-                pouredInitialPositions[i] = new Vector4(point.x, ParticleRadius + i / perLayer * Spacing, point.z, 1f);
+                Vector3 point = candidates[i % perLayer] * ParticleSpacing;
+                pouredInitialPositions[i] = new Vector4(point.x, CollisionRadius + i / perLayer * ParticleSpacing, point.z, 1f);
                 pouredInitialColors[i] = WaxParticleColor.Units;
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
@@ -359,17 +359,17 @@ namespace Sealingwax.Prototype
         private void CreateInitialState(bool lowAmount)
         {
             // Keep the previous drop proportions and choose the exact mass on the finer grid.
-            int count = lowAmount ? 1710 : WaxBeadMelting.MaximumParticles;
+            int count = lowAmount ? ScaleParticleCount(1710) : BatchParticleCount;
             float horizontalRadius = (lowAmount ? 4 : 7) * PreviousSpacing;
             const float verticalRadius = 8f * PreviousSpacing;
-            int horizontalExtent = Mathf.CeilToInt(horizontalRadius / Spacing) + 1;
-            int verticalExtent = Mathf.CeilToInt(verticalRadius / Spacing) + 1;
+            int horizontalExtent = Mathf.CeilToInt(horizontalRadius / ParticleSpacing) + 1;
+            int verticalExtent = Mathf.CeilToInt(verticalRadius / ParticleSpacing) + 1;
             var candidates = new System.Collections.Generic.List<(Vector3 position, float distance)>();
             for (int y = -verticalExtent; y <= verticalExtent; y++)
             for (int z = -horizontalExtent; z <= horizontalExtent; z++)
             for (int x = -horizontalExtent; x <= horizontalExtent; x++)
             {
-                var position = new Vector3(x, y, z) * Spacing;
+                var position = new Vector3(x, y, z) * ParticleSpacing;
                 float distance = (position.x * position.x + position.z * position.z) / (horizontalRadius * horizontalRadius)
                     + position.y * position.y / (verticalRadius * verticalRadius);
                 candidates.Add((position, distance));
@@ -390,8 +390,8 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < count; i++)
             {
                 Vector3 position = candidates[i].position;
-                float dx = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * Spacing;
-                float dz = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * Spacing;
+                float dx = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * ParticleSpacing;
+                float dz = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * ParticleSpacing;
                 initialPositions[i] = new Vector4(position.x + dx, 15f + position.y, position.z + dz, 0f);
             }
         }

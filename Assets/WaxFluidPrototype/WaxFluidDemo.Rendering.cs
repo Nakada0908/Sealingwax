@@ -9,6 +9,9 @@ namespace Sealingwax.Prototype
         private const float RimFadeStartGap = 3.5f;
         private const float RimFadeEndGap = 0.5f;
 
+        internal static float PressedRimFade(float gap)
+            => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
+
         private bool CanShowImprint => !meltingMode && !DoublePressActive && fluid.ReheatSide == 0;
         private bool HasFinishedImprint => fullPressAt >= 0f && CanShowImprint;
         private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
@@ -53,7 +56,7 @@ namespace Sealingwax.Prototype
             {
                 // Measure clearance from the final contact plane, using the same tilt as the live head.
                 float gap = stampHeight - MinimumStampHeight(imprintTilt);
-                rimFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
+                rimFade = PressedRimFade(gap);
             }
             densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, imprintOffset, fluid.GrooveWidth, rimFade);
         }
@@ -96,6 +99,7 @@ namespace Sealingwax.Prototype
 
         private void UpdateGrooveGuide()
         {
+            grooveGuide.gameObject.SetActive(!fluid.UsesPatternStamp);
             float halfWidth = fluid.GrooveWidth * 0.5f;
             float guideLength = 2f * Mathf.Sqrt(WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius - halfWidth * halfWidth);
             Vector3 parentScale = stamp.transform.localScale;
@@ -207,7 +211,7 @@ namespace Sealingwax.Prototype
             particleProperties.SetColor("_WaxGold", WaxParticleColor.Gold);
             particleProperties.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
             particleProperties.SetBuffer("_SphereVertices", sphereVertices);
-            particleProperties.SetFloat("_VisualRadius", VisualRadius);
+            particleProperties.SetFloat("_VisualRadius", VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);
         }
 
         private void DrawParticles()

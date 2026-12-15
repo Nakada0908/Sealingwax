@@ -82,7 +82,8 @@ namespace Sealingwax.Prototype
         internal void SetFurnace(WaxFurnace furnace)
         {
             float factor = furnace == WaxFurnace.Electric ? ElectricFurnaceBubbleRateFactor : 1f;
-            SetBubbleEmissionRates(BubbleStirringRate * factor, BubblePouringRate * factor);
+            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
+            SetBubbleEmissionRates(BubbleStirringRate * factor * massRatio, BubblePouringRate * factor * massRatio);
             Furnace = furnace;
         }
 

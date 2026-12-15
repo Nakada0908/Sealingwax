@@ -5,6 +5,12 @@ using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxParticleResolution
+    {
+        [InspectorName("0.75 mm（既定）")] Standard,
+        [InspectorName("0.50 mm（実験用・暫定）")] Fine
+    }
+
     // Shared state and fixed-step dispatch. Resources, trial state and readbacks live in the matching partial files.
     internal sealed partial class WaxFluidSimulation : IDisposable
     {
@@ -27,10 +33,6 @@ namespace Sealingwax.Prototype
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 4f;
         internal const float SpoonCurvature = 0.025f;
-        // Particle center at the low rim, using ProjectToContainer's contact surface.
-        private const float RimRadius = SpoonRadius - ParticleRadius;
-        private static readonly float RimHeight = SpoonCurvature * RimRadius * RimRadius
-            + ParticleRadius * Mathf.Sqrt(1f + 4f * SpoonCurvature * SpoonCurvature * RimRadius * RimRadius);
         private const float PourRimTargetX = 3f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;
@@ -39,6 +41,22 @@ namespace Sealingwax.Prototype
         private const float StirrerDrag = 80f;
         private const float PourReadbackInterval = 0.2f;
         internal const float Support = Spacing * 2f;
+        internal bool FineParticles { get; }
+        internal float ParticleSpacing => FineParticles ? 0.50f : Spacing;
+        internal float CollisionRadius => ParticleSpacing * (0.53f / PreviousSpacing);
+        internal float NeighborSupport => ParticleSpacing * 2f;
+        internal int PortionsPerBead => FineParticles ? WaxBeadMelting.FineParticlesPerBead : WaxBeadMelting.ParticlesPerBead;
+        internal int BatchParticleCount => PortionsPerBead * WaxBeadMelting.BeadsPerBatch;
+        internal decimal ParticleGrams => WaxBeadMelting.GramsPerBead / PortionsPerBead;
+        private int ScaleParticleCount(int standardCount)
+            => Mathf.RoundToInt(standardCount * (PortionsPerBead / (float)WaxBeadMelting.ParticlesPerBead));
+
+        internal WaxFluidSimulation(WaxParticleResolution resolution = WaxParticleResolution.Standard)
+        {
+            FineParticles = resolution == WaxParticleResolution.Fine;
+            TrappedAir = new WaxTrappedAir(ParticleSpacing);
+        }
+
         private const int ThreadsPerGroup = 64;
         private static readonly ProfilerMarker StepMarker = new("Wax fluid: fixed step");
         private static readonly ProfilerMarker StampHeightWait = new("Wax fluid: sync readback (solid stamp height)");
@@ -51,6 +69,26 @@ namespace Sealingwax.Prototype
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
 
         private ComputeShader solver;
+        private Texture2D stampHeightfield;
+        internal bool UsesPatternStamp { get; private set; }
+
+        internal void SetPatternStamp(bool enabled)
+        {
+            if (enabled) stampHeightfield ??= WaxStampTestPattern.Create();
+            Texture texture = enabled ? stampHeightfield : Texture2D.blackTexture;
+            solver.SetInt("_UseStampHeightfield", enabled ? 1 : 0);
+            foreach (int kernel in new[] { predict, findSolidStampHeight, calculateCorrection, applyCorrection,
+                updateTemperature, applyViscosity, updateBubbles })
+                solver.SetTexture(kernel, "_StampHeightfield", texture);
+
+            if (UsesPatternStamp == enabled) return;
+            UsesPatternStamp = enabled;
+            fixedPoolSurface = null;
+            previousStampActive = false;
+            headContactPose = null;
+            thermalReadbackVersion = -1;
+            SetClosedGrooveEnds(false);
+        }
         private ComputeBuffer predicted;
         private ComputeBuffer velocities;
         private ComputeBuffer scratch;
@@ -235,7 +273,7 @@ namespace Sealingwax.Prototype
         {
             BaseCapacityRatio = Mathf.Clamp(capacityRatio, 0.5f, 4f);
             BaseCooling = Mathf.Clamp(cooling, 0f, 0.1f);
-            solver.SetFloat("_BaseHeatCapacity", BaseCapacityRatio * WaxBeadMelting.MaximumParticles);
+            solver.SetFloat("_BaseHeatCapacity", BaseCapacityRatio * BatchParticleCount);
             solver.SetFloat("_BaseCooling", BaseCooling);
             initial = Mathf.Clamp(initial, WaxThermalModel.AmbientTemperature, WaxThermalModel.InitialWaxTemperature);
             if (initial == BaseInitialTemperature) return;
@@ -329,10 +367,14 @@ namespace Sealingwax.Prototype
             float lift = SpoonRadius * Mathf.Sin(radians);
             // The main stream starts near 64° in 11-1. Ease into a fixed lip X at high
             // tilt, leaving room for the stream to travel left on its way to the tray.
-            float rimX = (SpoonRadius - RimHeight) * Mathf.Sin(radians) - RimRadius * Mathf.Cos(radians);
+            // Particle center at the low rim, using the same contact surface as ProjectToContainer.
+            float rimRadius = SpoonRadius - CollisionRadius;
+            float rimHeight = SpoonCurvature * rimRadius * rimRadius
+                + CollisionRadius * Mathf.Sqrt(1f + 4f * SpoonCurvature * SpoonCurvature * rimRadius * rimRadius);
+            float rimX = (SpoonRadius - rimHeight) * Mathf.Sin(radians) - rimRadius * Mathf.Cos(radians);
             // Smooth positive part of (rimX - target), with matching slope at both ends.
-            float approach = Mathf.Max(0f, rimX - PourRimTargetX + Support);
-            float correction = approach < 2f * Support ? approach * approach / (4f * Support) : rimX - PourRimTargetX;
+            float approach = Mathf.Max(0f, rimX - PourRimTargetX + NeighborSupport);
+            float correction = approach < 2f * NeighborSupport ? approach * approach / (4f * NeighborSupport) : rimX - PourRimTargetX;
             Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + lift, 0f);
             SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
                 * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);

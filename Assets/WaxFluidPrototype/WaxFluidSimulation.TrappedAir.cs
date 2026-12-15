@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker AirReadbackWait = new("Wax fluid: sync readback (groove air)");
 
         internal const float DefaultTrappedAirPressureStrength = 0.35f;
-        internal readonly WaxTrappedAir TrappedAir = new();
+        internal readonly WaxTrappedAir TrappedAir;
         internal bool ClosedGrooveEnds { get; private set; }
         internal bool IsTrappedAirTrial { get; private set; }
         internal float TrappedAirPressureStrength { get; private set; } = DefaultTrappedAirPressureStrength;
@@ -23,7 +23,7 @@ namespace Sealingwax.Prototype
 
         internal void SetClosedGrooveEnds(bool closed)
         {
-            ClosedGrooveEnds = closed;
+            ClosedGrooveEnds = closed && !UsesPatternStamp;
             airReadbackVersion = -1;
             TrappedAir.Reset();
         }
@@ -49,14 +49,14 @@ namespace Sealingwax.Prototype
             // 粒子中心が空気層の下面に届く手前から、1粒子間隔かけて圧力を立ち上げる。
             float airHalfLayer = 0.5f * GrooveDepth / WaxTrappedAir.DepthSamples;
             solver.SetFloat("_TrappedAirPressureStart",
-                TrappedAir.AirLocalCenter.y - airHalfLayer - WaxTrappedAir.WaxCoverageRadius - Spacing);
+                TrappedAir.AirLocalCenter.y - airHalfLayer - TrappedAir.CoverageRadius - ParticleSpacing);
         }
 
         // 比較試験・閉塞・押し切り時など、測定の瞬間を固定する同期読み戻し。
         internal void MeasureTrappedAir(bool stampActive, float height, float tilt, float offset = 0f)
         {
             airReadbackVersion = -1;
-            if (!stampActive || spoonActive || Count == 0)
+            if (!stampActive || UsesPatternStamp || spoonActive || Count == 0)
             {
                 TrappedAir.Reset();
                 return;
@@ -87,7 +87,7 @@ namespace Sealingwax.Prototype
             }
 
             if (!sampleDue || airReadbackPending) return false;
-            if (!stampActive || spoonActive || Count == 0)
+            if (!stampActive || UsesPatternStamp || spoonActive || Count == 0)
             {
                 TrappedAir.Reset();
                 return true;
@@ -104,22 +104,26 @@ namespace Sealingwax.Prototype
 
         internal void ResetTrappedAirTrial(bool closed)
         {
+            SetPatternStamp(false);
             ResetMelting();
             SetClosedGrooveEnds(closed);
             SetGrooveWidth(DefaultGrooveWidth);
             // 仮: 封止と押し込みだけを比較する制御配置。6層で5,000粒子＝1.5g。
             // 蝋を落とす待ち時間で冷やさず、溝全長を覆った状態から既存PBFで押す。
-            var points = new Vector4[WaxBeadMelting.MaximumParticles];
+            var points = new Vector4[BatchParticleCount];
             var colors = new int[points.Length];
             int i = 0;
-            for (int y = 0; y < 6; y++)
-            for (int z = 0; z < 40; z++)
-            for (int x = -10; x <= 10; x++)
+            int layers = FineParticles ? 9 : 6;
+            int length = FineParticles ? 60 : 40;
+            int width = FineParticles ? 32 : 21;
+            for (int y = 0; y < layers; y++)
+            for (int z = 0; z < length; z++)
+            for (int x = 0; x < width && i < points.Length; x++)
             {
                 // Omit only the outermost positions in the top layer to keep the groove covered.
-                if (y == 5 && (z == 0 || z == 39) && x != 0) continue;
-                points[i] = new Vector4(x * Spacing, ParticleRadius + y * Spacing, (z - 19.5f) * Spacing, 1f);
-                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+                if (!FineParticles && y == 5 && (z == 0 || z == 39) && x != 10) continue;
+                points[i] = new Vector4((x - (width - 1) * 0.5f) * ParticleSpacing, CollisionRadius + y * ParticleSpacing, (z - (length - 1) * 0.5f) * ParticleSpacing, 1f);
+                colors[i] = i < PortionsPerBead * 2 ? WaxParticleColor.Units : 0;
                 i++;
             }
             if (!TryAppendParticles(points, points.Length, colors, WaxThermalModel.InitialWaxTemperature) || !CapturePouredWax())

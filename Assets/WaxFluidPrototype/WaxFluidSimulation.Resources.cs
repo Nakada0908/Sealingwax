@@ -9,14 +9,14 @@ namespace Sealingwax.Prototype
         {
             solver = UnityEngine.Object.Instantiate(source);
             // 仮: 従来の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
-            Capacity = WaxBeadMelting.MaximumParticles + BackgroundParticles;
+            Capacity = BatchParticleCount + ScaleParticleCount(BackgroundParticles);
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new int[Capacity];
             zeroGlitter = new Vector3Int[Capacity];
             thermalReadback = new Vector4[Capacity];
             thermalEmission = new Vector4[Capacity];
 
-            Vector3 gridExtent = (DomainMax - DomainMin) / Support;
+            Vector3 gridExtent = (DomainMax - DomainMin) / NeighborSupport;
             GridSize = Vector3Int.CeilToInt(gridExtent);
             int cellCount = GridSize.x * GridSize.y * GridSize.z;
             previousGridCount = previousGridGroups = 0;
@@ -49,20 +49,20 @@ namespace Sealingwax.Prototype
             baseHeat = new ComputeBuffer(1, sizeof(int));
             solidStampHeight = new ComputeBuffer(1, sizeof(float));
             solidStampHeight.SetData(solidStampReadback);
-            backgroundPourXZ = new ComputeBuffer(BackgroundParticles, sizeof(float) * 2);
+            backgroundPourXZ = new ComputeBuffer(ScaleParticleCount(BackgroundParticles), sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInt("_ParticleCapacity", Capacity);
             solver.SetInts("_GridSize", GridSize.x, GridSize.y, GridSize.z);
             solver.SetVector("_DomainMin", DomainMin);
             solver.SetVector("_DomainMax", DomainMax);
-            solver.SetFloat("_Spacing", Spacing);
-            solver.SetFloat("_Radius", ParticleRadius);
-            solver.SetFloat("_Support", Support);
-            solver.SetFloat("_InverseSupport", 1f / Support);
-            solver.SetFloat("_InverseSupportSquared", 1f / (Support * Support));
+            solver.SetFloat("_Spacing", ParticleSpacing);
+            solver.SetFloat("_Radius", CollisionRadius);
+            solver.SetFloat("_Support", NeighborSupport);
+            solver.SetFloat("_InverseSupport", 1f / NeighborSupport);
+            solver.SetFloat("_InverseSupportSquared", 1f / (NeighborSupport * NeighborSupport));
             float restDensity = RestDensity();
-            solver.SetFloat("_GradientNormalization", -45f * 64f / (315f * Support * restDensity));
+            solver.SetFloat("_GradientNormalization", -45f * 64f / (315f * NeighborSupport * restDensity));
             solver.SetFloat("_InverseRestDensity", 1f / restDensity);
             solver.SetFloat("_Step", StepSeconds);
             solver.SetFloat("_Gravity", 180f);
@@ -97,7 +97,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_GrooveDepth", GrooveDepth);
             solver.SetFloat("_SolidStampZoneDepth", SolidStampZoneDepth);
             solver.SetFloat("_StampThickness", StampThickness);
-            solver.SetFloat("_HeadAdhesionRange", HeadAdhesionRange);
+            solver.SetFloat("_HeadAdhesionRange", ParticleSpacing);
             solver.SetFloat("_SpoonRadius", SpoonRadius);
             solver.SetFloat("_SpoonBaseHeight", SpoonBaseHeight);
             solver.SetFloat("_SpoonCurvature", SpoonCurvature);
@@ -144,6 +144,7 @@ namespace Sealingwax.Prototype
             calculateSurfaceAnisotropy = Bind("CalculateSurfaceAnisotropy", ("_Positions", Positions),
                 ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
             InitializeBubbles();
+            SetPatternStamp(false);
             Reset();
         }
 
@@ -200,6 +201,7 @@ namespace Sealingwax.Prototype
             baseHeat?.Release();
             solidStampHeight?.Release();
             backgroundPourXZ?.Release();
+            UnityEngine.Rendering.CoreUtils.Destroy(stampHeightfield);
 
             if (solver != null)
             {
@@ -224,7 +226,7 @@ namespace Sealingwax.Prototype
             return kernel;
         }
 
-        private static float RestDensity()
+        private float RestDensity()
         {
             float density = 0f;
             for (int z = -2; z <= 2; z++)
@@ -233,7 +235,7 @@ namespace Sealingwax.Prototype
                 {
                     for (int x = -2; x <= 2; x++)
                     {
-                        float weight = Mathf.Max(0f, 1f - (x * x + y * y + z * z) * Spacing * Spacing / (Support * Support));
+                        float weight = Mathf.Max(0f, 1f - (x * x + y * y + z * z) * ParticleSpacing * ParticleSpacing / (NeighborSupport * NeighborSupport));
                         density += weight * weight * weight;
                     }
                 }

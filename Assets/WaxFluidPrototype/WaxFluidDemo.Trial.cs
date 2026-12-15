@@ -27,14 +27,14 @@ namespace Sealingwax.Prototype
             }
             meltingMode = !fluid.HasPouredInitialState;
             ResetTrial();
-            spoonPeelMessage = $"削り取った蝋 {portions * WaxBeadMelting.GramsPerParticle:F3}g を混合ストックに入れました。";
+            spoonPeelMessage = $"削り取った蝋 {portions * fluid.ParticleGrams:F3}g を混合ストックに入れました。";
         }
 
         private bool FluorineSpoonSelected => fluorineSpoonUnlocked && useFluorineSpoon;
 
         private bool CanMeltUnsoldSeal => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
-            && !DoublePressActive && cutResult == null && fluid.Count == WaxBeadMelting.MaximumParticles;
+            && !DoublePressActive && cutResult == null && fluid.Count == fluid.BatchParticleCount;
 
         private void MeltUnsoldSeal()
         {
@@ -93,7 +93,7 @@ namespace Sealingwax.Prototype
                 imprintMeasurement = null;
                 if (pressBeganAt >= 0f) escapePit.Invalidate();
                 pressInitialTemperature = fluid.Temperature;
-                pressWrinkleStrength = !DoublePressActive && fluid.Count > 0 && fluid.ReheatSide == 0
+                pressWrinkleStrength = !fluid.UsesPatternStamp && !DoublePressActive && fluid.Count > 0 && fluid.ReheatSide == 0
                     ? WaxSurfaceDetails.WrinkleStrength(pressInitialTemperature, fluid.SolidificationTemperature) : 0f;
                 pressBeganAt = simulatedTime;
                 fullPressAt = -1f;
@@ -122,8 +122,16 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private void TogglePatternStamp()
+        {
+            fluid.SetPatternStamp(!fluid.UsesPatternStamp);
+            UpdateGrooveGuide();
+            ResetTrial(usePresetAmount: fluid.IsTrappedAirTrial);
+        }
+
         private void CycleGrooveWidth()
         {
+            if (fluid.UsesPatternStamp) return;
             grooveWidthIndex = (grooveWidthIndex + 1) % GrooveWidths.Length;
             fluid.SetGrooveWidth(GrooveWidths[grooveWidthIndex]);
             UpdateGrooveGuide();

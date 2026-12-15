@@ -15,9 +15,9 @@ namespace Sealingwax.Prototype
             if (!DoublePressActive)
             {
                 DrawHeadReleaseControls();
-                DrawCutPatternControls();
+                if (!fluid.UsesPatternStamp) DrawCutPatternControls();
             }
-            DrawDoublePressControls();
+            if (!fluid.UsesPatternStamp) DrawDoublePressControls();
         }
 
         private void DrawDoublePressControls()
@@ -59,10 +59,10 @@ namespace Sealingwax.Prototype
                     Vector4 p = cutResult.Positions[i];
                     float recess = Mathf.Abs(p.x - center) < fluid.GrooveWidth * 0.5f
                         ? WaxFluidSimulation.GrooveDepth : 0f;
-                    referenceHeight = Mathf.Max(referenceHeight, p.y + WaxFluidSimulation.ParticleRadius - recess);
+                    referenceHeight = Mathf.Max(referenceHeight, p.y + fluid.CollisionRadius - recess);
                 }
             }
-            float target = referenceHeight + WaxFluidSimulation.BackingGap;
+            float target = referenceHeight + fluid.ParticleSpacing;
             if (!fluid.TryMountPart(cutResult, RaisedStampHeight, target)) return;
 
             densityRenderer.ClearSurfaceCoatings();

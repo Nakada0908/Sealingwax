@@ -95,7 +95,7 @@ namespace Sealingwax.Prototype
             var profile = WaxImprintProfile.Read(fluid, offset, tilt);
             // The default density crossing is near the outer particle centers. If the ridge
             // is too incomplete to measure, keep the pen at the designed top of the imprint.
-            float top = profile.RaisedTop ?? (stampHeight + WaxFluidSimulation.GrooveDepth - WaxFluidSimulation.ParticleRadius);
+            float top = profile.RaisedTop ?? (stampHeight + WaxFluidSimulation.GrooveDepth - fluid.CollisionRadius);
             float minimumHeight = top - Mathf.Clamp(heightTolerance, MinHeightTolerance, MaxHeightTolerance);
             return new WaxPenCoating(color, pattern, target, offset, tilt, fluid.GrooveWidth, minimumHeight);
         }

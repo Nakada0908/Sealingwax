@@ -51,6 +51,9 @@ namespace Sealingwax.Prototype
         [SerializeField] private Shader particleShader = null;
         [SerializeField] private Shader litShader = null;
 
+        [Header("粒子間隔（実験用・暫定、起動時に適用）")]
+        [SerializeField] private WaxParticleResolution particleResolution = WaxParticleResolution.Standard;
+
         [Header("09-1 ラメ")]
         [SerializeField] private WaxGlitterBlend runnyGlitter;
         [SerializeField] private WaxGlitterBlend tenaciousGlitter;
@@ -97,8 +100,8 @@ namespace Sealingwax.Prototype
         private WaxFluidSurfaceRenderer surfaceRenderer;
         private WaxDensityFieldRenderer densityRenderer;
         private WaxMeltingStage meltingStage;
-        private readonly WaxBeadMelting beadMelting = new();
-        private readonly WaxThinSheetStock thinSheetStock = new();
+        private WaxBeadMelting beadMelting;
+        private WaxThinSheetStock thinSheetStock;
         private WaxGlitterKind addedGlitterKind;
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;
@@ -181,7 +184,9 @@ namespace Sealingwax.Prototype
                     throw new InvalidOperationException("The prototype scene needs its shaders.");
                 }
 
-                fluid = new WaxFluidSimulation();
+                fluid = new WaxFluidSimulation(particleResolution);
+                beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
+                thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
                 fluid.Initialize(fluidShader);
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
@@ -287,7 +292,7 @@ namespace Sealingwax.Prototype
         {
             // Keep the low edge's gap at the configured press limit, including the collision radius.
             return DoublePressActive ? secondPressHeight : LoweredStampHeights[gapIndex]
-                + Mathf.Abs(Mathf.Tan(tiltRadians)) * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+                + Mathf.Abs(Mathf.Tan(tiltRadians)) * (WaxFluidSimulation.StampRadius + fluid.CollisionRadius);
         }
 
         private void RefreshStampPose()
