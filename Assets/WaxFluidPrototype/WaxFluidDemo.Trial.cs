@@ -88,6 +88,9 @@ namespace Sealingwax.Prototype
             {
                 densityRenderer.ClearSurfaceCoatings();
                 fluid.ReadPressStart(stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
+                patternFormingSummaryPending = fluid.StampMode == WaxStampMode.Product;
+                patternFormingHeights = patternFormingSummaryPending
+                    ? (MinimumStampHeight(stampTiltDegrees * Mathf.Deg2Rad), stampHeight) : null;
                 if (!fluid.IsTrappedAirTrial || pressBeganAt >= 0f)
                     cutMissingCells = System.Array.Empty<Vector3>();
                 imprintMeasurement = null;
@@ -196,7 +199,7 @@ namespace Sealingwax.Prototype
         {
             if (DoublePressActive) return;
             float adjusted = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
-            if (adjusted != stampTiltDegrees) fluid.InvalidateFormedStamp();
+            if (adjusted != stampTiltDegrees) fluid.InvalidateFormedStamp("傾き変更");
             stampTiltDegrees = adjusted;
             ResetMeasurements();
         }
@@ -224,7 +227,7 @@ namespace Sealingwax.Prototype
             }
             float adjusted = Mathf.Clamp(stampOffset + change, minimum, maximum);
             if (adjusted == stampOffset) return;
-            fluid.InvalidateFormedStamp();
+            fluid.InvalidateFormedStamp("位置変更");
             stampOffset = adjusted;
             if (closeView) PositionCamera();
             ResetMeasurements();
@@ -348,6 +351,8 @@ namespace Sealingwax.Prototype
             pressed = false;
             blockedBySolid = false;
             releasing = false;
+            patternFormingSummaryPending = false;
+            patternFormingHeights = null;
             pressBeganAt = -1f;
             fullPressAt = -1f;
             paused = false;

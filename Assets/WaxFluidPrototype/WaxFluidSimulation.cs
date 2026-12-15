@@ -110,7 +110,7 @@ namespace Sealingwax.Prototype
             ActiveStampHead = head;
             ActiveStampHeightfield = texture;
             if (switched) ResetPatternForming();
-            else InvalidateFormedStamp();
+            else InvalidateFormedStamp("ヘッド更新");
             fixedPoolSurface = null;
             previousStampActive = false;
             headContactPose = null;
@@ -323,7 +323,7 @@ namespace Sealingwax.Prototype
         private void ResetBaseTemperature(float? rise = null)
         {
             fixedPoolSurface = null;
-            InvalidateFormedStamp();
+            InvalidateFormedStamp("台温度リセット");
             thermalReadbackVersion = -1;
             baseRiseReadback[0] = rise ?? (BaseInitialTemperature - WaxThermalModel.AmbientTemperature);
             baseTemperatureRise.SetData(baseRiseReadback);
@@ -390,7 +390,7 @@ namespace Sealingwax.Prototype
             if (side != 0)
             {
                 fixedPoolSurface = null;
-                InvalidateFormedStamp();
+                InvalidateFormedStamp("再加熱");
             }
             ReheatSide = Math.Sign(side);
             solver.SetInt("_ReheatSide", ReheatSide);
@@ -401,7 +401,7 @@ namespace Sealingwax.Prototype
             if (active)
             {
                 fixedPoolSurface = null;
-                InvalidateFormedStamp();
+                InvalidateFormedStamp("エンボス加熱");
             }
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
         }

@@ -145,6 +145,8 @@ namespace Sealingwax.Prototype
         private bool pressed;
         private bool blockedBySolid;
         private bool releasing;
+        private bool patternFormingSummaryPending;
+        private (float target, float reached)? patternFormingHeights;
         private float pressBeganAt = -1f;
         private float fullPressAt = -1f;
         private float pressInitialTemperature;
@@ -336,6 +338,8 @@ namespace Sealingwax.Prototype
             // A tilt change while pressed must not push the underside through the floor.
             candidate = Mathf.Max(candidate, minimumStampHeight);
             stampHeight = fluid.Step(pressed || candidate < RaisedStampHeight, candidate, stampTiltRadians, stampOffset, releasing);
+            if (pressed && patternFormingHeights is { } heights)
+                patternFormingHeights = (minimumStampHeight, Mathf.Min(heights.reached, stampHeight));
             bool stopped = pressed && stampHeight > candidate;
             if (stopped && !blockedBySolid && frameWindow.Count > 0)
                 Debug.Log($"[23 固化蝋でのヘッド停止] 高さ {stampHeight:F4}mm／停止前 {frameWindow.Count}フレーム "
@@ -346,6 +350,7 @@ namespace Sealingwax.Prototype
             if (releasing && stampHeight >= RaisedStampHeight)
             {
                 releasing = false;
+                if (patternFormingSummaryPending) LogPatternFormingSummary();
                 if (DoublePressActive)
                 {
                     paused = true;
@@ -366,6 +371,27 @@ namespace Sealingwax.Prototype
                 captureAtFullPress = false;
                 ResetMeasurements();
             }
+        }
+
+        private void LogPatternFormingSummary()
+        {
+            patternFormingSummaryPending = false;
+            if (fluid.PatternFormingOutcome == WaxPatternFormingOutcome.None)
+                fluid.RecordSkippedPatternForming(DoublePressActive || cutResult != null);
+
+            var result = fluid.PatternFormingResult;
+            var heights = patternFormingHeights.Value;
+            string summary = fluid.PatternFormingOutcome switch
+            {
+                WaxPatternFormingOutcome.Formed => $"成形=済み {result}",
+                WaxPatternFormingOutcome.InsufficientWax => $"成形=なし 理由=蝋量不足 {result}",
+                WaxPatternFormingOutcome.PressNotCompleted => FormattableString.Invariant(
+                    $"成形=未実行 理由=押し切り未到達 目標高さ={heights.target:F2}mm 到達高さ={heights.reached:F2}mm"),
+                WaxPatternFormingOutcome.Invalidated => $"成形=失効 理由={fluid.FormingInvalidator}"
+                    + (result.HasValue ? $" {result}" : ""),
+                _ => "成形=対象外"
+            };
+            Debug.Log($"[製品柄の成形結果] {summary}", this);
         }
     }
 }

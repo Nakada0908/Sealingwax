@@ -333,6 +333,7 @@ namespace Sealingwax.Prototype
                 CyclePressSpeed();
             }
             GUILayout.EndHorizontal();
+            bool productPattern = fluid.StampMode == WaxStampMode.Product;
             GUILayout.BeginHorizontal();
             if (!fluid.UsesPatternStamp)
             {
@@ -346,6 +347,16 @@ namespace Sealingwax.Prototype
             }
             if (DrawButton("柄を切替")) TogglePatternStamp();
             GUILayout.EndHorizontal();
+            if (productPattern)
+                DrawLabel(fluid.PatternFormingOutcome switch
+                {
+                    WaxPatternFormingOutcome.Formed => "成形：済み",
+                    WaxPatternFormingOutcome.InsufficientWax => "成形：蝋量不足",
+                    WaxPatternFormingOutcome.PressNotCompleted => "成形：押し切り未到達",
+                    WaxPatternFormingOutcome.Invalidated => "成形：失効",
+                    WaxPatternFormingOutcome.NotApplicable => "成形：対象外",
+                    _ => "成形：未押印"
+                });
             GUILayout.BeginHorizontal();
             DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);
             if (DrawButton("B 隙間"))
