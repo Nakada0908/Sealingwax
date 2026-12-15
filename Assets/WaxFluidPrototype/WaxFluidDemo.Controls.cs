@@ -37,6 +37,10 @@ namespace Sealingwax.Prototype
         private readonly PanelText<double> embossElapsedText = new();
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
+        private int openBeadColorDropdown = -1;
+        private Rect beadColorToggleRowRect;
+        private Rect beadColorDropdownListRect;
+        private bool beadColorDropdownRectsValid;
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -149,13 +153,7 @@ namespace Sealingwax.Prototype
                 DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
             }
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
-            GUILayout.BeginHorizontal();
-            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
-            {
-                string colorName = WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead));
-                if (DrawButton($"{bead + 1}:{colorName}")) beadMelting.CycleBeadPaletteIndex(bead);
-            }
-            GUILayout.EndHorizontal();
+            DrawBeadColorControls();
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
             DrawAddedGlitterChoice(WaxGlitterKind.None, "なし", "なし（選択中）");
@@ -220,6 +218,87 @@ namespace Sealingwax.Prototype
             DrawLabel("Q／E を離すと角度を保ちます。角度と時間で量を調整し、Z で水平に戻すと注ぎが止まります。", wrappedLabelStyle);
             DrawSpoonPeelControls();
             GUILayout.Space(4f);
+        }
+
+        private void CloseBeadColorDropdown()
+        {
+            openBeadColorDropdown = -1;
+            beadColorDropdownRectsValid = false;
+        }
+
+        private void DrawBeadColorControls()
+        {
+            if (beadMelting.HasBatch)
+            {
+                CloseBeadColorDropdown();
+            }
+
+            // 同一イベント内（MouseUp 等）でレイアウトの増減が起きないよう、描画対象を先頭で固定する。
+            int activeBead = openBeadColorDropdown;
+
+            GUILayout.BeginHorizontal();
+            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+            {
+                string colorName = WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead));
+                if (DrawButton($"{bead + 1}:{colorName}▾"))
+                {
+                    if (openBeadColorDropdown == bead)
+                    {
+                        CloseBeadColorDropdown();
+                    }
+                    else
+                    {
+                        openBeadColorDropdown = bead;
+                        beadColorDropdownRectsValid = false;
+                    }
+                }
+            }
+            GUILayout.EndHorizontal();
+
+            Event currentEvent = Event.current;
+            if (currentEvent.type == EventType.Repaint)
+            {
+                beadColorToggleRowRect = GUILayoutUtility.GetLastRect();
+            }
+
+            if (activeBead >= 0)
+            {
+                int selectedPaletteIndex = beadMelting.BeadPaletteIndex(activeBead);
+                GUILayout.BeginVertical(GUI.skin.box);
+                for (int paletteIndex = 0; paletteIndex < WaxParticleColor.PaletteCount; paletteIndex++)
+                {
+                    string paletteName = WaxParticleColor.PaletteName(paletteIndex);
+                    string itemLabel = selectedPaletteIndex == paletteIndex
+                        ? $"{paletteName}（選択中）"
+                        : paletteName;
+                    if (DrawButton(itemLabel))
+                    {
+                        beadMelting.SetBeadPaletteIndex(activeBead, paletteIndex);
+                        CloseBeadColorDropdown();
+                    }
+                }
+                GUILayout.EndVertical();
+
+                if (currentEvent.type == EventType.Repaint)
+                {
+                    beadColorDropdownListRect = GUILayoutUtility.GetLastRect();
+                    beadColorDropdownRectsValid = true;
+                }
+
+                // トグル行と選択リストの外側をクリックしたら選択を変えずに閉じる（イベントは消費しない）。
+                // 上方のボタンが MouseDown を消費済みでも閉じられるよう rawType も見る。
+                if (openBeadColorDropdown >= 0
+                    && beadColorDropdownRectsValid
+                    && (currentEvent.type == EventType.MouseDown || currentEvent.rawType == EventType.MouseDown))
+                {
+                    Vector2 mousePosition = currentEvent.mousePosition;
+                    if (!beadColorToggleRowRect.Contains(mousePosition)
+                        && !beadColorDropdownListRect.Contains(mousePosition))
+                    {
+                        CloseBeadColorDropdown();
+                    }
+                }
+            }
         }
 
         private void DrawSpoonPeelControls()
