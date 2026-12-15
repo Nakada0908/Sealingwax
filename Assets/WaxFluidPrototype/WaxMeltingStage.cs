@@ -59,8 +59,8 @@ namespace Sealingwax.Prototype
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
             stirrer = CreateProp("かき混ぜ棒", PrimitiveType.Cylinder, spoonMaterial).transform;
-            // 仮: 棒の見た目の直径は 1.4 mm。影響範囲はソルバー側で設定する。
-            stirrer.localScale = new Vector3(1.4f, WaxFluidSimulation.StirrerLength * 0.5f, 1.4f);
+            // 仮: 棒の見た目の直径は 2.1 mm（1.4 mm の 1.5 倍）。影響範囲はソルバー側で設定する。
+            stirrer.localScale = new Vector3(2.1f, WaxFluidSimulation.StirrerLength * 0.5f, 2.1f);
             ResetTools();
 
             for (int bead = 0; bead < beads.Length; bead++)

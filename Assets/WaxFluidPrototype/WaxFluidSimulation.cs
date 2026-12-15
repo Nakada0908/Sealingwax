@@ -37,7 +37,8 @@ namespace Sealingwax.Prototype
         internal const float SpoonCurvature = 0.025f;
         private const float PourRimTargetX = 3f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
-        internal const float StirrerRadius = 3.5f;
+        // 暫定・調整可 (2026-12-15 ユーザー要望): 混ぜる道具を幅広くするため StirrerRadius を 3.5 mm から 1.5 倍 (5.25 mm) に拡大。
+        internal const float StirrerRadius = 5.25f;
         internal const float StirrerLength = 12f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         private const float StirrerDrag = 80f;
