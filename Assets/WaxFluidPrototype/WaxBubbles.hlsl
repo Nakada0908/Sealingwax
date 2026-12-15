@@ -69,6 +69,12 @@ bool ConstrainBubbleToStamp(inout float3 position, float radius)
     // sphere clearance, measured normal to that same face.
     float clearance = radius * sqrt(1.0 + _StampSlope * _StampSlope);
     float ceiling = StampCeiling(position) + _Radius - clearance;
+    if (_UseStampHeightfield != 0)
+    {
+        float planeCeiling = _StampHeight + _StampSlope * stampXZ.x - clearance;
+        position.y = min(position.y, min(ceiling, planeCeiling));
+        return true;
+    }
     float recess = StampRecess(stampXZ);
     float grooveInset = _GrooveWidth * 0.5 - radius;
     if (recess > 0.0 && position.y > ceiling - recess)

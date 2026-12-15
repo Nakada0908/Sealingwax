@@ -146,13 +146,15 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static bool IsInHeadContactLayer(Vector4 position, float height, float slope, float offset, float width)
+        private bool IsInHeadContactLayer(Vector4 position, float height, float slope, float offset, float width)
         {
             // Match Predict's adhesion footprint, including the recessed groove ceiling.
             float x = position.x - offset;
             if (x * x + position.z * position.z >= StampRadius * StampRadius) return false;
-            float ceiling = height + slope * x - ParticleRadius + (Mathf.Abs(x) < width * 0.5f ? GrooveDepth : 0f);
-            return Mathf.Abs(ceiling - position.y) < HeadAdhesionRange;
+            float depth = UsesPatternStamp ? WaxStampTestPattern.Sample(stampHeightfield, new Vector2(x, position.z))
+                : Mathf.Abs(x) < width * 0.5f ? GrooveDepth : 0f;
+            float ceiling = height + slope * x - CollisionRadius + depth;
+            return Mathf.Abs(ceiling - position.y) < ParticleSpacing;
         }
 
         private void SummarizeThermalState(int count)

@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
         internal const int BeadsPerBatch = 5;
         // 0.75 mm 格子で1粒子 = 0.0003 g、1シール = 5,000粒子。
         internal const int ParticlesPerBead = 1000;
+        internal const int FineParticlesPerBead = 3375;
         internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
         // 実測は六角形0.3g、ヒマワリ0.25g。試作は全種類とも1封1.5gを5等分する。
         internal const decimal GramsPerBead = 0.3m;
@@ -17,10 +18,17 @@ namespace Sealingwax.Prototype
 
         // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
-        private const float MeltParticlesPerSecond = ParticlesPerBead / 10f;
+        private float MeltParticlesPerSecond => PortionsPerBead / 10f;
         // The loose dose is already in the spoon at preparation. The first 20% of
         // each bead picks up its share as wax melts.
-        private const int PortionsPickingUpAddedGlitter = ParticlesPerBead / 5;
+        private int PortionsPickingUpAddedGlitter => PortionsPerBead / 5;
+        internal int PortionsPerBead { get; }
+        internal int BatchParticleCount => PortionsPerBead * BeadsPerBatch;
+
+        internal WaxBeadMelting(int portionsPerBead = ParticlesPerBead)
+        {
+            PortionsPerBead = portionsPerBead;
+        }
 
         private readonly int[] remaining = new int[BeadsPerBatch];
         private readonly float[] meltCredit = new float[BeadsPerBatch];
@@ -35,7 +43,7 @@ namespace Sealingwax.Prototype
         internal float SpoonTemperature { get; private set; } = AmbientTemperature;
         internal int? MixedRedUnits { get; private set; }
         internal long InputRedUnits => !HasBatch ? 0L : MixedRedUnits is int redUnits
-            ? (long)redUnits * MaximumParticles : WaxParticleColor.BatchRedUnits;
+            ? (long)redUnits * BatchParticleCount : WaxParticleColor.BatchRedUnits * PortionsPerBead / ParticlesPerBead;
         internal decimal InputGrams => HasBatch ? BatchGrams : 0m;
         internal decimal SolidGrams
         {
@@ -46,7 +54,7 @@ namespace Sealingwax.Prototype
                 {
                     portions += amount;
                 }
-                return portions * GramsPerParticle;
+                return GramsPerBead * portions / PortionsPerBead;
             }
         }
 
@@ -66,7 +74,7 @@ namespace Sealingwax.Prototype
             Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
             for (int bead = 0; bead < BeadsPerBatch; bead++)
             {
-                remaining[bead] = ParticlesPerBead;
+                remaining[bead] = PortionsPerBead;
                 addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, BeadsPerBatch);
             }
             return true;
@@ -74,7 +82,7 @@ namespace Sealingwax.Prototype
 
         internal Vector3Int GlitterForPortion(int bead, int portion)
         {
-            Vector3Int units = WaxGlitter.Portion(builtInGlitterPerBead, portion, ParticlesPerBead);
+            Vector3Int units = WaxGlitter.Portion(builtInGlitterPerBead, portion, PortionsPerBead);
             if (portion < PortionsPickingUpAddedGlitter)
                 units += WaxGlitter.Portion(addedGlitterByBead[bead], portion, PortionsPickingUpAddedGlitter);
             return units;
@@ -121,7 +129,7 @@ namespace Sealingwax.Prototype
                 }
                 meltCredit[bead] = Math.Min(remaining[bead], meltCredit[bead] + MeltParticlesPerSecond * seconds);
                 int count = (int)meltCredit[bead];
-                if (count == 0 || !emit(bead, ParticlesPerBead - remaining[bead], count))
+                if (count == 0 || !emit(bead, PortionsPerBead - remaining[bead], count))
                 {
                     continue;
                 }

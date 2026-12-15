@@ -45,6 +45,9 @@ namespace Sealingwax.Prototype
         private ComputeBuffer cutGlitterUnits;
         private Vector4 spoonFloor;
         private Vector4 pressedSurface;
+        private bool pressedSurfaceActive;
+        // Preserve the unformed branches until the diagnostic can measure how much smoothing they tolerate.
+        internal bool ProtectPatternSurface { get; set; } = true;
         private float pressedRimFade;
         private (float gloss, float rim, float relief)? finish;
 
@@ -81,7 +84,7 @@ namespace Sealingwax.Prototype
         internal float? RimHeightSmoothingOverride { get; set; }
         internal float RimHeightSmoothingStrength { get; set; } = LoadRimHeightSmoothingStrength();
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
-        internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
+        internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurfaceActive && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
             && BlurStrength > 0f ? Mathf.Clamp01(RimStrength) * pressedRimFade : 0f;
         internal float PressedRimBlurRadius
@@ -95,7 +98,7 @@ namespace Sealingwax.Prototype
             }
         }
         internal float PressedSurfacePolish { get; set; } = DefaultPressedSurfacePolish;
-        internal bool PressedSurfacePolishActive => pressedSurface.w > 0f && cutParticleCount == 0
+        internal bool PressedSurfacePolishActive => pressedSurfaceActive && cutParticleCount == 0
             && PressedSurfacePolish > 0f;
         internal string Error { get; }
         private float EffectiveBlurRadius => BlurStrength > 0f ? Mathf.Clamp(BlurRadius, MinBlurRadius, MaxBlurRadius) : 0f;
@@ -119,7 +122,7 @@ namespace Sealingwax.Prototype
             PlayerPrefs.Save();
         }
 
-        internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid)
+        internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid, bool linkSamplingToParticles = false)
         {
             this.camera = camera;
             this.fluid = fluid;
@@ -145,7 +148,7 @@ namespace Sealingwax.Prototype
             material = new Material(shader);
             material.SetColor("_WaxRed", WaxParticleColor.Red);
             material.SetColor("_WaxGold", WaxParticleColor.Gold);
-            pass = new DensityPass(compute, material, fluid.Positions, fluid.RedUnits);
+            pass = new DensityPass(compute, material, fluid, linkSamplingToParticles);
             SetFinish(0.85f, 0.3f, 1f);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
@@ -174,8 +177,10 @@ namespace Sealingwax.Prototype
 
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
+            pressedSurfaceActive = height.HasValue;
+            float protection = fluid.UsesPatternStamp ? -WaxStampTestPattern.ProtectedRadius : 0.5f * grooveWidth;
             pressedSurface = height.HasValue
-                ? new Vector4(offset, height.Value, Mathf.Tan(tilt), 0.5f * grooveWidth)
+                ? new Vector4(offset, height.Value, Mathf.Tan(tilt), protection)
                 : Vector4.zero;
             pressedRimFade = Mathf.Clamp01(rimFade);
         }
@@ -188,6 +193,18 @@ namespace Sealingwax.Prototype
 
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
+        internal void EnableGridCapture() => pass.CapturedGrid ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 3, sizeof(float) * 4);
+        internal float CapturedVoxelSize
+        {
+            get
+            {
+                var grid = new Vector4[1];
+                pass.CapturedGrid.GetData(grid, 0, 0, 1);
+                return grid[0].w;
+            }
+        }
+        internal float BaseVoxelSize => pass.BaseVoxelSize;
+        internal float SplatRadius => pass.SplatRadius;
         internal RenderTexture CapturedDepth => pass?.CapturedDepth?.rt;
         internal Vector4 PressedSurfacePlane => pressedSurface;
 #endif
@@ -204,7 +221,7 @@ namespace Sealingwax.Prototype
             bool matte = UseMatteRim && !showingCutParticles;
             if (matte) fluid.EnsureSurfaceGrid();
             Vector4 guard = MatteStamp;
-            if (guard.w == 0f && pressedSurface.w > 0f)
+            if (guard.w == 0f && pressedSurfaceActive)
                 guard = new Vector4(pressedSurface.x, pressedSurface.y, pressedSurface.z, WaxFluidSimulation.StampRadius);
             pass.SetMatte(fluid, matte ? MatteWidth : 0f, guard);
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
@@ -219,6 +236,8 @@ namespace Sealingwax.Prototype
             pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);
             pass.SpoonBlurStrength = spoonActive ? SpoonBlurWeight() : 0f;
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
+            pass.PressedSurfaceActive = !showingCutParticles && pressedSurfaceActive;
+            pass.ProtectPatternSurface = ProtectPatternSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
             pass.PressedRimPolish = PressedRimPolishWeight;
             pass.PressedRimBlurRadius = PressedRimBlurRadius;
@@ -227,7 +246,8 @@ namespace Sealingwax.Prototype
             pass.RimHeightSmoothing = showingCutParticles ? 0f : Mathf.Clamp01(RimHeightSmoothingOverride ?? pass.PressedRimPolish)
                 * Mathf.Clamp(RimHeightSmoothingStrength, 0f, MaxRimHeightSmoothingStrength);
             // The 09-9 override runs without a pressed plane, but still has the fixture's groove.
-            pass.RimHeightGrooveHalfWidth = pressedSurface.w > 0f ? pressedSurface.w : 0.5f * fluid.GrooveWidth;
+            pass.RimHeightGrooveHalfWidth = pressedSurfaceActive ? pressedSurface.w
+                : fluid.UsesPatternStamp ? -WaxStampTestPattern.ProtectedRadius : 0.5f * fluid.GrooveWidth;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -246,6 +266,7 @@ namespace Sealingwax.Prototype
             RenderPipelineManager.beginCameraRendering -= BeginCamera;
 #if UNITY_EDITOR
             pass?.CapturedDepth?.Release();
+            pass?.CapturedGrid?.Dispose();
 #endif
             CoreUtils.Destroy(material);
         }

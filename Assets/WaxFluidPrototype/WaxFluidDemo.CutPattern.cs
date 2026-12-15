@@ -48,9 +48,9 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             Vector3 size = cutResult.PartBounds.size + Vector3.one * (2f * VisualRadius);
             DrawLabel(cutSummaryText.Get((size, cutResult.PartCount, cutResult.Positions.Length - cutResult.PartCount,
-                cutResult.MissingCells.Length, cutResult.BubbleCount), static v =>
+                cutResult.MissingCells.Length, cutResult.BubbleCount), v =>
                 $"外寸の目安 {v.size.x:F1} × {v.size.z:F1}mm／厚さ {v.size.y:F1}mm\n"
-                + $"パーツ {v.part * WaxBeadMelting.GramsPerParticle:F3}g／外側 {v.outside * WaxBeadMelting.GramsPerParticle:F3}g\n"
+                + $"パーツ {v.part * fluid.ParticleGrams:F3}g／外側 {v.outside * fluid.ParticleGrams:F3}g\n"
                 + $"閉塞による欠け（計測）{v.missing}区画／残留気泡 {v.bubbles}個"), wrappedLabelStyle);
         }
 

@@ -15,8 +15,17 @@ namespace Sealingwax.Prototype
         // 仮: 閉鎖時の空気は体積の半分まで圧縮され、天井側に残る。圧力計算は行わない。
         internal const float RemainingAirFraction = 0.5f;
 
-        private const float CoverageZOrigin = -WaxFluidSimulation.StampRadius - WaxCoverageRadius;
-        private readonly int[] coverageHeads = new int[Mathf.CeilToInt(-2f * CoverageZOrigin / WaxCoverageRadius) + 1];
+        private readonly float spacing;
+        internal float CoverageRadius { get; }
+        private float CoverageZOrigin => -WaxFluidSimulation.StampRadius - CoverageRadius;
+        private readonly int[] coverageHeads;
+
+        internal WaxTrappedAir(float spacing = WaxFluidSimulation.Spacing)
+        {
+            this.spacing = spacing;
+            CoverageRadius = spacing * 0.91f;
+            coverageHeads = new int[Mathf.CeilToInt(-2f * CoverageZOrigin / CoverageRadius) + 1];
+        }
         private int[] coverageNext = Array.Empty<int>();
 
         private Vector3[] localPoints = Array.Empty<Vector3>();
@@ -78,7 +87,7 @@ namespace Sealingwax.Prototype
                 int z = i / across % along;
                 int y = i / (across * along);
                 Vector3 mouth = localPoints[i];
-                mouth.y = -WaxFluidSimulation.Spacing * 0.5f; // 仮: 入口の半粒子間隔下で封止を調べる。
+                mouth.y = -spacing * 0.5f; // 仮: 入口の半粒子間隔下で封止を調べる。
                 Vector3 worldMouth = World(mouth, height, slope, offset);
                 bool openMouth = y == 0 && worldMouth.y > 0f && !Covered(particles, worldMouth);
                 if (openMouth || (!closedEnds && (z == 0 || z == along - 1))) Enqueue(i, ref tail);
@@ -113,8 +122,8 @@ namespace Sealingwax.Prototype
         private void BuildGrid(float grooveWidth)
         {
             width = grooveWidth;
-            across = Mathf.Max(1, Mathf.CeilToInt(width / WaxFluidSimulation.Spacing));
-            along = Mathf.CeilToInt(2f * WaxFluidSimulation.StampRadius / WaxFluidSimulation.Spacing);
+            across = Mathf.Max(1, Mathf.CeilToInt(width / spacing));
+            along = Mathf.CeilToInt(2f * WaxFluidSimulation.StampRadius / spacing);
             int count = across * along * DepthSamples;
             localPoints = new Vector3[count];
             volumes = new float[count];
@@ -158,7 +167,7 @@ namespace Sealingwax.Prototype
             return center != 0 ? center : a.CompareTo(b);
         }
 
-        private static int CoverageBin(float z) => Mathf.FloorToInt((z - CoverageZOrigin) / WaxCoverageRadius);
+        private int CoverageBin(float z) => Mathf.FloorToInt((z - CoverageZOrigin) / CoverageRadius);
 
         private void IndexCoverage(ReadOnlySpan<Vector4> particles)
         {
@@ -177,9 +186,9 @@ namespace Sealingwax.Prototype
 
         private bool Covered(ReadOnlySpan<Vector4> particles, Vector3 point)
         {
-            const float radiusSquared = WaxCoverageRadius * WaxCoverageRadius;
-            int first = Mathf.Max(0, CoverageBin(point.z - WaxCoverageRadius));
-            int last = Mathf.Min(coverageHeads.Length - 1, CoverageBin(point.z + WaxCoverageRadius));
+            float radiusSquared = CoverageRadius * CoverageRadius;
+            int first = Mathf.Max(0, CoverageBin(point.z - CoverageRadius));
+            int last = Mathf.Min(coverageHeads.Length - 1, CoverageBin(point.z + CoverageRadius));
             for (int bin = first; bin <= last; bin++)
             for (int i = coverageHeads[bin]; i >= 0; i = coverageNext[i])
             {

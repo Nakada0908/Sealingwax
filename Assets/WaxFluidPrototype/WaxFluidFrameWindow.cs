@@ -18,9 +18,11 @@ namespace Sealingwax.Prototype
         {
             Count = 0;
             next = 0;
-            // Skip the interval straddling a setting change or a console dump.
-            previousTime = double.NaN;
+            SkipInterval();
         }
+
+        // Keep completed samples across a reset between repeat strokes.
+        internal void SkipInterval() => previousTime = double.NaN;
 
         internal void Record(double now)
         {

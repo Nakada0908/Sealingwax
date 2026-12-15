@@ -879,7 +879,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static UniversalRenderPipeline.SingleCameraRequest ConfigureImprintCamera(
+        internal static UniversalRenderPipeline.SingleCameraRequest ConfigureImprintCamera(
             Camera camera, RenderTexture target, float halfSize, float cameraY)
         {
             camera.enabled = false;
@@ -1377,7 +1377,7 @@ namespace Sealingwax.Prototype
             return changes;
         }
 
-        private static NativeArray<Vector2> ReadImprintDepth(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+        internal static NativeArray<Vector2> ReadImprintDepth(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
             WaxDensityFieldRenderer density, string tag, out int size)
         {
             RenderPipeline.SubmitRenderRequest(camera, request);

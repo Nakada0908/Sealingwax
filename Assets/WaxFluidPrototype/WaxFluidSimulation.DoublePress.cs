@@ -31,7 +31,7 @@ namespace Sealingwax.Prototype
             var thermal = new Vector4[cut.PartCount];
             var oldToNew = new int[cut.Positions.Length];
             Array.Fill(oldToNew, -1);
-            float lift = raisedHeight - secondPressHeight + BackingGap;
+            float lift = raisedHeight - secondPressHeight + ParticleSpacing;
             int count = 0;
             for (int i = 0; i < cut.Positions.Length; i++)
             {
@@ -84,18 +84,42 @@ namespace Sealingwax.Prototype
             int color = ExpectedRedUnits * 2 >= (long)MountedPartCount * WaxParticleColor.Units
                 ? 0 : WaxParticleColor.Units;
             var positions = new List<Vector4>();
-            for (int layer = 0; layer < BackgroundLayers; layer++)
+            if (FineParticles)
             {
-                bool top = layer + 1 == BackgroundLayers;
-                int radius = top ? 11 : BackgroundGridRadius;
-                int radiusSquared = top ? 104 : radius * radius;
-                for (int z = -radius; z <= radius; z++)
-                for (int x = -radius; x <= radius; x++)
+                // Keep the original full-layer radius and fill exactly the scaled mass.
+                const float radiusMm = BackgroundGridRadius * Spacing;
+                int extent = Mathf.CeilToInt(radiusMm / ParticleSpacing);
+                var layerPoints = new List<Vector2>();
+                for (int z = -extent; z <= extent; z++)
+                for (int x = -extent; x <= extent; x++)
                 {
-                    if (x * x + z * z > radiusSquared) continue;
-                    // 台からの落下距離を維持する。最上層は中央に寄せる。
-                    positions.Add(new Vector4(centerX + x * Spacing,
-                        ParticleRadius + 2f * PreviousSpacing + layer * Spacing, z * Spacing, 1f));
+                    Vector2 point = new Vector2(x, z) * ParticleSpacing;
+                    if (point.sqrMagnitude <= radiusMm * radiusMm) layerPoints.Add(point);
+                }
+                layerPoints.Sort((a, b) => a.sqrMagnitude.CompareTo(b.sqrMagnitude));
+                int targetCount = ScaleParticleCount(BackgroundParticles);
+                for (int i = 0; i < targetCount; i++)
+                {
+                    Vector2 point = layerPoints[i % layerPoints.Count];
+                    positions.Add(new Vector4(centerX + point.x,
+                        CollisionRadius + 2f * PreviousSpacing + i / layerPoints.Count * ParticleSpacing, point.y, 1f));
+                }
+            }
+            else
+            {
+                for (int layer = 0; layer < BackgroundLayers; layer++)
+                {
+                    bool top = layer + 1 == BackgroundLayers;
+                    int radius = top ? 11 : BackgroundGridRadius;
+                    int radiusSquared = top ? 104 : radius * radius;
+                    for (int z = -radius; z <= radius; z++)
+                    for (int x = -radius; x <= radius; x++)
+                    {
+                        if (x * x + z * z > radiusSquared) continue;
+                        // 台からの落下距離を維持する。最上層は中央に寄せる。
+                        positions.Add(new Vector4(centerX + x * Spacing,
+                            ParticleRadius + 2f * PreviousSpacing + layer * Spacing, z * Spacing, 1f));
+                    }
                 }
             }
 

@@ -21,6 +21,7 @@ namespace Sealingwax.Prototype
         internal static int BeadRedUnits(int bead) => bead < 2 ? Units : 0;
         internal const long BatchRedUnits = 2L * WaxBeadMelting.ParticlesPerBead * Units;
 
-        internal static decimal Grams(long units) => units * WaxBeadMelting.GramsPerParticle / Units;
+        internal static decimal Grams(long units, decimal particleGrams = WaxBeadMelting.GramsPerParticle)
+            => units * particleGrams / Units;
     }
 }

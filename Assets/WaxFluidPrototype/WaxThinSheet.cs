@@ -10,7 +10,16 @@ namespace Sealingwax.Prototype
         internal const int DefaultBeads = WaxBeadMelting.BeadsPerBatch;
         internal const int MaxBeads = Capacity + 1;
         internal const decimal MixedCapacityGrams = 15m;
-        private const int MixedCapacityPortions = (int)(MixedCapacityGrams / WaxBeadMelting.GramsPerParticle);
+        private int MixedCapacityPortions => (int)(MixedCapacityGrams * portionsPerBead / WaxBeadMelting.GramsPerBead);
+        private int BatchPortions => WaxBeadMelting.BeadsPerBatch * portionsPerBead;
+        private readonly int portionsPerBead;
+
+        internal WaxThinSheetStock(int portionsPerBead = WaxBeadMelting.ParticlesPerBead)
+        {
+            this.portionsPerBead = portionsPerBead;
+        }
+
+        private decimal Grams(long portions) => WaxBeadMelting.GramsPerBead * portions / portionsPerBead;
 
         private readonly int[] sheets = new int[2];
         private long batchResiduePortions;
@@ -18,22 +27,22 @@ namespace Sealingwax.Prototype
 
         internal int Count => sheets[0] + sheets[1];
         internal int CountOf(WaxThinSheetColor color) => sheets[(int)color];
-        internal decimal BatchResidueGrams => batchResiduePortions * WaxBeadMelting.GramsPerParticle;
-        internal decimal MixedGrams => mixedPortions * WaxBeadMelting.GramsPerParticle;
+        internal decimal BatchResidueGrams => Grams(batchResiduePortions);
+        internal decimal MixedGrams => Grams(mixedPortions);
         // One red–gold color. Gold is the complement of this red fraction.
         internal decimal MixedRedFraction { get; private set; }
         internal decimal MixedRedGrams => decimal.Round(MixedGrams * MixedRedFraction, 20);
-        internal bool CanPrepareMixedBatch => mixedPortions >= WaxBeadMelting.MaximumParticles;
+        internal bool CanPrepareMixedBatch => mixedPortions >= BatchPortions;
 
         internal bool CanMake(int beads) => beads >= 1 && beads - 1 <= Capacity - Count
-            && CanAddMixed(WaxBeadMelting.ParticlesPerBead);
+            && CanAddMixed(portionsPerBead);
 
         internal bool TryMake(WaxThinSheetColor color, int beads)
         {
             // Keep the batch atomic when its full yield will not fit.
             if (!CanMake(beads)) return false;
             sheets[(int)color] += beads - 1;
-            const int residue = WaxBeadMelting.ParticlesPerBead;
+            int residue = portionsPerBead;
             batchResiduePortions += residue;
             AddSpoonPeel(residue, color == WaxThinSheetColor.Red ? (long)residue * WaxParticleColor.Units : 0);
             return true;
@@ -55,17 +64,16 @@ namespace Sealingwax.Prototype
         internal bool AddSpoonPeel(int portions, long redUnits)
             => portions > 0 && TryAddMixed(portions, redUnits / ((decimal)portions * WaxParticleColor.Units));
 
-        private static int SealReturnPortions(bool fluorineCoated) => fluorineCoated
-            ? WaxBeadMelting.MaximumParticles : WaxBeadMelting.MaximumParticles - WaxBeadMelting.ParticlesPerBead;
+        private static int SealReturnBeads(bool fluorineCoated) => WaxBeadMelting.BeadsPerBatch - (fluorineCoated ? 0 : 1);
 
         internal static decimal SealReturnGrams(bool fluorineCoated)
-            => SealReturnPortions(fluorineCoated) * WaxBeadMelting.GramsPerParticle;
+            => SealReturnBeads(fluorineCoated) * WaxBeadMelting.GramsPerBead;
 
         internal decimal MeltUnsoldSeal(long sealRedUnits, bool fluorineCoated)
         {
-            int portions = SealReturnPortions(fluorineCoated);
-            decimal sealColor = sealRedUnits / ((decimal)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units);
-            return TryAddMixed(portions, sealColor) ? portions * WaxBeadMelting.GramsPerParticle : 0m;
+            int portions = SealReturnBeads(fluorineCoated) * portionsPerBead;
+            decimal sealColor = sealRedUnits / ((decimal)BatchPortions * WaxParticleColor.Units);
+            return TryAddMixed(portions, sealColor) ? Grams(portions) : 0m;
         }
 
         internal bool TryPrepareMixedBatch(WaxBeadMelting batch, WaxGlitterKind addedKind = WaxGlitterKind.None,
@@ -74,7 +82,7 @@ namespace Sealingwax.Prototype
             if (!CanPrepareMixedBatch) return false;
             int redUnits = (int)decimal.Round(MixedRedFraction * WaxParticleColor.Units);
             if (!batch.AddBatch(addedKind: addedKind, addedGrams: addedGrams, mixedRedUnits: redUnits)) return false;
-            mixedPortions -= WaxBeadMelting.MaximumParticles;
+            mixedPortions -= BatchPortions;
             if (mixedPortions == 0) MixedRedFraction = 0m;
             return true;
         }

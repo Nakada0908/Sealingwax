@@ -19,9 +19,9 @@ namespace Sealingwax.Prototype
         private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.BeadsPerBatch];
         private readonly Vector3[] particleOffsets;
-        private readonly Vector4[] emission = new Vector4[WaxBeadMelting.ParticlesPerBead];
-        private readonly int[] emissionColors = new int[WaxBeadMelting.ParticlesPerBead];
-        private readonly Vector3Int[] emissionGlitter = new Vector3Int[WaxBeadMelting.ParticlesPerBead];
+        private readonly Vector4[] emission;
+        private readonly int[] emissionColors;
+        private readonly Vector3Int[] emissionGlitter;
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
@@ -76,6 +76,9 @@ namespace Sealingwax.Prototype
                 beads[bead].gameObject.SetActive(false);
             }
             particleOffsets = CreateParticleOffsets();
+            emission = new Vector4[particleOffsets.Length];
+            emissionColors = new int[particleOffsets.Length];
+            emissionGlitter = new Vector3Int[particleOffsets.Length];
             root.SetActive(false);
         }
 
@@ -107,7 +110,7 @@ namespace Sealingwax.Prototype
                     bead.SetPropertyBlock(displayedMixedRedUnits.HasValue ? mixedBeadProperties : null);
             }
             int contained = fluid.Count - fluid.PouredCount;
-            float level = PoolSurfaceY(contained);
+            float level = PoolSurfaceY(contained, fluid.ParticleSpacing);
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
@@ -117,7 +120,7 @@ namespace Sealingwax.Prototype
                 displayedRemaining[bead] = remaining;
                 if (remaining == 0) continue;
                 // 横幅は残量の立方根で縮め、厚みは接地点の液深と半径の小さい方に近づける。
-                float fraction = remaining / (float)WaxBeadMelting.ParticlesPerBead;
+                float fraction = remaining / (float)fluid.PortionsPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
                 float depth = Mathf.Max(0f, level - beadContacts[bead].y);
                 float halfHeight = Mathf.Lerp(0.5f * Mathf.Min(depth, radius), radius, fraction);
@@ -149,25 +152,24 @@ namespace Sealingwax.Prototype
             fluid.SetStirrer(stirring, stirrerTip, (stirrerTip - previous) / WaxFluidSimulation.StepSeconds);
         }
 
-        private static Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
-            Floor(StirringOrbitRadius) + WaxFluidSimulation.ParticleRadius, Mathf.Sin(phase) * StirringOrbitRadius);
+        private Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
+            Floor(StirringOrbitRadius) + fluid.CollisionRadius, Mathf.Sin(phase) * StirringOrbitRadius);
 
         // WaxDensityField.compute の FindBounds と同じ放物面の体積 V = πh² / (2k)。
-        internal static float PoolSurfaceY(int contained)
+        internal static float PoolSurfaceY(int contained, float spacing = WaxFluidSimulation.Spacing)
         {
-            const float spacing = WaxFluidSimulation.Spacing;
-            const float volume = spacing * spacing * spacing;
+            float volume = spacing * spacing * spacing;
             return WaxFluidSimulation.SpoonBaseHeight
                 + Mathf.Sqrt(2f * WaxFluidSimulation.SpoonCurvature * volume * contained / Mathf.PI);
         }
 
-        private static Vector3 PlaceInPool(Vector3 local, int contained)
+        private Vector3 PlaceInPool(Vector3 local, int contained)
         {
             const float bottom = WaxFluidSimulation.SpoonBaseHeight;
             const float curvature = WaxFluidSimulation.SpoonCurvature;
-            const float radius = WaxFluidSimulation.ParticleRadius;
-            const float spacing = WaxFluidSimulation.Spacing;
-            float depth = PoolSurfaceY(contained) - bottom;
+            float radius = fluid.CollisionRadius;
+            float spacing = fluid.ParticleSpacing;
+            float depth = PoolSurfaceY(contained, spacing) - bottom;
             // 液深が1層に満たない間だけ、粒子の直径から格子間隔まで厚みを確保する。
             // 一括生成でも同じ一点に重ならず、プールができたら粒子の上端を液面に揃える。
             float firstLayer = Mathf.Lerp(2f * radius, spacing, depth / spacing);
@@ -204,7 +206,7 @@ namespace Sealingwax.Prototype
                     float radiusSquared = local.x * local.x + local.z * local.z;
                     const float curvature = WaxFluidSimulation.SpoonCurvature;
                     local.y = WaxFluidSimulation.SpoonBaseHeight + curvature * radiusSquared
-                        + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * radiusSquared)
+                        + fluid.CollisionRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * radiusSquared)
                         + (particleOffsets[first + i].y - particleOffsets[first].y);
                 }
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
@@ -238,22 +240,22 @@ namespace Sealingwax.Prototype
         private static float Floor(float radius) => WaxFluidSimulation.SpoonBaseHeight
             + WaxFluidSimulation.SpoonCurvature * radius * radius;
 
-        private static Vector3[] CreateParticleOffsets()
+        private Vector3[] CreateParticleOffsets()
         {
             var candidates = new List<Vector3>();
-            int radius = Mathf.CeilToInt(Mathf.Pow(WaxBeadMelting.ParticlesPerBead * 3f / (4f * Mathf.PI), 1f / 3f));
+            int radius = Mathf.CeilToInt(Mathf.Pow(fluid.PortionsPerBead * 3f / (4f * Mathf.PI), 1f / 3f));
             for (int y = -radius; y <= radius; y++)
             for (int z = -radius; z <= radius; z++)
             for (int x = -radius; x <= radius; x++)
             {
-                candidates.Add(new Vector3(x, y, z) * WaxFluidSimulation.Spacing);
+                candidates.Add(new Vector3(x, y, z) * fluid.ParticleSpacing);
             }
             candidates.Sort((a, b) =>
             {
                 int distance = a.sqrMagnitude.CompareTo(b.sqrMagnitude);
                 return distance != 0 ? distance : CompareLayers(a, b);
             });
-            Vector3[] offsets = candidates.GetRange(0, WaxBeadMelting.ParticlesPerBead).ToArray();
+            Vector3[] offsets = candidates.GetRange(0, fluid.PortionsPerBead).ToArray();
             // Start at the underside, then release higher layers as heating continues.
             Array.Sort(offsets, CompareLayers);
             return offsets;

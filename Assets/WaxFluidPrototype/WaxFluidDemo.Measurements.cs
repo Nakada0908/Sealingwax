@@ -28,10 +28,10 @@ namespace Sealingwax.Prototype
         };
 
         private string HeadReleaseSettings => $"{WaxKindLabel(fluid.Kind)}／"
-            + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * WaxBeadMelting.GramsPerParticle:F3}g／"
+            + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * fluid.ParticleGrams:F3}g／"
             + $"台の初温 {fluid.BaseInitialTemperature:F1}℃・離型時 {fluid.BaseTemperature:F2}℃／"
             + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
-            + $"溝幅 {fluid.GrooveWidth:F1}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
+            + $"{(fluid.UsesPatternStamp ? "雪の結晶テスト" : $"溝幅 {fluid.GrooveWidth:F1}")}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
             + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
 
         private const float FrameTimingDisplayInterval = 0.2f;
@@ -54,8 +54,8 @@ namespace Sealingwax.Prototype
         private static readonly string ThermalGuideText =
             $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃のうち固化温度を上回る範囲。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
             + $"室温・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測し、表示には遅れがあります。";
-        private static readonly string BeadMassGuideText =
-            $"1ビーズ＝{WaxBeadMelting.ParticlesPerBead}液体粒子／1粒子＝{WaxBeadMelting.GramsPerParticle:F4}g\n"
+        private string BeadMassGuideText =>
+            $"1ビーズ＝{fluid.PortionsPerBead}液体粒子／1粒子＝{fluid.ParticleGrams:G4}g\n"
             + "未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
 
         private void DrawMeasurementSummary()
@@ -152,16 +152,16 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("蝋の量と内訳（03-2）", statusStyle);
             DrawLabel(meltingMassText.Get((beadMelting.InputGrams, beadMelting.SolidGrams, fluid.Count,
-                fluid.PouredCount, fluid.SolidCount, beadMelting.Heating, paused), static v =>
+                fluid.PouredCount, fluid.SolidCount, beadMelting.Heating, paused), v =>
             {
-                decimal liquid = v.count * WaxBeadMelting.GramsPerParticle;
-                decimal poured = v.poured * WaxBeadMelting.GramsPerParticle;
+                decimal liquid = WaxBeadMelting.GramsPerBead * v.count / fluid.PortionsPerBead;
+                decimal poured = v.poured * fluid.ParticleGrams;
                 decimal total = v.solid + liquid;
                 decimal difference = total - v.input;
                 return $"投入量：{v.input:F3} g\n未融解のビーズ：{v.solid:F3} g\n"
                     + $"スプーンに残った量（固化蝋も含む）：{liquid - poured:F3} g\n注いだ量（落下中を含む）：{poured:F3} g\n"
-                    + $"粒子化した蝋：{liquid:F3} g（うち再固化 {v.solidCount * WaxBeadMelting.GramsPerParticle:F3} g）\n"
-                    + $"合計：{total:F3} g（{(difference == 0m ? "投入量と一致" : "投入量と不一致")}）\n投入量との差：{difference:F3} g\n"
+                    + $"粒子化した蝋：{liquid:F3} g（うち再固化 {v.solidCount * fluid.ParticleGrams:F3} g）\n"
+                    + $"合計：{total:F3} g（{(Math.Abs(difference) < 0.0005m ? "投入量と一致" : "投入量と不一致")}）\n投入量との差：{difference:F3} g\n"
                     + $"加熱：{(v.heating ? "入" : "切")}／{(v.paused ? "一時停止中" : "進行中")}";
             }), wrappedLabelStyle);
             DrawLabel(BeadMassGuideText, wrappedLabelStyle);
@@ -173,15 +173,15 @@ namespace Sealingwax.Prototype
                 ? beadMelting.InputRedUnits
                 : fluid.ExpectedRedUnits + fluid.OffcutRedUnits;
             long totalUnits = (long)(meltingMode
-                ? (beadMelting.HasBatch ? WaxBeadMelting.MaximumParticles : 0)
+                ? (beadMelting.HasBatch ? fluid.BatchParticleCount : 0)
                 : fluid.Count + fluid.OffcutCount) * WaxParticleColor.Units;
             // Include the un-emitted solid color and use the error from the matching GPU snapshot.
             DrawLabel("色ごとの量（固形分＋液体分・04-1）", statusStyle);
-            DrawLabel(colorTotalsText.Get((expectedRed, totalUnits, fluid.ColorErrorUnits), static v =>
+            DrawLabel(colorTotalsText.Get((expectedRed, totalUnits, fluid.ColorErrorUnits), v =>
             {
-                decimal red = WaxParticleColor.Grams(v.red);
-                decimal gold = WaxParticleColor.Grams(v.total - v.red);
-                decimal error = WaxParticleColor.Grams(v.error);
+                decimal red = WaxParticleColor.Grams(v.red, fluid.ParticleGrams);
+                decimal gold = WaxParticleColor.Grams(v.total - v.red, fluid.ParticleGrams);
+                decimal error = WaxParticleColor.Grams(v.error, fluid.ParticleGrams);
                 return $"赤：{red + error:F6} g（基準 {red:F6} g）\n金：{gold - error:F6} g（基準 {gold:F6} g）\n"
                     + $"基準との差：赤 {error:F6}／金 {-error:F6} g\n"
                     + $"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}";
@@ -223,14 +223,14 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 int pouredCount = fluid.ReadPouredCount();
-                decimal liquid = fluid.Count * WaxBeadMelting.GramsPerParticle;
-                decimal poured = pouredCount * WaxBeadMelting.GramsPerParticle;
+                decimal liquid = fluid.Count * fluid.ParticleGrams;
+                decimal poured = pouredCount * fluid.ParticleGrams;
                 Debug.Log($"[WaxFluid 03-2] {reason}\n"
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
                     + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F2}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
             }
-            else
+            else if (!fluid.UsesPatternStamp)
             {
                 MeasureTrappedAirNow();
                 Debug.Log($"[06-1 溝の空気・仮] 逃げ道：{(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}／"
@@ -243,7 +243,7 @@ namespace Sealingwax.Prototype
             var lastRelease = lastReleaseSolidification;
             var timing = frameWindow.Summarize();
             float lowEdgeGap = stampHeight - Mathf.Abs(Mathf.Tan(stampTiltDegrees * Mathf.Deg2Rad))
-                * (WaxFluidSimulation.StampRadius + WaxFluidSimulation.ParticleRadius);
+                * (WaxFluidSimulation.StampRadius + fluid.CollisionRadius);
             string statistics = frameWindow.Count > 0
                 ? FormattableString.Invariant($"median_ms={timing.median:F3} p95_ms={timing.p95:F3} average_fps={timing.averageFps:F2} over_16.667ms={timing.overBudget} budget_minus_p95_ms={WaxFluidFrameWindow.BudgetMs - timing.p95:F3}")
                 : "median_ms=n/a p95_ms=n/a average_fps=n/a over_16.667ms=n/a budget_minus_p95_ms=n/a";
@@ -308,9 +308,9 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"fresh_pour_cooling={fluid.FreshPourCooling} heat_conduction_per_s={fluid.HeatConduction:F2}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
                 + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"
-                + FormattableString.Invariant($"groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
+                + FormattableString.Invariant($"stamp_mode={(fluid.UsesPatternStamp ? "snowflake" : "groove")} groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
                 + FormattableString.Invariant($"furnace={fluid.Furnace} electric_furnace_unlocked={electricFurnaceUnlocked} bubble_stirring_rate_per_particle_s={fluid.EffectiveBubbleStirringRate:F6} bubble_pouring_rate_per_particle={fluid.EffectiveBubblePouringRate:F6}\n")
-                + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={WaxFluidSimulation.Spacing:F2} collision_radius_mm={WaxFluidSimulation.ParticleRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
+                + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={fluid.ParticleSpacing:F2} collision_radius_mm={fluid.CollisionRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
                 + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F2} stamp_offset_mm={stampOffset:F2} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
                 + surfaceSettings
