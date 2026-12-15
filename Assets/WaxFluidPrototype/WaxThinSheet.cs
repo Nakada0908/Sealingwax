@@ -40,12 +40,10 @@ namespace Sealingwax.Prototype
         internal decimal MixedR { get; private set; }
         internal decimal MixedG { get; private set; }
         internal decimal MixedB { get; private set; }
-        internal Color MixedColor => new((float)MixedR, (float)MixedG, (float)MixedB);
         internal Vector3Int MixedColorUnits => new(
             (int)decimal.Round(MixedR * WaxParticleColor.Units),
             (int)decimal.Round(MixedG * WaxParticleColor.Units),
             (int)decimal.Round(MixedB * WaxParticleColor.Units));
-        internal decimal MixedChannelGrams(decimal channelFraction) => decimal.Round(MixedGrams * channelFraction, 20);
         internal bool CanPrepareMixedBatch => mixedPortions >= BatchPortions;
 
         internal bool CanMake(int beads) => beads >= 1 && beads - 1 <= Capacity - Count

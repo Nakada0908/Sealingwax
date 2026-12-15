@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
     {
         private const int Size = 256;
         private const float HalfSize = 11f;
-        private const float RaisedHeight = 28f;
+        private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight;
 
         [MenuItem("シーリングワックス/検証/09-5 ペラペラとエンボスヒーター")]
         public static void Run()

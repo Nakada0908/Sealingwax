@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
     {
         internal const float RaisedStampHeight = 28f;
         internal const float VisualRadius = WaxFluidSimulation.Spacing * (0.66f / WaxFluidSimulation.PreviousSpacing); // 粒子表示の半径と表面深度の基準半径。衝突半径とは別。
-        private const float StampThickness = 3f;
+        private const float StampThickness = WaxFluidSimulation.StampThickness;
         private const float MaxStampTiltDegrees = 10f; // 仮置き: 傾きの範囲は ±10°。
         private const float StampTiltDegreesPerSecond = 2.5f;
         private const int MaxStepsPerFrame = 8;
@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
         // 仮: 06-1 の押し行程は既存の比較距離を維持する。
         internal const float AirTrialEndHeight = WaxFluidSimulation.ReferencePressGap;
         internal const float AirTrialStartHeight = AirTrialEndHeight + WaxFluidSimulation.PreviousSpacing;
-        internal const float AirTrialPressSpeed = 22f; // 既存の普通の速さ (mm/s)。
+        internal const float AirTrialPressSpeed = DefaultPressSpeed; // 既存の普通の速さ (mm/s)。
         private const float AirMeasurementInterval = 0.2f; // 仮: 計測専用の同期読み戻し間隔 (計算秒)。
 
         [SerializeField] private ComputeShader fluidShader = null;

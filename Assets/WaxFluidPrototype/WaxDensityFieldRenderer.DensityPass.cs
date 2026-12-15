@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
             private const int VolumeWidth = 128;
             private const int VolumeHeight = 96;
             private const int VolumeDepth = 128;
-            private const int OutlineSections = 256; // One measurement group for either warp.
+            private const int OutlineSections = 256; // One measurement group for either warp; mirrors OutlineSections in Resources/WaxDensityField.compute.
             internal float BaseVoxelSize { get; }
             internal float SplatRadius { get; }
             private const float MinRangeSigma = 0.125f; // In normalized density units, at full edge strength.

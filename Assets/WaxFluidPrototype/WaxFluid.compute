@@ -36,7 +36,7 @@ RWStructuredBuffer<int> _Next;
 RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int3> _ColorUnits;
 // Six scalar deltas per particle: color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5).
-static const uint ExchangeDeltasPerParticle = 6;
+static const uint ExchangeDeltasPerParticle = 6; // Paired with exchangeDeltasPerParticle in WaxFluidSimulation.Resources.cs.
 RWStructuredBuffer<int> _ExchangeDeltas;
 RWStructuredBuffer<float> _ColorWeights;
 RWStructuredBuffer<int3> _GlitterUnits;
@@ -165,7 +165,6 @@ float _ColorStirring;
 float _GlitterDiffusion;
 float _GlitterStirring;
 
-static const float PI = 3.14159265359;
 // 仮: 固化直前の帯の幅と、帯の下端で残す補正の割合(項目39)。
 static const float NearSolidBandWidth = 5.0;
 static const float NearSolidCorrectionFloor = 0.30;

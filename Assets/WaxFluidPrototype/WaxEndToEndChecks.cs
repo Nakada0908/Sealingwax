@@ -186,9 +186,7 @@ namespace Sealingwax.Prototype
 
         private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor, string stage)
         {
-            WaxColorTotals actualColor = fluid.ReadColorTotals();
-            Require(fluid.Count == count && actualColor == expectedColor && fluid.ColorErrorUnits.IsZero,
-                $"{stage}に質量またはRGB各成分の総量が変わりました。");
+            RequireTotals(fluid, count, expectedColor, $"{stage}に質量またはRGB各成分の総量が変わりました。");
         }
     }
 }

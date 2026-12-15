@@ -33,6 +33,16 @@ namespace Sealingwax.Prototype
             // Vector4.operator== の近似比較に頼らず、固定粒子は全成分が完全に同じことを要求する。
             Require(expected.Equals(actual), message);
         }
+
+        internal static void RequireTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor, string message)
+        {
+            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColor && fluid.ColorErrorUnits.IsZero, message);
+        }
+
+        internal static void RequireValidColors(Vector3Int[] colors, string message)
+        {
+            foreach (Vector3Int color in colors) Require(WaxParticleColor.IsValidUnits(color), message);
+        }
     }
 }
 #endif

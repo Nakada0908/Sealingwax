@@ -206,6 +206,7 @@ namespace Sealingwax.Prototype
             CheckTotals(fluid, model.InputColorUnits - solidColor, phase);
         }
 
+        // グラム許容差の検証と色妥当性チェック・合計蓄積が同一ループに融合しているため、WaxCheckHelpers へ移行しない。
         private static void CheckTotals(WaxFluidSimulation fluid, WaxColorTotals expectedColor, string phase)
         {
             Vector3Int[] colors = ReadColors(fluid);

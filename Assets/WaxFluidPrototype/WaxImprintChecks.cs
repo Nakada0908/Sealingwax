@@ -1343,7 +1343,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private const int RimOutlineSections = 256;
+        private const int RimOutlineSections = 256; // Must match OutlineSections in WaxDensityFieldRenderer.DensityPass.cs.
 
         private static Vector2[] RimOutlineDirections()
         {

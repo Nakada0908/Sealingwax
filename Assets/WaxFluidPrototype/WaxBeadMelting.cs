@@ -33,14 +33,7 @@ namespace Sealingwax.Prototype
         private readonly int[] remaining = new int[BeadsPerBatch];
         private readonly float[] meltCredit = new float[BeadsPerBatch];
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[BeadsPerBatch];
-        private readonly int[] beadPaletteIndices =
-        {
-            WaxParticleColor.RedIndex,
-            WaxParticleColor.RedIndex,
-            WaxParticleColor.GoldIndex,
-            WaxParticleColor.GoldIndex,
-            WaxParticleColor.GoldIndex,
-        };
+        private readonly int[] beadPaletteIndices = (int[])WaxParticleColor.DefaultBeadPaletteIndices.Clone();
         private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }

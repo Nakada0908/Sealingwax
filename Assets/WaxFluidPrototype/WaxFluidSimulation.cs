@@ -27,7 +27,7 @@ namespace Sealingwax.Prototype
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
         // 固化した縁へのめり込みを抑えるため、押し面または溝天井からの停止ゾーンを 2 mm から 1 mm に浅くした。ヘッド上面が上限。
         internal const float SolidStampZoneDepth = 1f;
-        internal const float StampThickness = 3f; // 描画側の WaxFluidDemo.cs の StampThickness と同じ値にする。
+        internal const float StampThickness = 3f; // 描画側の WaxFluidDemo.cs の StampThickness はこの定数を参照する（一元化済み）。
         // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。
         internal const float HeadAdhesionRange = Spacing;
         internal const float HeadAdhesionTravel = GrooveDepth;

@@ -272,12 +272,10 @@ namespace Sealingwax.Prototype
 
         private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColor && fluid.ColorErrorUnits.IsZero,
-                "固化・再融解で粒子数または整数の色総量が変わりました。");
+            RequireTotals(fluid, count, expectedColor, "固化・再融解で粒子数または整数の色総量が変わりました。");
             var colors = new Vector3Int[count];
             fluid.ColorUnits.GetData(colors, 0, 0, count);
-            foreach (Vector3Int color in colors)
-                Require(WaxParticleColor.IsValidUnits(color), "色成分が範囲外です。");
+            RequireValidColors(colors, "色成分が範囲外です。");
         }
 
         private static void Steps(WaxFluidSimulation fluid, int count, bool stamp = false, float height = 2.3f)
