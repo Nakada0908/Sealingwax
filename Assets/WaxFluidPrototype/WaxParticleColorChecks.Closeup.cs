@@ -23,8 +23,8 @@ namespace Sealingwax.Prototype
             const int width = CloseupFixtureWidth;
             const int rows = 9;
             var particles = new Vector4[width * rows];
-            var colors = new int[particles.Length];
-            long expectedRed = 0;
+            var colors = new Vector3Int[particles.Length];
+            WaxColorTotals expectedColor = WaxColorTotals.Zero;
             const float pitch = WaxFluidSimulation.Spacing * (0.85f / WaxFluidSimulation.PreviousSpacing);
             for (int z = 0; z < rows; z++)
             for (int x = 0; x < width; x++)
@@ -32,8 +32,8 @@ namespace Sealingwax.Prototype
                 int index = z * width + x;
                 // 仮の制御配置。中央に高い一列を置き、左右を赤と金に分ける。
                 particles[index] = new Vector4((x - 5) * pitch, z == 4 ? 3.55f : 3f, (z - 4) * pitch, 0f);
-                colors[index] = x < 5 ? WaxParticleColor.Units : 0;
-                expectedRed += colors[index];
+                colors[index] = x < 5 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
+                expectedColor += colors[index];
             }
             Require(fluid.TryAppendParticles(particles, particles.Length, colors), "近接描画の検証粒子を生成できません。");
 
@@ -50,9 +50,9 @@ namespace Sealingwax.Prototype
             CheckCloseupViews(fluid, particles, bubbleCenter, radius);
 
             Require(fluid.Count == particles.Length, "近接描画で質量が変わりました。");
-            CheckTotals(fluid, expectedRed, "近接描画の後");
+            CheckTotals(fluid, expectedColor, "近接描画の後");
             SameAll(particles, Positions(fluid), "近接描画で粒子位置が変わりました。");
-            int[] renderedColors = ReadColors(fluid);
+            Vector3Int[] renderedColors = ReadColors(fluid);
             for (int i = 0; i < colors.Length; i++)
                 Require(colors[i] == renderedColors[i], "近接描画で粒子ごとの色が変わりました。");
             fluid.ReadBubbles();

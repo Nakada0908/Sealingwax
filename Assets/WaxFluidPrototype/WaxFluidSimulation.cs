@@ -171,18 +171,20 @@ namespace Sealingwax.Prototype
         private ComputeBuffer solidStampHeight;
         private readonly float[] solidStampReadback = new float[1];
         private (float slope, float offset, float width, float height)? fixedPoolSurface;
-        private int[] colorReadback;
+        private Vector3Int[] colorReadback;
         private AsyncGPUReadbackRequest colorReadbackRequest;
         private bool colorReadbackPending;
         private int colorReadbackVersion;
         private int colorReadbackCount;
-        private long colorReadbackExpected;
+        private WaxColorTotals colorReadbackExpected;
         private float nextColorReadbackTime;
         private readonly int[] countReadback = new int[1];
         private Vector4[] zeroVelocities;
         private Vector4[] pouredInitialPositions;
         private Vector4[] pouredInitialVelocities;
-        private int[] pouredInitialColors;
+        private Vector3Int[] pouredInitialColors;
+        private bool colorIsUniform = true;
+        private Vector3Int? uniformColor;
         private AsyncGPUReadbackRequest pourReadback;
         private bool pourReadbackPending;
         private int stateVersion;
@@ -220,7 +222,7 @@ namespace Sealingwax.Prototype
         internal ComputeBuffer SurfaceCellHeads => cellHeads;
         internal ComputeBuffer SurfaceNext => next;
         internal Vector3Int GridSize { get; private set; }
-        internal ComputeBuffer RedUnits { get; private set; }
+        internal ComputeBuffer ColorUnits { get; private set; }
         internal ComputeBuffer GlitterUnits { get; private set; }
         internal bool HasGlitter { get; private set; }
         internal ComputeBuffer SurfaceAnisotropy { get; private set; }
@@ -266,9 +268,9 @@ namespace Sealingwax.Prototype
         internal void SetHeadReleaseSolidFraction(float fraction) => HeadReleaseSolidFraction = Mathf.Clamp01(fraction);
         internal int ReheatSide { get; private set; }
         internal bool IsSolidificationTrial { get; private set; }
-        internal long ExpectedRedUnits { get; private set; }
-        // Difference between the sampled GPU sum and the input sum at the same instant.
-        internal long ColorErrorUnits { get; private set; }
+        internal WaxColorTotals ExpectedColorUnits { get; private set; }
+        // Difference between the sampled GPU sum and the input sum at the same instant, per RGB channel.
+        internal WaxColorTotals ColorErrorUnits { get; private set; }
         // Only the active prefix is simulated and rendered. Capacity never changes after Initialize.
         internal int Count { get; private set; }
         internal int Capacity { get; private set; }
@@ -576,9 +578,8 @@ namespace Sealingwax.Prototype
             }
 
             using var finishScope = FinishMarker.Auto();
-            // Integer conservation guarantees a batch at either color extreme is uniform.
-            bool colorExchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f)
-                && ExpectedRedUnits > 0 && ExpectedRedUnits < (long)Count * WaxParticleColor.Units;
+            // Skip color exchange when all particles in the batch share the exact same color.
+            bool colorExchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f) && !colorIsUniform;
             bool glitterExchangeEnabled = HasGlitter && (glitterDiffusion > 0f || glitterStirringExchange > 0f);
             bool exchangeEnabled = colorExchangeEnabled || glitterExchangeEnabled;
             solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);

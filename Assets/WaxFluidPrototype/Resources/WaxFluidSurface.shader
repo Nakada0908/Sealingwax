@@ -19,8 +19,6 @@ Shader "Sealingwax/Prototype Surface"
         float4 _WaxColorBlurStep;
         float _WaxColorBlurSigma;
         float _WaxColorDepthSigma;
-        float4 _WaxRed;
-        float4 _WaxGold;
         float _WaxColorUnitInverse;
         float _WaxGloss;
         float _WaxRim;
@@ -80,7 +78,7 @@ Shader "Sealingwax/Prototype Surface"
             #pragma fragment DepthFragment
 
             StructuredBuffer<float4> _WaxPositions;
-            StructuredBuffer<int> _WaxRedUnits;
+            StructuredBuffer<int3> _WaxColorUnits;
             struct SurfaceSplat
             {
                 float4 axisX;
@@ -96,7 +94,7 @@ Shader "Sealingwax/Prototype Surface"
             {
                 float4 positionCS : SV_POSITION;
                 float2 disk : TEXCOORD0;
-                nointerpolation float2 centerDepthAndRed : TEXCOORD1;
+                nointerpolation float4 centerDepthAndColor : TEXCOORD1;
                 nointerpolation float4 cap : TEXCOORD2; // xy: depth slope, z: half chord, w: depth bias.
             };
 
@@ -143,13 +141,13 @@ Shader "Sealingwax/Prototype Surface"
                 }
                 float3 centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
                 output.positionCS = mul(UNITY_MATRIX_P, float4(centerVS + float3(offset, 0.0), 1.0));
-                output.centerDepthAndRed = float2(-centerVS.z, _WaxRedUnits[instanceID] * _WaxColorUnitInverse);
+                output.centerDepthAndColor = float4(-centerVS.z, saturate(_WaxColorUnits[instanceID] * _WaxColorUnitInverse));
                 return output;
             }
 
             struct DepthOutput
             {
-                float2 depthAndColor : SV_Target;
+                float4 depthAndColor : SV_Target;
                 float depth : SV_Depth;
             };
 
@@ -159,9 +157,9 @@ Shader "Sealingwax/Prototype Surface"
                 clip(remaining);
                 // Take the front root and keep the peak at the visual radius for head occlusion.
                 float cap = dot(input.cap.xy, input.disk) + input.cap.z * sqrt(max(0.0, remaining)) - input.cap.w;
-                float eyeDepth = input.centerDepthAndRed.x - cap;
+                float eyeDepth = input.centerDepthAndColor.x - cap;
                 DepthOutput output;
-                output.depthAndColor = float2(eyeDepth, input.centerDepthAndRed.y);
+                output.depthAndColor = float4(eyeDepth, input.centerDepthAndColor.yzw);
                 output.depth = DeviceDepth(eyeDepth);
                 return output;
             }
@@ -179,23 +177,24 @@ Shader "Sealingwax/Prototype Surface"
             #pragma vertex ScreenVertex
             #pragma fragment BlurFragment
 
-            float2 BlurFragment(ScreenVaryings input) : SV_Target
+            float4 BlurFragment(ScreenVaryings input) : SV_Target
             {
-                float2 center = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rg;
+                float4 center = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rgba;
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
                 [branch]
                 if (center.r <= 0.0)
                     return 0.0;
                 // At tap zero both filters already have the center value and unit weight.
-                float2 sum = center;
-                float2 weights = 1.0;
+                float4 sum = center;
+                float depthWeightSum = 1.0;
+                float colorWeightSum = 1.0;
                 float rimWeight = 0.0;
                 [unroll]
                 for (int tap = -4; tap <= 4; tap++)
                 {
                     if (tap == 0) continue;
-                    float2 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
-                        input.uv + tap * _WaxBlurStep.xy, 0).rg;
+                    float4 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
+                        input.uv + tap * _WaxBlurStep.xy, 0).rgba;
                     float spatialWeight = exp(-0.125 * tap * tap);
                     if (sampleValue.r <= 0.0)
                     {
@@ -206,29 +205,28 @@ Shader "Sealingwax/Prototype Surface"
                         float difference = (sampleValue.r - center.r) / _WaxBlurSigma;
                         float weight = spatialWeight * exp(-0.5 * difference * difference);
                         sum.r += weight * sampleValue.r;
-                        weights.r += weight;
+                        depthWeightSum += weight;
                     }
 
                     // Reconstruct color locally, independently of the wider shape filter.
-                    // Color edges stop the filter crossing a thin red/gold streak. The guide is
-                    // the advected particle fraction, so uniformly mixed wax stays uniform.
-                    float2 colorSample = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
-                        input.uv + tap * _WaxColorBlurStep.xy, 0).rg;
+                    // Color edges stop the filter crossing thin color streaks.
+                    float4 colorSample = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
+                        input.uv + tap * _WaxColorBlurStep.xy, 0).rgba;
                     if (colorSample.r > 0.0)
                     {
                         float depthDifference = (colorSample.r - center.r) / _WaxColorDepthSigma;
-                        float colorDifference = (colorSample.g - center.g) / _WaxColorBlurSigma;
+                        float colorDifference = length(colorSample.gba - center.gba) / _WaxColorBlurSigma;
                         float colorWeight = spatialWeight
                             * exp(-0.5 * (depthDifference * depthDifference + colorDifference * colorDifference));
-                        sum.g += colorWeight * colorSample.g;
-                        weights.g += colorWeight;
+                        sum.gba += colorWeight * colorSample.gba;
+                        colorWeightSum += colorWeight;
                     }
                 }
                 // Retain the splat depth near the silhouette so the filter does not flatten the lip.
                 rimWeight *= _WaxRim;
                 sum.r += rimWeight * center.r;
-                weights.r += rimWeight;
-                return sum / max(weights, 0.00001);
+                depthWeightSum += rimWeight;
+                return float4(sum.r / max(depthWeightSum, 0.00001), sum.gba / max(colorWeightSum, 0.00001));
             }
             ENDHLSL
         }
@@ -291,7 +289,7 @@ Shader "Sealingwax/Prototype Surface"
 
             SurfaceOutput SurfaceFragment(ScreenVaryings input)
             {
-                float2 depthAndColor = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rg;
+                float4 depthAndColor = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rgba;
                 float eyeDepth = depthAndColor.r;
                 clip(eyeDepth - 0.00001);
                 float normalDepth = NormalDepth(input.uv, eyeDepth);
@@ -319,7 +317,7 @@ Shader "Sealingwax/Prototype Surface"
                 float3 reflection = float3(1.0, 0.91, 0.78) * (0.50 * streak)
                     + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
                 SurfaceOutput output;
-                float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, depthAndColor.g);
+                float3 color = depthAndColor.gba;
                 output.color = half4(color * relief + _WaxGloss * reflection, 1);
                 // Scene/head occlusion uses this surface depth, rather than an always-on-top overlay.
                 output.depth = DeviceDepth(eyeDepth);

@@ -78,12 +78,12 @@ namespace Sealingwax.Prototype
             {
                 // 仮: 切断面は境界の粒子をそのまま描く。充填・補間用の粒子は追加しない。
                 cutPositions ??= new ComputeBuffer(fluid.Capacity * 2, sizeof(float) * 4);
-                cutColors ??= new ComputeBuffer(fluid.Capacity * 2, sizeof(int));
+                cutColors ??= new ComputeBuffer(fluid.Capacity * 2, WaxParticleColor.BufferStride);
                 cutBubbles ??= new ComputeBuffer(WaxFluidSimulation.BubbleCapacity * 2,
                     System.Runtime.InteropServices.Marshal.SizeOf<WaxBubble>());
                 bool together = view == CutView.Together;
                 var positions = new Vector4[cutResult.PartCount + (together ? cutResult.Positions.Length : 0)];
-                var colors = new int[positions.Length];
+                var colors = new Vector3Int[positions.Length];
                 var glitter = cutResult.GlitterUnits != null ? new Vector3Int[positions.Length] : null;
                 var bubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity * (together ? 2 : 1)];
                 cutDrawCount = cutBubbleDrawCount = 0;
@@ -113,7 +113,7 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, int[] colors,
+        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, Vector3Int[] colors,
             Vector3Int[] glitter, WaxBubble[] bubbles)
         {
             for (int i = 0; i < cutResult.Positions.Length; i++)
@@ -123,7 +123,7 @@ namespace Sealingwax.Prototype
                 position.x += shift;
                 if (cutDrawCount == 0) cutDrawBounds = new Bounds(position, Vector3.zero);
                 else cutDrawBounds.Encapsulate((Vector3)position);
-                colors[cutDrawCount] = cutResult.RedUnits[i];
+                colors[cutDrawCount] = cutResult.ColorUnits[i];
                 if (glitter != null) glitter[cutDrawCount] = cutResult.GlitterUnits[i];
                 positions[cutDrawCount++] = position;
             }
@@ -141,9 +141,9 @@ namespace Sealingwax.Prototype
         private void BindCutDisplay()
         {
             ComputeBuffer positions = ShowingCutBuffers ? cutPositions : fluid.Positions;
-            ComputeBuffer colors = ShowingCutBuffers ? cutColors : fluid.RedUnits;
+            ComputeBuffer colors = ShowingCutBuffers ? cutColors : fluid.ColorUnits;
             particleProperties.SetBuffer("_WaxPositions", positions);
-            particleProperties.SetBuffer("_WaxRedUnits", colors);
+            particleProperties.SetBuffer("_WaxColorUnits", colors);
             bubbleProperties?.SetBuffer("_Bubbles", ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
             surfaceRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
             densityRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0,

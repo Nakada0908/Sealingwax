@@ -69,7 +69,7 @@ namespace Sealingwax.Prototype
                 + "リップが5粒子未満の方位は上位5平均とそのσから除外。赤比率は混色後の赤の質量割合。");
 
             var thermal = new Vector4[fluid.Count];
-            var red = new int[fluid.Count];
+            var colors = new Vector3Int[fluid.Count];
             Vector4[] previous = Positions(fluid);
             var firstSolid = new float[Directions];
             Array.Fill(firstSolid, float.NaN);
@@ -125,8 +125,8 @@ namespace Sealingwax.Prototype
                     releaseFraction = time;
                 bool log = !landed || changedPool || step % (5 * interval) == 0;
                 landed = true;
-                if (log) fluid.RedUnits.GetData(red, 0, 0, red.Length);
-                Measure(positions, thermal, red, pool, time, firstSolid, ref poolSolid, log
+                if (log) fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+                Measure(positions, thermal, colors, pool, time, firstSolid, ref poolSolid, log
                     ? $"[11-1] {trial} t={time:F2}s、傾き {angle:F1}°、X={x:F1}mm、流出 {poured}粒子"
                         + $" ({poured * WaxBeadMelting.GramsPerParticle:F4}g)、主プール {pool.Count}粒子"
                         + $" 台 {fluid.ReadBaseTemperature():F2}℃、固化 {fraction:P1}、50%/98%初観測 {halfSolid:F2}/{releaseFraction:F2}s"
@@ -304,7 +304,7 @@ namespace Sealingwax.Prototype
                 + $"固体の平均過剰露出 {excess / Mathf.Max(1, solids):F3}";
         }
 
-        private static void Measure(Vector4[] p, Vector4[] thermal, int[] red, List<int> pool, float time,
+        private static void Measure(Vector4[] p, Vector4[] thermal, Vector3Int[] colors, List<int> pool, float time,
             float[] firstSolid, ref float poolSolid, string label)
         {
             Vector3 center = Vector3.zero;
@@ -325,7 +325,7 @@ namespace Sealingwax.Prototype
             for (int a = 0; a < Directions; a++)
                 axes[a] = new Vector2(Mathf.Cos(a * SectorAngle), Mathf.Sin(a * SectorAngle));
             var sectorCount = new int[Directions];
-            var sectorRed = new long[Directions];
+            var sectorRed = new double[Directions];
             float xx = 0f, xz = 0f, zz = 0f;
             foreach (int i in pool)
             {
@@ -334,7 +334,7 @@ namespace Sealingwax.Prototype
                 outer[sector] = Mathf.Max(outer[sector], d.magnitude);
                 if (label == null) continue;
                 sectorCount[sector]++;
-                sectorRed[sector] += red[i];
+                sectorRed[sector] += WaxParticleColor.ProjectRedGoldFraction(WaxParticleColor.ToColor(colors[i]));
                 xx += d.x * d.x;
                 zz += d.y * d.y;
                 xz += d.x * d.y;
@@ -374,8 +374,8 @@ namespace Sealingwax.Prototype
                     fiveSquared += five * five;
                     fiveCount++;
                 }
-                // Integer color diffusion leaves fractional particles. Sum the red mass, including the interior.
-                float ratio = sectorRed[a] / ((float)WaxParticleColor.Units * sectorCount[a]);
+                // Project linear RGB onto the red-gold axis to measure the red fraction in each sector.
+                float ratio = (float)(sectorRed[a] / sectorCount[a]);
                 rows.Append($"{height:F3} / {five:F3} / {ratio:F3} / {thermal[i].x:F2} / {thermal[i].w:F3} / {firstSolid[a]:F2}");
             }
             float mean = sum / count;
@@ -391,7 +391,7 @@ namespace Sealingwax.Prototype
                 + $"上位5平均±σ {fiveMean:F3}±{fiveSigma:F3}mm ({fiveCount}/16)、"
                 + $"平均 {heat.x:F2}℃、露出 {heat.y:F3}、固化開始 {poolSolid:F2}s\n"
                 + ExposureReport(p, thermal, pool) + $"\n{rows}\n"
-                + ColorSection(p, red, pool, new Vector2(center.x, center.z), out _));
+                + ColorSection(p, colors, pool, new Vector2(center.x, center.z), out _));
         }
 
         private static float TopFive(List<float> heights)
@@ -408,8 +408,8 @@ namespace Sealingwax.Prototype
         {
             internal float Height;
             internal int Count;
-            internal long Red;
-            internal float Ratio => Red / ((float)WaxParticleColor.Units * Count);
+            internal double Red;
+            internal float Ratio => (float)(Red / Count);
         }
 
         internal static void LogPressedColorSection(WaxFluidSimulation fluid, UnityEngine.Object context)
@@ -423,17 +423,17 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            var red = new int[positions.Length];
-            fluid.RedUnits.GetData(red, 0, 0, red.Length);
+            var colors = new Vector3Int[positions.Length];
+            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
             Vector2 center = Vector2.zero;
             foreach (int i in pool) center += new Vector2(positions[i].x, positions[i].z);
-            Debug.Log("[18 離型後の粒子] " + ColorSection(positions, red, pool, center / pool.Count, out _), context);
+            Debug.Log("[18 離型後の粒子] " + ColorSection(positions, colors, pool, center / pool.Count, out _), context);
         }
 
         // Approximate the boundary normal by the vector between the color centroids.
         // Sample a two-spacing-wide strip through the pool center. Locate crossings from
         // the actual mixture in the strip, not the midpoint of the two centroids.
-        private static string ColorSection(Vector4[] p, int[] red, List<int> pool, Vector2 center, out float maxRise)
+        private static string ColorSection(Vector4[] p, Vector3Int[] colors, List<int> pool, Vector2 center, out float maxRise)
         {
             maxRise = float.NaN;
             float maxStep = float.NaN;
@@ -442,7 +442,7 @@ namespace Sealingwax.Prototype
             float redMass = 0f, goldMass = 0f;
             foreach (int i in pool)
             {
-                float fraction = red[i] / (float)WaxParticleColor.Units;
+                float fraction = WaxParticleColor.ProjectRedGoldFraction(WaxParticleColor.ToColor(colors[i]));
                 Vector2 d = Delta(i);
                 redMass += fraction;
                 goldMass += 1f - fraction;
@@ -461,7 +461,7 @@ namespace Sealingwax.Prototype
                 int k = Mathf.RoundToInt(Vector2.Dot(d, axis)); // 1 mm bins
                 bins.TryGetValue(k, out SectionBin bin);
                 bin.Height = Mathf.Max(bin.Height, p[i].y + Radius);
-                bin.Red += red[i];
+                bin.Red += WaxParticleColor.ProjectRedGoldFraction(WaxParticleColor.ToColor(colors[i]));
                 bin.Count++;
                 bins[k] = bin;
                 first = Mathf.Min(first, k);
@@ -500,19 +500,19 @@ namespace Sealingwax.Prototype
 
             // A boundary normal along Z, a known 1 mm ridge and taller particles outside the strip.
             var p = new Vector4[9];
-            var red = new int[p.Length];
+            var colors = new Vector3Int[p.Length];
             var pool = new List<int>();
             for (int i = 0; i < 7; i++)
             {
                 p[i] = new Vector4(0f, i == 3 ? 3f : 2f, i - 3f, 1f);
-                red[i] = i <= 3 ? WaxParticleColor.Units : 0;
+                colors[i] = i <= 3 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
                 pool.Add(i);
             }
             p[7] = new Vector4(-2f, 6f, 0f, 1f);
             p[8] = new Vector4(2f, 6f, 0f, 1f);
             pool.Add(7);
             pool.Add(8);
-            ColorSection(p, red, pool, Vector2.zero, out float rise);
+            ColorSection(p, colors, pool, Vector2.zero, out float rise);
             Require(Mathf.Approximately(rise, 1f), "色境界の断面で既知の1mmの盛り上がりを測定できません。");
         }
     }

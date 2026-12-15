@@ -29,13 +29,14 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterBrightnessText = new();
         private readonly PanelText<float> glitterTransmissionDepthText = new();
         private readonly PanelText<float> glitterAuroraShiftText = new();
-        private readonly PanelText<(int gold, int red)> thinSheetStockText = new();
+        private readonly PanelText<string> thinSheetStockText = new();
         private readonly PanelText<(decimal residue, decimal mixed)> mixedStockText = new();
         private readonly PanelText<decimal> sealMeltActionText = new();
         private readonly PanelText<decimal> sealMeltResultText = new();
         private readonly PanelText<int> thinSheetBeadsText = new();
         private readonly PanelText<double> embossElapsedText = new();
         private string spoonPeelMessage;
+        private readonly System.Text.StringBuilder paletteTextBuilder = new();
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -131,9 +132,30 @@ namespace Sealingwax.Prototype
             GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
             DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
-            DrawLabel(beadMelting.MixedRedUnits.HasValue ? "初期色：混合ストックの均一色"
-                : "ビーズの初期色：赤2粒・金3粒を隣り合わせ（同じ物性）");
+            if (beadMelting.MixedColorUnits.HasValue)
+            {
+                DrawLabel("初期色：混合ストックの均一色");
+            }
+            else
+            {
+                paletteTextBuilder.Clear();
+                paletteTextBuilder.Append("ビーズの初期色：");
+                for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                {
+                    if (bead > 0) paletteTextBuilder.Append('・');
+                    paletteTextBuilder.Append(WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead)));
+                }
+                paletteTextBuilder.Append("（同じ物性）");
+                DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
+            }
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
+            GUILayout.BeginHorizontal();
+            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+            {
+                string colorName = WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead));
+                if (DrawButton($"{bead + 1}:{colorName}")) beadMelting.CycleBeadPaletteIndex(bead);
+            }
+            GUILayout.EndHorizontal();
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
             DrawAddedGlitterChoice(WaxGlitterKind.None, "なし", "なし（選択中）");
@@ -217,18 +239,35 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            DrawLabel(thinSheetStockText.Get((thinSheetStock.CountOf(WaxThinSheetColor.Gold),
-                thinSheetStock.CountOf(WaxThinSheetColor.Red)), static v =>
-                $"ペラペラ在庫 {v.gold + v.red}/{WaxThinSheetStock.Capacity}枚（金 {v.gold}／赤 {v.red}）"));
-            GUILayout.BeginHorizontal();
-            if (DrawButton(thinSheetColor == WaxThinSheetColor.Gold ? "金（選択中）" : "金")) thinSheetColor = WaxThinSheetColor.Gold;
-            if (DrawButton(thinSheetColor == WaxThinSheetColor.Red ? "赤（選択中）" : "赤")) thinSheetColor = WaxThinSheetColor.Red;
-            GUILayout.EndHorizontal();
+            paletteTextBuilder.Clear();
+            paletteTextBuilder.Append($"ペラペラ在庫 {thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚（");
+            for (int i = 0; i < WaxParticleColor.PaletteCount; i++)
+            {
+                if (i > 0) paletteTextBuilder.Append('／');
+                paletteTextBuilder.Append(WaxParticleColor.PaletteName(i));
+                paletteTextBuilder.Append(' ');
+                paletteTextBuilder.Append(thinSheetStock.CountOf(i));
+            }
+            paletteTextBuilder.Append('）');
+            DrawLabel(thinSheetStockText.Get(paletteTextBuilder.ToString(), static text => text), wrappedLabelStyle);
+            const int buttonsPerRow = 3;
+            int selectedSheetColor = WaxParticleColor.ClampPaletteIndex(thinSheetColorIndex);
+            for (int rowStart = 0; rowStart < WaxParticleColor.PaletteCount; rowStart += buttonsPerRow)
+            {
+                GUILayout.BeginHorizontal();
+                int rowEnd = Mathf.Min(rowStart + buttonsPerRow, WaxParticleColor.PaletteCount);
+                for (int i = rowStart; i < rowEnd; i++)
+                {
+                    string name = WaxParticleColor.PaletteName(i);
+                    if (DrawButton(selectedSheetColor == i ? $"{name}（選択中）" : name)) thinSheetColorIndex = i;
+                }
+                GUILayout.EndHorizontal();
+            }
             thinSheetBeads = Mathf.RoundToInt(DrawTuningSlider(thinSheetBeadsText.Get(thinSheetBeads,
                 static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && thinSheetStock.CanMake(thinSheetBeads);
-            if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColor, thinSheetBeads);
+            if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads);
             GUI.enabled = enabled && CanPlaceThinSheet;
             if (DrawButton("下地の右半分にペラペラを載せる")) PlaceThinSheet();
             WaxThinSheetPlacement sheet = densityRenderer.ThinSheet;

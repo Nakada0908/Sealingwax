@@ -11,7 +11,7 @@ namespace Sealingwax.Prototype
             // 仮: 従来の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
             Capacity = BatchParticleCount + ScaleParticleCount(BackgroundParticles);
             zeroVelocities = new Vector4[Capacity];
-            colorReadback = new int[Capacity];
+            colorReadback = new Vector3Int[Capacity];
             zeroGlitter = new Vector3Int[Capacity];
             thermalReadback = new Vector4[Capacity];
             thermalEmission = new Vector4[Capacity];
@@ -36,8 +36,8 @@ namespace Sealingwax.Prototype
             cellHeads.SetData(emptyHeads);
             next = new ComputeBuffer(Capacity * 2, sizeof(int));
             pourCount = new ComputeBuffer(1, sizeof(int));
-            RedUnits = new ComputeBuffer(Capacity, sizeof(int));
-            const int exchangeDeltasPerParticle = 4; // Red, gold, silver, aurora, as in WaxFluid.compute.
+            ColorUnits = new ComputeBuffer(Capacity, WaxParticleColor.BufferStride);
+            const int exchangeDeltasPerParticle = 6; // Color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5), as in WaxFluid.compute.
             exchangeDeltas = new ComputeBuffer(Capacity * exchangeDeltasPerParticle, sizeof(int));
             colorWeights = new ComputeBuffer(Capacity, sizeof(float));
             GlitterUnits = new ComputeBuffer(Capacity, WaxGlitter.BufferStride);
@@ -140,9 +140,9 @@ namespace Sealingwax.Prototype
                 ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
-                ("_RedUnits", RedUnits), ("_ExchangeDeltas", exchangeDeltas), ("_ColorWeights", colorWeights),
+                ("_ColorUnits", ColorUnits), ("_ExchangeDeltas", exchangeDeltas), ("_ColorWeights", colorWeights),
                 ("_ThermalState", ThermalState), ("_GlitterUnits", GlitterUnits));
-            commitParticles = Bind("CommitParticles", ("_RedUnits", RedUnits), ("_ExchangeDeltas", exchangeDeltas),
+            commitParticles = Bind("CommitParticles", ("_ColorUnits", ColorUnits), ("_ExchangeDeltas", exchangeDeltas),
                 ("_Positions", Positions), ("_Predicted", predicted), ("_GlitterUnits", GlitterUnits));
             calculateSurfaceAnisotropy = Bind("CalculateSurfaceAnisotropy", ("_Positions", Positions),
                 ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
@@ -192,7 +192,7 @@ namespace Sealingwax.Prototype
             cellHeads?.Release();
             next?.Release();
             pourCount?.Release();
-            RedUnits?.Release();
+            ColorUnits?.Release();
             exchangeDeltas?.Release();
             colorWeights?.Release();
             GlitterUnits?.Release();

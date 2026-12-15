@@ -29,7 +29,8 @@ namespace Sealingwax.Prototype
                 new Vector4(-15f, 8f, 0f, 1f), new Vector4(-6f, 8f, 0f, 1f),
                 new Vector4(6f, 8f, 0f, 1f), new Vector4(15f, 8f, 0f, 1f)
             };
-            var colors = new[] { WaxParticleColor.Units, 0, WaxParticleColor.Units, 0 };
+            var colors = new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits, WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits };
+            WaxColorTotals expectedColors = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 2) + WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, 2);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(initial, initial.Length, colors) && fluid.CapturePouredWax(),
                 "押す位置の検証用粒子を引き継げません。");
@@ -57,7 +58,7 @@ namespace Sealingwax.Prototype
                         "押す位置・傾き・溝の衝突位置が一致しません。");
                 }
                 Require(fluid.Count == initial.Length, "押す位置の変更で質量が変わりました。");
-                CheckTotals(fluid, 2L * WaxParticleColor.Units, "押す位置と傾きを変えた後");
+                CheckTotals(fluid, expectedColors, "押す位置と傾きを変えた後");
             }
         }
 
@@ -67,26 +68,29 @@ namespace Sealingwax.Prototype
             Require(shader != null && shader.isSupported && !ShaderUtil.ShaderHasError(shader),
                 "表面シェーダーを利用できません。");
             const int size = 64;
-            var source = new Texture2D(size, size, TextureFormat.RGFloat, false, true)
+            var source = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true)
                 { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-            var horizontal = new RenderTexture(size, size, 0, RenderTextureFormat.RGFloat, RenderTextureReadWrite.Linear)
+            var horizontal = new RenderTexture(size, size, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
                 { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             var smoothed = new RenderTexture(horizontal.descriptor)
                 { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-            var readback = new Texture2D(size, size, TextureFormat.RGFloat, false, true);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
             var material = new Material(shader);
             RenderTexture previous = RenderTexture.active;
             try
             {
                 Require(horizontal.Create() && smoothed.Create(), "表面検証用の浮動小数点画像を生成できません。");
-                var pixels = new Vector2[size * size];
+                Color stripeA = WaxParticleColor.Red;
+                Color stripeB = WaxParticleColor.Gold;
+                Color uniformMix = Color.Lerp(stripeB, stripeA, 0.4f);
+                var pixels = new Vector4[size * size];
                 for (int y = 4; y < size - 4; y++)
                 for (int x = 4; x < size - 4; x++)
                 {
                     // 2画素幅の筋、均一に混ぜた領域、小さな深度の突起。
-                    float red = x >= 44 && x < 56 ? 0.4f : (x / 2 % 2 == 0 ? 0.8f : 0.2f);
+                    Color c = x >= 44 && x < 56 ? uniformMix : (x / 2 % 2 == 0 ? stripeA : stripeB);
                     float depth = x >= 31 && x <= 32 && y >= 31 && y <= 32 ? 10.2f : 10f;
-                    pixels[y * size + x] = new Vector2(depth, red);
+                    pixels[y * size + x] = new Vector4(depth, c.r, c.g, c.b);
                 }
                 source.SetPixelData(pixels, 0);
                 source.Apply(false, false);
@@ -99,13 +103,21 @@ namespace Sealingwax.Prototype
                 RenderTexture.active = smoothed;
                 readback.ReadPixels(new Rect(0, 0, size, size), 0, 0);
                 readback.Apply(false, false);
-                Color redPixel = readback.GetPixel(32, 32);
-                Require(redPixel.g > 0.75f && readback.GetPixel(34, 32).g < 0.25f,
+                Color pixelA = readback.GetPixel(32, 32);
+                Color pixelB = readback.GetPixel(34, 32);
+                Vector3 rgbA = new(pixelA.g, pixelA.b, pixelA.a);
+                Vector3 rgbB = new(pixelB.g, pixelB.b, pixelB.a);
+                Require(Vector3.Distance(rgbA, new Vector3(stripeA.r, stripeA.g, stripeA.b)) < 0.08f
+                    && Vector3.Distance(rgbB, new Vector3(stripeB.r, stripeB.g, stripeB.b)) < 0.08f,
                     "表面のぼかしで細い赤・金の筋が消えています。");
-                Require(redPixel.r > 10f && redPixel.r < 10.2f, "筋を残す設定で形状の平滑化が失われています。");
-                Require(Mathf.Abs(readback.GetPixel(48, 32).g - 0.4f) < 0.00001f,
+                Require(pixelA.r > 10f && pixelA.r < 10.2f, "筋を残す設定で形状の平滑化が失われています。");
+                Color mixPixel = readback.GetPixel(48, 32);
+                Require(Mathf.Abs(mixPixel.g - uniformMix.r) < 0.0001f
+                    && Mathf.Abs(mixPixel.b - uniformMix.g) < 0.0001f
+                    && Mathf.Abs(mixPixel.a - uniformMix.b) < 0.0001f,
                     "均一に混ざった色が表面表示で変わっています。");
-                Require(readback.GetPixel(0, 32).r == 0f && readback.GetPixel(0, 32).g == 0f,
+                Color emptyPixel = readback.GetPixel(0, 32);
+                Require(emptyPixel.r == 0f && emptyPixel.g == 0f && emptyPixel.b == 0f && emptyPixel.a == 0f,
                     "空画素に深度または色がにじんでいます。");
             }
             finally

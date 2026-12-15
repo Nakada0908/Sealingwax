@@ -82,8 +82,8 @@ namespace Sealingwax.Prototype
                 for (int y = 0; y < layers; y++)
                     positions.Add(new Vector4(x * spacing, y * spacing + WaxFluidSimulation.ParticleRadius, z * spacing, 1f));
             }
-            var colors = new int[positions.Count];
-            Array.Fill(colors, WaxParticleColor.Units);
+            var colors = new Vector3Int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
                 "溝付きの検証用の蝋を生成できません。");

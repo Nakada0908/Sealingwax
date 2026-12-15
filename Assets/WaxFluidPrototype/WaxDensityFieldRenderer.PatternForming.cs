@@ -25,13 +25,13 @@ namespace Sealingwax.Prototype
                 internal DensityPass Pass;
                 internal WaxFormedStamp Stamp;
                 internal BufferHandle Grid, Balance;
-                internal TextureHandle Source, Destination, Heightfield;
+                internal TextureHandle Source, Destination, ColorSource, ColorDestination, Heightfield;
                 internal bool CaptureShoulder;
                 internal float Threshold;
             }
 
             private void AddFormedStampPass(RenderGraph graph, BufferHandle grid, TextureHandle source,
-                TextureHandle destination, WaxFormedStamp stamp)
+                TextureHandle destination, TextureHandle colorSource, TextureHandle colorDestination, WaxFormedStamp stamp)
             {
                 formingBalance ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured,
                     3 + VolumeWidth * VolumeDepth, sizeof(float) * 4);
@@ -49,13 +49,17 @@ namespace Sealingwax.Prototype
                 data.Source = source;
                 data.Heightfield = heightfield;
                 data.Destination = destination;
+                data.ColorSource = colorSource;
+                data.ColorDestination = colorDestination;
                 data.Threshold = densityThreshold;
                 data.CaptureShoulder = !ReferenceEquals(measuredStamp, stamp);
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(data.Balance, data.CaptureShoulder ? AccessFlags.ReadWrite : AccessFlags.Read);
                 builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(colorSource, AccessFlags.Read);
                 builder.UseTexture(heightfield, AccessFlags.Read);
                 builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.UseTexture(colorDestination, AccessFlags.WriteAll);
                 builder.SetRenderFunc(static (FormingData forming, ComputeGraphContext context) =>
                 {
                     var pass = forming.Pass;
@@ -86,8 +90,10 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeBufferParam(shader, apply, Id.WaxGrid, gridBuffer);
                     cmd.SetComputeBufferParam(shader, apply, FormingBalanceId, balance);
                     cmd.SetComputeTextureParam(shader, apply, Id.BlurInput, forming.Source);
+                    cmd.SetComputeTextureParam(shader, apply, Id.ColorBlurInput, forming.ColorSource);
                     cmd.SetComputeTextureParam(shader, apply, FormedHeightfieldId, forming.Heightfield);
                     cmd.SetComputeTextureParam(shader, apply, Id.WaxDensityVolume, forming.Destination);
+                    cmd.SetComputeTextureParam(shader, apply, Id.WaxColorVolume, forming.ColorDestination);
                     cmd.DispatchCompute(shader, apply, VolumeWidth / 8, VolumeDepth / 8, 1);
                 });
             }

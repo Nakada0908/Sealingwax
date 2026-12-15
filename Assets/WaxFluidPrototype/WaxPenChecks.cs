@@ -157,8 +157,8 @@ namespace Sealingwax.Prototype
                 for (int y = 0; y < layers; y++)
                     positions.Add(new Vector4(StampOffset + localX, Bottom + y * spacing + slope * localX, worldZ, 1f));
             }
-            var colors = new int[positions.Count];
-            Array.Fill(colors, WaxParticleColor.Units);
+            var colors = new Vector3Int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
                 "溝と欠けのある検証用の蝋を生成できません。");
@@ -185,8 +185,8 @@ namespace Sealingwax.Prototype
                 for (int y = 0; y < layers; y++)
                     positions.Add(new Vector4(StampOffset + local.x, Bottom + y * spacing, local.y, 1f));
             }
-            var colors = new int[positions.Count];
-            Array.Fill(colors, WaxParticleColor.Units);
+            var colors = new Vector3Int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
                 "柄ヘッド検証用の蝋を生成できません。");

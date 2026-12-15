@@ -17,19 +17,21 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _MatteRim; // Width in mm (zero disables), Ts, spoon active, particle radius.
         float4 _MatteStamp; // X offset, plane height, slope, protected radius.
         TEXTURE3D(_WaxDensityVolume);
+        TEXTURE3D(_WaxColorVolume);
         TEXTURE3D(_WaxGlitterVolume);
         SAMPLER(sampler_WaxDensityVolume);
         float3 _InverseVolumeSize;
         float _DensityThreshold;
         float _RaymarchSteps;
         float _ColorCutoff;
+        float _ColorEmphasisStrength;
+        float _ColorEmphasisThresholdLo;
+        float _ColorEmphasisThresholdHi;
         float4 _SpoonFloor;
         float _SpoonCurvature;
         float4 _SpoonContact; // Rim radius, particle radius, splat radius, local base height (mm).
         float4 _SpoonSpout; // Depth (mm), start radius (mm), cos(halfAngle), unused.
         float4x4 _WorldToSpoon;
-        float4 _WaxRed;
-        float4 _WaxGold;
         float _WaxGloss;
         float _WaxRim;
         float _WaxRelief;
@@ -46,7 +48,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         SamplerState sampler_PenHeightfield;
         float _PenPatternMode; // 0 = groove strip, 1 = heightfield.
         float _PenRimWidth; // mm inside the footprint edge.
-        float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), red fraction, bonded flag.
+        float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), unused, bonded flag.
+        float4 _ThinSheetColor; // Linear RGB of the thin sheet palette color.
 
         struct RayVaryings
         {
@@ -77,6 +80,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // Only the active part of the allocated texture is written this frame.
             float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
+        }
+
+        float4 ReadColorField(float3 position, float3 size)
+        {
+            float3 uvw = clamp(position, 0.5, size - 0.5) * _InverseVolumeSize;
+            return SAMPLE_TEXTURE3D_LOD(_WaxColorVolume, sampler_WaxDensityVolume, uvw, 0);
         }
 
         float SpoonSpoutNotch(float2 xz)
@@ -310,10 +319,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
         half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth)
         {
             float4 grid = _WaxGrid[0];
-            float4 composition = _WaxGrid[2];
+            float4 composition = _WaxGrid[2]; // meanRGB, contrast.
+            float4 spoonState = _WaxGrid[3]; // level, spoonBlend, 0, 0.
             #if defined(WAX_SPOON_CONTACT)
             // A nonzero analytic height also signals that the bowl still contains particles.
-            float particleContact = _SpoonContact.x > 0.0 && composition.z > 0.0 ? 1.0 - composition.w : 0.0;
+            float particleContact = _SpoonContact.x > 0.0 && spoonState.x > 0.0 ? 1.0 - spoonState.y : 0.0;
             #else
             // Compile out spoon contact at every march, refinement and normal tap for stamps.
             const float particleContact = 0.0;
@@ -471,11 +481,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
             float3 colorPosition = hit - normal * (0.375 * _ColorCutoff / grid.w);
             [branch]
-            if (composition.w > 0.0)
+            if (spoonState.y > 0.0)
             {
                 float3 local = hit * grid.w + (grid.xyz - _SpoonFloor.xyz);
                 float bowlHeight = _SpoonCurvature * dot(local.xz, local.xz);
-                float spoonSurface = composition.w * smoothstep(-0.40, 0.15, local.y - bowlHeight);
+                float spoonSurface = spoonState.y * smoothstep(-0.40, 0.15, local.y - bowlHeight);
                 // Sample the advected color just below the reconstructed free surface.
                 float colorDepth = clamp(local.y - bowlHeight - 0.5, 0.0, 0.75);
                 colorPosition.y -= spoonSurface * (colorDepth / grid.w);
@@ -487,18 +497,20 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 relief = lerp(relief, 0.90 + 0.10 * diffuse, spoonSurface);
                 reflection = lerp(reflection, liquidReflection, spoonSurface);
             }
-            float4 field = ReadField(colorPosition, size);
-            float red = field.g > 1e-5 ? saturate(field.b / field.g) : composition.x;
-            // Preserve the actual mixture once the fractions converge. A locally distinct
-            // ribbon can still survive when it accounts for little of the whole batch.
-            float contrast = max(composition.y, smoothstep(0.06, 0.18, abs(red - composition.x)));
-            float quantized = smoothstep(0.42, 0.58, red);
-            red = lerp(red, lerp(composition.x, quantized, contrast), _ColorCutoff);
-            float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, red);
+            float4 colorField = ReadColorField(colorPosition, size);
+            float3 rawColor = colorField.w > 1e-5 ? saturate(colorField.rgb / colorField.w) : composition.xyz;
+            // Color-difference boundary emphasis: push local color away from batch mean.
+            // Strength 0 is strictly neutral (emphasizedColor == rawColor).
+            float3 colorDelta = rawColor - composition.xyz;
+            float colorDistance = length(colorDelta);
+            float emphasisRamp = smoothstep(_ColorEmphasisThresholdLo, _ColorEmphasisThresholdHi, colorDistance);
+            float colorContrast = max(composition.w, emphasisRamp);
+            float3 emphasizedColor = saturate(composition.xyz + colorDelta * (1.0 + _ColorEmphasisStrength * emphasisRamp));
+            float3 color = lerp(rawColor, emphasizedColor, _ColorCutoff * colorContrast);
 
             if (sheetDepth > 0.0)
             {
-                color = lerp(_WaxGold.rgb, _WaxRed.rgb, _ThinSheet.z);
+                color = _ThinSheetColor.rgb;
                 // The opaque film shares the pressed relief and exposes its darker cut edge.
                 relief *= cap ? 1.0 : 0.66;
                 reflection *= cap ? lerp(0.75, 1.15, _ThinSheet.w) : 0.25;
@@ -633,7 +645,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float eyeDepth;
                 half4 color = Raymarch(input, eyeDepth, depth);
-                captured = float2(eyeDepth, _WaxGrid[2].w);
+                captured = float2(eyeDepth, _WaxGrid[3].y);
                 return color;
             }
             ENDHLSL

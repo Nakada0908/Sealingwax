@@ -165,17 +165,15 @@ namespace Sealingwax.Prototype
 
         private static void CheckTotals(WaxFluidSimulation fluid, float? stampHeight = null)
         {
-            long red = fluid.ReadColorTotals();
+            WaxColorTotals totals = fluid.ReadColorTotals();
             Require(fluid.Count == WaxBeadMelting.MaximumParticles && fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
                 "空気の試験で投入量1.5gが変わりました。");
-            Require(red == WaxParticleColor.BatchRedUnits && fluid.ColorErrorUnits == 0
-                && WaxParticleColor.Grams(red) == 0.6m
-                && WaxParticleColor.Grams((long)fluid.Count * WaxParticleColor.Units - red) == 0.9m,
-                "空気の試験で赤0.6gまたは金0.9gの総量が変わりました。");
-            var colors = new int[fluid.Count];
-            fluid.RedUnits.GetData(colors, 0, 0, colors.Length);
-            foreach (int color in colors)
-                Require(color >= 0 && color <= WaxParticleColor.Units, "空気の試験で色成分が範囲外です。");
+            Require(totals == WaxParticleColor.BatchColorUnits && fluid.ColorErrorUnits.IsZero,
+                "空気の試験でRGB各成分の総量が変わりました。");
+            var colors = new Vector3Int[fluid.Count];
+            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            foreach (Vector3Int color in colors)
+                Require(WaxParticleColor.IsValidUnits(color), "空気の試験で色成分が範囲外です。");
             const float clearanceTolerance = 0.001f; // 既存チェックと同じ許容差 (mm)。
             const float radius = WaxFluidSimulation.ParticleRadius;
             const float headRadius = WaxFluidSimulation.StampRadius;

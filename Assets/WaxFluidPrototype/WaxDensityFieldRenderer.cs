@@ -23,6 +23,10 @@ namespace Sealingwax.Prototype
         internal const float DefaultColorSmoothing = 1f;
         internal const float DefaultColorCutoff = 1f;
         internal const float ColorFilterOffset = WaxFluidSimulation.Spacing * 1.5f;
+        // 暫定: レイマーチの色差ベース境界強調定数。強度 0 で完全にニュートラル（無強調）。
+        internal const float DefaultColorEmphasisStrength = 0.85f;
+        internal const float DefaultColorEmphasisThresholdLo = 0.03f;
+        internal const float DefaultColorEmphasisThresholdHi = 0.14f;
         internal const float DefaultEdgePreservationStrength = 0.25f;
         internal const float MinRimWidth = WaxFluidSimulation.Spacing;
         internal const float MaxRimWidth = WaxFluidSimulation.Spacing * 4f;
@@ -68,6 +72,9 @@ namespace Sealingwax.Prototype
         internal float SpoonBlurStrength { get; set; } = DefaultSpoonBlurStrength;
         internal float ColorSmoothing { get; set; } = DefaultColorSmoothing;
         internal float ColorCutoff { get; set; } = DefaultColorCutoff;
+        internal float ColorEmphasisStrength { get; set; } = DefaultColorEmphasisStrength;
+        internal float ColorEmphasisThresholdLo { get; set; } = DefaultColorEmphasisThresholdLo;
+        internal float ColorEmphasisThresholdHi { get; set; } = DefaultColorEmphasisThresholdHi;
         internal float GlitterBrightness { get; set; } = WaxGlitter.DefaultBrightness;
         internal float GlitterTransmissionDepth { get; set; } = WaxGlitter.DefaultTransmissionDepth;
         internal float GlitterAuroraShift { get; set; } = WaxGlitter.DefaultAuroraShift;
@@ -160,19 +167,17 @@ namespace Sealingwax.Prototype
             }
 
             material = new Material(shader);
-            material.SetColor("_WaxRed", WaxParticleColor.Red);
-            material.SetColor("_WaxGold", WaxParticleColor.Gold);
             pass = new DensityPass(compute, material, fluid, linkSamplingToParticles);
             SetFinish(0.85f, 0.3f, 1f);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
 
-        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount,
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits, int cutCount,
             ComputeBuffer glitterUnits)
         {
             cutParticleCount = cutCount;
             cutGlitterUnits = glitterUnits;
-            pass?.SetParticleBuffers(positions, redUnits);
+            pass?.SetParticleBuffers(positions, colorUnits);
         }
 
         internal void SetFinish(float gloss, float rim, float relief)
@@ -213,7 +218,7 @@ namespace Sealingwax.Prototype
 
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
-        internal void EnableGridCapture() => pass.CapturedGrid ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 3, sizeof(float) * 4);
+        internal void EnableGridCapture() => pass.CapturedGrid ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, sizeof(float) * 4);
         internal float CapturedVoxelSize
         {
             get
@@ -252,6 +257,9 @@ namespace Sealingwax.Prototype
             pass.SetMatte(fluid, matte ? MatteWidth : 0f, guard);
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
+            pass.ColorEmphasisStrength = Mathf.Max(0f, ColorEmphasisStrength);
+            pass.ColorEmphasisThresholdLo = Mathf.Max(0f, ColorEmphasisThresholdLo);
+            pass.ColorEmphasisThresholdHi = Mathf.Max(pass.ColorEmphasisThresholdLo + 1e-4f, ColorEmphasisThresholdHi);
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);

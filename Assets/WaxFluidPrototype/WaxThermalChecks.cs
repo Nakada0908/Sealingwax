@@ -720,7 +720,9 @@ namespace Sealingwax.Prototype
         private static void PrepareCoolingWax(WaxFluidSimulation fluid, Vector4[] positions)
         {
             fluid.ResetMelting();
-            Require(fluid.TryAppendParticles(positions, positions.Length, new int[positions.Length]) && fluid.CapturePouredWax(),
+            var gold = new Vector3Int[positions.Length];
+            Array.Fill(gold, WaxParticleColor.GoldUnits);
+            Require(fluid.TryAppendParticles(positions, positions.Length, gold) && fluid.CapturePouredWax(),
                 "冷却検証用の蝋を準備できません。");
             fluid.Reset();
         }
@@ -804,7 +806,7 @@ namespace Sealingwax.Prototype
             fluid.SetWaxKind(kind);
             fluid.SetSpoonTemperature(temperature);
             var position = new Vector4(0f, WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius, 0f, 0f);
-            Require(fluid.TryAppendParticles(new[] { position }, 1, new[] { WaxParticleColor.Units }, temperature),
+            Require(fluid.TryAppendParticles(new[] { position }, 1, new[] { WaxParticleColor.RedUnits }, temperature),
                 "流動比較用の液体を生成できません。");
             fluid.SetStirrer(true, new Vector3(position.x, position.y, position.z), Vector3.forward * 24f);
             fluid.Step(false, 28f, 0f);
@@ -816,7 +818,7 @@ namespace Sealingwax.Prototype
             measuredViscosity = viscosity[0];
             Require(Mathf.Abs(measuredViscosity - WaxThermalModel.ViscosityAt(measuredTemperature, kind)) < 0.00001f,
                 "GPUの粘度が温度から計算した係数と一致しません。");
-            Require(fluid.Count == 1 && fluid.ReadColorTotals() == WaxParticleColor.Units,
+            Require(fluid.Count == 1 && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits),
                 "温度・粘度を変えると質量または色が変わりました。");
             var positions = new Vector4[1];
             fluid.Positions.GetData(positions, 0, 0, 1);
@@ -977,11 +979,11 @@ namespace Sealingwax.Prototype
             fluid.Reset(false, true);
             var positions = new Vector4[WaxBeadMelting.MaximumParticles];
             fluid.Positions.GetData(positions, 0, 0, positions.Length);
-            var colors = new int[positions.Length];
+            var colors = new Vector3Int[positions.Length];
             for (int i = 0; i < positions.Length; i++)
             {
                 positions[i].w = 1f;
-                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
             }
             foreach (WaxKind wax in Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
@@ -998,11 +1000,8 @@ namespace Sealingwax.Prototype
                 fluid.Reset();
                 for (int step = 0; step < 30; step++) fluid.Step(true, 2.3f, 0f);
                 Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m, "熱設定で1.5gが変わりました。");
-                long red = fluid.ReadColorTotals();
-                long gold = (long)fluid.Count * WaxParticleColor.Units - red;
-                Require(Math.Abs(WaxParticleColor.Grams(red) - 0.6m) <= WaxParticleColor.ToleranceGrams
-                    && Math.Abs(WaxParticleColor.Grams(gold) - 0.9m) <= WaxParticleColor.ToleranceGrams
-                    && fluid.ColorErrorUnits == 0, "熱設定で赤0.6g・金0.9gの保存が崩れました。");
+                Require(fluid.ReadColorTotals() == WaxParticleColor.BatchColorUnits
+                    && fluid.ColorErrorUnits.IsZero, "熱設定でRGB各成分の保存が崩れました。");
             }
         }
 

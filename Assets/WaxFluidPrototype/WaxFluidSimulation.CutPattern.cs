@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
     internal sealed class WaxCutResult
     {
         internal readonly Vector4[] Positions;
-        internal readonly int[] RedUnits;
+        internal readonly Vector3Int[] ColorUnits;
         internal readonly Vector3Int[] GlitterUnits;
         internal readonly Vector4[] ThermalState;
         internal readonly WaxBubble[] Bubbles;
@@ -19,12 +19,12 @@ namespace Sealingwax.Prototype
         internal readonly int BubbleCount;
         internal readonly Bounds PartBounds;
 
-        internal WaxCutResult(Vector4[] positions, int[] redUnits, Vector3Int[] glitterUnits, Vector4[] thermalState,
+        internal WaxCutResult(Vector4[] positions, Vector3Int[] colorUnits, Vector3Int[] glitterUnits, Vector4[] thermalState,
             WaxBubble[] bubbles, WaxCutPattern pattern, float centerX, float grooveWidth,
             IReadOnlyList<Vector3> missingCells)
         {
             Positions = positions;
-            RedUnits = redUnits;
+            ColorUnits = colorUnits;
             GlitterUnits = glitterUnits;
             ThermalState = thermalState;
             Bubbles = bubbles;
@@ -74,11 +74,11 @@ namespace Sealingwax.Prototype
             InvalidateFormedStamp("切り出し");
             // ボタン操作時の同期読み戻し。ソルバーのバッファと気泡の追従先番号は書き換えない。
             var positions = new Vector4[Count];
-            var colors = new int[Count];
+            var colors = new Vector3Int[Count];
             var thermal = new Vector4[Count];
             var bubbles = new WaxBubble[BubbleCapacity];
             Positions.GetData(positions, 0, 0, Count);
-            RedUnits.GetData(colors, 0, 0, Count);
+            ColorUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             Bubbles.GetData(bubbles);
             var result = new WaxCutResult(positions, colors, CaptureGlitter(), thermal, bubbles,

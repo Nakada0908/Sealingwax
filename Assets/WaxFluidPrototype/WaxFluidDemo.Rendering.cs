@@ -206,9 +206,7 @@ namespace Sealingwax.Prototype
             waxMaterial = new Material(particleShader) { enableInstancing = true };
             particleProperties = new MaterialPropertyBlock();
             particleProperties.SetBuffer("_WaxPositions", fluid.Positions);
-            particleProperties.SetBuffer("_WaxRedUnits", fluid.RedUnits);
-            particleProperties.SetColor("_WaxRed", WaxParticleColor.Red);
-            particleProperties.SetColor("_WaxGold", WaxParticleColor.Gold);
+            particleProperties.SetBuffer("_WaxColorUnits", fluid.ColorUnits);
             particleProperties.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
             particleProperties.SetBuffer("_SphereVertices", sphereVertices);
             particleProperties.SetFloat("_VisualRadius", VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);

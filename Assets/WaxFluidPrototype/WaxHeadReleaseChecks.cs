@@ -59,7 +59,7 @@ namespace Sealingwax.Prototype
                 new Vector4(offset + 6f, height, 20f, 1f), // ヘッドの円形範囲外。
                 new Vector4(offset - 6f, height - Mathf.Tan(tilt) * 6f - WaxFluidSimulation.ParticleRadius, 0f, 1f)
             };
-            var colors = new[] { WaxParticleColor.Units, 0, WaxParticleColor.Units, 0 };
+            var colors = new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits, WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits };
             Prepare(fluid, points, colors, 80f);
             // 最後の1粒だけ固化。固液共存中でも固化部は引きずられない。
             fluid.ThermalState.SetData(new[] { new Vector4(25f, 1f, 1f, 0f) }, 0, 3, 1);
@@ -81,7 +81,7 @@ namespace Sealingwax.Prototype
                     "下面または溝に接した液体が上昇ヘッドに引きずられません。");
             Same(withoutAdhesion[2], withAdhesion[2], "ヘッドの範囲外の液体まで引きずられました。");
             Same(points[3], withAdhesion[3], "ヘッドを上げると固化粒子が移動しました。");
-            CheckTotals(fluid, points.Length, 2L * WaxParticleColor.Units);
+            CheckTotals(fluid, points.Length, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 2) + WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, 2));
 
             // 仮の最大付着行程を越えると、接触位置にある液体でも付着力を受けない。
             float detachedHeight = height + WaxFluidSimulation.HeadAdhesionTravel + speed * WaxFluidSimulation.StepSeconds;
@@ -108,7 +108,8 @@ namespace Sealingwax.Prototype
                 new Vector4(0f, height + WaxFluidSimulation.GrooveDepth - WaxFluidSimulation.ParticleRadius, 0f, 1f),
                 new Vector4(6f, height - WaxFluidSimulation.ParticleRadius, 0f, 1f)
             };
-            var colors = new[] { WaxParticleColor.Units, 0, WaxParticleColor.Units };
+            var colors = new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits, WaxParticleColor.RedUnits };
+            WaxColorTotals imprintColors = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 2) + WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, 1);
             Prepare(fluid, imprint, colors, 80f);
             fluid.Step(true, height, 0f);
             Vector4[] before = Positions(fluid);
@@ -121,7 +122,7 @@ namespace Sealingwax.Prototype
             Require(Vector3.Distance(before[0], early[0]) > 0.05f
                 && Vector3.Distance(before[1], early[1]) > 0.05f,
                 "早い離型で赤と金の空間配置に変化がありません。");
-            CheckTotals(fluid, imprint.Length, 2L * WaxParticleColor.Units);
+            CheckTotals(fluid, imprint.Length, imprintColors);
 
             Prepare(fluid, imprint, colors, WaxThermalModel.AmbientTemperature);
             fluid.ReadThermalSummary();
@@ -131,7 +132,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < 240; i++) fluid.Step(false, 28f, 0f);
             SameAll(imprint, Positions(fluid), "冷えた凹凸が離型または時間経過で変形しました。");
             SameColors(colors, Colors(fluid));
-            CheckTotals(fluid, imprint.Length, 2L * WaxParticleColor.Units);
+            CheckTotals(fluid, imprint.Length, imprintColors);
         }
 
         private static void CheckCoolingTimes(WaxFluidSimulation fluid)
@@ -151,7 +152,7 @@ namespace Sealingwax.Prototype
             float temperature, float speed)
         {
             var initial = new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
-            Prepare(fluid, initial, new[] { WaxParticleColor.Units }, temperature, wax);
+            Prepare(fluid, initial, new[] { WaxParticleColor.RedUnits }, temperature, wax);
             fluid.SetBaseKind(substrate);
             // 仮の短い押し行程。粒子は土台に接触し、既存05-1の熱交換だけで自然に冷える。
             int expected = WaxThermalChecks.ContactSteps(fluid, temperature, fluid.SolidificationTemperature);
@@ -179,11 +180,11 @@ namespace Sealingwax.Prototype
             Require(Mathf.Abs(waitSteps - expected) <= SweepSampleSteps + 1 && tray > fluid.BaseInitialTemperature,
                 $"有限熱容量の台で離型待ちが予測と異なります（{waitSteps}/{expected}ステップ、台{tray:F4}℃）。");
             Vector4[] cooled = Positions(fluid);
-            int[] colors = Colors(fluid);
+            Vector3Int[] colors = Colors(fluid);
             Lift(fluid, height, speed);
             SameAll(cooled, Positions(fluid), "自然冷却した蝋が離型で移動しました。");
             SameColors(colors, Colors(fluid));
-            CheckTotals(fluid, 1, WaxParticleColor.Units);
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits));
             Debug.Log($"05-3 小配置の仮計測：{wax}（固化 {fluid.SolidificationTemperature:F0}℃以下）／"
                 + $"{(substrate == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／初温 {temperature:F0}℃／"
                 + $"押す・上げる {speed:F0}mm/s／押し切り後 {wait:F2}秒／固化100%／台 {fluid.BaseInitialTemperature:F1}→{tray:F4}℃。"
@@ -195,9 +196,9 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetSolidificationTrial();
             Vector4[] points = Positions(fluid);
-            var colors = new int[points.Length];
+            var colors = new Vector3Int[points.Length];
             for (int i = 0; i < colors.Length; i++)
-                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
             foreach (WaxKind wax in System.Enum.GetValues(typeof(WaxKind)))
             foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
             {
@@ -217,7 +218,7 @@ namespace Sealingwax.Prototype
                 }
                 Require(fluid.CanReleaseHead, "1.5gの押印が40秒以内に固まりません。");
                 Vector4[] cooled = Positions(fluid);
-                int[] cooledColors = Colors(fluid);
+                Vector3Int[] cooledColors = Colors(fluid);
                 Lift(fluid, 2.3f, 22f);
                 SameAll(cooled, Positions(fluid), "自然冷却した1.5gの印影が離型で変わりました。");
                 SameColors(cooledColors, Colors(fluid));
@@ -229,9 +230,9 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetSolidificationTrial();
             Vector4[] points = Positions(fluid);
-            var colors = new int[points.Length];
+            var colors = new Vector3Int[points.Length];
             for (int i = 0; i < colors.Length; i++)
-                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
 
             float threshold = WaxFluidSimulation.DefaultHeadReleaseSolidFraction;
             Debug.Log($"05-3 比較条件：1.5g、初温80℃、水平、隙間 {SweepHeight:F1}mm、"
@@ -266,7 +267,7 @@ namespace Sealingwax.Prototype
             Require(allPassed, "冷却前・既定値・100%の離型判定、または待ち時間の短縮が期待と異なります。");
         }
 
-        private static (float wait, bool clean) MeasureRelease(WaxFluidSimulation fluid, Vector4[] points, int[] colors,
+        private static (float wait, bool clean) MeasureRelease(WaxFluidSimulation fluid, Vector4[] points, Vector3Int[] colors,
             WaxKind wax, WaxBaseKind substrate, float target, bool useReleaseCriterion, string label)
         {
             Prepare(fluid, points, colors, WaxThermalModel.InitialWaxTemperature, wax);
@@ -296,7 +297,7 @@ namespace Sealingwax.Prototype
             }
             var before = WaxImprintProfile.Read(fluid, 0f, 0f);
             Vector4[] start = Positions(fluid);
-            int[] startColors = Colors(fluid);
+            Vector3Int[] startColors = Colors(fluid);
             var thermal = new Vector4[fluid.Count];
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
             if (target == 0f && !useReleaseCriterion)
@@ -343,7 +344,7 @@ namespace Sealingwax.Prototype
                 fluid.Positions.SetData(start);
                 fluid.ReleaseCheckVelocities.SetData(speeds);
                 fluid.ThermalState.SetData(thermal);
-                fluid.RedUnits.SetData(startColors);
+                fluid.ColorUnits.SetData(startColors);
                 height = SweepHeight;
                 for (int step = 0; step < observedSteps; step++)
                 {
@@ -375,7 +376,7 @@ namespace Sealingwax.Prototype
             fluid.SetHeadReleaseSolidFraction(WaxFluidSimulation.DefaultHeadReleaseSolidFraction);
             // 仮のリセット試験: 既存の2.3 mmの隙間から0.1 / 0.2 mmだけ上げる。
             var point = new[] { new Vector4(6f, 2.3f - WaxFluidSimulation.ParticleRadius, 0f, 1f) };
-            Prepare(fluid, point, new[] { WaxParticleColor.Units }, 80f);
+            Prepare(fluid, point, new[] { WaxParticleColor.RedUnits }, 80f);
             fluid.Step(true, 2.3f, 0f);
             fluid.Step(true, 2.4f, 0f, 0f, true);
             fluid.Reset();
@@ -384,7 +385,7 @@ namespace Sealingwax.Prototype
             Require(Positions(fluid)[0].y < point[0].y, "リセット後に前回の離型履歴が残っています。");
         }
 
-        private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, int[] colors, float temperature,
+        private static void Prepare(WaxFluidSimulation fluid, Vector4[] points, Vector3Int[] colors, float temperature,
             WaxKind wax = WaxKind.Runny)
         {
             fluid.ResetMelting();
@@ -416,32 +417,29 @@ namespace Sealingwax.Prototype
         private static void CheckBatchTotals(WaxFluidSimulation fluid)
         {
             Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m, "離型で投入量1.5gが変わりました。");
-            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
-            Require(WaxParticleColor.Grams(fluid.ReadColorTotals()) == 0.6m
-                && WaxParticleColor.Grams((long)fluid.Count * WaxParticleColor.Units - fluid.ReadColorTotals()) == 0.9m,
-                "離型で赤0.6gまたは金0.9gが変わりました。");
+            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
         }
 
-        private static void CheckTotals(WaxFluidSimulation fluid, int count, long red)
+        private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == red && fluid.ColorErrorUnits == 0,
+            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColor && fluid.ColorErrorUnits.IsZero,
                 "離型で質量または色の総量が変わりました。");
-            foreach (int color in Colors(fluid))
-                Require(color >= 0 && color <= WaxParticleColor.Units, "離型後の色成分が範囲外です。");
+            foreach (Vector3Int color in Colors(fluid))
+                Require(WaxParticleColor.IsValidUnits(color), "離型後の色成分が範囲外です。");
             // 仮の床位置の検証許容差は既存チェックと同じ0.001 mm。
             foreach (Vector4 point in Positions(fluid))
                 Require(!float.IsNaN(point.sqrMagnitude) && !float.IsInfinity(point.sqrMagnitude)
                     && point.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "離型後に非数または床抜けがあります。");
         }
 
-        private static int[] Colors(WaxFluidSimulation fluid)
+        private static Vector3Int[] Colors(WaxFluidSimulation fluid)
         {
-            var data = new int[fluid.Count];
-            fluid.RedUnits.GetData(data, 0, 0, data.Length);
+            var data = new Vector3Int[fluid.Count];
+            fluid.ColorUnits.GetData(data, 0, 0, data.Length);
             return data;
         }
 
-        private static void SameColors(int[] expected, int[] actual)
+        private static void SameColors(Vector3Int[] expected, Vector3Int[] actual)
         {
             Require(expected.Length == actual.Length, "離型前後で色の粒子数が変わりました。");
             for (int i = 0; i < expected.Length; i++)

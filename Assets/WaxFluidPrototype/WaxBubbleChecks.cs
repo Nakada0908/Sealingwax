@@ -438,7 +438,7 @@ namespace Sealingwax.Prototype
                 && moved.PositionRadius.y < advected.y + 0.71f
                 && moved.PositionRadius.x == advected.x && moved.PositionRadius.z == advected.z,
                 "気泡が蝋の変位に追従して浮上し、連続した位置で上の蝋粒子に追従先を移せません。"); // 仮の浮上上限0.01mm/ステップ。
-            CheckTotals(fluid, 2, WaxParticleColor.Units);
+            CheckTotals(fluid, 2, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits);
 
             Prepare(fluid, new[] { new Vector4(6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) });
             Seed(fluid, 17, 0, Vector3.up * 0.4f, 0.3f);
@@ -450,7 +450,7 @@ namespace Sealingwax.Prototype
             Steps(fluid, 120);
             fluid.ReadBubbles();
             Same(escaped, fluid.BubbleSamples[17].PositionRadius, "抜けた気泡の記録位置・大きさが変わりました。");
-            CheckTotals(fluid, 1, WaxParticleColor.Units);
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits));
 
             var contact = new[] { new Vector4(6f, 2.3f - WaxFluidSimulation.ParticleRadius, 0f, 1f) };
             Prepare(fluid, contact);
@@ -614,7 +614,7 @@ namespace Sealingwax.Prototype
             WaxBubble remelted = Snapshot(fluid)[12];
             Require(remelted.Phase != 2 && remelted.PositionRadius.w == frozen.PositionRadius.w,
                 "温め直しても気泡が動かないか、大きさが変わりました。");
-            CheckTotals(fluid, 1, WaxParticleColor.Units);
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits));
         }
 
         private static void CheckFullBatch(WaxFluidSimulation fluid)
@@ -742,20 +742,20 @@ namespace Sealingwax.Prototype
             stage.ResetTools();
             fluid.SetBubbleSeed(seed);
             PrepareFullBatchForPour(fluid, stage, stirringSteps);
-            int born = Born(CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits));
+            int born = Born(CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits));
             fluid.SetSpoonPose(75f, 0f);
             Steps(fluid, 900);
-            WaxBubble[] before = CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
+            WaxBubble[] before = CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
             int poured = fluid.PouredBubbleCount;
             Require(fluid.BornBubbleCount < WaxFluidSimulation.BubbleCapacity, "注ぎ後の気泡が記録上限に達しました。");
             Vector4[] points = Positions(fluid);
-            int[] colors = Colors(fluid);
-            long pouredRed = 0;
+            Vector3Int[] colors = Colors(fluid);
+            WaxColorTotals pouredColor = WaxColorTotals.Zero;
             int pouredCount = 0;
             for (int i = 0; i < points.Length; i++)
-                if (points[i].w >= 0.5f) { pouredCount++; pouredRed += colors[i]; }
+                if (points[i].w >= 0.5f) { pouredCount++; pouredColor += colors[i]; }
             decimal remaining = (fluid.Count - pouredCount) * WaxBeadMelting.GramsPerParticle;
-            long remainingRed = WaxParticleColor.BatchRedUnits - pouredRed;
+            WaxColorTotals remainingColor = WaxParticleColor.BatchColorUnits - pouredColor;
             Require(fluid.CapturePouredWax(), "気泡付きの注いだ蝋を保存できません。");
             fluid.Reset();
             WaxBubble[] captured = Snapshot(fluid);
@@ -764,7 +764,7 @@ namespace Sealingwax.Prototype
                     Same(before[i].PositionRadius, captured[i].PositionRadius, "同じ番号の気泡が押印への切替で変わりました。");
             Require(fluid.Count == pouredCount && remaining + fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
                 "スプーン残量と注いだ量の合計が1.5gではありません。");
-            CheckTotals(fluid, pouredCount, pouredRed);
+            CheckTotals(fluid, pouredCount, pouredColor);
             float height = 28f;
             while (height > 2.3f)
             {
@@ -782,7 +782,7 @@ namespace Sealingwax.Prototype
             Require(fluid.CanReleaseHead, "注いだ蝋が押印後40秒以内に自然冷却で固まりません。");
             int frozen = fluid.FrozenPouredBubbleCount;
             Vector4[] coldPositions = Positions(fluid);
-            int[] coldColors = Colors(fluid);
+            Vector3Int[] coldColors = Colors(fluid);
             fluid.Step(true, 3f, 0f, 0f, true);
             Steps(fluid, 120);
             WaxBubble[] released = Snapshot(fluid);
@@ -790,13 +790,11 @@ namespace Sealingwax.Prototype
                 if (cold[i].Phase == 2) Same(cold[i].PositionRadius, released[i].PositionRadius,
                     "固まった印影の気泡が離型後に移動または変形しました。");
             SameAll(coldPositions, Positions(fluid), "気泡のある印影が固化後に変形しました。");
-            int[] releasedColors = Colors(fluid);
+            Vector3Int[] releasedColors = Colors(fluid);
             for (int i = 0; i < coldColors.Length; i++) Require(coldColors[i] == releasedColors[i], "離型後に色配置が変わりました。");
-            CheckTotals(fluid, pouredCount, pouredRed);
-            Require(remainingRed + fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits
-                && WaxParticleColor.Grams(WaxParticleColor.BatchRedUnits) == 0.6m
-                && WaxParticleColor.Grams((long)WaxBeadMelting.MaximumParticles * WaxParticleColor.Units - WaxParticleColor.BatchRedUnits) == 0.9m,
-                "気泡のある試験で赤0.6gまたは金0.9gの総量が変わりました。");
+            CheckTotals(fluid, pouredCount, pouredColor);
+            Require(remainingColor + fluid.ReadColorTotals() == WaxParticleColor.BatchColorUnits,
+                "気泡のある試験でRGB各成分の総量が変わりました。");
             return (born, poured, frozen, CountSurfaceBubbles(cold, coldPositions));
         }
 
@@ -849,8 +847,8 @@ namespace Sealingwax.Prototype
             fluid.SetWaxKind(WaxKind.Runny);
             fluid.SetBaseKind(WaxBaseKind.Marble);
             fluid.SetSpoonTemperature(80f);
-            var colors = new int[points.Length];
-            for (int i = 0; i < colors.Length; i++) colors[i] = i % 2 == 0 ? WaxParticleColor.Units : 0;
+            var colors = new Vector3Int[points.Length];
+            for (int i = 0; i < colors.Length; i++) colors[i] = i % 2 == 0 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
             Require(fluid.TryAppendParticles(points, points.Length, colors, temperature), "気泡の制御配置を作れません。");
             if (points[0].w >= 0.5f)
             {
@@ -872,12 +870,12 @@ namespace Sealingwax.Prototype
             fluid.Bubbles.SetData(data);
         }
 
-        private static WaxBubble[] CheckTotals(WaxFluidSimulation fluid, int count, long red)
+        private static WaxBubble[] CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColors)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == red && fluid.ColorErrorUnits == 0,
+            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColors && fluid.ColorErrorUnits.IsZero,
                 "気泡の発生・移動・脱出・固化で質量または色の総量が変わりました。");
-            foreach (int color in Colors(fluid))
-                Require(color >= 0 && color <= WaxParticleColor.Units, "気泡の試験で色成分が範囲外です。");
+            foreach (Vector3Int color in Colors(fluid))
+                Require(WaxParticleColor.IsValidUnits(color), "気泡の試験で色成分が範囲外です。");
             foreach (Vector4 p in Positions(fluid))
                 Require(!float.IsNaN(p.sqrMagnitude) && !float.IsInfinity(p.sqrMagnitude)
                     && p.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "気泡の試験で非数または床抜けがあります。");
@@ -907,10 +905,10 @@ namespace Sealingwax.Prototype
             return (WaxBubble[])fluid.BubbleSamples.Clone();
         }
 
-        private static int[] Colors(WaxFluidSimulation fluid)
+        private static Vector3Int[] Colors(WaxFluidSimulation fluid)
         {
-            var colors = new int[fluid.Count];
-            fluid.RedUnits.GetData(colors);
+            var colors = new Vector3Int[fluid.Count];
+            fluid.ColorUnits.GetData(colors);
             return colors;
         }
 

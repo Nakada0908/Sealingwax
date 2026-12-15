@@ -8,13 +8,13 @@ namespace Sealingwax.Prototype
         private bool CanPlaceThinSheet => thinSheetKitUnlocked && !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive && cutResult == null && fluid.Count > 0
             && pressBeganAt < 0f && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0
-            && densityRenderer.Error == null && densityRenderer.ThinSheet == null && thinSheetStock.CountOf(thinSheetColor) > 0;
+            && densityRenderer.Error == null && densityRenderer.ThinSheet == null && thinSheetStock.CountOf(thinSheetColorIndex) > 0;
 
         private void PlaceThinSheet()
         {
             float splitX = fluid.ReadPouredMidpointX();
-            if (!thinSheetStock.TryTake(thinSheetColor)) return;
-            densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColor, splitX, thinSheetThickness, embossHeatingSeconds);
+            if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
+            densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, splitX, thinSheetThickness, embossHeatingSeconds);
             ShowSurfaceCoatings();
         }
 

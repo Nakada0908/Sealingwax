@@ -45,15 +45,13 @@ namespace Sealingwax.Prototype
                 return;
             }
             if (shader == null || !shader.isSupported
-                || !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32_SFloat, GraphicsFormatUsage.Render))
+                || !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32B32A32_SFloat, GraphicsFormatUsage.Render))
             {
-                Error = "表面表示には WaxFluidSurface シェーダーと２成分の浮動小数点レンダーターゲットが必要です。";
+                Error = "表面表示には WaxFluidSurface シェーダーと4成分の浮動小数点レンダーターゲットが必要です。";
                 return;
             }
 
             material = new Material(shader) { enableInstancing = true };
-            material.SetColor("_WaxRed", WaxParticleColor.Red);
-            material.SetColor("_WaxGold", WaxParticleColor.Gold);
             material.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
             material.SetFloat("_WaxDepthDiscontinuity", fluid.ParticleSpacing * 1.25f);
             material.SetFloat("_WaxColorDepthSigma", fluid.ParticleSpacing * 0.5f);
@@ -61,10 +59,10 @@ namespace Sealingwax.Prototype
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
 
-        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits, int cutCount)
+        internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits, int cutCount)
         {
             cutParticleCount = cutCount;
-            pass?.SetParticleBuffers(positions, redUnits);
+            pass?.SetParticleBuffers(positions, colorUnits);
         }
 
 #if UNITY_EDITOR
@@ -145,17 +143,17 @@ namespace Sealingwax.Prototype
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 // All passes share the camera's offscreen projection/UV orientation, even without post FX.
                 requiresIntermediateTexture = true;
-                SetParticleBuffers(fluid.Positions, fluid.RedUnits);
+                SetParticleBuffers(fluid.Positions, fluid.ColorUnits);
                 depthProperties.SetBuffer("_WaxSurfaceAnisotropy", fluid.SurfaceAnisotropy);
                 particleSpacing = fluid.ParticleSpacing;
                 visualRadius = WaxFluidDemo.VisualRadius * particleSpacing / WaxFluidSimulation.Spacing;
                 depthProperties.SetFloat("_VisualRadius", visualRadius);
             }
 
-            internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer redUnits)
+            internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits)
             {
                 depthProperties.SetBuffer("_WaxPositions", positions);
-                depthProperties.SetBuffer("_WaxRedUnits", redUnits);
+                depthProperties.SetBuffer("_WaxColorUnits", colorUnits);
             }
 
             internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(compositeProperties);
@@ -201,8 +199,8 @@ namespace Sealingwax.Prototype
                 var descriptor = new TextureDesc(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height)
                 {
                     name = "Wax raw eye depth",
-                    // R = eye depth, G = red fraction; each has its own smoothing footprint.
-                    colorFormat = GraphicsFormat.R32G32_SFloat,
+                    // R = eye depth, GBA = linear RGB color; each has its own smoothing footprint.
+                    colorFormat = GraphicsFormat.R32G32B32A32_SFloat,
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
                     clearBuffer = true,

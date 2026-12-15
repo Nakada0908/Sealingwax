@@ -17,11 +17,9 @@ Shader "Sealingwax/Prototype Particles"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             StructuredBuffer<float4> _WaxPositions;
-            StructuredBuffer<int> _WaxRedUnits;
+            StructuredBuffer<int3> _WaxColorUnits;
             StructuredBuffer<float3> _SphereVertices;
             float _VisualRadius;
-            float4 _WaxRed;
-            float4 _WaxGold;
             float _WaxColorUnitInverse;
 
             struct Varyings
@@ -29,7 +27,7 @@ Shader "Sealingwax/Prototype Particles"
                 float4 positionCS : SV_POSITION;
                 float3 worldPosition : TEXCOORD0;
                 float3 normal : TEXCOORD1;
-                nointerpolation float red : TEXCOORD2;
+                nointerpolation float3 color : TEXCOORD2;
             };
 
             Varyings Vertex(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
@@ -39,7 +37,7 @@ Shader "Sealingwax/Prototype Particles"
                 output.worldPosition = _WaxPositions[instanceID].xyz + normal * _VisualRadius;
                 output.positionCS = TransformWorldToHClip(output.worldPosition);
                 output.normal = normal;
-                output.red = _WaxRedUnits[instanceID] * _WaxColorUnitInverse;
+                output.color = saturate(_WaxColorUnits[instanceID] * _WaxColorUnitInverse);
                 return output;
             }
 
@@ -50,7 +48,7 @@ Shader "Sealingwax/Prototype Particles"
                 float3 view = normalize(_WorldSpaceCameraPos.xyz - input.worldPosition);
                 float diffuse = saturate(dot(normal, light));
                 float specular = pow(saturate(dot(normal, normalize(light + view))), 32);
-                float3 color = lerp(_WaxGold.rgb, _WaxRed.rgb, input.red);
+                float3 color = input.color;
                 return half4(color * (0.32 + 0.68 * diffuse) + 0.27 * specular, 1);
             }
             ENDHLSL
