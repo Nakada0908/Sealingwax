@@ -83,11 +83,11 @@ namespace Sealingwax.Prototype
 
 #if UNITY_EDITOR
         internal static WaxImprintProfile ReadSurface(NativeArray<Vector2> pixels, int width, int height,
-            float halfSize, float cameraY, float grooveWidth)
+            float halfSize, float cameraY, float grooveWidth, bool flatReference = false)
         {
             // The validation camera looks straight down at the centered, level imprint.
             float pixelSize = 2f * halfSize / height;
-            return Measure(SurfacePositions(), grooveWidth, 0f, 0f, captureSections: true);
+            return Measure(SurfacePositions(), grooveWidth, 0f, 0f, captureSections: true, flatReference: flatReference);
 
             IEnumerable<Vector4> SurfacePositions()
             {
@@ -104,7 +104,7 @@ namespace Sealingwax.Prototype
 #endif
 
         private static WaxImprintProfile Measure(IEnumerable<Vector4> positions, float width, float offset, float tilt,
-            bool captureSections)
+            bool captureSections, bool flatReference = false)
         {
             // Walk five transverse strips in the center of the stamp. Compare top
             // heights against the higher of the two adjacent shoulders.
@@ -156,15 +156,39 @@ namespace Sealingwax.Prototype
                     for (int bin = 2; bin < 2 + grooveBins; bin++)
                         detail.Top = Mathf.Max(detail.Top, tops[index + bin]);
                 }
-                if (float.IsNegativeInfinity(leftShoulder) || float.IsNegativeInfinity(rightShoulder)) continue;
-                float shoulder = Mathf.Max(leftShoulder, rightShoulder);
-                if (detail != null) detail.Shoulder = shoulder;
+                bool hasShoulder = !float.IsNegativeInfinity(leftShoulder) && !float.IsNegativeInfinity(rightShoulder);
+                float shoulder = hasShoulder ? Mathf.Max(leftShoulder, rightShoulder) : float.NaN;
+                if (hasShoulder && detail != null) detail.Shoulder = shoulder;
+
+                // 描画側はスプラット/ぼかしで隣接肩が約1mm持ち上がるため、09-7 の描画判定だけ平坦基準を使う（2026-12-15 の [09-7 診断] 実測に基づく）。
+                float reference;
+                if (flatReference)
+                {
+                    float sum = 0f;
+                    int count = 0;
+                    if (detail != null)
+                    {
+                        foreach (float top in detail.FlatTops)
+                        {
+                            if (float.IsNegativeInfinity(top)) continue;
+                            sum += top;
+                            count++;
+                        }
+                    }
+                    reference = count > 0 ? sum / count : float.NaN;
+                    if (float.IsNaN(reference)) continue;
+                }
+                else
+                {
+                    if (!hasShoulder) continue;
+                    reference = shoulder;
+                }
 
                 int run = 0, longestRun = 0;
                 float height = 0f;
                 for (int bin = 2; bin < 2 + grooveBins; bin++)
                 {
-                    float relief = tops[index + bin] - shoulder;
+                    float relief = tops[index + bin] - reference;
                     height = Mathf.Max(height, relief);
                     run = relief >= MinimumRelief ? run + 1 : 0;
                     longestRun = Mathf.Max(longestRun, run);
@@ -181,7 +205,7 @@ namespace Sealingwax.Prototype
                 if (longestRun * 2 < grooveBins) continue;
                 if (detail != null) detail.Raised = true;
                 raisedSections++;
-                raisedTop = Mathf.Max(raisedTop ?? float.NegativeInfinity, shoulder + height);
+                raisedTop = Mathf.Max(raisedTop ?? float.NegativeInfinity, reference + height);
                 heightTotal += height;
                 widthTotal += raisedWidth;
             }
@@ -1018,7 +1042,8 @@ namespace Sealingwax.Prototype
                 readback.WaitForCompletion();
                 Require(!readback.hasError, "09-7 の描画深度を読み取れません。");
                 NativeArray<Vector2> pixels = readback.GetData<Vector2>();
-                var profile = WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth);
+                var profile = WaxImprintProfile.ReadSurface(pixels, depth.width, depth.height, halfSize, cameraY, fluid.GrooveWidth,
+                    flatReference: true);
                 LogSections("09-7", $"面研磨 {polish:F2}", particles, profile);
                 return (profile, pixels.ToArray());
             }
