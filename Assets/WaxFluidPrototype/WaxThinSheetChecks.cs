@@ -27,10 +27,10 @@ namespace Sealingwax.Prototype
             fluid.Initialize(shader);
             WaxThinSheetStock stock = CheckStock(fluid);
             LoadRedBase(fluid);
-            Require(stock.TryTake(WaxThinSheetColor.Gold) && stock.Count == WaxThinSheetStock.Capacity - 1
-                && stock.CountOf(WaxThinSheetColor.Gold) == WaxThinSheetStock.DefaultBeads - 2,
+            Require(stock.TryTake(WaxParticleColor.GoldIndex) && stock.Count == WaxThinSheetStock.Capacity - 1
+                && stock.CountOf(WaxParticleColor.GoldIndex) == WaxThinSheetStock.DefaultBeads - 2,
                 "在庫の金のペラペラを1枚使えません。");
-            var sheet = new WaxThinSheetPlacement(WaxThinSheetColor.Gold, fluid.ReadPouredMidpointX(),
+            var sheet = new WaxThinSheetPlacement(WaxParticleColor.GoldIndex, fluid.ReadPouredMidpointX(),
                 WaxThinSheetPlacement.DefaultThickness, WaxThinSheetPlacement.DefaultHeatingSeconds);
             CheckRenderAndPress(fluid, sheet);
             Debug.Log("09-5 赤い下地の右半分に厚みと直線の境目を持つ金の膜が残り、下地の粒子色は赤を保持。"
@@ -41,37 +41,48 @@ namespace Sealingwax.Prototype
         {
             var stock = new WaxThinSheetStock();
             const int beads = WaxThinSheetStock.DefaultBeads;
-            Require(!stock.TryMake(WaxThinSheetColor.Gold, 0) && !stock.TryTake(WaxThinSheetColor.Gold),
+            Require(!stock.TryMake(WaxParticleColor.GoldIndex, 0) && !stock.TryTake(WaxParticleColor.GoldIndex),
                 "空の在庫から取り出せるか、ビーズなしで作れます。");
-            Require(stock.TryMake(WaxThinSheetColor.Gold, beads) && stock.Count == beads - 1
-                && stock.CountOf(WaxThinSheetColor.Gold) == beads - 1
+            Require(stock.TryMake(WaxParticleColor.GoldIndex, beads) && stock.Count == beads - 1
+                && stock.CountOf(WaxParticleColor.GoldIndex) == beads - 1
                 && stock.BatchResidueGrams == WaxBeadMelting.GramsPerBead && stock.MixedGrams == stock.BatchResidueGrams
-                && stock.MixedRedGrams == 0m, "ビーズ数−1枚、またはスプーンに残る1粒分が一致しません。");
-            Require(stock.TryMake(WaxThinSheetColor.Red, 6) && stock.Count == 9
-                && !stock.TryMake(WaxThinSheetColor.Red, 3) && stock.Count == 9
-                && stock.TryMake(WaxThinSheetColor.Red, 2) && stock.Count == WaxThinSheetStock.Capacity
-                && !stock.TryMake(WaxThinSheetColor.Gold, 2) && stock.Count == WaxThinSheetStock.Capacity
+                && stock.MixedColorUnits == WaxParticleColor.GoldUnits, "ビーズ数−1枚、またはスプーンに残る1粒分が一致しません。");
+            Require(stock.TryMake(WaxParticleColor.RedIndex, 6) && stock.Count == 9
+                && !stock.TryMake(WaxParticleColor.RedIndex, 3) && stock.Count == 9
+                && stock.TryMake(WaxParticleColor.RedIndex, 2) && stock.Count == WaxThinSheetStock.Capacity
+                && !stock.TryMake(WaxParticleColor.GoldIndex, 2) && stock.Count == WaxThinSheetStock.Capacity
                 && stock.BatchResidueGrams == 3m * WaxBeadMelting.GramsPerBead
-                && stock.MixedRedGrams == 2m * WaxBeadMelting.GramsPerBead,
+                && stock.MixedColorUnits == new Vector3Int(
+                    (int)decimal.Round((WaxParticleColor.GoldUnits.x + 2m * WaxParticleColor.RedUnits.x) / 3m),
+                    (int)decimal.Round((WaxParticleColor.GoldUnits.y + 2m * WaxParticleColor.RedUnits.y) / 3m),
+                    (int)decimal.Round((WaxParticleColor.GoldUnits.z + 2m * WaxParticleColor.RedUnits.z) / 3m)),
                 "10枚上限、または入らない仕込みで在庫を維持する処理に失敗しました。");
 
             // A real spoon peel contributes its measured mass and color, even when sheet stock is full.
             var inSpoon = new[] { new Vector4(-2f, 4f, 0f, 0f), new Vector4(2f, 4f, 0f, 0f) };
             var poured = new[] { new Vector4(4f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
-            var colors = new[] { WaxParticleColor.Units, 0 };
+            var colors = new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits };
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(inSpoon, 2, colors) && !fluid.TryCaptureSpoonPeel(out _, out _),
                 "液体の蝋をスプーンからはがせます。");
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(inSpoon, 2, colors, WaxThermalModel.AmbientTemperature)
-                && fluid.TryAppendParticles(poured, 1, new[] { WaxParticleColor.Units }), "スプーン残りを準備できません。");
-            Require(fluid.TryCaptureSpoonPeel(out int portions, out long redUnits) && portions == 2
-                && redUnits == WaxParticleColor.Units, "はがした蝋の色か量に注いだ蝋が混ざっています。");
-            stock.AddSpoonPeel(portions, redUnits);
+                && fluid.TryAppendParticles(poured, 1, new[] { WaxParticleColor.RedUnits }), "スプーン残りを準備できません。");
+            WaxColorTotals expectedPeel = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits;
+            Require(fluid.TryCaptureSpoonPeel(out int portions, out WaxColorTotals colorUnits) && portions == 2
+                && colorUnits == expectedPeel, "はがした蝋の色か量に注いだ蝋が混ざっています。");
+            stock.AddSpoonPeel(portions, colorUnits);
             fluid.Reset();
+            int totalPortions = 3 * WaxBeadMelting.ParticlesPerBead + 2;
+            int redPortions = 2 * WaxBeadMelting.ParticlesPerBead + 1;
+            int goldPortions = WaxBeadMelting.ParticlesPerBead + 1;
+            var expectedMixed = new Vector3Int(
+                (int)decimal.Round(((decimal)redPortions * WaxParticleColor.RedUnits.x + (decimal)goldPortions * WaxParticleColor.GoldUnits.x) / totalPortions),
+                (int)decimal.Round(((decimal)redPortions * WaxParticleColor.RedUnits.y + (decimal)goldPortions * WaxParticleColor.GoldUnits.y) / totalPortions),
+                (int)decimal.Round(((decimal)redPortions * WaxParticleColor.RedUnits.z + (decimal)goldPortions * WaxParticleColor.GoldUnits.z) / totalPortions));
             Require(stock.Count == WaxThinSheetStock.Capacity
                 && stock.MixedGrams == stock.BatchResidueGrams + 2 * WaxBeadMelting.GramsPerParticle
-                && stock.MixedRedGrams == 2 * WaxBeadMelting.GramsPerBead + WaxBeadMelting.GramsPerParticle,
+                && stock.MixedColorUnits == expectedMixed,
                 "スプーンからはがした蝋が混合ストックに入りません。");
             SameAll(poured, Positions(fluid), "はがすと注いだ蝋まで消えるか、スプーン残りが下地に入ります。");
             return stock;
@@ -89,8 +100,8 @@ namespace Sealingwax.Prototype
                 for (int y = 0; y < 5; y++)
                     positions.Add(new Vector4(x * spacing, WaxFluidSimulation.ParticleRadius + y * spacing, z * spacing, 1f));
             }
-            var colors = new int[positions.Count];
-            Array.Fill(colors, WaxParticleColor.Units);
+            var colors = new Vector3Int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature)
                 && fluid.CapturePouredWax(), "注いだ赤い下地を準備できません。");
@@ -196,7 +207,7 @@ namespace Sealingwax.Prototype
                 fluid.Step(true, height, 0f);
             }
             // A gold region visible above unchanged red particles cannot come from mixed ribbons.
-            Require(fluid.Count == before.Length && fluid.ReadColorTotals() == (long)before.Length * WaxParticleColor.Units,
+            Require(fluid.Count == before.Length && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, before.Length),
                 "金の膜を押すと下地の赤の粒子数か色が変わりました。");
         }
 

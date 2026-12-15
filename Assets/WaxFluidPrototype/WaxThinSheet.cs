@@ -2,8 +2,6 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxThinSheetColor { Gold, Red }
-
     internal sealed class WaxThinSheetStock
     {
         internal const int Capacity = 10;
@@ -21,79 +19,105 @@ namespace Sealingwax.Prototype
 
         private decimal Grams(long portions) => WaxBeadMelting.GramsPerBead * portions / portionsPerBead;
 
-        private readonly int[] sheets = new int[2];
+        private readonly int[] sheets = new int[WaxParticleColor.PaletteCount];
         private long batchResiduePortions;
         private int mixedPortions;
 
-        internal int Count => sheets[0] + sheets[1];
-        internal int CountOf(WaxThinSheetColor color) => sheets[(int)color];
+        internal int Count
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < sheets.Length; i++) total += sheets[i];
+                return total;
+            }
+        }
+
+        internal int CountOf(int paletteIndex) => sheets[WaxParticleColor.ClampPaletteIndex(paletteIndex)];
         internal decimal BatchResidueGrams => Grams(batchResiduePortions);
         internal decimal MixedGrams => Grams(mixedPortions);
-        // One red–gold color. Gold is the complement of this red fraction.
-        internal decimal MixedRedFraction { get; private set; }
-        internal decimal MixedRedGrams => decimal.Round(MixedGrams * MixedRedFraction, 20);
+        // Single linear RGB weighted average across all wax returned to the mixed stock.
+        internal decimal MixedR { get; private set; }
+        internal decimal MixedG { get; private set; }
+        internal decimal MixedB { get; private set; }
+        internal Color MixedColor => new((float)MixedR, (float)MixedG, (float)MixedB);
+        internal Vector3Int MixedColorUnits => new(
+            (int)decimal.Round(MixedR * WaxParticleColor.Units),
+            (int)decimal.Round(MixedG * WaxParticleColor.Units),
+            (int)decimal.Round(MixedB * WaxParticleColor.Units));
+        internal decimal MixedChannelGrams(decimal channelFraction) => decimal.Round(MixedGrams * channelFraction, 20);
         internal bool CanPrepareMixedBatch => mixedPortions >= BatchPortions;
 
         internal bool CanMake(int beads) => beads >= 1 && beads - 1 <= Capacity - Count
             && CanAddMixed(portionsPerBead);
 
-        internal bool TryMake(WaxThinSheetColor color, int beads)
+        internal bool TryMake(int paletteIndex, int beads)
         {
             // Keep the batch atomic when its full yield will not fit.
             if (!CanMake(beads)) return false;
-            sheets[(int)color] += beads - 1;
+            int index = WaxParticleColor.ClampPaletteIndex(paletteIndex);
+            sheets[index] += beads - 1;
             int residue = portionsPerBead;
             batchResiduePortions += residue;
-            AddSpoonPeel(residue, color == WaxThinSheetColor.Red ? (long)residue * WaxParticleColor.Units : 0);
+            AddSpoonPeel(residue, WaxColorTotals.FromUnits(WaxParticleColor.PaletteUnits(index), residue));
             return true;
         }
 
-        internal bool TryTake(WaxThinSheetColor color)
+        internal bool TryTake(int paletteIndex)
         {
-            if (CountOf(color) == 0) return false;
-            sheets[(int)color]--;
+            int index = WaxParticleColor.ClampPaletteIndex(paletteIndex);
+            if (sheets[index] == 0) return false;
+            sheets[index]--;
             return true;
         }
 
         internal bool TryCollectSpoonPeel(WaxFluidSimulation fluid, out int portions)
         {
-            return fluid.TryCaptureSpoonPeel(out portions, out long redUnits, MixedCapacityPortions - mixedPortions)
-                && AddSpoonPeel(portions, redUnits);
+            return fluid.TryCaptureSpoonPeel(out portions, out WaxColorTotals colorUnits, MixedCapacityPortions - mixedPortions)
+                && AddSpoonPeel(portions, colorUnits);
         }
 
-        internal bool AddSpoonPeel(int portions, long redUnits)
-            => portions > 0 && TryAddMixed(portions, redUnits / ((decimal)portions * WaxParticleColor.Units));
+        internal bool AddSpoonPeel(int portions, WaxColorTotals colorUnits)
+        {
+            if (portions <= 0) return false;
+            decimal denom = (decimal)portions * WaxParticleColor.Units;
+            return TryAddMixed(portions, colorUnits.R / denom, colorUnits.G / denom, colorUnits.B / denom);
+        }
 
         private static int SealReturnBeads(bool fluorineCoated) => WaxBeadMelting.BeadsPerBatch - (fluorineCoated ? 0 : 1);
 
         internal static decimal SealReturnGrams(bool fluorineCoated)
             => SealReturnBeads(fluorineCoated) * WaxBeadMelting.GramsPerBead;
 
-        internal decimal MeltUnsoldSeal(long sealRedUnits, bool fluorineCoated)
+        internal decimal MeltUnsoldSeal(WaxColorTotals sealColorUnits, bool fluorineCoated)
         {
             int portions = SealReturnBeads(fluorineCoated) * portionsPerBead;
-            decimal sealColor = sealRedUnits / ((decimal)BatchPortions * WaxParticleColor.Units);
-            return TryAddMixed(portions, sealColor) ? Grams(portions) : 0m;
+            decimal denom = (decimal)BatchPortions * WaxParticleColor.Units;
+            return TryAddMixed(portions, sealColorUnits.R / denom, sealColorUnits.G / denom, sealColorUnits.B / denom)
+                ? Grams(portions) : 0m;
         }
 
         internal bool TryPrepareMixedBatch(WaxBeadMelting batch, WaxGlitterKind addedKind = WaxGlitterKind.None,
             float addedGrams = 0f)
         {
             if (!CanPrepareMixedBatch) return false;
-            int redUnits = (int)decimal.Round(MixedRedFraction * WaxParticleColor.Units);
-            if (!batch.AddBatch(addedKind: addedKind, addedGrams: addedGrams, mixedRedUnits: redUnits)) return false;
+            Vector3Int colorUnits = MixedColorUnits;
+            if (!batch.AddBatch(addedKind: addedKind, addedGrams: addedGrams, mixedColorUnits: colorUnits)) return false;
             mixedPortions -= BatchPortions;
-            if (mixedPortions == 0) MixedRedFraction = 0m;
+            if (mixedPortions == 0) MixedR = MixedG = MixedB = 0m;
             return true;
         }
 
         private bool CanAddMixed(int portions) => portions > 0 && portions <= MixedCapacityPortions - mixedPortions;
 
-        private bool TryAddMixed(int portions, decimal redFraction)
+        private bool TryAddMixed(int portions, decimal r, decimal g, decimal b)
         {
             if (!CanAddMixed(portions)) return false;
-            MixedRedFraction = (MixedRedFraction * mixedPortions + redFraction * portions) / (mixedPortions + portions);
-            mixedPortions += portions;
+            int total = mixedPortions + portions;
+            MixedR = (MixedR * mixedPortions + r * portions) / total;
+            MixedG = (MixedG * mixedPortions + g * portions) / total;
+            MixedB = (MixedB * mixedPortions + b * portions) / total;
+            mixedPortions = total;
             return true;
         }
     }
@@ -110,7 +134,8 @@ namespace Sealingwax.Prototype
         private int heatingSteps;
         private readonly int requiredHeatingSteps;
 
-        internal WaxThinSheetColor Color { get; }
+        internal int PaletteIndex { get; }
+        internal Color LinearColor => WaxParticleColor.PaletteColor(PaletteIndex);
         internal float SplitX { get; }
         internal float Thickness { get; }
         internal float HeatingSeconds { get; }
@@ -118,9 +143,9 @@ namespace Sealingwax.Prototype
         internal bool IsHeating { get; private set; }
         internal bool ReadyToPress => heatingSteps >= requiredHeatingSteps;
 
-        internal WaxThinSheetPlacement(WaxThinSheetColor color, float splitX, float thickness, float heatingSeconds)
+        internal WaxThinSheetPlacement(int paletteIndex, float splitX, float thickness, float heatingSeconds)
         {
-            Color = color;
+            PaletteIndex = WaxParticleColor.ClampPaletteIndex(paletteIndex);
             SplitX = splitX;
             Thickness = Mathf.Clamp(thickness, MinThickness, MaxThickness);
             HeatingSeconds = Mathf.Clamp(heatingSeconds, MinHeatingSeconds, MaxHeatingSeconds);
@@ -143,6 +168,7 @@ namespace Sealingwax.Prototype
             IsHeating = false;
         }
 
-        internal Vector4 ShaderShape => new(SplitX, Thickness, Color == WaxThinSheetColor.Red ? 1f : 0f, ReadyToPress ? 1f : 0f);
+        internal Vector4 ShaderShape => new(SplitX, Thickness, 0f, ReadyToPress ? 1f : 0f);
+        internal Vector4 ShaderColor => new(LinearColor.r, LinearColor.g, LinearColor.b, 1f);
     }
 }

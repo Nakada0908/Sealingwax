@@ -244,13 +244,16 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        var colors = colorReadbackRequest.GetData<int>();
-                        long sum = 0;
+                        var colors = colorReadbackRequest.GetData<Vector3Int>();
+                        long sumR = 0L, sumG = 0L, sumB = 0L;
                         for (int i = 0; i < colorReadbackCount; i++)
                         {
-                            sum += colors[i];
+                            Vector3Int c = colors[i];
+                            sumR += c.x;
+                            sumG += c.y;
+                            sumB += c.z;
                         }
-                        ColorErrorUnits = sum - colorReadbackExpected;
+                        ColorErrorUnits = new WaxColorTotals(sumR, sumG, sumB) - colorReadbackExpected;
                     }
                 }
                 colorReadbackPending = false;
@@ -264,9 +267,9 @@ namespace Sealingwax.Prototype
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 colorReadbackCount = Count;
-                colorReadbackExpected = ExpectedRedUnits;
+                colorReadbackExpected = ExpectedColorUnits;
                 colorReadbackVersion = stateVersion;
-                colorReadbackRequest = AsyncGPUReadback.Request(RedUnits, colorReadbackCount * sizeof(int), 0);
+                colorReadbackRequest = AsyncGPUReadback.Request(ColorUnits, colorReadbackCount * WaxParticleColor.BufferStride, 0);
                 colorReadbackPending = true;
             }
             else
@@ -275,18 +278,22 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal long ReadColorTotals()
+        internal WaxColorTotals ReadColorTotals()
         {
-            long sum = 0;
+            long sumR = 0L, sumG = 0L, sumB = 0L;
             if (Count > 0)
             {
-                using (ColorReadbackWait.Auto()) RedUnits.GetData(colorReadback, 0, 0, Count);
+                using (ColorReadbackWait.Auto()) ColorUnits.GetData(colorReadback, 0, 0, Count);
                 for (int i = 0; i < Count; i++)
                 {
-                    sum += colorReadback[i];
+                    Vector3Int c = colorReadback[i];
+                    sumR += c.x;
+                    sumG += c.y;
+                    sumB += c.z;
                 }
             }
-            ColorErrorUnits = sum - ExpectedRedUnits;
+            var sum = new WaxColorTotals(sumR, sumG, sumB);
+            ColorErrorUnits = sum - ExpectedColorUnits;
             return sum;
         }
     }

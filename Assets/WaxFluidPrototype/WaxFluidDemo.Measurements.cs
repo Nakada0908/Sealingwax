@@ -48,7 +48,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(int side, float limit)> reheatText = new();
         private readonly PanelText<(float temperature, string readiness)> pouredTemperatureText = new();
         private readonly PanelText<(decimal input, decimal solid, int count, int poured, int solidCount, bool heating, bool paused)> meltingMassText = new();
-        private readonly PanelText<(long red, long total, long error)> colorTotalsText = new();
+        private readonly PanelText<(WaxColorTotals expected, WaxColorTotals error)> colorTotalsText = new();
         private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
 
         private static readonly string ThermalGuideText =
@@ -169,22 +169,23 @@ namespace Sealingwax.Prototype
 
         private void DrawColorTotals(GUIStyle wrappedLabelStyle)
         {
-            long expectedRed = meltingMode
-                ? beadMelting.InputRedUnits
-                : fluid.ExpectedRedUnits + fluid.OffcutRedUnits;
-            long totalUnits = (long)(meltingMode
-                ? (beadMelting.HasBatch ? fluid.BatchParticleCount : 0)
-                : fluid.Count + fluid.OffcutCount) * WaxParticleColor.Units;
+            WaxColorTotals expected = meltingMode
+                ? beadMelting.InputColorUnits
+                : fluid.ExpectedColorUnits + fluid.OffcutColorUnits;
             // Include the un-emitted solid color and use the error from the matching GPU snapshot.
             DrawLabel("色ごとの量（固形分＋液体分・04-1）", statusStyle);
-            DrawLabel(colorTotalsText.Get((expectedRed, totalUnits, fluid.ColorErrorUnits), v =>
+            DrawLabel(colorTotalsText.Get((expected, fluid.ColorErrorUnits), v =>
             {
-                decimal red = WaxParticleColor.Grams(v.red, fluid.ParticleGrams);
-                decimal gold = WaxParticleColor.Grams(v.total - v.red, fluid.ParticleGrams);
-                decimal error = WaxParticleColor.Grams(v.error, fluid.ParticleGrams);
-                return $"赤：{red + error:F6} g（基準 {red:F6} g）\n金：{gold - error:F6} g（基準 {gold:F6} g）\n"
-                    + $"基準との差：赤 {error:F6}／金 {-error:F6} g\n"
-                    + $"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(Math.Abs(error) <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}";
+                decimal r = WaxParticleColor.Grams(v.expected.R, fluid.ParticleGrams);
+                decimal g = WaxParticleColor.Grams(v.expected.G, fluid.ParticleGrams);
+                decimal b = WaxParticleColor.Grams(v.expected.B, fluid.ParticleGrams);
+                decimal er = WaxParticleColor.Grams(v.error.R, fluid.ParticleGrams);
+                decimal eg = WaxParticleColor.Grams(v.error.G, fluid.ParticleGrams);
+                decimal eb = WaxParticleColor.Grams(v.error.B, fluid.ParticleGrams);
+                decimal maxError = Math.Max(Math.Abs(er), Math.Max(Math.Abs(eg), Math.Abs(eb)));
+                return $"R：{r + er:F6} g（基準 {r:F6} g）\nG：{g + eg:F6} g（基準 {g:F6} g）\nB：{b + eb:F6} g（基準 {b:F6} g）\n"
+                    + $"基準との差：R {er:F6}／G {eg:F6}／B {eb:F6} g\n"
+                    + $"許容差 ±{WaxParticleColor.ToleranceGrams:F6} g：{(maxError <= WaxParticleColor.ToleranceGrams ? "範囲内" : "範囲外")}";
             }), wrappedLabelStyle);
             DrawLabel(DoublePressActive
                 ? "色の総量には、切り出し時に取り分けた端材も含みます。"
@@ -285,14 +286,14 @@ namespace Sealingwax.Prototype
             {
                 penSettings += " pen_applied=none";
             }
-            string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={thinSheetColor} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2}");
-            sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} thin_sheet_gold={thinSheetStock.CountOf(WaxThinSheetColor.Gold)} thin_sheet_red={thinSheetStock.CountOf(WaxThinSheetColor.Red)} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_red_g={thinSheetStock.MixedRedGrams:F3} thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
+            string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={WaxParticleColor.PaletteName(thinSheetColorIndex)} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2}");
+            sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_rgb=({thinSheetStock.MixedR:F4},{thinSheetStock.MixedG:F4},{thinSheetStock.MixedB:F4}) thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
             string lastMelt = lastSealMeltReturnGrams is decimal returned
                 ? FormattableString.Invariant($"{returned:F3}") : "none";
-            string reuseSettings = FormattableString.Invariant($"mixed_stock_cap_g={WaxThinSheetStock.MixedCapacityGrams:F1} mixed_stock_red_fraction={thinSheetStock.MixedRedFraction:F9} fluorine_spoon_unlocked={fluorineSpoonUnlocked} fluorine_spoon_selected={FluorineSpoonSelected} normal_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(false):F3} fluorine_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(true):F3} last_seal_melt_return_g={lastMelt} reuse_batch={beadMelting.MixedRedUnits.HasValue}");
+            string reuseSettings = FormattableString.Invariant($"mixed_stock_cap_g={WaxThinSheetStock.MixedCapacityGrams:F1} mixed_stock_rgb=({thinSheetStock.MixedR:F9},{thinSheetStock.MixedG:F9},{thinSheetStock.MixedB:F9}) fluorine_spoon_unlocked={fluorineSpoonUnlocked} fluorine_spoon_selected={FluorineSpoonSelected} normal_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(false):F3} fluorine_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(true):F3} last_seal_melt_return_g={lastMelt} reuse_batch={beadMelting.MixedColorUnits.HasValue}");
             if (densityRenderer.ThinSheet is WaxThinSheetPlacement sheet)
             {
-                sheetSettings += FormattableString.Invariant($" thin_sheet_placed={sheet.Color} thin_sheet_visible={coatingsVisible} thin_sheet_split_x_mm={sheet.SplitX:F2} thin_sheet_thickness_mm={sheet.Thickness:F2} emboss_duration_s={sheet.HeatingSeconds:F2} emboss_elapsed_s={sheet.ElapsedSeconds:F2} emboss_heating={sheet.IsHeating} emboss_ready={sheet.ReadyToPress}");
+                sheetSettings += FormattableString.Invariant($" thin_sheet_placed={WaxParticleColor.PaletteName(sheet.PaletteIndex)} thin_sheet_visible={coatingsVisible} thin_sheet_split_x_mm={sheet.SplitX:F2} thin_sheet_thickness_mm={sheet.Thickness:F2} emboss_duration_s={sheet.HeatingSeconds:F2} emboss_elapsed_s={sheet.ElapsedSeconds:F2} emboss_heating={sheet.IsHeating} emboss_ready={sheet.ReadyToPress}");
             }
             else
             {

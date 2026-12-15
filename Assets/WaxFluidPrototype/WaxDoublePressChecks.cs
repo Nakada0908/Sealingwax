@@ -109,16 +109,17 @@ namespace Sealingwax.Prototype
                 stock.Add(new Vector4(x * spacing, WaxFluidSimulation.ParticleRadius + y * spacing, z * spacing, 1f));
             stock.Add(new Vector4(4f, WaxFluidSimulation.ParticleRadius, 0f, 1f));
 
-            var stockColors = new int[stock.Count];
-            Array.Fill(stockColors, WaxParticleColor.Units);
-            stockColors[stock.Count - 1] = WaxParticleColor.Units / 2;
+            var stockColors = new Vector3Int[stock.Count];
+            Array.Fill(stockColors, WaxParticleColor.RedUnits);
+            stockColors[stock.Count - 1] = WaxParticleColor.GoldUnits;
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
             Require(fluid.TryAppendParticles(stock.ToArray(), stock.Count, stockColors, WaxThermalModel.AmbientTemperature)
                 && fluid.CapturePouredWax(), "切り出し用の蝋を用意できません。");
             fluid.Reset();
 
-            long originalRed = fluid.ReadColorTotals();
+            WaxColorTotals originalColor = fluid.ReadColorTotals();
+            Vector3Int backgroundColor = WaxParticleColor.PaletteUnits(WaxParticleColor.FarthestPaletteIndex(WaxParticleColor.Red));
             Require(!fluid.TryMountPart(null, raised, secondHeight) && !fluid.TryPourBackground(0f),
                 "切り出したパーツがない状態で操作できました。");
             WaxCutResult cut = fluid.CutPattern(WaxCutPattern.Groove, 0f, fluid.GrooveWidth, Array.Empty<Vector3>());
@@ -126,7 +127,7 @@ namespace Sealingwax.Prototype
             Require(fluid.TryMountPart(cut, raised, secondHeight) && fluid.MountedPartCount == cut.PartCount,
                 "切り出したパーツをヘッドに固定できません。");
             CheckPartPose(cut, Positions(fluid), raised - firstHeight);
-            CheckConservation(fluid, stock.Count, originalRed);
+            CheckConservation(fluid, stock.Count, originalColor);
             Require(fluid.TryPourBackground(0f) && !fluid.TryPourBackground(0f), "背景を一度だけ注げません。");
             Require(!fluid.TryDetachMountedPart(), "背景が液体のまま離型できました。");
 
@@ -154,16 +155,17 @@ namespace Sealingwax.Prototype
             Vector4[] beforeRelease = Positions(fluid);
             CheckPartPose(cut, beforeRelease, WaxFluidSimulation.BackingGap);
             CheckContact(beforeRelease, cut.PartCount);
-            CheckConservation(fluid, stock.Count + fluid.BackgroundCount, originalRed);
+            WaxColorTotals expectedWithBackground = originalColor + WaxColorTotals.FromUnits(backgroundColor, fluid.BackgroundCount);
+            CheckConservation(fluid, stock.Count + fluid.BackgroundCount, expectedWithBackground);
             Require(fluid.TryDetachMountedPart(), "固化した二色の蝋を離型できません。");
             AdvanceHead(fluid, ref height, raised, WaxFluidDemo.DefaultPressSpeed, releasing: true);
             SameAll(beforeRelease, Positions(fluid), "離型時にパーツまたは背景の位置が変わりました。");
-            var finalColors = new int[fluid.Count];
-            fluid.RedUnits.GetData(finalColors, 0, 0, fluid.Count);
+            var finalColors = new Vector3Int[fluid.Count];
+            fluid.ColorUnits.GetData(finalColors, 0, 0, fluid.Count);
             for (int i = 0; i < finalColors.Length; i++)
-                Require(finalColors[i] == (i < cut.PartCount ? WaxParticleColor.Units : 0),
-                    "離型後に赤と金の境目が失われました。");
-            CheckConservation(fluid, stock.Count + fluid.BackgroundCount, originalRed);
+                Require(finalColors[i] == (i < cut.PartCount ? WaxParticleColor.RedUnits : backgroundColor),
+                    "離型後にパーツ色と背景色の境目が失われました。");
+            CheckConservation(fluid, stock.Count + fluid.BackgroundCount, expectedWithBackground);
         }
 
         private static void AdvanceHead(WaxFluidSimulation fluid, ref float height, float target, float speed,
@@ -236,14 +238,12 @@ namespace Sealingwax.Prototype
                 "背景色の蝋がパーツの両側につながっていません。");
         }
 
-        private static void CheckConservation(WaxFluidSimulation fluid, int expectedCount, long expectedRed)
+        private static void CheckConservation(WaxFluidSimulation fluid, int expectedCount, WaxColorTotals expectedColor)
         {
             int count = fluid.Count + fluid.OffcutCount;
-            long red = fluid.ReadColorTotals() + fluid.OffcutRedUnits;
-            long gold = (long)count * WaxParticleColor.Units - red;
-            Require(count == expectedCount && red == expectedRed
-                && gold == (long)expectedCount * WaxParticleColor.Units - expectedRed && fluid.ColorErrorUnits == 0,
-                "端材を含む粒子数、赤または金の総量が変わりました。");
+            WaxColorTotals color = fluid.ReadColorTotals() + fluid.OffcutColorUnits;
+            Require(count == expectedCount && color == expectedColor && fluid.ColorErrorUnits.IsZero,
+                "端材を含む粒子数またはRGB各成分の総量が変わりました。");
         }
     }
 }

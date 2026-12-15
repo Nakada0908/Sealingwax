@@ -48,11 +48,11 @@ namespace Sealingwax.Prototype
                 points.Add(new Vector4(center + local.x, mouthY, local.z, 1f));
             }
 
-            var colors = new int[points.Count];
+            var colors = new Vector3Int[points.Count];
             var thermal = new Vector4[points.Count];
             for (int i = 0; i < points.Count; i++)
             {
-                colors[i] = i % 2 == 0 ? WaxParticleColor.Units : 0;
+                colors[i] = i % 2 == 0 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
                 thermal[i] = i == 2 ? new Vector4(80f, 1f, 0f, 0f) : new Vector4(25f, 1f, 1f, 0f);
             }
             fluid.ResetMelting();
@@ -83,14 +83,14 @@ namespace Sealingwax.Prototype
             Require(cells.Length > 0 && fluid.TrappedAir.AirVolume > 0f, "閉塞による欠けを準備できません。");
 
             Vector4[] before = Positions(fluid);
-            long redBefore = fluid.ReadColorTotals();
+            WaxColorTotals colorBefore = fluid.ReadColorTotals();
             var groove = fluid.CutPattern(WaxCutPattern.Groove, center, width, cells);
             var circle = fluid.CutPattern(WaxCutPattern.Circle, center, width, cells);
             Require(groove != null && circle != null, "固化した蝋を切り出せません。");
             Require(groove.InPart[0] && groove.InPart[1] && !groove.InPart[2] && !groove.InPart[3]
                 && !groove.InPart[4] && groove.InPart[5] && circle.InPart[3] && !circle.InPart[4]
                 && circle.PartCount == groove.PartCount + 1, "帯と円の輪郭、境界または未固化の判定が不正です。");
-            Require(groove.Positions[0].y > groove.Positions[1].y && groove.RedUnits[0] != groove.RedUnits[1],
+            Require(groove.Positions[0].y > groove.Positions[1].y && groove.ColorUnits[0] != groove.ColorUnits[1],
                 "パーツの凹凸または色の筋が失われました。");
             Require(groove.MissingCells.Length == cells.Length, "帯内の閉塞による欠けが失われました。");
             for (int i = 0; i < cells.Length; i++)
@@ -101,22 +101,22 @@ namespace Sealingwax.Prototype
                 && circle.BubbleCount == 2, "残留気泡が追従先の所属を引き継げません。");
 
             var actualThermal = new Vector4[points.Count];
-            var actualColors = new int[points.Count];
+            var actualColors = new Vector3Int[points.Count];
             var actualBubbles = new WaxBubble[bubbles.Length];
             fluid.ThermalState.GetData(actualThermal, 0, 0, points.Count);
-            fluid.RedUnits.GetData(actualColors, 0, 0, points.Count);
+            fluid.ColorUnits.GetData(actualColors, 0, 0, points.Count);
             fluid.Bubbles.GetData(actualBubbles);
             SameAll(before, Positions(fluid), "切り出しで元の位置が変わりました。");
             SameAll(before, groove.Positions, "切り出し記録の位置が変わりました。");
             SameAll(thermal, groove.ThermalState, "切り出し記録の固化状態または温度が変わりました。");
             SameAll(thermal, actualThermal, "元の固化状態または温度が変わりました。");
             int inside = 0, outside = 0;
-            long insideRed = 0, outsideRed = 0;
+            WaxColorTotals insideColor = WaxColorTotals.Zero, outsideColor = WaxColorTotals.Zero;
             for (int i = 0; i < points.Count; i++)
             {
-                Require(groove.RedUnits[i] == colors[i] && actualColors[i] == colors[i], "粒子ごとの色配合が変わりました。");
-                if (groove.InPart[i]) { inside++; insideRed += groove.RedUnits[i]; }
-                else { outside++; outsideRed += groove.RedUnits[i]; }
+                Require(groove.ColorUnits[i] == colors[i] && actualColors[i] == colors[i], "粒子ごとの色配合が変わりました。");
+                if (groove.InPart[i]) { inside++; insideColor += groove.ColorUnits[i]; }
+                else { outside++; outsideColor += groove.ColorUnits[i]; }
             }
             for (int i = 0; i < bubbles.Length; i++)
             {
@@ -125,10 +125,8 @@ namespace Sealingwax.Prototype
             }
             Require(inside == groove.PartCount && inside + outside == fluid.Count && fluid.Count == points.Count,
                 "切り出しで質量が変わりました。");
-            Require(insideRed + outsideRed == redBefore && fluid.ReadColorTotals() == redBefore
-                && (long)(inside + outside) * WaxParticleColor.Units - insideRed - outsideRed
-                    == (long)points.Count * WaxParticleColor.Units - redBefore,
-                "切り出しで赤または金の総量が変わりました。");
+            Require(insideColor + outsideColor == colorBefore && fluid.ReadColorTotals() == colorBefore,
+                "切り出しでRGB各成分の総量が変わりました。");
         }
 
         private static void SameBubble(WaxBubble expected, WaxBubble actual)

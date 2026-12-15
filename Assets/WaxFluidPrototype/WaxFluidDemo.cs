@@ -80,7 +80,7 @@ namespace Sealingwax.Prototype
         private float penHeightTolerance = WaxPenCoating.DefaultHeightTolerance;
         [Header("09-5 ペラペラとエンボスヒーター")]
         [SerializeField] private bool thinSheetKitUnlocked = true;
-        [SerializeField] private WaxThinSheetColor thinSheetColor = WaxThinSheetColor.Gold;
+        [SerializeField] private int thinSheetColorIndex = WaxParticleColor.GoldIndex;
         [SerializeField, Range(1, WaxThinSheetStock.MaxBeads)] private int thinSheetBeads = WaxThinSheetStock.DefaultBeads;
         [SerializeField, Range(WaxThinSheetPlacement.MinThickness, WaxThinSheetPlacement.MaxThickness)]
         private float thinSheetThickness = WaxThinSheetPlacement.DefaultThickness;

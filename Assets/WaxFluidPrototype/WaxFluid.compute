@@ -34,9 +34,9 @@ RWStructuredBuffer<float> _Lambdas;
 RWStructuredBuffer<int> _CellHeads;
 RWStructuredBuffer<int> _Next;
 RWStructuredBuffer<int> _PourCount;
-RWStructuredBuffer<int> _RedUnits;
-// Four scalar deltas per particle: red, gold, silver, aurora.
-static const uint ExchangeDeltasPerParticle = 4;
+RWStructuredBuffer<int3> _ColorUnits;
+// Six scalar deltas per particle: color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5).
+static const uint ExchangeDeltasPerParticle = 6;
 RWStructuredBuffer<int> _ExchangeDeltas;
 RWStructuredBuffer<float> _ColorWeights;
 RWStructuredBuffer<int3> _GlitterUnits;
@@ -696,12 +696,17 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
     if (id < (uint)_ParticleCount)
     {
         uint deltaIndex = id * ExchangeDeltasPerParticle;
-        if (_ColorExchangeEnabled) _ExchangeDeltas[deltaIndex] = 0;
-        if (_GlitterExchangeEnabled)
+        if (_ColorExchangeEnabled)
         {
+            _ExchangeDeltas[deltaIndex] = 0;
             _ExchangeDeltas[deltaIndex + 1] = 0;
             _ExchangeDeltas[deltaIndex + 2] = 0;
+        }
+        if (_GlitterExchangeEnabled)
+        {
             _ExchangeDeltas[deltaIndex + 3] = 0;
+            _ExchangeDeltas[deltaIndex + 4] = 0;
+            _ExchangeDeltas[deltaIndex + 5] = 0;
         }
         float4 previous = _Positions[id];
         float4 predicted = _Predicted[id];
@@ -1022,9 +1027,10 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
         return;
     float3 position = _Predicted[id].xyz;
     uint deltaIndex = id * ExchangeDeltasPerParticle;
-    int red = 0;
+    int3 color = 0;
     int3 glitter = 0;
-    if (_ColorExchangeEnabled) red = _RedUnits[id];
+    [branch]
+    if (_ColorExchangeEnabled) color = _ColorUnits[id];
     [branch]
     if (_GlitterExchangeEnabled) glitter = _GlitterUnits[id];
     float weightSum = _ColorWeights[id];
@@ -1044,11 +1050,13 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
             // 固化部では色もラメも保持する。
             if (neighbor > (int)id && _ThermalState[neighbor].z < 0.5)
             {
-                int difference = _ColorExchangeEnabled ? _RedUnits[neighbor] - red : 0;
+                int3 colorDifference = 0;
+                [branch]
+                if (_ColorExchangeEnabled) colorDifference = _ColorUnits[neighbor] - color;
                 int3 glitterDifference = 0;
                 [branch]
                 if (_GlitterExchangeEnabled) glitterDifference = _GlitterUnits[neighbor] - glitter;
-                if (difference == 0 && !any(glitterDifference))
+                if (!any(colorDifference) && !any(glitterDifference))
                 {
                     neighbor = _Next[neighbor];
                     continue;
@@ -1064,15 +1072,25 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                     float denominator = max(1.0, max(weightSum, _ColorWeights[neighbor]));
                     // Truncate towards zero. The symmetric denominator bounds each row sum by one,
                     // so each component stays within its initial range without clamping.
-                    if (difference != 0)
+                    if (any(colorDifference))
                     {
                         float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
                             * weight / denominator;
-                        int transfer = (int)(difference * fraction);
-                        if (transfer != 0)
+                        int3 colorTransfer = (int3)(colorDifference * fraction);
+                        if (colorTransfer.x != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex], transfer);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex], -transfer);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex], colorTransfer.x);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex], -colorTransfer.x);
+                        }
+                        if (colorTransfer.y != 0)
+                        {
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 1], colorTransfer.y);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 1], -colorTransfer.y);
+                        }
+                        if (colorTransfer.z != 0)
+                        {
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 2], colorTransfer.z);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 2], -colorTransfer.z);
                         }
                     }
                     if (any(glitterDifference))
@@ -1082,18 +1100,18 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                         int3 glitterTransfer = (int3)(glitterDifference * glitterFraction);
                         if (glitterTransfer.x != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 1], glitterTransfer.x);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 1], -glitterTransfer.x);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 3], glitterTransfer.x);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 3], -glitterTransfer.x);
                         }
                         if (glitterTransfer.y != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 2], glitterTransfer.y);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 2], -glitterTransfer.y);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 4], glitterTransfer.y);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 4], -glitterTransfer.y);
                         }
                         if (glitterTransfer.z != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 3], glitterTransfer.z);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 3], -glitterTransfer.z);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 5], glitterTransfer.z);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 5], -glitterTransfer.z);
                         }
                     }
                 }
@@ -1111,13 +1129,14 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         uint deltaIndex = id * ExchangeDeltasPerParticle;
         if (_ColorExchangeEnabled)
         {
-            int delta = _ExchangeDeltas[deltaIndex];
-            if (delta != 0) _RedUnits[id] += delta;
+            int3 colorDelta = int3(_ExchangeDeltas[deltaIndex], _ExchangeDeltas[deltaIndex + 1],
+                _ExchangeDeltas[deltaIndex + 2]);
+            if (any(colorDelta)) _ColorUnits[id] += colorDelta;
         }
         if (_GlitterExchangeEnabled)
         {
-            int3 glitterDelta = int3(_ExchangeDeltas[deltaIndex + 1], _ExchangeDeltas[deltaIndex + 2],
-                _ExchangeDeltas[deltaIndex + 3]);
+            int3 glitterDelta = int3(_ExchangeDeltas[deltaIndex + 3], _ExchangeDeltas[deltaIndex + 4],
+                _ExchangeDeltas[deltaIndex + 5]);
             if (any(glitterDelta)) _GlitterUnits[id] += glitterDelta;
         }
         // The bubble pass has already seen both old and final positions.

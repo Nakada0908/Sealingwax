@@ -48,10 +48,10 @@ namespace Sealingwax.Prototype
                 SetActiveCount(initialPositions.Length);
                 Positions.SetData(initialPositions);
                 velocities.SetData(initialVelocities);
-                var colors = new int[Count];
+                var colors = new Vector3Int[Count];
                 for (int i = 0; i < Count; i++)
                 {
-                    colors[i] = initialPositions[i].x < 0f ? WaxParticleColor.Units : 0;
+                    colors[i] = initialPositions[i].x < 0f ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
                 }
                 SetInitialColors(colors);
                 SetInitialGlitter(null);
@@ -86,8 +86,10 @@ namespace Sealingwax.Prototype
             if (!keepBaseHeat) ResetBaseTemperature();
             SetActiveCount(0);
             HasGlitter = false;
-            ExpectedRedUnits = 0;
-            ColorErrorUnits = 0;
+            ExpectedColorUnits = WaxColorTotals.Zero;
+            ColorErrorUnits = WaxColorTotals.Zero;
+            colorIsUniform = true;
+            uniformColor = null;
             nextColorReadbackTime = 0f;
             ResetPourCount();
             SetSpoonPose(0f, 0f);
@@ -117,13 +119,13 @@ namespace Sealingwax.Prototype
             int count = BatchParticleCount;
             pouredInitialPositions = new Vector4[count];
             pouredInitialVelocities = new Vector4[count];
-            pouredInitialColors = new int[count];
+            pouredInitialColors = new Vector3Int[count];
             pouredInitialThermalState = new Vector4[count];
             for (int i = 0; i < count; i++)
             {
                 Vector3 point = candidates[i % perLayer] * ParticleSpacing;
                 pouredInitialPositions[i] = new Vector4(point.x, CollisionRadius + i / perLayer * ParticleSpacing, point.z, 1f);
-                pouredInitialColors[i] = WaxParticleColor.Units;
+                pouredInitialColors[i] = WaxParticleColor.RedUnits;
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
             pouredBaseRise = null;
@@ -171,15 +173,27 @@ namespace Sealingwax.Prototype
             else if (state.x >= RemeltingTemperature) state.z = 0f;
         }
 
-        private void SetInitialColors(int[] colors)
+        private void SetInitialColors(Vector3Int[] colors, bool trackUniformity = true)
         {
-            RedUnits.SetData(colors);
-            ExpectedRedUnits = 0;
-            foreach (int color in colors)
+            ColorUnits.SetData(colors);
+            long sumR = 0L, sumG = 0L, sumB = 0L;
+            bool uniform = trackUniformity;
+            Vector3Int? first = null;
+            foreach (Vector3Int color in colors)
             {
-                ExpectedRedUnits += color;
+                sumR += color.x;
+                sumG += color.y;
+                sumB += color.z;
+                if (uniform)
+                {
+                    if (!first.HasValue) first = color;
+                    else if (first.Value != color) uniform = false;
+                }
             }
-            ColorErrorUnits = 0;
+            ExpectedColorUnits = new WaxColorTotals(sumR, sumG, sumB);
+            ColorErrorUnits = WaxColorTotals.Zero;
+            colorIsUniform = uniform;
+            uniformColor = uniform ? first : null;
             nextColorReadbackTime = 0f;
         }
 
@@ -199,13 +213,13 @@ namespace Sealingwax.Prototype
 
         internal bool CapturePouredWax() => CapturePouredWax(false, 0, out _, out _);
 
-        internal bool TryCaptureSpoonPeel(out int portions, out long redUnits, int maxPeelPortions = int.MaxValue)
-            => CapturePouredWax(true, maxPeelPortions, out portions, out redUnits);
+        internal bool TryCaptureSpoonPeel(out int portions, out WaxColorTotals colorUnits, int maxPeelPortions = int.MaxValue)
+            => CapturePouredWax(true, maxPeelPortions, out portions, out colorUnits);
 
-        private bool CapturePouredWax(bool peelSpoon, int maxPeelPortions, out int peeledPortions, out long peeledRedUnits)
+        private bool CapturePouredWax(bool peelSpoon, int maxPeelPortions, out int peeledPortions, out WaxColorTotals peeledColorUnits)
         {
             peeledPortions = 0;
-            peeledRedUnits = 0;
+            peeledColorUnits = WaxColorTotals.Zero;
             if (!spoonActive || Count == 0)
             {
                 return false;
@@ -213,16 +227,16 @@ namespace Sealingwax.Prototype
             // A one-time readback on mode change preserves the actual pool, including falling droplets.
             var positions = new Vector4[Count];
             var speeds = new Vector4[Count];
-            var colors = new int[Count];
+            var colors = new Vector3Int[Count];
             var glitter = CaptureGlitter();
             var thermal = new Vector4[Count];
             Positions.GetData(positions, 0, 0, Count);
             velocities.GetData(speeds, 0, 0, Count);
-            RedUnits.GetData(colors, 0, 0, Count);
+            ColorUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             int poured = 0;
             int residue = 0;
-            long residueRedUnits = 0;
+            long residueR = 0L, residueG = 0L, residueB = 0L;
             var oldToNew = new int[Count];
             Array.Fill(oldToNew, -1);
             for (int i = 0; i < Count; i++)
@@ -234,7 +248,9 @@ namespace Sealingwax.Prototype
                         // All wax still in the spoon must be solid before peeling it away.
                         if (thermal[i].z < 0.5f) return false;
                         residue++;
-                        residueRedUnits += colors[i];
+                        residueR += colors[i].x;
+                        residueG += colors[i].y;
+                        residueB += colors[i].z;
                     }
                     continue;
                 }
@@ -249,7 +265,7 @@ namespace Sealingwax.Prototype
             {
                 if (residue == 0 || residue > maxPeelPortions) return false;
                 peeledPortions = residue;
-                peeledRedUnits = residueRedUnits;
+                peeledColorUnits = new WaxColorTotals(residueR, residueG, residueB);
             }
             // A spoon peel can be collected from a batch that was never poured.
             if (poured == 0) return peelSpoon;
@@ -303,7 +319,7 @@ namespace Sealingwax.Prototype
             nextPourReadbackTime = 0f;
         }
 
-        internal bool TryAppendParticles(Vector4[] positions, int count, int[] colors = null,
+        internal bool TryAppendParticles(Vector4[] positions, int count, Vector3Int[] colors = null,
             float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
@@ -320,8 +336,9 @@ namespace Sealingwax.Prototype
             bool containsGlitter = false;
             for (int i = 0; i < count; i++)
             {
-                int color = colors != null ? colors[i] : (positions[i].x < 0f ? WaxParticleColor.Units : 0);
-                if (color < 0 || color > WaxParticleColor.Units)
+                Vector3Int color = colors != null ? colors[i]
+                    : (positions[i].x < 0f ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits);
+                if (!WaxParticleColor.IsValidUnits(color))
                 {
                     return false;
                 }
@@ -338,13 +355,27 @@ namespace Sealingwax.Prototype
             // Write only the new tail: moving liquid is never read back or overwritten.
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
-            RedUnits.SetData(colorReadback, 0, Count, count);
+            ColorUnits.SetData(colorReadback, 0, Count, count);
             GlitterUnits.SetData(glitter ?? zeroGlitter, 0, Count, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
+            long addR = 0L, addG = 0L, addB = 0L;
             for (int i = 0; i < count; i++)
             {
-                ExpectedRedUnits += colorReadback[i];
+                Vector3Int color = colorReadback[i];
+                addR += color.x;
+                addG += color.y;
+                addB += color.z;
+                if (colorIsUniform)
+                {
+                    if (!uniformColor.HasValue) uniformColor = color;
+                    else if (uniformColor.Value != color)
+                    {
+                        colorIsUniform = false;
+                        uniformColor = null;
+                    }
+                }
             }
+            ExpectedColorUnits += new WaxColorTotals(addR, addG, addB);
             SetActiveCount(Count + count);
             HasGlitter |= containsGlitter;
             return true;

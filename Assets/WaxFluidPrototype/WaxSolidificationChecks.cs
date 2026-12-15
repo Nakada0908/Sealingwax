@@ -70,7 +70,7 @@ namespace Sealingwax.Prototype
                 }
             }
             Require(deformed, "温めた側に実際の変形がありません。");
-            CheckTotals(fluid, initial.Length, (long)initial.Length * WaxParticleColor.Units);
+            CheckTotals(fluid, initial.Length, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, initial.Length));
             fluid.SetReheating(0);
             // 100℃の熱源を切った後、上層も含めて再固化するまでのCPU予測は約4.3秒。
             Steps(fluid, Mathf.RoundToInt(5f / WaxFluidSimulation.StepSeconds), true);
@@ -81,7 +81,7 @@ namespace Sealingwax.Prototype
             Steps(fluid, 120, true, 1.1f);
             Steps(fluid, 240);
             SameAll(cooled, Positions(fluid), "片面再固化後の形状が時間経過やヘッドで変わりました。");
-            CheckTotals(fluid, initial.Length, (long)initial.Length * WaxParticleColor.Units);
+            CheckTotals(fluid, initial.Length, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, initial.Length));
             fluid.Reset();
             SameAll(initial, Positions(fluid), "片面試験をリセットしても初期位置に戻りません。");
             Require(fluid.ReheatSide == 0 && Thermal(fluid)[0].z == 1f, "再実行に加熱や相の履歴が残っています。");
@@ -112,7 +112,7 @@ namespace Sealingwax.Prototype
                 fluid.Step(true, 1.1f, step % 2 == 0 ? 0.1f : -0.1f, step % 3 - 1f);
             Steps(fluid, 240);
             SameAll(fixedPoints, Positions(fluid), "冷えて固まった粒子が位置を保持しません。");
-            CheckTotals(fluid, 1, WaxParticleColor.Units);
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits));
             Debug.Log($"05-2 {kind}/{substrate} {start}→{solid}℃、台 {fluid.BaseInitialTemperature}→{tray:F4}℃、予測 {seconds:F3}秒 ±0.125秒で固化・位置保持を確認。");
         }
 
@@ -121,8 +121,8 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             var solid = new Vector4(0f, WaxFluidSimulation.ParticleRadius, 0f, 1f);
             var liquid = new Vector4(0f, WaxFluidSimulation.ParticleRadius + 0.75f * WaxFluidSimulation.Spacing, 0f, 1f);
-            Require(fluid.TryAppendParticles(new[] { solid }, 1, new[] { WaxParticleColor.Units }, 25f)
-                && fluid.TryAppendParticles(new[] { liquid }, 1, new[] { 0 }, 80f)
+            Require(fluid.TryAppendParticles(new[] { solid }, 1, new[] { WaxParticleColor.RedUnits }, 25f)
+                && fluid.TryAppendParticles(new[] { liquid }, 1, new[] { WaxParticleColor.GoldUnits }, 80f)
                 && fluid.CapturePouredWax(), "固液接触の検証を準備できません。");
             fluid.Reset();
             Steps(fluid, 8);
@@ -133,10 +133,10 @@ namespace Sealingwax.Prototype
                 "固液接触で液体側だけが動く状態になりません。");
             Require(Vector3.Distance(positions[0], positions[1]) >= WaxFluidSimulation.ParticleRadius * 2f - 0.001f,
                 "液体が固化部の衝突球にめり込んでいます。");
-            var colors = new int[2];
-            fluid.RedUnits.GetData(colors, 0, 0, 2);
-            Require(colors[0] == WaxParticleColor.Units && colors[1] == 0, "固化部の色が拡散で変わりました。");
-            CheckTotals(fluid, 2, WaxParticleColor.Units);
+            var colors = new Vector3Int[2];
+            fluid.ColorUnits.GetData(colors, 0, 0, 2);
+            Require(colors[0] == WaxParticleColor.RedUnits && colors[1] == WaxParticleColor.GoldUnits, "固化部の色が拡散で変わりました。");
+            CheckTotals(fluid, 2, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits);
         }
 
         private static void CheckSpoonMotion(WaxFluidSimulation fluid)
@@ -163,7 +163,7 @@ namespace Sealingwax.Prototype
             var thermal = Thermal(fluid);
             Require(thermal[0].z == 0f && thermal[1].z == 1f, "スプーン接触部だけの再融解ができません。");
             Require(fluid.ReadPouredCount() == 0, "固化や剛体追従で注いだ量が増えました。");
-            CheckTotals(fluid, 2, WaxParticleColor.Units);
+            CheckTotals(fluid, 2, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits);
         }
 
         private static void CheckWaitingBeforePress(WaxFluidSimulation fluid)
@@ -214,9 +214,9 @@ namespace Sealingwax.Prototype
             fluid.ResetSolidificationTrial();
             Require(fluid.SolidCount == fluid.Count && fluid.IsSolidificationTrial, "単色固化試験の初期化に失敗しました。");
             Vector4[] points = Positions(fluid);
-            var colors = new int[points.Length];
+            var colors = new Vector3Int[points.Length];
             for (int i = 0; i < colors.Length; i++)
-                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.Units : 0;
+                colors[i] = i < WaxBeadMelting.ParticlesPerBead * 2 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(points, points.Length, colors, 25f) && fluid.CapturePouredWax(),
                 "二色1.5gの固化検証を準備できません。");
@@ -253,12 +253,7 @@ namespace Sealingwax.Prototype
                 && (fluid.SolidCount * WaxBeadMelting.GramsPerParticle
                     + (fluid.Count - fluid.SolidCount) * WaxBeadMelting.GramsPerParticle) == 1.5m,
                 "固化分＋流動分が投入量1.5gと一致しません。");
-            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchRedUnits);
-            long red = fluid.ReadColorTotals();
-            long gold = (long)fluid.Count * WaxParticleColor.Units - red;
-            Require(Math.Abs(WaxParticleColor.Grams(red) - 0.6m) <= WaxParticleColor.ToleranceGrams
-                && Math.Abs(WaxParticleColor.Grams(gold) - 0.9m) <= WaxParticleColor.ToleranceGrams,
-                "固化・再融解で赤0.6g・金0.9gの総量が変わりました。");
+            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
         }
 
         private static void Prepare(WaxFluidSimulation fluid, Vector4[] positions, float temperature,
@@ -268,21 +263,21 @@ namespace Sealingwax.Prototype
             fluid.SetBaseKind(WaxBaseKind.Marble);
             fluid.SetWaxKind(kind);
             fluid.SetGrooveWidth(WaxFluidSimulation.DefaultGrooveWidth);
-            var colors = new int[positions.Length];
-            Array.Fill(colors, WaxParticleColor.Units);
+            var colors = new Vector3Int[positions.Length];
+            Array.Fill(colors, WaxParticleColor.RedUnits);
             Require(fluid.TryAppendParticles(positions, positions.Length, colors, temperature) && fluid.CapturePouredWax(),
                 "固化検証用の配置を準備できません。");
             fluid.Reset();
         }
 
-        private static void CheckTotals(WaxFluidSimulation fluid, int count, long expectedRed)
+        private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedRed && fluid.ColorErrorUnits == 0,
+            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColor && fluid.ColorErrorUnits.IsZero,
                 "固化・再融解で粒子数または整数の色総量が変わりました。");
-            var colors = new int[count];
-            fluid.RedUnits.GetData(colors, 0, 0, count);
-            foreach (int color in colors)
-                Require(color >= 0 && color <= WaxParticleColor.Units, "色成分が範囲外です。");
+            var colors = new Vector3Int[count];
+            fluid.ColorUnits.GetData(colors, 0, 0, count);
+            foreach (Vector3Int color in colors)
+                Require(WaxParticleColor.IsValidUnits(color), "色成分が範囲外です。");
         }
 
         private static void Steps(WaxFluidSimulation fluid, int count, bool stamp = false, float height = 2.3f)

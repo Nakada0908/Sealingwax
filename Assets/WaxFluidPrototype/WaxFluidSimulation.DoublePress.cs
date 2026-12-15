@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         internal int MountedPartCount { get; private set; }
         internal int BackgroundCount { get; private set; }
         internal WaxCutResult DoublePressSource { get; private set; }
-        internal long OffcutRedUnits { get; private set; }
+        internal WaxColorTotals OffcutColorUnits { get; private set; }
         internal int OffcutCount => DoublePressSource == null ? 0 : DoublePressSource.Positions.Length - DoublePressSource.PartCount;
         private float mountedHeight;
         private ComputeBuffer backgroundPourXZ;
@@ -26,18 +26,22 @@ namespace Sealingwax.Prototype
 
             // 端材は切り出し時の記録に残す。作業中のバッファにはヘッドへ移す部分だけ入れる。
             var positions = new Vector4[cut.PartCount];
-            var colors = new int[cut.PartCount];
+            var colors = new Vector3Int[cut.PartCount];
             var glitter = cut.GlitterUnits != null ? new Vector3Int[cut.PartCount] : null;
             var thermal = new Vector4[cut.PartCount];
             var oldToNew = new int[cut.Positions.Length];
             Array.Fill(oldToNew, -1);
             float lift = raisedHeight - secondPressHeight + ParticleSpacing;
             int count = 0;
+            long offcutR = 0L, offcutG = 0L, offcutB = 0L;
             for (int i = 0; i < cut.Positions.Length; i++)
             {
                 if (!cut.InPart[i])
                 {
-                    OffcutRedUnits += cut.RedUnits[i];
+                    Vector3Int c = cut.ColorUnits[i];
+                    offcutR += c.x;
+                    offcutG += c.y;
+                    offcutB += c.z;
                     continue;
                 }
                 oldToNew[i] = count;
@@ -45,10 +49,11 @@ namespace Sealingwax.Prototype
                 position.y += lift;
                 position.w = 1f;
                 positions[count] = position;
-                colors[count] = cut.RedUnits[i];
+                colors[count] = cut.ColorUnits[i];
                 if (glitter != null) glitter[count] = cut.GlitterUnits[i];
                 thermal[count++] = cut.ThermalState[i];
             }
+            OffcutColorUnits += new WaxColorTotals(offcutR, offcutG, offcutB);
 
             var bubbles = new WaxBubble[BubbleCapacity];
             for (int i = 0; i < bubbles.Length; i++)
@@ -68,7 +73,7 @@ namespace Sealingwax.Prototype
             SetActiveCount(count);
             Positions.SetData(positions);
             velocities.SetData(zeroVelocities, 0, 0, count);
-            SetInitialColors(colors);
+            SetInitialColors(colors, trackUniformity: false);
             SetInitialGlitter(glitter);
             ThermalState.SetData(thermal);
             ReadThermalSummary();
@@ -80,9 +85,9 @@ namespace Sealingwax.Prototype
         {
             if (MountedPartCount == 0 || BackgroundCount != 0) return false;
 
-            // 仮: 赤が多いパーツには金、金が多いパーツには赤を使う。
-            int color = ExpectedRedUnits * 2 >= (long)MountedPartCount * WaxParticleColor.Units
-                ? 0 : WaxParticleColor.Units;
+            // 現在の平均色からパレット内で RGB 距離が最大の色を下地に選ぶ（同点はパレット順の先頭）。
+            Color meanColor = ExpectedColorUnits.MeanColor(MountedPartCount);
+            Vector3Int color = WaxParticleColor.PaletteUnits(WaxParticleColor.FarthestPaletteIndex(meanColor));
             var positions = new List<Vector4>();
             if (FineParticles)
             {
@@ -128,16 +133,25 @@ namespace Sealingwax.Prototype
             var pourXZ = new Vector2[count];
             for (int i = 0; i < count; i++) pourXZ[i] = new Vector2(positions[i].x, positions[i].z);
             backgroundPourXZ.SetData(pourXZ);
-            var colors = new int[count];
+            var colors = new Vector3Int[count];
             Array.Fill(colors, color);
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
-            RedUnits.SetData(colors, 0, Count, count);
+            ColorUnits.SetData(colors, 0, Count, count);
             GlitterUnits.SetData(zeroGlitter, 0, Count, count);
             float temperature = Mathf.Min(BackgroundTemperature, TemperatureLimit);
             Array.Fill(thermalEmission, new Vector4(temperature, 1f, 0f, 0f), 0, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
-            ExpectedRedUnits += (long)color * count;
+            ExpectedColorUnits += WaxColorTotals.FromUnits(color, count);
+            if (colorIsUniform)
+            {
+                if (!uniformColor.HasValue) uniformColor = color;
+                else if (uniformColor.Value != color)
+                {
+                    colorIsUniform = false;
+                    uniformColor = null;
+                }
+            }
             BackgroundCount = count;
             SetActiveCount(Count + count);
             stateVersion++;
@@ -158,7 +172,7 @@ namespace Sealingwax.Prototype
         private void ResetDoublePress()
         {
             MountedPartCount = BackgroundCount = 0;
-            OffcutRedUnits = 0;
+            OffcutColorUnits = WaxColorTotals.Zero;
             DoublePressSource = null;
         }
     }

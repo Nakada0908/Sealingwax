@@ -33,6 +33,14 @@ namespace Sealingwax.Prototype
         private readonly int[] remaining = new int[BeadsPerBatch];
         private readonly float[] meltCredit = new float[BeadsPerBatch];
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[BeadsPerBatch];
+        private readonly int[] beadPaletteIndices =
+        {
+            WaxParticleColor.RedIndex,
+            WaxParticleColor.RedIndex,
+            WaxParticleColor.GoldIndex,
+            WaxParticleColor.GoldIndex,
+            WaxParticleColor.GoldIndex,
+        };
         private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }
@@ -41,9 +49,20 @@ namespace Sealingwax.Prototype
         internal float HeatingExchange { get; set; } = WaxThermalModel.DefaultSpoonHeatingExchange;
         internal float Temperature { get; private set; } = AmbientTemperature;
         internal float SpoonTemperature { get; private set; } = AmbientTemperature;
-        internal int? MixedRedUnits { get; private set; }
-        internal long InputRedUnits => !HasBatch ? 0L : MixedRedUnits is int redUnits
-            ? (long)redUnits * BatchParticleCount : WaxParticleColor.BatchRedUnits * PortionsPerBead / ParticlesPerBead;
+        internal Vector3Int? MixedColorUnits { get; private set; }
+        internal WaxColorTotals InputColorUnits
+        {
+            get
+            {
+                if (!HasBatch) return WaxColorTotals.Zero;
+                if (MixedColorUnits is Vector3Int mixed)
+                    return WaxColorTotals.FromUnits(mixed, BatchParticleCount);
+                WaxColorTotals total = WaxColorTotals.Zero;
+                for (int bead = 0; bead < BeadsPerBatch; bead++)
+                    total += WaxColorTotals.FromUnits(WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]), PortionsPerBead);
+                return total;
+            }
+        }
         internal decimal InputGrams => HasBatch ? BatchGrams : 0m;
         internal decimal SolidGrams
         {
@@ -59,17 +78,29 @@ namespace Sealingwax.Prototype
         }
 
         internal int RemainingParticles(int bead) => remaining[bead];
-        internal int RedUnitsForBead(int bead) => MixedRedUnits ?? WaxParticleColor.BeadRedUnits(bead);
+        internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
+        internal void SetBeadPaletteIndex(int bead, int paletteIndex)
+            => beadPaletteIndices[bead] = WaxParticleColor.ClampPaletteIndex(paletteIndex);
+        internal void CycleBeadPaletteIndex(int bead)
+            => beadPaletteIndices[bead] = (beadPaletteIndices[bead] + 1) % WaxParticleColor.PaletteCount;
+        internal Vector3Int ColorUnitsForBead(int bead)
+            => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
-            float addedGrams = 0f, int? mixedRedUnits = null)
+            float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null)
         {
             if (HasBatch)
             {
                 return false;
             }
+            if (paletteIndices != null)
+            {
+                int count = Math.Min(paletteIndices.Length, BeadsPerBatch);
+                for (int i = 0; i < count; i++)
+                    beadPaletteIndices[i] = WaxParticleColor.ClampPaletteIndex(paletteIndices[i]);
+            }
             HasBatch = true;
-            MixedRedUnits = mixedRedUnits;
+            MixedColorUnits = mixedColorUnits;
             builtInGlitterPerBead = blend.UnitsPerBead;
             Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
             for (int bead = 0; bead < BeadsPerBatch; bead++)
@@ -91,7 +122,7 @@ namespace Sealingwax.Prototype
         internal void Reset()
         {
             HasBatch = false;
-            MixedRedUnits = null;
+            MixedColorUnits = null;
             Heating = false;
             Temperature = AmbientTemperature;
             SpoonTemperature = AmbientTemperature;

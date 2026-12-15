@@ -751,7 +751,7 @@ namespace Sealingwax.Prototype
             }
 
             Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m
-                && fluid.ReadColorTotals() == WaxParticleColor.BatchRedUnits,
+                && fluid.ReadColorTotals() == WaxParticleColor.BatchColorUnits,
                 "押印・離型で質量または色の総量が変わりました。");
             return WaxImprintProfile.Read(fluid, 0f, 0f, captureSections: true);
         }
@@ -918,8 +918,20 @@ namespace Sealingwax.Prototype
                         Debug.LogWarning($"描画後の表面深度を読み取れません（{method}）。");
                         return;
                     }
-                    var profile = WaxImprintProfile.ReadSurface(readback.GetData<Vector2>(), depth.width, depth.height,
-                        halfSize, cameraY, fluid.GrooveWidth);
+                    WaxImprintProfile profile;
+                    if (depth.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat)
+                    {
+                        var rgba = readback.GetData<Vector4>();
+                        using var converted = new NativeArray<Vector2>(rgba.Length, Allocator.Temp);
+                        for (int i = 0; i < rgba.Length; i++) converted[i] = new Vector2(rgba[i].x, 0f);
+                        profile = WaxImprintProfile.ReadSurface(converted, depth.width, depth.height,
+                            halfSize, cameraY, fluid.GrooveWidth);
+                    }
+                    else
+                    {
+                        profile = WaxImprintProfile.ReadSurface(readback.GetData<Vector2>(), depth.width, depth.height,
+                            halfSize, cameraY, fluid.GrooveWidth);
+                    }
                     LogSections("凹凸", method, particles, profile);
                     Debug.Log($"描画後の幅3 mm溝（{method}）：{profile.Summary}、最大高 {profile.MaxHeight:F2} mm。");
                 }

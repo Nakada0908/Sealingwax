@@ -98,7 +98,7 @@ namespace Sealingwax.Prototype
                     density.UseMatteRim = matte;
                     density.Details = splat.Details = details;
                     RenderPipeline.SubmitRenderRequest(camera, request);
-                    return (Read<Vector4>(target), Read<Vector2>(density.Enabled ? density.CapturedDepth : splat.CapturedDepth));
+                    return (Read<Vector4>(target), ReadDepth(density.Enabled ? density.CapturedDepth : splat.CapturedDepth));
                 }
             }
             finally
@@ -167,6 +167,18 @@ namespace Sealingwax.Prototype
             Require(fluid.TryAppendParticles(points.ToArray(), points.Count, temperature: 25f) && fluid.CapturePouredWax(),
                 "表面検証用の冷えた円盤を準備できません。");
             fluid.Reset();
+        }
+
+        private static Vector2[] ReadDepth(RenderTexture texture)
+        {
+            if (texture.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat)
+            {
+                Vector4[] rgba = Read<Vector4>(texture);
+                var result = new Vector2[rgba.Length];
+                for (int i = 0; i < rgba.Length; i++) result[i] = new Vector2(rgba[i].x, 0f);
+                return result;
+            }
+            return Read<Vector2>(texture);
         }
 
         private static T[] Read<T>(RenderTexture texture) where T : struct

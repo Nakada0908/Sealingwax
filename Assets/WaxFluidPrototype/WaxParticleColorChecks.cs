@@ -31,17 +31,19 @@ namespace Sealingwax.Prototype
             foreach (bool lowAmount in new[] { false, true })
             {
                 fluid.Reset(lowAmount, true);
-                long red = fluid.ExpectedRedUnits;
-                Require(red > 0 && red < (long)fluid.Count * WaxParticleColor.Units, "初期配置に２色がありません。");
-                CheckTotals(fluid, red, "押印の初期配置");
+                WaxColorTotals expected = fluid.ExpectedColorUnits;
+                WaxColorTotals allRed = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, fluid.Count);
+                WaxColorTotals allGold = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, fluid.Count);
+                Require(expected != allRed && expected != allGold, "初期配置に２色がありません。");
+                CheckTotals(fluid, expected, "押印の初期配置");
                 Steps(fluid, 120);
-                CheckTotals(fluid, red, "押印の途中");
+                CheckTotals(fluid, expected, "押印の途中");
             }
 
             CheckLocalExchange(fluid);
             CheckBatch(fluid);
             fluid.ResetMelting();
-            Require(fluid.Count == 0 && fluid.ExpectedRedUnits == 0 && fluid.ReadColorTotals() == 0,
+            Require(fluid.Count == 0 && fluid.ExpectedColorUnits.IsZero && fluid.ReadColorTotals().IsZero,
                 "空のスプーンに前回の色が残っています。");
         }
 
@@ -56,16 +58,19 @@ namespace Sealingwax.Prototype
                 new Vector4(8f, y + WaxFluidSimulation.Spacing, 0f, 0f),
                 new Vector4(-8f, y, 0f, 0f) // Outside the other particles' support and rod influence.
             };
-            var colors = new[] { WaxParticleColor.Units, 0, WaxParticleColor.Units };
-            long expected = 2L * WaxParticleColor.Units;
+            var colors = new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits, WaxParticleColor.RedUnits };
+            WaxColorTotals expected = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 2) + WaxParticleColor.GoldUnits;
+            float initialDistance = Vector3.Distance(
+                new Vector3(WaxParticleColor.Red.r, WaxParticleColor.Red.g, WaxParticleColor.Red.b),
+                new Vector3(WaxParticleColor.Gold.r, WaxParticleColor.Gold.g, WaxParticleColor.Gold.b));
             fluid.ResetMelting();
-            Require(!fluid.TryAppendParticles(positions, 3, new[] { -1, 0, 0 })
-                && fluid.Count == 0 && fluid.ExpectedRedUnits == 0, "不正な色の生成失敗時に量が変わりました。");
+            Require(!fluid.TryAppendParticles(positions, 3, new[] { new Vector3Int(-1, 0, 0), Vector3Int.zero, Vector3Int.zero })
+                && fluid.Count == 0 && fluid.ExpectedColorUnits.IsZero, "不正な色の生成失敗時に量が変わりました。");
             Require(fluid.TryAppendParticles(positions, 3, colors), "交換試験の粒子を生成できません。");
             Steps(fluid, 240);
             CheckTotals(fluid, expected, "未撹拌");
-            int[] idle = ReadColors(fluid);
-            Require(idle[0] - idle[1] > WaxParticleColor.Units * 0.8f, "混ぜていないのに色の境界が消えました。");
+            Vector3Int[] idle = ReadColors(fluid);
+            Require(ColorDistance(idle[0], idle[1]) > initialDistance * 0.8f, "混ぜていないのに色の境界が消えました。");
 
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions, 3, colors), "撹拌試験の粒子を生成できません。");
@@ -80,16 +85,18 @@ namespace Sealingwax.Prototype
                 if (step == 3)
                 {
                     CheckTotals(fluid, expected, "筋が残る撹拌途中");
-                    int[] partial = ReadColors(fluid);
-                    Require(partial[0] > partial[1] && partial[0] < WaxParticleColor.Units && partial[1] > 0,
+                    Vector3Int[] partial = ReadColors(fluid);
+                    float partialDistance = ColorDistance(partial[0], partial[1]);
+                    Require(partialDistance > 0f && partialDistance < initialDistance
+                        && partial[0] != WaxParticleColor.RedUnits && partial[1] != WaxParticleColor.GoldUnits,
                         "筋が残る途中の色交換を確認できません。");
                 }
             }
             CheckTotals(fluid, expected, "均一に近い撹拌後");
-            int[] mixed = ReadColors(fluid);
-            Require(Math.Abs(mixed[0] - mixed[1]) < WaxParticleColor.Units * 0.1f,
+            Vector3Int[] mixed = ReadColors(fluid);
+            Require(ColorDistance(mixed[0], mixed[1]) < initialDistance * 0.1f,
                 "同じ配合で混ぜ続けても均一に近づきません。");
-            Require(mixed[2] == WaxParticleColor.Units, "離れた粒子の色が交換されました。");
+            Require(mixed[2] == WaxParticleColor.RedUnits, "離れた粒子の色が交換されました。");
         }
 
         private static void CheckBatch(WaxFluidSimulation fluid)
@@ -123,7 +130,7 @@ namespace Sealingwax.Prototype
                     "固液共存を経て全量1.5gが溶けませんでした。");
                 CheckBatchTotals(fluid, model, "未撹拌の融解後");
                 double unmixedVariance = Variance(ReadColors(fluid));
-                Require(unmixedVariance > 0.05, "混ぜる前に色の筋が消えています。");
+                Require(unmixedVariance > 0.01, "混ぜる前に色の筋が消えています。");
                 for (int step = 0; step < 1440; step++)
                 {
                     stage.StepStirrer(true, 3f);
@@ -144,31 +151,31 @@ namespace Sealingwax.Prototype
                 Require(pouredCount > 0, "色の付いた蝋を注げませんでした。");
                 var positions = new Vector4[fluid.Count];
                 fluid.Positions.GetData(positions, 0, 0, positions.Length);
-                int[] colors = ReadColors(fluid);
-                var pouredColors = new List<int>();
-                long containedRed = 0;
-                long pouredRed = 0;
+                Vector3Int[] colors = ReadColors(fluid);
+                var pouredColors = new List<Vector3Int>();
+                WaxColorTotals containedColor = WaxColorTotals.Zero;
+                WaxColorTotals pouredColor = WaxColorTotals.Zero;
                 for (int i = 0; i < colors.Length; i++)
                 {
                     if (positions[i].w >= 0.5f)
                     {
                         pouredColors.Add(colors[i]);
-                        pouredRed += colors[i];
+                        pouredColor += colors[i];
                     }
                     else
                     {
-                        containedRed += colors[i];
+                        containedColor += colors[i];
                     }
                 }
-                Require(pouredColors.Count == pouredCount && containedRed + pouredRed == WaxParticleColor.BatchRedUnits,
+                Require(pouredColors.Count == pouredCount && containedColor + pouredColor == WaxParticleColor.BatchColorUnits,
                     "スプーン内と注いだ分の色が投入量と一致しません。");
                 Require((fluid.Count - pouredCount) * WaxBeadMelting.GramsPerParticle
                     + pouredCount * WaxBeadMelting.GramsPerParticle == 1.5m, "残量＋注いだ量が1.5gではありません。");
                 Require(fluid.CapturePouredWax(), "注いだ色を保存できません。");
                 fluid.Reset();
                 Require(fluid.Count == pouredCount, "押印への引き継ぎで量が変わりました。");
-                CheckTotals(fluid, pouredRed, "押印に引き継いだ後");
-                int[] captured = ReadColors(fluid);
+                CheckTotals(fluid, pouredColor, "押印に引き継いだ後");
+                Vector3Int[] captured = ReadColors(fluid);
                 for (int i = 0; i < captured.Length; i++)
                 {
                     Require(captured[i] == pouredColors[i], "押印への切替で粒子の色が変わりました。");
@@ -177,9 +184,9 @@ namespace Sealingwax.Prototype
                 {
                     fluid.Step(true, 2.3f, 0f);
                 }
-                CheckTotals(fluid, pouredRed, "引き継いだ蝋の押印後");
+                CheckTotals(fluid, pouredColor, "引き継いだ蝋の押印後");
                 fluid.Reset();
-                CheckTotals(fluid, pouredRed, "注いだ配置の再実行");
+                CheckTotals(fluid, pouredColor, "注いだ配置の再実行");
             }
             finally
             {
@@ -189,57 +196,73 @@ namespace Sealingwax.Prototype
 
         private static void CheckBatchTotals(WaxFluidSimulation fluid, WaxBeadMelting model, string phase)
         {
-            long solidRed = 0;
+            WaxColorTotals solidColor = WaxColorTotals.Zero;
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
             {
-                solidRed += (long)model.RemainingParticles(bead) * WaxParticleColor.BeadRedUnits(bead);
+                solidColor += WaxColorTotals.FromUnits(model.ColorUnitsForBead(bead), model.RemainingParticles(bead));
             }
             Require(model.SolidGrams + fluid.Count * WaxBeadMelting.GramsPerParticle == model.InputGrams,
                 phase + "：固形分＋液体分が投入量と一致しません。");
-            CheckTotals(fluid, WaxParticleColor.BatchRedUnits - solidRed, phase);
+            CheckTotals(fluid, model.InputColorUnits - solidColor, phase);
         }
 
-        private static void CheckTotals(WaxFluidSimulation fluid, long expectedRed, string phase)
+        private static void CheckTotals(WaxFluidSimulation fluid, WaxColorTotals expectedColor, string phase)
         {
-            int[] colors = ReadColors(fluid);
-            long red = 0;
-            long gold = 0;
-            foreach (int color in colors)
+            Vector3Int[] colors = ReadColors(fluid);
+            long sumR = 0L, sumG = 0L, sumB = 0L;
+            foreach (Vector3Int color in colors)
             {
-                Require(color >= 0 && color <= WaxParticleColor.Units, phase + "：色成分が範囲外です。");
-                red += color;
-                gold += WaxParticleColor.Units - color;
+                Require(WaxParticleColor.IsValidUnits(color), phase + "：色成分が範囲外です。");
+                sumR += color.x;
+                sumG += color.y;
+                sumB += color.z;
             }
-            long expectedGold = (long)fluid.Count * WaxParticleColor.Units - expectedRed;
-            Require(Math.Abs(WaxParticleColor.Grams(red - expectedRed)) <= WaxParticleColor.ToleranceGrams
-                && Math.Abs(WaxParticleColor.Grams(gold - expectedGold)) <= WaxParticleColor.ToleranceGrams,
-                phase + "：赤または金の総量が許容差を超えています。");
-            Require(red == expectedRed && fluid.ReadColorTotals() == red && fluid.ColorErrorUnits == 0,
+            var actual = new WaxColorTotals(sumR, sumG, sumB);
+            WaxColorTotals diff = actual - expectedColor;
+            Require(Math.Abs(WaxParticleColor.Grams(diff.R)) <= WaxParticleColor.ToleranceGrams
+                && Math.Abs(WaxParticleColor.Grams(diff.G)) <= WaxParticleColor.ToleranceGrams
+                && Math.Abs(WaxParticleColor.Grams(diff.B)) <= WaxParticleColor.ToleranceGrams,
+                phase + "：RGB各成分の総量が許容差を超えています。");
+            Require(actual == expectedColor && fluid.ReadColorTotals() == actual && fluid.ColorErrorUnits.IsZero,
                 phase + "：整数の色総量または画面計測が一致しません。");
         }
 
-        private static int[] ReadColors(WaxFluidSimulation fluid)
+        private static Vector3Int[] ReadColors(WaxFluidSimulation fluid)
         {
-            var colors = new int[fluid.Count];
+            var colors = new Vector3Int[fluid.Count];
             if (colors.Length > 0)
             {
-                fluid.RedUnits.GetData(colors, 0, 0, colors.Length);
+                fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
             }
             return colors;
         }
 
-        private static double Variance(int[] colors)
+        private static float ColorDistance(Vector3Int a, Vector3Int b)
         {
-            double mean = 0;
-            foreach (int color in colors)
+            Color ca = WaxParticleColor.ToColor(a);
+            Color cb = WaxParticleColor.ToColor(b);
+            return new Vector3(ca.r - cb.r, ca.g - cb.g, ca.b - cb.b).magnitude;
+        }
+
+        private static double Variance(Vector3Int[] colors)
+        {
+            double meanR = 0, meanG = 0, meanB = 0;
+            foreach (Vector3Int color in colors)
             {
-                mean += color / (double)WaxParticleColor.Units;
+                meanR += color.x / (double)WaxParticleColor.Units;
+                meanG += color.y / (double)WaxParticleColor.Units;
+                meanB += color.z / (double)WaxParticleColor.Units;
             }
-            mean /= colors.Length;
+            meanR /= colors.Length;
+            meanG /= colors.Length;
+            meanB /= colors.Length;
             double variance = 0;
-            foreach (int color in colors)
+            foreach (Vector3Int color in colors)
             {
-                variance += Math.Pow(color / (double)WaxParticleColor.Units - mean, 2);
+                double dr = color.x / (double)WaxParticleColor.Units - meanR;
+                double dg = color.y / (double)WaxParticleColor.Units - meanG;
+                double db = color.z / (double)WaxParticleColor.Units - meanB;
+                variance += dr * dr + dg * dg + db * db;
             }
             return variance / colors.Length;
         }
