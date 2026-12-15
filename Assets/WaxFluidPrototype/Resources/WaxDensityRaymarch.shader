@@ -347,13 +347,25 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 hit = origin + upper * direction;
             float normalStep = exactFormedHit ? 0.5 * FormedPitch / grid.w : 1.0;
             float3 axis = float3(normalStep, 0.0, 0.0);
-            float3 outward = float3(
-                ReadSurfaceField(hit - axis.xyy, size, grid, particleContact).r
-                    - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact).r,
-                ReadSurfaceField(hit - axis.yxy, size, grid, particleContact).r
-                    - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
-                ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
-                    - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
+            float3 outward;
+            [branch]
+            if (!exactFormedHit && _FormedPlane.w > 0.0)
+            {
+                outward = float3(
+                    ReadField(hit - axis.xyy, size).r - ReadField(hit + axis.xyy, size).r,
+                    ReadField(hit - axis.yxy, size).r - ReadField(hit + axis.yxy, size).r,
+                    ReadField(hit - axis.yyx, size).r - ReadField(hit + axis.yyx, size).r);
+            }
+            else
+            {
+                outward = float3(
+                    ReadSurfaceField(hit - axis.xyy, size, grid, particleContact).r
+                        - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact).r,
+                    ReadSurfaceField(hit - axis.yxy, size, grid, particleContact).r
+                        - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
+                    ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
+                        - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
+            }
             bool smoothFormedEdge = exactFormedHit && _FormedEdgeSmoothing > 0.0;
             float3 smoothedOutward = outward;
             [branch]
@@ -362,13 +374,13 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 float3 world = grid.xyz + hit * grid.w;
                 float2 local = FormedLocal(world.xz);
                 const float Tap = 0.5 * FormedPitch;
-                float interior = _FormedPlane.w - Tap;
-                if (dot(local, local) < interior * interior && world.y > FormedFloor + Tap)
+                if (world.y > FormedFloor + Tap)
                 {
                     float dx = FormedTop(local - float2(Tap, 0.0)) - FormedTop(local + float2(Tap, 0.0));
                     float dz = FormedTop(local - float2(0.0, Tap)) - FormedTop(local + float2(0.0, Tap));
                     outward = float3(dx, FormedPitch, dz);
                 }
+                smoothedOutward = outward;
                 [branch]
                 if (smoothFormedEdge)
                 {

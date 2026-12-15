@@ -30,10 +30,11 @@
 RWStructuredBuffer<float4> _FormingBalanceOutput;
 StructuredBuffer<float4> _FormingBalance;
 static const uint FormingColumnOffset = 3u; // Grid, volume balance, connection/shift diagnostics.
-static const float FormingShoulderRadius = 15.5;
+static const float FormingShoulderRadius = 16.0; // Widened from 15.5 to preserve redistribution capacity with the outward connection band.
 static const float FormingShoulderLimit = 0.5; // mm per column
-static const float FormingConnectionWidth = 2.5; // Connection band: Ω radius .. +2.5 mm (10 → 12.5 mm).
-static const float FormingRedistributionStart = 11.5; // Redistribution weight is zero inside this radius.
+static const float FormingConnectionStart = 12.2; // Connection roll sits across the 12.5 mm head edge so the crushed land stays flat to 12.5 mm.
+static const float FormingConnectionWidth = 0.9; // Connection band: 12.2 → 13.1 mm across the head edge (connectionW = 0 for r <= 12.2, rolls to 1 at 13.1).
+static const float FormingRedistributionStart = 12.6; // Redistribution support [12.6, FormingShoulderRadius]; weight is zero inside this radius.
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -1447,8 +1448,9 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             {
                 float plane = _FormedPlane.y + _FormedPlane.z * local.x;
                 // Connection demand: roll from the formed plane P to the natural top H
-                // across the connection band only, with zero slope at both ends.
-                float connectionU = saturate((radius - _FormedPlane.w) / FormingConnectionWidth);
+                // across the connection band [FormingConnectionStart, +FormingConnectionWidth]
+                // at the head edge (keeping the land flat out to 12.5 mm), with zero slope at both ends.
+                float connectionU = saturate((radius - FormingConnectionStart) / FormingConnectionWidth);
                 float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
                 // Redistribution weight: a separate, wider band further out, zero at
                 // both ends, so volume work never lifts the connection band.
@@ -1591,7 +1593,7 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             // frozen. At the capture frame connectionNow == frozenConnection,
             // so that frame's output is identical to the frozen-shift version.
             float plane = _FormedPlane.y + _FormedPlane.z * local.x;
-            float connectionU = saturate((radius - _FormedPlane.w) / FormingConnectionWidth);
+            float connectionU = saturate((radius - FormingConnectionStart) / FormingConnectionWidth);
             float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
             float capacityNow = max(0.0, min(FormingShoulderLimit, originalTop - FormedFloor));
             float connectionNow = clamp((1.0 - connectionW) * (plane - originalTop),
