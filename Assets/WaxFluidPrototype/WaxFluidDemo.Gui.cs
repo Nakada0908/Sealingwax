@@ -336,11 +336,15 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             if (!fluid.UsesPatternStamp)
             {
-                DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
+                DrawLabel(grooveWidthText.Get(fluid.GrooveWidth, static v => $"直溝 幅{v:F1}×深さ{WaxFluidSimulation.GrooveDepth:F1}mm"), useValueWidth: true);
                 if (DrawButton("G 溝幅")) CycleGrooveWidth();
             }
-            else DrawLabel("雪の結晶テスト | 深さ 0.60mm", useValueWidth: true);
-            if (DrawButton(fluid.UsesPatternStamp ? "直溝に切替" : "雪の結晶テストに切替")) TogglePatternStamp();
+            else
+            {
+                float depth = fluid.ActiveStampHead?.MaximumDepth ?? WaxStampTestPattern.Depth;
+                DrawLabel($"{StampPatternName} | 深さ {depth:F2}mm", useValueWidth: true);
+            }
+            if (DrawButton("柄を切替")) TogglePatternStamp();
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);

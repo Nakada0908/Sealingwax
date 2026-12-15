@@ -6,7 +6,7 @@ namespace Sealingwax.Prototype
     // Trial initial states, reset/capture and active-particle emission.
     internal sealed partial class WaxFluidSimulation
     {
-        internal void Reset(bool lowAmount = false, bool usePresetAmount = false)
+        internal void Reset(bool lowAmount = false, bool usePresetAmount = false, int? presetParticleLimit = null)
         {
             ResetDoublePress();
             SetReheating(0);
@@ -44,7 +44,7 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                CreateInitialState(lowAmount);
+                CreateInitialState(lowAmount, presetParticleLimit);
                 SetActiveCount(initialPositions.Length);
                 Positions.SetData(initialPositions);
                 velocities.SetData(initialVelocities);
@@ -151,6 +151,7 @@ namespace Sealingwax.Prototype
         private void RefreshParticlePhases(float? temperature = null)
         {
             fixedPoolSurface = null;
+            InvalidateFormedStamp();
             // 注ぎ済みの印と露出度を保つ。固化・再流動のしきい値の間では直前の相も保つ。
             ReadThermalState(measureHeadContact: false);
             for (int i = 0; i < Count; i++)
@@ -289,6 +290,7 @@ namespace Sealingwax.Prototype
         private void ResetPourCount()
         {
             fixedPoolSurface = null;
+            ResetPatternForming();
             stateVersion++;
             solver.SetInt("_DebugHotParticleCount", 0);
             TrappedAir.Reset();
@@ -356,10 +358,11 @@ namespace Sealingwax.Prototype
             surfaceGridCurrent = surfaceAnisotropyCurrent = false;
         }
 
-        private void CreateInitialState(bool lowAmount)
+        private void CreateInitialState(bool lowAmount, int? presetParticleLimit)
         {
             // Keep the previous drop proportions and choose the exact mass on the finer grid.
             int count = lowAmount ? ScaleParticleCount(1710) : BatchParticleCount;
+            if (presetParticleLimit.HasValue) count = Mathf.Clamp(presetParticleLimit.Value, 1, count);
             float horizontalRadius = (lowAmount ? 4 : 7) * PreviousSpacing;
             const float verticalRadius = 8f * PreviousSpacing;
             int horizontalExtent = Mathf.CeilToInt(horizontalRadius / ParticleSpacing) + 1;

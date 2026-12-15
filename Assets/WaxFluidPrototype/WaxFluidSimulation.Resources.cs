@@ -201,7 +201,7 @@ namespace Sealingwax.Prototype
             baseHeat?.Release();
             solidStampHeight?.Release();
             backgroundPourXZ?.Release();
-            UnityEngine.Rendering.CoreUtils.Destroy(stampHeightfield);
+            UnityEngine.Rendering.CoreUtils.Destroy(testStampHeightfield);
 
             if (solver != null)
             {

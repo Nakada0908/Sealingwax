@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
 
         internal bool TryMountPart(WaxCutResult cut, float raisedHeight, float secondPressHeight)
         {
-            if (spoonActive || cut == null || cut.PartCount == 0 || DoublePressSource != null) return false;
+            if (UsesPatternStamp || spoonActive || cut == null || cut.PartCount == 0 || DoublePressSource != null) return false;
 
             // 端材は切り出し時の記録に残す。作業中のバッファにはヘッドへ移す部分だけ入れる。
             var positions = new Vector4[cut.PartCount];

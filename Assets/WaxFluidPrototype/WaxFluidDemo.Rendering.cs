@@ -246,6 +246,8 @@ namespace Sealingwax.Prototype
             cutPositions = cutColors = cutGlitter = cutBubbles = null;
             fluid?.Dispose();
             fluid = null;
+            WaxStampHead.DestroyGenerated(generatedSnowflakeHead);
+            generatedSnowflakeHead = snowflakeHead = null;
             sphereVertices?.Dispose();
             sphereVertices = null;
             sphereIndices?.Dispose();

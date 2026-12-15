@@ -1,16 +1,14 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
-using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
     internal static class WaxStampTestPattern
     {
-        internal const int Size = 512;
-        internal const float Diameter = 2f * WaxFluidSimulation.StampRadius;
+        internal const int Size = WaxStampHeightfield.Size;
+        internal const float Diameter = WaxStampHeightfield.Diameter;
         internal const float ProtectedRadius = 9.5f;
-        internal const float DepthRange = 2f;
+        internal const float DepthRange = WaxStampHeightfield.DepthRange;
         internal const float Depth = 0.60f;
 
         internal readonly struct Line
@@ -46,20 +44,18 @@ namespace Sealingwax.Prototype
 
         internal static Texture2D Create()
         {
-            var texture = new Texture2D(Size, Size, GraphicsFormat.R16_UNorm, TextureCreationFlags.None)
-            {
-                name = "Snowflake stamp test heightfield",
-                hideFlags = HideFlags.HideAndDontSave,
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp
-            };
+            var texture = WaxStampHeightfield.CreateTexture(RasterizeHeightfield(includeBars: true), "Snowflake stamp test heightfield");
+            texture.hideFlags = HideFlags.HideAndDontSave;
+            return texture;
+        }
+
+        internal static ushort[] RasterizeHeightfield(bool includeBars)
+        {
             var pixels = new ushort[Size * Size];
             ushort engraved = (ushort)Mathf.RoundToInt(ushort.MaxValue * Depth / DepthRange);
             Rasterize(branches);
-            Rasterize(bars);
-            texture.SetPixelData(pixels, 0);
-            texture.Apply(updateMipmaps: false); // Keep the texels for the CPU release-contact check.
-            return texture;
+            if (includeBars) Rasterize(bars);
+            return pixels;
 
             void Rasterize(Line[] lines)
             {
@@ -81,19 +77,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal static float Sample(Texture2D texture, Vector2 local)
-        {
-            if (local.sqrMagnitude >= WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius) return 0f;
-            Vector2 texel = (local / Diameter + Vector2.one * 0.5f) * Size - Vector2.one * 0.5f;
-            int x = Mathf.FloorToInt(texel.x);
-            int y = Mathf.FloorToInt(texel.y);
-            var pixels = texture.GetPixelData<ushort>(0);
-            float bottom = Mathf.Lerp(Read(x, y), Read(x + 1, y), texel.x - x);
-            float top = Mathf.Lerp(Read(x, y + 1), Read(x + 1, y + 1), texel.x - x);
-            return Mathf.Lerp(bottom, top, texel.y - y) * (DepthRange / ushort.MaxValue);
-
-            ushort Read(int column, int row) => pixels[Mathf.Clamp(row, 0, Size - 1) * Size + Mathf.Clamp(column, 0, Size - 1)];
-        }
+        internal static float Sample(Texture2D texture, Vector2 local) => WaxStampHeightfield.Sample(texture, local);
 
         private static Vector2 Direction(float degrees)
         {

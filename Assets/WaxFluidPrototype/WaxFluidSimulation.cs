@@ -11,6 +11,8 @@ namespace Sealingwax.Prototype
         [InspectorName("0.50 mm（実験用・暫定）")] Fine
     }
 
+    internal enum WaxStampMode { Groove, SnowflakeTest, Product }
+
     // Shared state and fixed-step dispatch. Resources, trial state and readbacks live in the matching partial files.
     internal sealed partial class WaxFluidSimulation : IDisposable
     {
@@ -69,26 +71,62 @@ namespace Sealingwax.Prototype
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
 
         private ComputeShader solver;
-        private Texture2D stampHeightfield;
-        internal bool UsesPatternStamp { get; private set; }
+        private Texture2D testStampHeightfield;
+        private uint stampHeightfieldRevision;
+        internal Texture2D ActiveStampHeightfield { get; private set; }
+        internal WaxStampHead ActiveStampHead { get; private set; }
+        internal WaxStampMode StampMode { get; private set; }
+        internal bool UsesPatternStamp => StampMode != WaxStampMode.Groove;
+        internal string StampModeCode => StampMode switch
+        {
+            WaxStampMode.SnowflakeTest => "snowflake",
+            WaxStampMode.Product => "product",
+            _ => "groove"
+        };
 
         internal void SetPatternStamp(bool enabled)
+            => SetStampMode(enabled ? WaxStampMode.SnowflakeTest : WaxStampMode.Groove);
+
+        internal void SetStampMode(WaxStampMode mode, WaxStampHead head = null)
         {
-            if (enabled) stampHeightfield ??= WaxStampTestPattern.Create();
-            Texture texture = enabled ? stampHeightfield : Texture2D.blackTexture;
-            solver.SetInt("_UseStampHeightfield", enabled ? 1 : 0);
+            Texture2D texture = mode switch
+            {
+                WaxStampMode.Groove => null,
+                WaxStampMode.SnowflakeTest => testStampHeightfield ??= WaxStampTestPattern.Create(),
+                WaxStampMode.Product when head != null && WaxStampHeightfield.IsCompatible(head.Heightfield) => head.Heightfield,
+                _ => throw new ArgumentException("製品ヘッドには読み取り可能な 512×512 R16_UNorm 高さマップが必要です。", nameof(head))
+            };
+            if (mode != WaxStampMode.Product) head = null;
+            solver.SetInt("_UseStampHeightfield", texture != null ? 1 : 0);
             foreach (int kernel in new[] { predict, findSolidStampHeight, calculateCorrection, applyCorrection,
                 updateTemperature, applyViscosity, updateBubbles })
-                solver.SetTexture(kernel, "_StampHeightfield", texture);
+                solver.SetTexture(kernel, "_StampHeightfield", texture != null ? texture : Texture2D.blackTexture);
 
-            if (UsesPatternStamp == enabled) return;
-            UsesPatternStamp = enabled;
+            uint revision = texture != null ? texture.updateCount : 0;
+            bool switched = StampMode != mode || ActiveStampHead != head || ActiveStampHeightfield != texture;
+            if (!switched && stampHeightfieldRevision == revision) return;
+            stampHeightfieldRevision = revision;
+            StampMode = mode;
+            ActiveStampHead = head;
+            ActiveStampHeightfield = texture;
+            if (switched) ResetPatternForming();
+            else InvalidateFormedStamp();
             fixedPoolSurface = null;
             previousStampActive = false;
             headContactPose = null;
             thermalReadbackVersion = -1;
             SetClosedGrooveEnds(false);
         }
+
+        private void RefreshProductHeightfield()
+        {
+            if (StampMode != WaxStampMode.Product || ActiveStampHead == null) return;
+            Texture2D texture = ActiveStampHead.Heightfield;
+            if (texture != null && (texture != ActiveStampHeightfield || stampHeightfieldRevision != texture.updateCount)
+                && WaxStampHeightfield.IsCompatible(texture))
+                SetStampMode(StampMode, ActiveStampHead);
+        }
+
         private ComputeBuffer predicted;
         private ComputeBuffer velocities;
         private ComputeBuffer scratch;
@@ -285,6 +323,7 @@ namespace Sealingwax.Prototype
         private void ResetBaseTemperature(float? rise = null)
         {
             fixedPoolSurface = null;
+            InvalidateFormedStamp();
             thermalReadbackVersion = -1;
             baseRiseReadback[0] = rise ?? (BaseInitialTemperature - WaxThermalModel.AmbientTemperature);
             baseTemperatureRise.SetData(baseRiseReadback);
@@ -348,14 +387,22 @@ namespace Sealingwax.Prototype
 
         internal void SetReheating(int side)
         {
-            if (side != 0) fixedPoolSurface = null;
+            if (side != 0)
+            {
+                fixedPoolSurface = null;
+                InvalidateFormedStamp();
+            }
             ReheatSide = Math.Sign(side);
             solver.SetInt("_ReheatSide", ReheatSide);
         }
 
         internal void SetEmbossHeating(bool active, float splitX = 0f)
         {
-            if (active) fixedPoolSurface = null;
+            if (active)
+            {
+                fixedPoolSurface = null;
+                InvalidateFormedStamp();
+            }
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
         }
 
@@ -418,6 +465,7 @@ namespace Sealingwax.Prototype
         // when neither the tray nor any particle can heat it back through the melting point.
         internal void ReadPressStart(float tiltRadians, float offset)
         {
+            ResetPatternForming();
             ReadThermalSummary();
             fixedPoolSurface = null;
             if (Count == 0 || SolidCount != Count || MountedPartCount > 0 || ReheatSide != 0
@@ -432,6 +480,7 @@ namespace Sealingwax.Prototype
         internal float PreviewStampHeight(float candidate, float tiltRadians, float offset)
         {
             if (spoonActive || Count == 0) return candidate;
+            RefreshProductHeightfield();
             SetStampFootprint(Mathf.Tan(tiltRadians), offset);
             return ReadLimitedStampHeight(candidate);
         }
@@ -440,8 +489,10 @@ namespace Sealingwax.Prototype
             bool releasing = false)
         {
             using var stepScope = StepMarker.Auto();
+            RefreshProductHeightfield();
             bool active = stampActive && !spoonActive;
             float slope = Mathf.Tan(stampTiltRadians);
+            InvalidateFormedPose(slope, stampOffset);
             if (fixedPoolSurface is { } surface && active)
             {
                 if (surface.slope == slope && surface.offset == stampOffset && surface.width == GrooveWidth)
