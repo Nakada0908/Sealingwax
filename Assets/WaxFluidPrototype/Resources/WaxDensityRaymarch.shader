@@ -26,6 +26,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _SpoonFloor;
         float _SpoonCurvature;
         float4 _SpoonContact; // Rim radius, particle radius, splat radius, local base height (mm).
+        float4 _SpoonSpout; // Depth (mm), start radius (mm), cos(halfAngle), unused.
         float4x4 _WorldToSpoon;
         float4 _WaxRed;
         float4 _WaxGold;
@@ -78,6 +79,36 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return SAMPLE_TEXTURE3D_LOD(_WaxDensityVolume, sampler_WaxDensityVolume, uvw, 0);
         }
 
+        float SpoonSpoutNotch(float2 xz)
+        {
+            float r = length(xz);
+            if (r <= _SpoonSpout.y || _SpoonSpout.x <= 0.0) return 0.0;
+            float alignment = -xz.x / r;
+            if (alignment <= _SpoonSpout.z) return 0.0;
+            float radialRamp = smoothstep(_SpoonSpout.y, _SpoonContact.x, r);
+            float angularRamp = smoothstep(_SpoonSpout.z, 1.0, alignment);
+            return _SpoonSpout.x * radialRamp * angularRamp;
+        }
+
+        float2 SpoonSpoutNotchGradient(float2 xz)
+        {
+            float r = length(xz);
+            if (r <= _SpoonSpout.y || _SpoonSpout.x <= 0.0) return 0.0;
+            float2 dir = xz / r;
+            float alignment = -dir.x;
+            if (alignment <= _SpoonSpout.z) return 0.0;
+            float invRadialSpan = 1.0 / (_SpoonContact.x - _SpoonSpout.y);
+            float u = saturate((r - _SpoonSpout.y) * invRadialSpan);
+            float radialRamp = u * u * (3.0 - 2.0 * u);
+            float2 dRadialRamp = (6.0 * u * (1.0 - u) * invRadialSpan) * dir;
+            float invAngularSpan = 1.0 / (1.0 - _SpoonSpout.z);
+            float v = saturate((alignment - _SpoonSpout.z) * invAngularSpan);
+            float angularRamp = v * v * (3.0 - 2.0 * v);
+            float2 dAlignment = (float2(-1.0, 0.0) - alignment * dir) / r;
+            float2 dAngularRamp = (6.0 * v * (1.0 - v) * invAngularSpan) * dAlignment;
+            return _SpoonSpout.x * (angularRamp * dRadialRamp + radialRamp * dAngularRamp);
+        }
+
         float4 ReadSurfaceField(float3 position, float3 size, float4 grid, float particleContact)
         {
             float4 field = ReadField(position, size);
@@ -101,9 +132,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 float r2 = dot(local.xz, local.xz);
                 if (r2 < _SpoonContact.x * _SpoonContact.x)
                 {
-                    float2 slope = 2.0 * _SpoonCurvature * local.xz;
+                    float2 slope = 2.0 * _SpoonCurvature * local.xz - SpoonSpoutNotchGradient(local.xz);
                     float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
-                    float bowlY = _SpoonContact.w + _SpoonCurvature * r2;
+                    float bowlY = _SpoonContact.w + _SpoonCurvature * r2 - SpoonSpoutNotch(local.xz);
                     float gap = (local.y - bowlY) * normal.y;
                     // Remove kernel/blur spill through the metal. A finite band leaves the pool
                     // on the tray below the spoon visible and the open rim free to pour.
@@ -162,7 +193,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 bowl = mul(_WorldToSpoon, float4(world, 1.0)).xyz;
             float r2 = dot(bowl.xz, bowl.xz);
             if (r2 < _SpoonContact.x * _SpoonContact.x
-                && bowl.y >= _SpoonContact.w + _SpoonCurvature * r2 - _SpoonContact.y) return 0.0;
+                && bowl.y >= _SpoonContact.w + _SpoonCurvature * r2 - SpoonSpoutNotch(bowl.xz) - _SpoonContact.y) return 0.0;
             #endif
             float2 texel = clamp(position - 0.5, float2(0.0, 0.0), size - 1.0);
             uint2 lo = (uint2)texel;

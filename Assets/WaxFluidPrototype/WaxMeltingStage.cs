@@ -240,6 +240,27 @@ namespace Sealingwax.Prototype
         private static float Floor(float radius) => WaxFluidSimulation.SpoonBaseHeight
             + WaxFluidSimulation.SpoonCurvature * radius * radius;
 
+        private static float Smoothstep01(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
+        }
+
+        private static float Floor(float x, float z)
+        {
+            float r2 = x * x + z * z;
+            float floor = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * r2;
+            float r = Mathf.Sqrt(r2);
+            if (r <= WaxFluidSimulation.SpoonSpoutStartRadius || WaxFluidSimulation.SpoonSpoutDepth <= 0f) return floor;
+            float alignment = -x / r;
+            float cosHalfAngle = Mathf.Cos(WaxFluidSimulation.SpoonSpoutHalfAngleDegrees * Mathf.Deg2Rad);
+            if (alignment <= cosHalfAngle) return floor;
+            float radialRamp = Smoothstep01((r - WaxFluidSimulation.SpoonSpoutStartRadius)
+                / (WaxFluidSimulation.SpoonRadius - WaxFluidSimulation.SpoonSpoutStartRadius));
+            float angularRamp = Smoothstep01((alignment - cosHalfAngle) / (1f - cosHalfAngle));
+            return floor - WaxFluidSimulation.SpoonSpoutDepth * radialRamp * angularRamp;
+        }
+
         private Vector3[] CreateParticleOffsets()
         {
             var candidates = new List<Vector3>();
@@ -281,7 +302,9 @@ namespace Sealingwax.Prototype
                 for (int segment = 0; segment < segments; segment++)
                 {
                     float angle = segment * 2f * Mathf.PI / segments;
-                    vertices.Add(new Vector3(radius * Mathf.Cos(angle), Floor(radius), radius * Mathf.Sin(angle)));
+                    float x = radius * Mathf.Cos(angle);
+                    float z = radius * Mathf.Sin(angle);
+                    vertices.Add(new Vector3(x, Floor(x, z), z));
                 }
             }
             for (int segment = 0; segment < segments; segment++)

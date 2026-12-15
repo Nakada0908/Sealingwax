@@ -101,6 +101,9 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_SpoonRadius", SpoonRadius);
             solver.SetFloat("_SpoonBaseHeight", SpoonBaseHeight);
             solver.SetFloat("_SpoonCurvature", SpoonCurvature);
+            solver.SetFloat("_SpoonSpoutDepth", SpoonSpoutDepth);
+            solver.SetFloat("_SpoonSpoutStartRadius", SpoonSpoutStartRadius);
+            solver.SetFloat("_SpoonSpoutCosHalfAngle", Mathf.Cos(SpoonSpoutHalfAngleDegrees * Mathf.Deg2Rad));
             solver.SetFloat("_StirrerRadius", StirrerRadius);
             solver.SetFloat("_StirrerLength", StirrerLength);
             solver.SetFloat("_StirrerDrag", StirrerDrag);

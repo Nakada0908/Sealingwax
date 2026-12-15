@@ -219,6 +219,11 @@ namespace Sealingwax.Prototype
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 properties.SetFloat(Id.PenRimWidth, PenRimWidth);
                 properties.SetFloat("_SpoonCurvature", spoonShape.x);
+                properties.SetVector("_SpoonSpout", new Vector4(
+                    WaxFluidSimulation.SpoonSpoutDepth,
+                    WaxFluidSimulation.SpoonSpoutStartRadius,
+                    Mathf.Cos(WaxFluidSimulation.SpoonSpoutHalfAngleDegrees * Mathf.Deg2Rad),
+                    0f));
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                 requiresIntermediateTexture = true;
             }
