@@ -8,6 +8,9 @@ namespace Sealingwax.Prototype
         private float secondPressHeight;
         private float? cutImprintHeight;
         private float cutImprintTilt;
+        private Texture2D cutImprintHeightfield;
+        private float cutImprintPatternDepth;
+        private string cutImprintPatternName;
         private bool DoublePressActive => fluid.DoublePressSource != null;
 
         private void DrawStampWorkControls()

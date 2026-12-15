@@ -249,6 +249,10 @@ namespace Sealingwax.Prototype
                 hasCoatings = applied;
                 (powder?.ShaderVectors ?? default).ApplyTo(properties, "_PowderBrush", "_PowderTint");
                 (pen?.ShaderVectors ?? default).ApplyTo(properties, "_PenTrace", "_PenTint");
+                bool useHeightfield = pen.HasValue && pen.Value.Pattern == WaxPenPattern.StampHeightfield
+                    && pen.Value.Heightfield != null;
+                properties.SetTexture("_PenHeightfield", useHeightfield ? pen.Value.Heightfield : Texture2D.blackTexture);
+                properties.SetFloat("_PenPatternMode", useHeightfield ? 1f : 0f);
                 traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
             }
 

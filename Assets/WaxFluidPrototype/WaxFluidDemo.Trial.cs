@@ -78,6 +78,16 @@ namespace Sealingwax.Prototype
                     cutImprintOffset = stampOffset;
                     cutImprintHeight = stampHeight;
                     cutImprintTilt = stampTiltDegrees;
+                    cutImprintHeightfield = fluid.ActiveStampHeightfield;
+                    cutImprintPatternDepth = fluid.ActiveStampHead != null
+                        ? fluid.ActiveStampHead.MaximumDepth
+                        : cutImprintHeightfield != null ? WaxStampHeightfield.MaximumDepth(cutImprintHeightfield) : 0f;
+                    cutImprintPatternName = fluid.StampMode switch
+                    {
+                        WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
+                        WaxStampMode.SnowflakeTest => "雪の結晶テスト",
+                        _ => null
+                    };
                     if (fluid.ClosedGrooveEnds) MeasureTrappedAirNow();
                 }
                 pressed = false;
@@ -329,6 +339,9 @@ namespace Sealingwax.Prototype
             cutMissingCells = System.Array.Empty<Vector3>();
             cutImprintOffset = null;
             cutImprintHeight = null;
+            cutImprintHeightfield = null;
+            cutImprintPatternDepth = 0f;
+            cutImprintPatternName = null;
             pressWrinkleStrength = 0f;
             // CapturePouredWax (including a spoon peel) synchronously refreshed the bubble slots.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState

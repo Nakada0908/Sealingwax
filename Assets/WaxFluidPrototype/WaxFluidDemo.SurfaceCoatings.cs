@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
         private void DrawSurfaceCoatingControls()
         {
             DrawPowderControls();
-            if (!fluid.UsesPatternStamp) DrawPenControls();
+            DrawPenControls();
         }
 
         private void DrawPowderControls()
@@ -61,8 +61,30 @@ namespace Sealingwax.Prototype
             if (DrawButton(penColor == WaxPenColor.Ivory ? "象牙色（選択中）" : "象牙色")) penColor = WaxPenColor.Ivory;
             if (DrawButton(penColor == WaxPenColor.Blue ? "青（選択中）" : "青")) penColor = WaxPenColor.Blue;
             GUILayout.EndHorizontal();
-            if (DrawButton(penPattern == WaxPenPattern.StraightGroove ? "柄：直線溝の刻印（選択中）" : "柄：直線溝の刻印"))
-                penPattern = WaxPenPattern.StraightGroove;
+            bool useHeightfieldPattern = cutImprintHeight.HasValue ? cutImprintHeightfield != null : fluid.UsesPatternStamp;
+            WaxPenPattern effectivePattern = useHeightfieldPattern ? WaxPenPattern.StampHeightfield : WaxPenPattern.StraightGroove;
+            penPattern = effectivePattern;
+            string patternLabel;
+            if (useHeightfieldPattern)
+            {
+                string patternName = cutImprintPatternName ?? (fluid.StampMode switch
+                {
+                    WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
+                    WaxStampMode.SnowflakeTest => "雪の結晶テスト",
+                    _ => null
+                }) ?? string.Empty;
+                patternLabel = penPattern == WaxPenPattern.StampHeightfield
+                    ? $"柄：{patternName}の刻印（選択中）"
+                    : $"柄：{patternName}の刻印";
+            }
+            else
+            {
+                patternLabel = penPattern == WaxPenPattern.StraightGroove
+                    ? "柄：直線溝の刻印（選択中）"
+                    : "柄：直線溝の刻印";
+            }
+            if (DrawButton(patternLabel))
+                penPattern = effectivePattern;
             DrawLabel("塗布対象");
             GUILayout.BeginHorizontal();
             if (DrawButton(penTarget == WaxPenTarget.Rim ? "ふち（選択中）" : "ふち")) penTarget = WaxPenTarget.Rim;
@@ -82,8 +104,13 @@ namespace Sealingwax.Prototype
             {
                 if (ConfirmSurfaceCoatingReady() && cutImprintHeight is float height)
                 {
-                    densityRenderer.Pen = erase ? null : WaxPenCoating.ReadImprint(fluid, penColor, penPattern,
-                        cutImprintOffset ?? stampOffset, cutImprintTilt * Mathf.Deg2Rad, height, penHeightTolerance, penTarget);
+                    WaxPenPattern appliedPattern = cutImprintHeightfield != null
+                        ? WaxPenPattern.StampHeightfield
+                        : WaxPenPattern.StraightGroove;
+                    penPattern = appliedPattern;
+                    densityRenderer.Pen = erase ? null : WaxPenCoating.ReadImprint(fluid, penColor, appliedPattern,
+                        cutImprintOffset ?? stampOffset, cutImprintTilt * Mathf.Deg2Rad, height, penHeightTolerance,
+                        penTarget, cutImprintHeightfield, cutImprintPatternDepth);
                     ShowSurfaceCoatings();
                 }
             }
