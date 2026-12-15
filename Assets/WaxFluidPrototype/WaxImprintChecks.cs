@@ -433,6 +433,7 @@ namespace Sealingwax.Prototype
             if (radii == null || Array.IndexOf(radii, 0f) >= 0)
             {
                 log.Append("NA R[min,max]=NA Δpress[min,max]=NA");
+                log.AppendLine().Append("描画 RMS 9+=NA 9–16=NA 17–32=NA 33–128=NA");
                 return;
             }
 
@@ -463,7 +464,24 @@ namespace Sealingwax.Prototype
             log.Append(FormattableString.Invariant($" R[min,max]={radii[minRadius]:F4}@{RimAzimuth(minRadius)}/{radii[maxRadius]:F4}@{RimAzimuth(maxRadius)} Δpress[min,max]="));
             log.Append(hasBaseline ? $"{SignedRimRadiusAt(Delta(minDelta), minDelta)}/{SignedRimRadiusAt(Delta(maxDelta), maxDelta)}" : "NA");
 
+            int nyquist = radii.Length / 2;
+            double power9To16 = BandPower(9, 16);
+            double power17To32 = BandPower(17, 32);
+            double power33ToNyquist = BandPower(33, nyquist);
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"描画 RMS 9+={Rms(power9To16 + power17To32 + power33ToNyquist):F4}mm 9–16={Rms(power9To16):F4}mm 17–32={Rms(power17To32):F4}mm 33–128={Rms(power33ToNyquist):F4}mm"));
+
             float Delta(int section) => radii[section] - pressRadii[section];
+            double Rms(double power) => Math.Sqrt(power) / radii.Length;
+
+            double BandPower(int first, int last)
+            {
+                double power = 0.0;
+                // Only the Nyquist bin has no distinct negative-frequency partner in these bands.
+                for (int mode = first; mode <= last; mode++)
+                    power += (mode == nyquist ? 1.0 : 2.0) * HarmonicPower(radii, mode, 0.0);
+                return power;
+            }
         }
 
         private static void AppendParticleRimDiagnostics(StringBuilder log, Vector4[] positions, Vector4[] thermal,
