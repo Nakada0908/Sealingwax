@@ -215,10 +215,10 @@ void FindBounds(uint lane : SV_GroupIndex)
         }
         if (_FormedPlane.w > 0.0)
         {
-            float radius = max(_FormedPlane.w, FormingShoulderRadius);
-            float top = _FormedPlane.y + abs(_FormedPlane.z) * radius + FormedDepthRange;
-            lo = min(lo, float3(_FormedPlane.x - radius, FormedFloor, -radius) - _VoxelSize);
-            hi = max(hi, float3(_FormedPlane.x + radius, top, radius) + FormingShoulderLimit + _VoxelSize);
+            float formedRadius = max(_FormedPlane.w, FormingShoulderRadius);
+            float top = _FormedPlane.y + abs(_FormedPlane.z) * formedRadius + FormedDepthRange;
+            lo = min(lo, float3(_FormedPlane.x - formedRadius, FormedFloor, -formedRadius) - _VoxelSize);
+            hi = max(hi, float3(_FormedPlane.x + formedRadius, top, formedRadius) + FormingShoulderLimit + _VoxelSize);
         }
         // The extra cell on each side covers fractional blur taps while keeping a zero border.
         float padding = spread > 0.0 ? 2.0 : 1.0;
@@ -1101,10 +1101,10 @@ void MeasureOutlineRadii(uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     if (lane < PreservedOutlineModes)
     {
-        float2 sum = 0.0;
+        float2 modeSum = 0.0;
         for (uint i = 0u; i < LanesPerMode; i++)
-            sum += outlineModeSums[lane * LanesPerMode + i];
-        outlineModes[lane] = sum * ((lane == 0u ? 1.0 : 2.0) / OutlineSections);
+            modeSum += outlineModeSums[lane * LanesPerMode + i];
+        outlineModes[lane] = modeSum * ((lane == 0u ? 1.0 : 2.0) / OutlineSections);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -1112,8 +1112,8 @@ void MeasureOutlineRadii(uint lane : SV_GroupIndex)
     // 全方位で同じ密度しきい値の交点を測るため、短波長も輪郭の凹凸としてテーパーなしで補正する。
     // 密度にぼかしを追加せず半径方向に移動し、ゲート全開かつ移動上限内なら強さ1で差分を相殺する。
     float preservedRadius = 0.0;
-    for (uint mode = 0u; mode < PreservedOutlineModes; mode++)
-        preservedRadius += dot(outlineModes[mode], OutlineHarmonic(mode, lane));
+    for (uint preservedMode = 0u; preservedMode < PreservedOutlineModes; preservedMode++)
+        preservedRadius += dot(outlineModes[preservedMode], OutlineHarmonic(preservedMode, lane));
     float residual = current - preservedRadius;
     float shift = -_OutlineSmoothingStrength * _OutlineSmoothing * residual;
     outlineLimits[lane] = float2(abs(shift), current <= 0.0 ? 1.0 : 0.0);
@@ -1503,27 +1503,27 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
     float4 diagnostics = 0.0; // Applied shoulder sum, max connection residual, max applied shift, column count.
     for (uint entryIndex = lane; entryIndex < count; entryIndex += 256)
     {
-        float4 entry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
+        float4 shoulderEntry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
         float shift = 0.0;
-        if (entry.z > 0.0)
+        if (shoulderEntry.z > 0.0)
         {
-            float connection = clamp(entry.y, -entry.z, FormingShoulderLimit);
-            float available = removeVolume ? -(entry.z + connection) : FormingShoulderLimit - connection;
-            shift = connection + available * entry.w * fraction;
+            float shoulderConnection = clamp(shoulderEntry.y, -shoulderEntry.z, FormingShoulderLimit);
+            float available = removeVolume ? -(shoulderEntry.z + shoulderConnection) : FormingShoulderLimit - shoulderConnection;
+            shift = shoulderConnection + available * shoulderEntry.w * fraction;
             diagnostics.xw += float2(shift, 1.0);
-            diagnostics.y = max(diagnostics.y, abs(connection - entry.y));
+            diagnostics.y = max(diagnostics.y, abs(shoulderConnection - shoulderEntry.y));
             diagnostics.z = max(diagnostics.z, abs(shift));
         }
         _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, 0.0, 0.0, 0.0);
     }
     formingTotals[lane] = diagnostics;
     GroupMemoryBarrierWithGroupSync();
-    for (uint stride = 128; stride > 0; stride >>= 1)
+    for (uint diagnosticStride = 128; diagnosticStride > 0; diagnosticStride >>= 1)
     {
-        if (lane < stride)
+        if (lane < diagnosticStride)
         {
             float4 current = formingTotals[lane];
-            float4 other = formingTotals[lane + stride];
+            float4 other = formingTotals[lane + diagnosticStride];
             current.xw += other.xw;
             current.y = max(current.y, other.y);
             current.z = max(current.z, other.z);
