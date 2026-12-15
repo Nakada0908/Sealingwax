@@ -1478,11 +1478,11 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
         _FormingBalanceOutput[0] = float4(grid.xz, grid.w, size.x);
         _FormingBalanceOutput[1] = float4((delta + shoulder) * area, delta * area, shoulder * area, size.z);
     }
-    for (uint index = lane; index < count; index += 256)
+    for (uint entryIndex = lane; entryIndex < count; entryIndex += 256)
     {
-        float4 entry = _FormingBalanceOutput[2u + index];
+        float4 entry = _FormingBalanceOutput[2u + entryIndex];
         float offset = removeVolume ? -entry.z : entry.y;
-        _FormingBalanceOutput[2u + index] = float4(offset * fraction, 0.0, 0.0, 0.0);
+        _FormingBalanceOutput[2u + entryIndex] = float4(offset * fraction, 0.0, 0.0, 0.0);
     }
 }
 
