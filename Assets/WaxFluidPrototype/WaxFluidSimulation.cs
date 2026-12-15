@@ -34,6 +34,8 @@ namespace Sealingwax.Prototype
         // 仮置き: 03-1 の浅いスプーン。内面 y = 底 + 曲率 * (x² + z²)、単位 mm。
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 4f;
+        // 暫定: 静止時のスプーン底面をトレイ面から持ち上げる量 (mm)。注いだ蝋の山を平行戻しで貫通しないための余裕。
+        internal const float SpoonRestHeight = 3f;
         internal const float SpoonCurvature = 0.025f;
         // 暫定: 注ぎ口（ローカル -X 側）の深さ (mm)、開始半径 (mm)、半角 (度)。
         internal const float SpoonSpoutDepth = 2.0f;
@@ -411,7 +413,7 @@ namespace Sealingwax.Prototype
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
         }
 
-        internal void SetSpoonPose(float tiltDegrees, float offset)
+        internal void SetSpoonPose(float tiltDegrees, float offset, float offsetZ = 0f)
         {
             Matrix4x4 previous = SpoonToWorld;
             SpoonRotation = Quaternion.Euler(0f, 0f, tiltDegrees);
@@ -430,7 +432,7 @@ namespace Sealingwax.Prototype
             // Smooth positive part of (rimX - target), with matching slope at both ends.
             float approach = Mathf.Max(0f, rimX - PourRimTargetX + NeighborSupport);
             float correction = approach < 2f * NeighborSupport ? approach * approach / (4f * NeighborSupport) : rimX - PourRimTargetX;
-            Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + lift, 0f);
+            Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + SpoonRestHeight + lift, offsetZ);
             SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
                 * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);
             solver.SetMatrix("_SpoonToWorld", SpoonToWorld);

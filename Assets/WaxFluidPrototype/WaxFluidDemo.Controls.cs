@@ -168,7 +168,7 @@ namespace Sealingwax.Prototype
             {
                 ToggleStirring();
             }
-            if (DrawButton("S 混ぜる速さを切り替え"))
+            if (DrawButton("混ぜる速さを切り替え"))
             {
                 CycleStirringSpeed();
             }

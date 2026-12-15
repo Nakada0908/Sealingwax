@@ -84,19 +84,12 @@ namespace Sealingwax.Prototype
                 {
                     ToggleStirring();
                 }
-                if (keyboard.sKey.wasPressedThisFrame)
-                {
-                    CycleStirringSpeed();
-                }
                 HandleSpoonTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed, keyboard.zKey.wasPressedThisFrame);
-                if (keyboard.aKey.wasPressedThisFrame)
-                {
-                    AdjustSpoon(0f, -PourOffsetStep);
-                }
-                if (keyboard.dKey.wasPressedThisFrame)
-                {
-                    AdjustSpoon(0f, PourOffsetStep);
-                }
+                HandleSpoonMove(
+                    keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed,
+                    keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed,
+                    keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed,
+                    keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed);
             }
         }
 
@@ -132,6 +125,16 @@ namespace Sealingwax.Prototype
             if (increase ? spoonTiltDegrees >= MaxSpoonTiltDegrees : spoonTiltDegrees <= 0f) return;
             float angle = SpoonTiltDegreesPerSecond * Time.unscaledDeltaTime;
             AdjustSpoon(increase ? angle : -angle, 0f);
+        }
+
+        private void HandleSpoonMove(bool left, bool right, bool forward, bool back)
+        {
+            float moveX = (right ? 1f : 0f) - (left ? 1f : 0f);
+            float moveZ = (forward ? 1f : 0f) - (back ? 1f : 0f);
+            if ((moveX == 0f && moveZ == 0f) || lastSpoonMoveFrame == Time.frameCount) return;
+            lastSpoonMoveFrame = Time.frameCount;
+            float distance = SpoonMovePerSecond * Time.unscaledDeltaTime;
+            AdjustSpoon(0f, moveX * distance, moveZ * distance);
         }
 
         private void HandlePointer()
