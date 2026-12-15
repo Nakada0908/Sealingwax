@@ -1494,9 +1494,9 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     float4 diagnostics = 0.0; // Applied shoulder sum, maximum deviation, squared deviation sum, column count.
-    for (uint index = lane; index < count; index += 256)
+    for (uint entryIndex = lane; entryIndex < count; entryIndex += 256)
     {
-        float4 entry = _FormingBalanceOutput[FormingColumnOffset + index];
+        float4 entry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
         float shift = 0.0;
         if (entry.z > 0.0)
         {
@@ -1507,7 +1507,7 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
             diagnostics.xzw += float3(shift, deviation * deviation, 1.0);
             diagnostics.y = max(diagnostics.y, deviation);
         }
-        _FormingBalanceOutput[FormingColumnOffset + index] = float4(shift, 0.0, 0.0, 0.0);
+        _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, 0.0, 0.0, 0.0);
     }
     formingTotals[lane] = diagnostics;
     GroupMemoryBarrierWithGroupSync();
