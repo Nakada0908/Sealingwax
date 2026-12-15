@@ -38,6 +38,11 @@ namespace Sealingwax.Prototype
         internal const float ElectricFurnaceBubbleRateFactor = 0.70f;
         internal const float BubbleMinimumRadius = 0.18f;
         internal const float BubbleMaximumRadius = 0.50f;
+        // 暫定: まれに縁を大きくえぐる巨大気泡の発生確率（1発生あたり0.5%、典型ろうそく炉約10個で20印に約1回）。
+        internal const float BubbleMegaChance = 0.005f;
+        // 暫定: 巨大気泡の半径範囲（直径3.0～6.0mm、実物写真の縁クレーター約4.5～6.0mmに基づく）。
+        internal const float BubbleMegaMinimumRadius = 1.50f;
+        internal const float BubbleMegaMaximumRadius = 3.00f;
         internal const float BubbleRiseSpeed = 0.35f;
         internal const float BubbleExposureSeconds = 0.6f; // 仮: 落下中の疎な粒子を即座に脱出扱いにしない猶予。
         internal int BubbleSeed { get; private set; } = 6202;
@@ -70,6 +75,9 @@ namespace Sealingwax.Prototype
             SetFurnace(WaxFurnace.Candle);
             solver.SetFloat("_BubbleMinimumRadius", BubbleMinimumRadius);
             solver.SetFloat("_BubbleMaximumRadius", BubbleMaximumRadius);
+            solver.SetFloat("_BubbleMegaChance", BubbleMegaChance);
+            solver.SetFloat("_BubbleMegaMinimumRadius", BubbleMegaMinimumRadius);
+            solver.SetFloat("_BubbleMegaMaximumRadius", BubbleMegaMaximumRadius);
             solver.SetFloat("_BubbleRiseSpeed", BubbleRiseSpeed);
             solver.SetFloat("_BubbleExposureSeconds", BubbleExposureSeconds);
             // UAVは7個。読み取りだけで、蝋の位置・温度・色へ書き込まない。

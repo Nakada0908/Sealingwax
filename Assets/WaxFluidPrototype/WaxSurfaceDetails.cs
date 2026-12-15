@@ -23,7 +23,11 @@ namespace Sealingwax.Prototype
             pit = positionRadius;
         }
 
+        internal Vector4 Pit => pit;
+
         internal WaxSurfaceDetails WithPit(Vector4 positionRadius) => new(this, positionRadius);
+
+        internal WaxSurfaceDetails WithoutPit() => new(this, Vector4.zero);
 
         internal static float WrinkleStrength(float temperature, float solidification)
         {

@@ -1,8 +1,11 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
@@ -50,11 +53,13 @@ namespace Sealingwax.Prototype
         private static void CheckBubbles(WaxFluidSimulation fluid)
         {
             CheckEmission(fluid);
+            CheckMegaBubbleTail(fluid);
             CheckHeadContainment(fluid);
             CheckAdvectionAndEscape(fluid);
             CheckPartialPour(fluid);
             CheckFrozenAndRemelt(fluid);
             CheckFullBatch(fluid);
+            CheckCarveBubblePits(fluid);
             fluid.Reset(true, true);
             Require(fluid.BornBubbleCount == 0, "従来の押印配置に気泡が残っています。");
             fluid.ResetSolidificationTrial();
@@ -136,6 +141,227 @@ namespace Sealingwax.Prototype
                 "記録上限を超えて既存の泡を上書きしました。");
             fluid.SetBubbleEmissionRates(WaxFluidSimulation.BubbleStirringRate, WaxFluidSimulation.BubblePouringRate);
             fluid.SetBubbleSeed(6202);
+        }
+
+        private static void CheckMegaBubbleTail(WaxFluidSimulation fluid)
+        {
+            const int megaSeedStart = FirstSeed + 100;
+            const int megaSeedCount = 16;
+            const int stepsPerSeed = 100;
+            const double minMegaFraction = 0.001;
+            const double maxMegaFraction = 0.012;
+            int totalBorn = 0;
+            int megaCount = 0;
+            Vector4 point = SpoonPoint(8f);
+            try
+            {
+                // 暫定: 1粒子・高撹拌率で多数の発生標本（≥1000個）を短時間に決定論的に取得する。
+                fluid.SetBubbleEmissionRates(300f, 0f);
+                for (int s = 0; s < megaSeedCount; s++)
+                {
+                    Prepare(fluid, new[] { point });
+                    fluid.SetBubbleSeed(megaSeedStart + s);
+                    for (int step = 0; step < stepsPerSeed; step++)
+                    {
+                        fluid.Positions.SetData(new[] { point });
+                        fluid.ThermalState.SetData(new[] { new Vector4(80f, 0f, 0f, 0f) });
+                        fluid.SetStirrer(true, point, Vector3.forward * 12f);
+                        fluid.Step(false, 28f, 0f);
+                    }
+                    fluid.ReadBubbles();
+                    foreach (WaxBubble bubble in fluid.BubbleSamples)
+                    {
+                        if (bubble.Phase == 0) continue;
+                        float radius = bubble.PositionRadius.w;
+                        Require(IsValidBubbleRadius(radius),
+                            $"メガ気泡テール検証で半径 {radius:F3}mm が許容区間外です。");
+                        totalBorn++;
+                        if (radius > WaxFluidSimulation.BubbleMaximumRadius) megaCount++;
+                    }
+                }
+            }
+            finally
+            {
+                fluid.SetBubbleEmissionRates(WaxFluidSimulation.BubbleStirringRate, WaxFluidSimulation.BubblePouringRate);
+                fluid.SetBubbleSeed(FirstSeed);
+            }
+            Require(totalBorn >= 1000, $"メガ気泡テール検証の標本数が不足しています（born={totalBorn} < 1000）。");
+            double megaFraction = (double)megaCount / totalBorn;
+            bool pass = megaFraction >= minMegaFraction && megaFraction <= maxMegaFraction;
+            string summary = $"[06-2] メガ気泡テール born={totalBorn} mega={megaCount} rate={megaFraction:F5} "
+                + $"許容=[{minMegaFraction:F3}, {maxMegaFraction:F3}] {(pass ? "PASS" : "FAIL")}";
+            Debug.Log(summary);
+            Require(pass, summary);
+        }
+
+        private static void CheckCarveBubblePits(WaxFluidSimulation fluid)
+        {
+            const int size = 384;
+            const float halfSize = 16f;
+            const float cameraY = 32f;
+            const float spacing = WaxFluidSimulation.Spacing;
+            const float marginMm = 0.05f;
+            const float bubbleRadius = 0.50f;
+
+            Require(SystemInfo.supportsAsyncGPUReadback
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
+                "気泡削り検証には GPU 読み戻しと ARGBFloat が必要です。");
+
+            var points = new List<Vector4>();
+            for (int x = -19; x <= 19; x++)
+            for (int z = -19; z <= 19; z++)
+            {
+                if (x * x + z * z > 19 * 19) continue;
+                for (int y = 0; y < 4; y++)
+                    points.Add(new Vector4(x * spacing, WaxFluidSimulation.ParticleRadius + y * spacing, z * spacing, 1f));
+            }
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(points.ToArray(), points.Count, temperature: 25f) && fluid.CapturePouredWax(),
+                "気泡削り検証用の円盤を準備できません。");
+            fluid.Reset();
+
+            var cameraObject = new GameObject("気泡削り 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            try
+            {
+                var camera = cameraObject.GetComponent<Camera>();
+                camera.enabled = false;
+                camera.orthographic = true;
+                camera.orthographicSize = halfSize;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 100f;
+                camera.cullingMask = 0;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.allowMSAA = false;
+                camera.targetTexture = target;
+                camera.transform.SetPositionAndRotation(Vector3.up * cameraY, Quaternion.Euler(90f, 0f, 0f));
+                camera.GetUniversalAdditionalCameraData();
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "URP の気泡削り検証カメラを描画できません。");
+
+                using var density = new WaxDensityFieldRenderer(camera, fluid) { UseRimRounding = false, Enabled = true };
+                Require(density.Error == null, density.Error);
+                density.EnableDepthCapture();
+
+                Vector2[] CaptureDepth()
+                {
+                    RenderPipeline.SubmitRenderRequest(camera, request);
+                    Require(density.CapturedDepth != null && density.CapturedDepth.width == size && density.CapturedDepth.height == size,
+                        "気泡削り検証の深度解像度が違います。");
+                    var readback = AsyncGPUReadback.Request(density.CapturedDepth);
+                    readback.WaitForCompletion();
+                    Require(!readback.hasError, "気泡削り検証の深度読み戻しに失敗しました。");
+                    return readback.GetData<Vector2>().ToArray();
+                }
+
+                bool SampleHeight(Vector2[] depth, Vector2 worldXZ, out float height)
+                {
+                    int px = Mathf.Clamp(Mathf.FloorToInt((worldXZ.x + halfSize) / (2f * halfSize) * size), 0, size - 1);
+                    int py = Mathf.Clamp(Mathf.FloorToInt((worldXZ.y + halfSize) / (2f * halfSize) * size), 0, size - 1);
+                    float eye = depth[py * size + px].x;
+                    if (eye <= 0f) { height = 0f; return false; }
+                    height = cameraY - eye;
+                    return true;
+                }
+
+                (float posMaxX, float negMaxX) MeasureRimExtents(Vector2[] depth)
+                {
+                    float posMax = 0f;
+                    float negMax = 0f;
+                    float pixelStep = 2f * halfSize / size;
+                    for (int py = 0; py < size; py++)
+                    {
+                        float wz = (py + 0.5f) * pixelStep - halfSize;
+                        if (Mathf.Abs(wz) > 0.25f) continue;
+                        for (int px = 0; px < size; px++)
+                        {
+                            if (depth[py * size + px].x <= 0f) continue;
+                            float wx = (px + 0.5f) * pixelStep - halfSize;
+                            if (wx > posMax) posMax = wx;
+                            if (-wx > negMax) negMax = -wx;
+                        }
+                    }
+                    return (posMax, negMax);
+                }
+
+                // 1) 表面直下の固化気泡が周辺アニュラスより明確に凹む（底抜けしない）。
+                var empty = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+                fluid.Bubbles.SetData(empty);
+                Vector2[] bareDepth = CaptureDepth();
+                var centerXZ = new Vector2(3f, 0f);
+                Require(SampleHeight(bareDepth, centerXZ, out float bareCenterY), "基準円盤の中央深度を取得できません。");
+
+                var interiorBubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+                interiorBubbles[0] = new WaxBubble
+                {
+                    PositionRadius = new Vector4(centerXZ.x, bareCenterY - 0.15f, centerXZ.y, bubbleRadius),
+                    OffsetHost = new Vector4(0f, 0f, 0f, -1f),
+                    State = new Vector4(2f, 1f, 0f, 1f)
+                };
+                fluid.Bubbles.SetData(interiorBubbles);
+                Vector2[] pitDepth = CaptureDepth();
+                Require(SampleHeight(pitDepth, centerXZ, out float pitCenterY) && pitCenterY > 0.35f,
+                    $"気泡削りで中央が底抜けまたは未描画です（pitCenterY={pitCenterY:F3}）。");
+
+                double annulusSum = 0.0;
+                int annulusCount = 0;
+                float stepMm = 2f * halfSize / size;
+                float innerR = 1.5f * bubbleRadius;
+                float outerR = 3.0f * bubbleRadius;
+                for (int py = 0; py < size; py++)
+                {
+                    float wz = (py + 0.5f) * stepMm - halfSize;
+                    if (Mathf.Abs(wz - centerXZ.y) > outerR) continue;
+                    for (int px = 0; px < size; px++)
+                    {
+                        float wx = (px + 0.5f) * stepMm - halfSize;
+                        float dist = Vector2.Distance(new Vector2(wx, wz), centerXZ);
+                        if (dist < innerR || dist > outerR) continue;
+                        float eye = pitDepth[py * size + px].x;
+                        if (eye <= 0f) continue;
+                        annulusSum += cameraY - eye;
+                        annulusCount++;
+                    }
+                }
+                Require(annulusCount > 0, "気泡削り検証の周辺アニュラス標本が0件です。");
+                float annulusMeanY = (float)(annulusSum / annulusCount);
+                float pitDrop = annulusMeanY - pitCenterY;
+                Require(pitDrop >= marginMm,
+                    $"気泡直上の表面凹みが不足しています（drop={pitDrop:F3}mm < {marginMm:F3}mm, center={pitCenterY:F3}, annulus={annulusMeanY:F3}）。");
+
+                // 2) 外周に置いた気泡が反対側の縁より内側に欠ける、または明確に低くなる。
+                (float barePosMaxX, _) = MeasureRimExtents(bareDepth);
+                float rimProbeX = barePosMaxX - 0.35f;
+                Require(SampleHeight(bareDepth, new Vector2(rimProbeX, 0f), out float bareRimY),
+                    "基準円盤の縁高さを取得できません。");
+                var rimBubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+                rimBubbles[0] = new WaxBubble
+                {
+                    PositionRadius = new Vector4(rimProbeX, bareRimY - 0.10f, 0f, bubbleRadius),
+                    OffsetHost = new Vector4(0f, 0f, 0f, -1f),
+                    State = new Vector4(2f, 1f, 0f, 1f)
+                };
+                fluid.Bubbles.SetData(rimBubbles);
+                Vector2[] rimDepth = CaptureDepth();
+                (float posMaxX, float negMaxX) = MeasureRimExtents(rimDepth);
+                bool posHit = SampleHeight(rimDepth, new Vector2(rimProbeX, 0f), out float posRimY);
+                bool negHit = SampleHeight(rimDepth, new Vector2(-rimProbeX, 0f), out float negRimY);
+                float rimInwardNotch = negMaxX - posMaxX;
+                float rimHeightDrop = posHit && negHit ? negRimY - posRimY : 0f;
+                bool rimNotched = rimInwardNotch >= marginMm || (!posHit && negHit) || rimHeightDrop >= marginMm;
+                Require(rimNotched,
+                    $"外周気泡の輪郭欠け・低下を確認できません（inwardNotch={rimInwardNotch:F3}mm, heightDrop={rimHeightDrop:F3}mm, posHit={posHit}, negHit={negHit}）。");
+
+                Debug.Log($"[06-2] 気泡削り PASS: 中央凹み={pitDrop:F3}mm（基準≥{marginMm:F2}mm）, "
+                    + $"外周欠け={rimInwardNotch:F3}mm, 外周低下={rimHeightDrop:F3}mm");
+                fluid.Bubbles.SetData(empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
         }
 
         private static WaxBubble[] EmitControlled(WaxFluidSimulation fluid, int seed, float speed)
@@ -617,10 +843,14 @@ namespace Sealingwax.Prototype
             foreach (WaxBubble b in bubbles)
                 if (b.Phase != 0)
                     Require(!float.IsNaN(b.PositionRadius.sqrMagnitude) && !float.IsInfinity(b.PositionRadius.sqrMagnitude)
-                        && b.PositionRadius.w >= WaxFluidSimulation.BubbleMinimumRadius && b.PositionRadius.w <= WaxFluidSimulation.BubbleMaximumRadius,
+                        && IsValidBubbleRadius(b.PositionRadius.w),
                         "気泡の位置・大きさが不正です。");
             return bubbles;
         }
+
+        private static bool IsValidBubbleRadius(float radius) =>
+            (radius >= WaxFluidSimulation.BubbleMinimumRadius && radius <= WaxFluidSimulation.BubbleMaximumRadius)
+            || (radius >= WaxFluidSimulation.BubbleMegaMinimumRadius && radius <= WaxFluidSimulation.BubbleMegaMaximumRadius);
 
         private static int Born(WaxBubble[] bubbles)
         {

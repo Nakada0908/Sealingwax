@@ -13,6 +13,9 @@ float _BubbleStirringRate;
 float _BubblePouringRate;
 float _BubbleMinimumRadius;
 float _BubbleMaximumRadius;
+float _BubbleMegaChance;
+float _BubbleMegaMinimumRadius;
+float _BubbleMegaMaximumRadius;
 float _BubbleRiseSpeed;
 float _BubbleExposureSeconds;
 
@@ -49,6 +52,8 @@ bool TryEmitBubble(uint slot, out WaxBubble bubble)
     float probability = 1.0 - exp(-expected);
     if (BubbleRandom(key + 1u) >= probability) return false;
     float radius = lerp(_BubbleMinimumRadius, _BubbleMaximumRadius, BubbleRandom(key + 2u));
+    if (BubbleRandom(key + 6u) < _BubbleMegaChance)
+        radius = lerp(_BubbleMegaMinimumRadius, _BubbleMegaMaximumRadius, BubbleRandom(key + 7u));
     // 仮: 同じ粒子で同時発生しても中心が重なり続けないよう、衝突球の内側に小さく分散する。
     float3 offset = (float3(BubbleRandom(key + 3u), BubbleRandom(key + 4u), BubbleRandom(key + 5u)) - 0.5)
         * max(0.0, _Radius - radius);
