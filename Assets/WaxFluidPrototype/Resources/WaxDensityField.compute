@@ -29,9 +29,11 @@
 
 RWStructuredBuffer<float4> _FormingBalanceOutput;
 StructuredBuffer<float4> _FormingBalance;
-static const uint FormingColumnOffset = 3u; // Grid, volume balance, step proxy.
-static const float FormingShoulderRadius = 12.5;
+static const uint FormingColumnOffset = 3u; // Grid, volume balance, connection/shift diagnostics.
+static const float FormingShoulderRadius = 15.5;
 static const float FormingShoulderLimit = 0.5; // mm per column
+static const float FormingConnectionWidth = 2.5; // Connection band: Ω radius .. +2.5 mm (10 → 12.5 mm).
+static const float FormingRedistributionStart = 11.5; // Redistribution weight is zero inside this radius.
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -213,7 +215,7 @@ void FindBounds(uint lane : SV_GroupIndex)
         }
         if (_FormedPlane.w > 0.0)
         {
-            float radius = _FormedPlane.w;
+            float radius = max(_FormedPlane.w, FormingShoulderRadius);
             float top = _FormedPlane.y + abs(_FormedPlane.z) * radius + FormedDepthRange;
             lo = min(lo, float3(_FormedPlane.x - radius, FormedFloor, -radius) - _VoxelSize);
             hi = max(hi, float3(_FormedPlane.x + radius, top, radius) + FormingShoulderLimit + _VoxelSize);
@@ -1443,13 +1445,18 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             }
             if (connected)
             {
-                float u = saturate((radius - _FormedPlane.w) / (FormingShoulderRadius - _FormedPlane.w));
-                float w = u * u * (3.0 - 2.0 * u);
                 float plane = _FormedPlane.y + _FormedPlane.z * local.x;
-                float endWeight = u * (1.0 - u);
-                // Connection demand, downward capacity, and a weight with zero slope at both ends.
-                entry.yzw = float3((1.0 - w) * (plane - top), min(FormingShoulderLimit, top - FormedFloor),
-                    16.0 * endWeight * endWeight);
+                // Connection demand: roll from the formed plane P to the natural top H
+                // across the connection band only, with zero slope at both ends.
+                float connectionU = saturate((radius - _FormedPlane.w) / FormingConnectionWidth);
+                float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
+                // Redistribution weight: a separate, wider band further out, zero at
+                // both ends, so volume work never lifts the connection band.
+                float redistributionU = saturate((radius - FormingRedistributionStart)
+                    / (FormingShoulderRadius - FormingRedistributionStart));
+                float endWeight = redistributionU * (1.0 - redistributionU);
+                entry.yzw = float3((1.0 - connectionW) * (plane - top),
+                    min(FormingShoulderLimit, top - FormedFloor), 16.0 * endWeight * endWeight);
             }
         }
     }
@@ -1493,7 +1500,7 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
     // All lanes must read the totals before reusing shared memory for diagnostics.
     GroupMemoryBarrierWithGroupSync();
 
-    float4 diagnostics = 0.0; // Applied shoulder sum, maximum deviation, squared deviation sum, column count.
+    float4 diagnostics = 0.0; // Applied shoulder sum, max connection residual, max applied shift, column count.
     for (uint entryIndex = lane; entryIndex < count; entryIndex += 256)
     {
         float4 entry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
@@ -1503,9 +1510,9 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
             float connection = clamp(entry.y, -entry.z, FormingShoulderLimit);
             float available = removeVolume ? -(entry.z + connection) : FormingShoulderLimit - connection;
             shift = connection + available * entry.w * fraction;
-            float deviation = abs(shift - entry.y);
-            diagnostics.xzw += float3(shift, deviation * deviation, 1.0);
-            diagnostics.y = max(diagnostics.y, deviation);
+            diagnostics.xw += float2(shift, 1.0);
+            diagnostics.y = max(diagnostics.y, abs(connection - entry.y));
+            diagnostics.z = max(diagnostics.z, abs(shift));
         }
         _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, 0.0, 0.0, 0.0);
     }
@@ -1517,8 +1524,9 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
         {
             float4 current = formingTotals[lane];
             float4 other = formingTotals[lane + stride];
-            current.xzw += other.xzw;
+            current.xw += other.xw;
             current.y = max(current.y, other.y);
+            current.z = max(current.z, other.z);
             formingTotals[lane] = current;
         }
         GroupMemoryBarrierWithGroupSync();
@@ -1531,7 +1539,8 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
         float area = grid.w * grid.w;
         _FormingBalanceOutput[0] = float4(grid.xz, grid.w, size.x);
         _FormingBalanceOutput[1] = float4((delta + shoulder) * area, delta * area, shoulder * area, size.z);
-        _FormingBalanceOutput[2] = float4(result.y, sqrt(result.z / max(1.0, result.w)), result.w, 0.0);
+        // Connection residual max, applied shift max, participating column count.
+        _FormingBalanceOutput[2] = float4(result.y, result.z, result.w, 0.0);
     }
 }
 
