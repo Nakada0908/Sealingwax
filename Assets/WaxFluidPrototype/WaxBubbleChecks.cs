@@ -872,10 +872,8 @@ namespace Sealingwax.Prototype
 
         private static WaxBubble[] CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColors)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColors && fluid.ColorErrorUnits.IsZero,
-                "気泡の発生・移動・脱出・固化で質量または色の総量が変わりました。");
-            foreach (Vector3Int color in Colors(fluid))
-                Require(WaxParticleColor.IsValidUnits(color), "気泡の試験で色成分が範囲外です。");
+            RequireTotals(fluid, count, expectedColors, "気泡の発生・移動・脱出・固化で質量または色の総量が変わりました。");
+            RequireValidColors(Colors(fluid), "気泡の試験で色成分が範囲外です。");
             foreach (Vector4 p in Positions(fluid))
                 Require(!float.IsNaN(p.sqrMagnitude) && !float.IsInfinity(p.sqrMagnitude)
                     && p.y >= WaxFluidSimulation.ParticleRadius - 0.001f, "気泡の試験で非数または床抜けがあります。");

@@ -4,6 +4,7 @@
 Texture2D<float> _FormedHeightfield;
 SamplerState sampler_FormedHeightfield;
 float4 _FormedPlane; // offset X, base height, slope X, radius (zero when disabled).
+// Mirrors Size/Diameter/DepthRange/Pitch in WaxStampHeightfield.cs (C# source of truth).
 static const float FormedDiameter = 25.0;
 static const float FormedDepthRange = 2.0;
 static const float FormedPitch = FormedDiameter / 512.0;

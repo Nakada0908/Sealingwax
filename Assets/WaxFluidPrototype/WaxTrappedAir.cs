@@ -9,9 +9,7 @@ namespace Sealingwax.Prototype
     {
         // 仮: 格子の目安は既存の粒子間隔、深さは2層、長手方向の表示は5区画。
         internal const int DepthSamples = 2;
-        internal const int Sections = 5;
-        // 仮: 蝋の連続した表面を粒子間隔の0.91倍の球で近似（衝突半径とは別）。
-        internal const float WaxCoverageRadius = WaxFluidSimulation.Spacing * 0.91f;
+        internal const int Sections = 5; // Mirrors TrappedAirSectionCount in WaxFluid.compute.
         // 仮: 閉鎖時の空気は体積の半分まで圧縮され、天井側に残る。圧力計算は行わない。
         internal const float RemainingAirFraction = 0.5f;
 
@@ -23,6 +21,7 @@ namespace Sealingwax.Prototype
         internal WaxTrappedAir(float spacing = WaxFluidSimulation.Spacing)
         {
             this.spacing = spacing;
+            // 仮: 蝋の連続した表面を粒子間隔の0.91倍の球で近似（衝突半径とは別）。
             CoverageRadius = spacing * 0.91f;
             coverageHeads = new int[Mathf.CeilToInt(-2f * CoverageZOrigin / CoverageRadius) + 1];
         }

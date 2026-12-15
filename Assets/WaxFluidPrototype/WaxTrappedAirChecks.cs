@@ -163,6 +163,7 @@ namespace Sealingwax.Prototype
             Debug.Log(result);
         }
 
+        // 固定バッチ(1.5g)の分離検証とヘッド clearance 検査を持つため、本体は WaxCheckHelpers.RequireTotals へ移行しない。
         private static void CheckTotals(WaxFluidSimulation fluid, float? stampHeight = null)
         {
             WaxColorTotals totals = fluid.ReadColorTotals();
@@ -172,8 +173,7 @@ namespace Sealingwax.Prototype
                 "空気の試験でRGB各成分の総量が変わりました。");
             var colors = new Vector3Int[fluid.Count];
             fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
-            foreach (Vector3Int color in colors)
-                Require(WaxParticleColor.IsValidUnits(color), "空気の試験で色成分が範囲外です。");
+            RequireValidColors(colors, "空気の試験で色成分が範囲外です。");
             const float clearanceTolerance = 0.001f; // 既存チェックと同じ許容差 (mm)。
             const float radius = WaxFluidSimulation.ParticleRadius;
             const float headRadius = WaxFluidSimulation.StampRadius;

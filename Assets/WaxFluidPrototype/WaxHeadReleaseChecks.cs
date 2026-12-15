@@ -422,10 +422,8 @@ namespace Sealingwax.Prototype
 
         private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor)
         {
-            Require(fluid.Count == count && fluid.ReadColorTotals() == expectedColor && fluid.ColorErrorUnits.IsZero,
-                "離型で質量または色の総量が変わりました。");
-            foreach (Vector3Int color in Colors(fluid))
-                Require(WaxParticleColor.IsValidUnits(color), "離型後の色成分が範囲外です。");
+            RequireTotals(fluid, count, expectedColor, "離型で質量または色の総量が変わりました。");
+            RequireValidColors(Colors(fluid), "離型後の色成分が範囲外です。");
             // 仮の床位置の検証許容差は既存チェックと同じ0.001 mm。
             foreach (Vector4 point in Positions(fluid))
                 Require(!float.IsNaN(point.sqrMagnitude) && !float.IsInfinity(point.sqrMagnitude)

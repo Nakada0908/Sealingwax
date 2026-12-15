@@ -33,6 +33,7 @@ namespace Sealingwax.Prototype
             private void AddFormedStampPass(RenderGraph graph, BufferHandle grid, TextureHandle source,
                 TextureHandle destination, TextureHandle colorSource, TextureHandle colorDestination, WaxFormedStamp stamp)
             {
+                // Leading 3 elements correspond to FormingColumnOffset in Resources/WaxDensityField.compute.
                 formingBalance ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured,
                     3 + VolumeWidth * VolumeDepth, sizeof(float) * 4);
                 if (formingHeightfield?.externalTexture != stamp.Heightfield)

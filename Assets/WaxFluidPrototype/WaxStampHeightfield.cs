@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxStampHeightfield
     {
+        // Mirrored by FormedDiameter/FormedDepthRange/FormedPitch in Resources/WaxFormedStamp.hlsl and the * 2.0 (= DepthRange) literal in StampRecess of WaxFluid.compute.
         internal const int Size = 512;
         internal const float Diameter = WaxFluidSimulation.StampRadius * 2f;
         internal const float Radius = Diameter * 0.5f;
