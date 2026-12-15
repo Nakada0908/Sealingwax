@@ -201,6 +201,7 @@ namespace Sealingwax.Prototype
             const float cameraY = 32f;
             const float spacing = WaxFluidSimulation.Spacing;
             const float marginMm = 0.05f;
+            const float sunkenMarginMm = 0.15f;
             const float bubbleRadius = 0.50f;
 
             Require(SystemInfo.supportsAsyncGPUReadback
@@ -353,8 +354,49 @@ namespace Sealingwax.Prototype
                 Require(rimNotched,
                     $"外周気泡の輪郭欠け・低下を確認できません（inwardNotch={rimInwardNotch:F3}mm, heightDrop={rimHeightDrop:F3}mm, posHit={posHit}, negHit={negHit}）。");
 
+                // 3) 表面下に沈んだ固化気泡（天井が表面下 0.35mm）も表面投影で明確に凹む（底抜けしない）。
+                fluid.Bubbles.SetData(empty);
+                var sunkenXZ = new Vector2(-3f, 0f);
+                Require(SampleHeight(bareDepth, sunkenXZ, out float bareSunkenY),
+                    "基準円盤の沈降位置深度を取得できません。");
+                var sunkenBubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+                sunkenBubbles[0] = new WaxBubble
+                {
+                    PositionRadius = new Vector4(sunkenXZ.x, bareSunkenY - 0.35f - bubbleRadius, sunkenXZ.y, bubbleRadius),
+                    OffsetHost = new Vector4(0f, 0f, 0f, -1f),
+                    State = new Vector4(2f, 1f, 0f, 1f)
+                };
+                fluid.Bubbles.SetData(sunkenBubbles);
+                Vector2[] sunkenDepth = CaptureDepth();
+                Require(SampleHeight(sunkenDepth, sunkenXZ, out float sunkenCenterY) && sunkenCenterY > 0.35f,
+                    $"沈降気泡の削りで中央が底抜けまたは未描画です（sunkenCenterY={sunkenCenterY:F3}）。");
+
+                double sunkenAnnulusSum = 0.0;
+                int sunkenAnnulusCount = 0;
+                for (int py = 0; py < size; py++)
+                {
+                    float wz = (py + 0.5f) * stepMm - halfSize;
+                    if (Mathf.Abs(wz - sunkenXZ.y) > outerR) continue;
+                    for (int px = 0; px < size; px++)
+                    {
+                        float wx = (px + 0.5f) * stepMm - halfSize;
+                        float dist = Vector2.Distance(new Vector2(wx, wz), sunkenXZ);
+                        if (dist < innerR || dist > outerR) continue;
+                        float eye = sunkenDepth[py * size + px].x;
+                        if (eye <= 0f) continue;
+                        sunkenAnnulusSum += cameraY - eye;
+                        sunkenAnnulusCount++;
+                    }
+                }
+                Require(sunkenAnnulusCount > 0, "沈降気泡削り検証の周辺アニュラス標本が0件です。");
+                float sunkenAnnulusMeanY = (float)(sunkenAnnulusSum / sunkenAnnulusCount);
+                float sunkenDrop = sunkenAnnulusMeanY - sunkenCenterY;
+                Require(sunkenDrop >= sunkenMarginMm,
+                    $"沈降気泡直上の表面凹みが不足しています（drop={sunkenDrop:F3}mm < {sunkenMarginMm:F3}mm, center={sunkenCenterY:F3}, annulus={sunkenAnnulusMeanY:F3}）。");
+
                 Debug.Log($"[06-2] 気泡削り PASS: 中央凹み={pitDrop:F3}mm（基準≥{marginMm:F2}mm）, "
-                    + $"外周欠け={rimInwardNotch:F3}mm, 外周低下={rimHeightDrop:F3}mm");
+                    + $"外周欠け={rimInwardNotch:F3}mm, 外周低下={rimHeightDrop:F3}mm, "
+                    + $"沈降凹み={sunkenDrop:F3}mm（基準≥{sunkenMarginMm:F2}mm）");
                 fluid.Bubbles.SetData(empty);
             }
             finally
