@@ -114,6 +114,11 @@ namespace Sealingwax.Prototype
                     if (balance.HasValue)
                         Debug.Log(FormattableString.Invariant(
                             $"[{Tag}] {trial} 密度場の体積差 Ω={balance.Value.formed:F2} mm³ 肩={balance.Value.shoulder:F2} mm³ 残差={balance.Value.residual:F2} mm³ 接続残差最大={balance.Value.connectionResidual:F3} mm 最大シフト={balance.Value.maxShift:F3} mm"));
+                    if (sufficient)
+                    {
+                        var pressDepth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int pressSize);
+                        Debug.Log($"[{Tag}] {trial} 径方向プロファイル（押印直後） 上面高さ(mm) {FormatRadialProfile(pressDepth, pressSize)}");
+                    }
 
                     int waitSteps = 0;
                     fluid.ReadThermalSummary(measureHeadContact: true);
@@ -136,32 +141,7 @@ namespace Sealingwax.Prototype
                     {
                         // Radial profile of the released surface across the forming
                         // boundary, from the same depth capture used below.
-                        const int profileBins = 24; // r = 9.0 .. 15.0 mm in 0.25 mm bins.
-                        var profileSum = new double[profileBins];
-                        var profileCount = new int[profileBins];
-                        for (int py = 0; py < size; py++)
-                        for (int px = 0; px < size; px++)
-                        {
-                            float eye = depth[py * size + px].x;
-                            if (eye <= 0f || !float.IsFinite(eye)) continue;
-                            var point = new Vector2((px + 0.5f) / size - 0.5f, (py + 0.5f) / size - 0.5f)
-                                * (2f * ViewHalfHeight);
-                            float r = point.magnitude;
-                            if (r < 9f || r >= 15f) continue;
-                            int bin = Mathf.Min(profileBins - 1, (int)((r - 9f) / 0.25f));
-                            profileSum[bin] += CameraY - eye;
-                            profileCount[bin]++;
-                        }
-                        var profileText = new System.Text.StringBuilder();
-                        for (int bin = 0; bin < profileBins; bin++)
-                        {
-                            if (bin > 0) profileText.Append(' ');
-                            string value = profileCount[bin] > 0
-                                ? (profileSum[bin] / profileCount[bin]).ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
-                                : "-";
-                            profileText.Append(FormattableString.Invariant($"{9f + bin * 0.25f:F2}:{value}"));
-                        }
-                        Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {profileText}");
+                        Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {FormatRadialProfile(depth, size)}");
                     }
                     int points = 0, transferred = 0;
                     var errors = new List<float>();
@@ -216,6 +196,36 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(host);
                 UnityEngine.Object.DestroyImmediate(target);
             }
+        }
+
+        private static string FormatRadialProfile(Unity.Collections.NativeArray<Vector2> depth, int size)
+        {
+            const int profileBins = 24; // r = 9.0 .. 15.0 mm in 0.25 mm bins.
+            var profileSum = new double[profileBins];
+            var profileCount = new int[profileBins];
+            for (int py = 0; py < size; py++)
+            for (int px = 0; px < size; px++)
+            {
+                float eye = depth[py * size + px].x;
+                if (eye <= 0f || !float.IsFinite(eye)) continue;
+                var point = new Vector2((px + 0.5f) / size - 0.5f, (py + 0.5f) / size - 0.5f)
+                    * (2f * ViewHalfHeight);
+                float r = point.magnitude;
+                if (r < 9f || r >= 15f) continue;
+                int bin = Mathf.Min(profileBins - 1, (int)((r - 9f) / 0.25f));
+                profileSum[bin] += CameraY - eye;
+                profileCount[bin]++;
+            }
+            var profileText = new System.Text.StringBuilder();
+            for (int bin = 0; bin < profileBins; bin++)
+            {
+                if (bin > 0) profileText.Append(' ');
+                string value = profileCount[bin] > 0
+                    ? (profileSum[bin] / profileCount[bin]).ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                    : "-";
+                profileText.Append(FormattableString.Invariant($"{9f + bin * 0.25f:F2}:{value}"));
+            }
+            return profileText.ToString();
         }
     }
 }
