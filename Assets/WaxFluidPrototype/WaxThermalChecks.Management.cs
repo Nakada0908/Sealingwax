@@ -211,7 +211,7 @@ namespace Sealingwax.Prototype
             if (equal) Array.Fill(t, 80f);
             for (int i = 0; i < p.Length; i++)
             {
-                Require(fluid.TryAppendParticles(new[] { p[i] }, 1, new[] { 0 }, t[i]), "伝導検証粒子を追加できません。");
+                Require(fluid.TryAppendParticles(new[] { p[i] }, 1, new[] { WaxParticleColor.GoldUnits }, t[i]), "伝導検証粒子を追加できません。");
                 if (i == 3) fluid.EnsureSurfaceGrid();
             }
             fluid.EnsureSurfaceGrid();

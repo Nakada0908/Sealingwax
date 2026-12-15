@@ -590,7 +590,7 @@ namespace Sealingwax.Prototype
             Same(pouredPosition, captured.PositionRadius, "押印への切替で気泡の位置または大きさが変わりました。");
             Require(captured.Host == 0 && captured.Poured && fluid.BubbleSamples[43].Phase == 0,
                 "気泡の追従先の詰め直し、またはスプーン内の気泡の除外に失敗しました。");
-            CheckTotals(fluid, 1, 0);
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits));
             Steps(fluid, 120, true);
             fluid.Reset();
             Same(pouredPosition, Snapshot(fluid)[42].PositionRadius, "再実行で気泡を同じ初期状態に戻せません。");

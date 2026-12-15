@@ -1492,13 +1492,14 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             // A detached column beyond a gap must not take part in the volume exchange.
             float2 inward = -local / radius;
             bool connected = true;
+            int neighborTopVoxelY;
             [loop]
             for (float distance = grid.w * 0.5; distance <= radius - _FormedPlane.w + grid.w * 0.5;
                 distance += grid.w * 0.5)
             {
                 int2 neighbor = (int2)floor(float2(column) + 0.5 + inward * (distance / grid.w));
                 if (any(neighbor < 0) || any(neighbor >= (int2)size.xz)
-                    || FormingColumnTop(neighbor, size.y, grid, color) <= FormedFloor)
+                    || FormingColumnTop(neighbor, size.y, grid, neighborTopVoxelY) <= FormedFloor)
                 {
                     connected = false;
                     break;
