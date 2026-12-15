@@ -190,6 +190,8 @@ namespace Sealingwax.Prototype
                 beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
                 thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
                 fluid.Initialize(fluidShader);
+                snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
+                fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();

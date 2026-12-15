@@ -244,6 +244,8 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
+                        DrawStampHeadList();
+                        GUILayout.Space(4f);
                         DrawStampAmountControls();
                         DrawStampWorkControls();
                         DrawStampSettings();
@@ -267,6 +269,17 @@ namespace Sealingwax.Prototype
                     DrawSurfaceCoatingControls();
                     break;
             }
+        }
+
+        private void DrawStampHeadList()
+        {
+            DrawLabel("ヘッド");
+            if (DrawButton(fluid.StampMode == WaxStampMode.Product ? "雪の結晶（製品）（選択中）" : "雪の結晶（製品）"))
+                SelectStampMode(WaxStampMode.Product);
+            if (DrawButton(fluid.StampMode == WaxStampMode.Groove ? "直溝（選択中）" : "直溝"))
+                SelectStampMode(WaxStampMode.Groove);
+            if (DrawButton(fluid.StampMode == WaxStampMode.SnowflakeTest ? "雪の結晶テスト（検証用）（選択中）" : "雪の結晶テスト（検証用）"))
+                SelectStampMode(WaxStampMode.SnowflakeTest);
         }
 
         private void DrawStampAmountControls()
