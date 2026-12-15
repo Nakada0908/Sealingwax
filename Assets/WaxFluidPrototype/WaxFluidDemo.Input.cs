@@ -3,9 +3,10 @@ using UnityEngine.InputSystem;
 
 namespace Sealingwax.Prototype
 {
-    // Keyboard bindings for the same actions used by the GUI.
+    // Keyboard and pointer bindings for the demo.
     public sealed partial class WaxFluidDemo
     {
+        private const float MaxManualStirRadius = WaxFluidSimulation.SpoonRadius - WaxFluidSimulation.StirrerRadius;
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
@@ -131,6 +132,66 @@ namespace Sealingwax.Prototype
             if (increase ? spoonTiltDegrees >= MaxSpoonTiltDegrees : spoonTiltDegrees <= 0f) return;
             float angle = SpoonTiltDegreesPerSecond * Time.unscaledDeltaTime;
             AdjustSpoon(increase ? angle : -angle, 0f);
+        }
+
+        private void HandlePointer()
+        {
+            if (!meltingMode || closeView)
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                return;
+            }
+
+            Mouse mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.isPressed)
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                return;
+            }
+
+            Ray ray = demoCamera.ScreenPointToRay(mouse.position.ReadValue());
+            bool hasHit = meltingStage.TryProjectToStirrerPlane(ray, out Vector2 hit);
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                if (hasHit && hit.magnitude <= WaxFluidSimulation.SpoonRadius)
+                {
+                    manualStirring = true;
+                    manualStirTarget = Vector2.ClampMagnitude(hit, MaxManualStirRadius);
+                    manualStirVelocity = Vector3.zero;
+                }
+                else
+                {
+                    manualStirring = false;
+                    manualStirVelocity = Vector3.zero;
+                }
+                return;
+            }
+
+            if (!manualStirring)
+            {
+                return;
+            }
+
+            if (!hasHit)
+            {
+                manualStirVelocity = Vector3.zero;
+                return;
+            }
+
+            Vector2 nextTarget = Vector2.ClampMagnitude(hit, MaxManualStirRadius);
+            float deltaTime = Time.unscaledDeltaTime;
+            if (deltaTime > 0f)
+            {
+                Vector2 displacement = nextTarget - manualStirTarget;
+                manualStirVelocity = new Vector3(displacement.x / deltaTime, 0f, displacement.y / deltaTime);
+            }
+            else
+            {
+                manualStirVelocity = Vector3.zero;
+            }
+            manualStirTarget = nextTarget;
         }
     }
 }

@@ -107,6 +107,9 @@ namespace Sealingwax.Prototype
         private bool meltingMode;
         private bool stirring;
         private float stirringSpeed = DefaultStirringSpeed;
+        private bool manualStirring;
+        private Vector2 manualStirTarget;
+        private Vector3 manualStirVelocity;
         private float spoonTiltDegrees;
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;
@@ -193,6 +196,7 @@ namespace Sealingwax.Prototype
                 snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
                 fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
                 fluid.SetFurnace(SelectedFurnace);
+                fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
@@ -229,6 +233,7 @@ namespace Sealingwax.Prototype
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             HandleKeyboard();
+            HandlePointer();
             bool advanced = false;
             if (!paused)
             {
@@ -325,7 +330,14 @@ namespace Sealingwax.Prototype
             {
                 beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
                 fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
-                meltingStage.StepStirrer(stirring, stirringSpeed);
+                if (manualStirring)
+                {
+                    meltingStage.StepManualStirrer(manualStirTarget, manualStirVelocity);
+                }
+                else
+                {
+                    meltingStage.StepStirrer(stirring, stirringSpeed);
+                }
                 fluid.Step(false, RaisedStampHeight, 0f);
                 simulatedTime += WaxFluidSimulation.StepSeconds;
                 return;

@@ -34,6 +34,7 @@ namespace Sealingwax.Prototype
         private const float StirringOrbitRadius = 8f;
         private float stirringPhase;
         private Vector3 stirrerTip;
+        private bool stirrerMovedManually;
 
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
@@ -138,7 +139,36 @@ namespace Sealingwax.Prototype
         {
             stirringPhase = 0f;
             stirrerTip = StirrerTip(0f);
+            stirrerMovedManually = false;
             fluid.SetStirrer(false, stirrerTip, Vector3.zero);
+        }
+
+        internal bool TryProjectToStirrerPlane(Ray worldRay, out Vector2 localXZ)
+        {
+            Transform stage = root.transform;
+            Vector3 origin = stage.InverseTransformPoint(worldRay.origin);
+            Vector3 direction = stage.InverseTransformDirection(worldRay.direction);
+            if (Mathf.Abs(direction.y) <= 1e-6f)
+            {
+                localXZ = default;
+                return false;
+            }
+            float distance = (StirrerTipY(0f) - origin.y) / direction.y;
+            if (distance < 0f)
+            {
+                localXZ = default;
+                return false;
+            }
+            Vector3 hit = origin + direction * distance;
+            localXZ = new Vector2(hit.x, hit.z);
+            return true;
+        }
+
+        internal void StepManualStirrer(Vector2 localXZ, Vector3 localVelocity)
+        {
+            stirrerTip = new Vector3(localXZ.x, StirrerTipY(localXZ.magnitude), localXZ.y);
+            stirrerMovedManually = true;
+            fluid.SetStirrer(true, stirrerTip, new Vector3(localVelocity.x, 0f, localVelocity.z));
         }
 
         internal void StepStirrer(bool stirring, float speed)
@@ -148,12 +178,20 @@ namespace Sealingwax.Prototype
             {
                 stirringPhase = Mathf.Repeat(stirringPhase + speed * WaxFluidSimulation.StepSeconds, 2f * Mathf.PI);
                 stirrerTip = StirrerTip(stirringPhase);
+                if (stirrerMovedManually)
+                {
+                    // 手動操作から自動軌道へ戻る最初のステップは位置跳躍による速度スパイクを防ぐ。
+                    previous = stirrerTip;
+                    stirrerMovedManually = false;
+                }
             }
             fluid.SetStirrer(stirring, stirrerTip, (stirrerTip - previous) / WaxFluidSimulation.StepSeconds);
         }
 
+        private float StirrerTipY(float radius) => Floor(radius) + fluid.CollisionRadius;
+
         private Vector3 StirrerTip(float phase) => new(Mathf.Cos(phase) * StirringOrbitRadius,
-            Floor(StirringOrbitRadius) + fluid.CollisionRadius, Mathf.Sin(phase) * StirringOrbitRadius);
+            StirrerTipY(StirringOrbitRadius), Mathf.Sin(phase) * StirringOrbitRadius);
 
         // WaxDensityField.compute の FindBounds と同じ放物面の体積 V = πh² / (2k)。
         internal static float PoolSurfaceY(int contained, float spacing = WaxFluidSimulation.Spacing)

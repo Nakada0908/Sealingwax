@@ -356,6 +356,8 @@ namespace Sealingwax.Prototype
             beadMelting.Reset();
             stirring = false;
             stirringSpeed = DefaultStirringSpeed;
+            manualStirring = false;
+            manualStirVelocity = Vector3.zero;
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
             if (meltingMode)
