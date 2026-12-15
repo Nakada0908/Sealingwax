@@ -1209,13 +1209,13 @@ float RimHeightBasis(float4 harmonics, uint term)
 bool FitRimHeightModes()
 {
     float system[RimHeightBasisTerms][RimHeightFitColumns];
-    for (uint row = 0u; row < RimHeightBasisTerms; row++)
-    for (uint column = 0u; column < RimHeightFitColumns; column++)
+    for (uint buildRow = 0u; buildRow < RimHeightBasisTerms; buildRow++)
+    for (uint buildColumn = 0u; buildColumn < RimHeightFitColumns; buildColumn++)
     {
-        uint offset = (row * RimHeightFitColumns + column) * RimHeightLanesPerEntry;
+        uint offset = (buildRow * RimHeightFitColumns + buildColumn) * RimHeightLanesPerEntry;
         float sum = 0.0;
         for (uint i = 0u; i < RimHeightLanesPerEntry; i++) sum += rimHeightFitSums[offset + i];
-        system[row][column] = sum;
+        system[buildRow][buildColumn] = sum;
     }
 
     float support = system[0][0];
@@ -1226,19 +1226,19 @@ bool FitRimHeightModes()
     {
         float diagonal = system[pivot][pivot];
         if (diagonal <= 0.001 * support) return false;
-        for (uint row = pivot + 1u; row < RimHeightBasisTerms; row++)
+        for (uint elimRow = pivot + 1u; elimRow < RimHeightBasisTerms; elimRow++)
         {
-            float factor = system[row][pivot] / diagonal;
-            for (uint column = pivot + 1u; column < RimHeightFitColumns; column++)
-                system[row][column] -= factor * system[pivot][column];
+            float factor = system[elimRow][pivot] / diagonal;
+            for (uint elimColumn = pivot + 1u; elimColumn < RimHeightFitColumns; elimColumn++)
+                system[elimRow][elimColumn] -= factor * system[pivot][elimColumn];
         }
     }
-    for (int row = (int)RimHeightBasisTerms - 1; row >= 0; row--)
+    for (int backRow = (int)RimHeightBasisTerms - 1; backRow >= 0; backRow--)
     {
-        float value = system[row][RimHeightBasisTerms];
-        for (uint column = (uint)row + 1u; column < RimHeightBasisTerms; column++)
-            value -= system[row][column] * rimHeightFit[column];
-        rimHeightFit[row] = value / system[row][row];
+        float value = system[backRow][RimHeightBasisTerms];
+        for (uint backColumn = (uint)backRow + 1u; backColumn < RimHeightBasisTerms; backColumn++)
+            value -= system[backRow][backColumn] * rimHeightFit[backColumn];
+        rimHeightFit[backRow] = value / system[backRow][backRow];
     }
     return true;
 }
