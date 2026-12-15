@@ -192,7 +192,7 @@ namespace Sealingwax.Prototype
         private float PatternProtectionRadius => fluid.StampMode == WaxStampMode.Product
             ? WaxStampHeightfield.FormingRadius : WaxStampTestPattern.ProtectedRadius;
 
-        internal (float residual, float formed, float shoulder, float stepMax, float stepRms)?
+        internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift)?
             ReadFormingVolumeBalance() => pass?.ReadFormingVolumeBalance(fluid.FormedStamp);
 
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)

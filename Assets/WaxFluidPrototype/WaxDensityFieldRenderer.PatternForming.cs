@@ -92,8 +92,8 @@ namespace Sealingwax.Prototype
                 });
             }
 
-            // Read the saved volume balance (mm³) and step proxy (mm) only on demand.
-            internal (float residual, float formed, float shoulder, float stepMax, float stepRms)?
+            // Read the saved volume balance (mm³) and connection/shift diagnostics (mm) only on demand.
+            internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift)?
                 ReadFormingVolumeBalance(WaxFormedStamp stamp)
             {
                 if (stamp == null || !ReferenceEquals(measuredStamp, stamp)) return null;

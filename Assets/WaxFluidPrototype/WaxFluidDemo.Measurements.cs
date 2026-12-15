@@ -313,8 +313,8 @@ namespace Sealingwax.Prototype
             string formingInvalidator = fluid.PatternFormingOutcome == WaxPatternFormingOutcome.Invalidated
                 ? $" pattern_forming_invalidator={fluid.FormingInvalidator}" : "";
             string formingStep = densityRenderer.ReadFormingVolumeBalance() is { } balance
-                ? FormattableString.Invariant($" pattern_forming_step_max_mm={balance.stepMax:F3} pattern_forming_step_rms_mm={balance.stepRms:F3}")
-                : " pattern_forming_step_max_mm=n/a pattern_forming_step_rms_mm=n/a";
+                ? FormattableString.Invariant($" pattern_forming_connection_residual_mm={balance.connectionResidual:F3} pattern_forming_max_shift_mm={balance.maxShift:F3}")
+                : " pattern_forming_connection_residual_mm=n/a pattern_forming_max_shift_mm=n/a";
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"wax_kind={fluid.Kind} melting_c={fluid.MeltingTemperature:F1} solidification_c={fluid.SolidificationTemperature:F1} remelting_c={fluid.RemeltingTemperature:F1}\n")
