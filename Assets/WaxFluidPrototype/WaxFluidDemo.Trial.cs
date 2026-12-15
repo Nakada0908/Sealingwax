@@ -137,18 +137,27 @@ namespace Sealingwax.Prototype
 
         private void TogglePatternStamp()
         {
-            switch (fluid.StampMode)
+            WaxStampMode next = fluid.StampMode switch
             {
-                case WaxStampMode.Groove:
-                    fluid.SetStampMode(WaxStampMode.SnowflakeTest);
-                    break;
-                case WaxStampMode.SnowflakeTest:
-                    snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
-                    fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
-                    break;
-                default:
-                    fluid.SetStampMode(WaxStampMode.Groove);
-                    break;
+                WaxStampMode.Groove => WaxStampMode.SnowflakeTest,
+                WaxStampMode.SnowflakeTest => WaxStampMode.Product,
+                _ => WaxStampMode.Groove
+            };
+            SelectStampMode(next);
+        }
+
+        private void SelectStampMode(WaxStampMode mode)
+        {
+            if (mode == fluid.StampMode) return;
+
+            if (mode == WaxStampMode.Product)
+            {
+                snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
+                fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
+            }
+            else
+            {
+                fluid.SetStampMode(mode);
             }
             UpdateGrooveGuide();
             ResetTrial(usePresetAmount: fluid.IsTrappedAirTrial);
