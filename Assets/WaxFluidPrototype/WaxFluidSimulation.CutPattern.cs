@@ -71,7 +71,7 @@ namespace Sealingwax.Prototype
             IReadOnlyList<Vector3> missingCells)
         {
             if (spoonActive || Count == 0 || UsesPatternStamp) return null;
-            InvalidateFormedStamp();
+            InvalidateFormedStamp("切り出し");
             // ボタン操作時の同期読み戻し。ソルバーのバッファと気泡の追従先番号は書き換えない。
             var positions = new Vector4[Count];
             var colors = new int[Count];

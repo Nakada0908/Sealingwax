@@ -3,6 +3,8 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxPatternFormingOutcome { None, Formed, InsufficientWax, PressNotCompleted, Invalidated, NotApplicable }
+
     internal sealed class WaxFormedStamp
     {
         internal Texture2D Heightfield { get; }
@@ -43,20 +45,39 @@ namespace Sealingwax.Prototype
             && formedStamp.Heightfield == ActiveStampHead.Heightfield
             && formedStamp.HeightfieldRevision == formedStamp.Heightfield.updateCount ? formedStamp : null;
         internal WaxPatternFormingResult? PatternFormingResult { get; private set; }
+        internal WaxPatternFormingOutcome PatternFormingOutcome { get; private set; }
+        internal string FormingInvalidator { get; private set; }
         internal float ParticleVolume => ParticleSpacing * ParticleSpacing * ParticleSpacing;
 
-        internal void InvalidateFormedStamp() => formedStamp = null;
+        internal void InvalidateFormedStamp(string reason = "不明")
+        {
+            formedStamp = null;
+            if (PatternFormingResult.HasValue
+                && (PatternFormingOutcome == WaxPatternFormingOutcome.Formed || PatternFormingOutcome == WaxPatternFormingOutcome.InsufficientWax))
+            {
+                PatternFormingOutcome = WaxPatternFormingOutcome.Invalidated;
+                FormingInvalidator = reason;
+            }
+        }
 
         private void ResetPatternForming()
         {
-            InvalidateFormedStamp();
+            formedStamp = null;
             PatternFormingResult = null;
+            PatternFormingOutcome = WaxPatternFormingOutcome.None;
+            FormingInvalidator = null;
         }
 
         internal void InvalidateFormedPose(float slope, float offset)
         {
             if (formedStamp is { } stamp && (stamp.Plane.x != offset || stamp.Plane.z != slope))
-                InvalidateFormedStamp();
+                InvalidateFormedStamp("姿勢変更");
+        }
+
+        internal void RecordSkippedPatternForming(bool notApplicable)
+        {
+            if (!PatternFormingResult.HasValue)
+                PatternFormingOutcome = notApplicable ? WaxPatternFormingOutcome.NotApplicable : WaxPatternFormingOutcome.PressNotCompleted;
         }
 
         // Call at the ordinary press endpoint, after Step has applied the solid stop height.
@@ -64,7 +85,10 @@ namespace Sealingwax.Prototype
         {
             if (StampMode != WaxStampMode.Product || PatternFormingResult.HasValue || spoonActive
                 || DoublePressSource != null || !previousStampActive || wasReleasing || previousStampHeight != targetHeight)
+            {
+                RecordSkippedPatternForming(StampMode != WaxStampMode.Product || DoublePressSource != null);
                 return;
+            }
 
             const int size = WaxStampHeightfield.Size;
             const float radius = WaxStampHeightfield.FormingRadius;
@@ -117,6 +141,7 @@ namespace Sealingwax.Prototype
             float credit = Mathf.Min(volume, retainedSolid * ParticleVolume);
             var result = new WaxPatternFormingResult(volume - credit, liquid * ParticleVolume, credit);
             PatternFormingResult = result;
+            PatternFormingOutcome = result.Formed ? WaxPatternFormingOutcome.Formed : WaxPatternFormingOutcome.InsufficientWax;
             if (result.Formed) formedStamp = new WaxFormedStamp(texture, targetHeight, slope, offset);
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");
         }
