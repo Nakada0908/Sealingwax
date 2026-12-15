@@ -41,6 +41,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _PowderTint;
         float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (zero width disables the pattern).
         float4 _PenTint; // Ink RGB and squared stamp radius (negative enables the rim, zero disables all ink).
+        Texture2D<float> _PenHeightfield;
+        SamplerState sampler_PenHeightfield;
+        float _PenPatternMode; // 0 = groove strip, 1 = heightfield.
         float _PenRimWidth; // mm inside the footprint edge.
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), red fraction, bonded flag.
 
@@ -515,11 +518,26 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 float stampRadiusSquared = abs(_PenTint.w);
                 float height = worldHit.y - _PenTrace.y * localXZ.x;
                 float ink = 0.0;
-                if (abs(localXZ.x) < _PenTrace.w && distanceSquared < stampRadiusSquared && height >= _PenTrace.z)
+                [branch]
+                if (_PenPatternMode < 0.5)
                 {
-                    // The pen touches the crest, with reduced contact on sloping edges.
-                    float facing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
-                    ink = smoothstep(0.8, 0.95, facing);
+                    if (abs(localXZ.x) < _PenTrace.w && distanceSquared < stampRadiusSquared && height >= _PenTrace.z)
+                    {
+                        // The pen touches the crest, with reduced contact on sloping edges.
+                        float facing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
+                        ink = smoothstep(0.8, 0.95, facing);
+                    }
+                }
+                else if (_PenTrace.w > 0.0 && distanceSquared < stampRadiusSquared && height >= _PenTrace.z)
+                {
+                    const float PenPatternDepthThreshold = 0.05; // mm
+                    float penPatternDepth = _PenHeightfield.SampleLevel(sampler_PenHeightfield,
+                        localXZ / FormedDiameter + 0.5, 0) * FormedDepthRange;
+                    if (penPatternDepth >= PenPatternDepthThreshold)
+                    {
+                        float penFacing = (normal.y - _PenTrace.y * normal.x) * rsqrt(1.0 + _PenTrace.y * _PenTrace.y);
+                        ink = smoothstep(0.8, 0.95, penFacing);
+                    }
                 }
                 [branch]
                 if (ink <= 0.0 && _PenTint.w < 0.0 && normal.y > 0.0)

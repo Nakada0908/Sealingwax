@@ -36,6 +36,7 @@ namespace Sealingwax.Prototype
 
             var cameraObject = new GameObject("ペン検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
             var target = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            WaxStampHead generated = null;
             try
             {
                 var camera = cameraObject.GetComponent<Camera>();
@@ -87,10 +88,31 @@ namespace Sealingwax.Prototype
                 CheckTargets(targetBare, targetPattern, CaptureTarget(WaxPenTarget.Rim), CaptureTarget(WaxPenTarget.Both),
                     CaptureTarget(WaxPenTarget.None));
 
+                renderer.Pen = null;
+                var head = WaxStampHead.LoadSnowflake(out generated);
+                fluid.SetStampMode(WaxStampMode.Product, head);
+                float productStampHeight = LoadProductImprint(fluid, head);
+                var productBare = Capture();
+                var productPen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StampHeightfield,
+                    StampOffset, 0f, productStampHeight, WaxPenCoating.DefaultHeightTolerance, WaxPenTarget.Pattern,
+                    head.Heightfield, head.MaximumDepth);
+                var productPattern = CaptureProductTarget(WaxPenTarget.Pattern);
+                CheckProductTargets(head, productPen, productBare, productPattern,
+                    CaptureProductTarget(WaxPenTarget.Rim), CaptureProductTarget(WaxPenTarget.Both),
+                    CaptureProductTarget(WaxPenTarget.None));
+
                 (Vector4[] Color, Vector2[] Depth) CaptureTarget(WaxPenTarget penTarget)
                 {
                     renderer.Pen = WaxPenCoating.ReadImprint(fluid, pen.Color, pen.Pattern,
                         StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance, penTarget);
+                    return Capture();
+                }
+
+                (Vector4[] Color, Vector2[] Depth) CaptureProductTarget(WaxPenTarget penTarget)
+                {
+                    renderer.Pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StampHeightfield,
+                        StampOffset, 0f, productStampHeight, WaxPenCoating.DefaultHeightTolerance, penTarget,
+                        head.Heightfield, head.MaximumDepth);
                     return Capture();
                 }
 
@@ -102,11 +124,13 @@ namespace Sealingwax.Prototype
             }
             finally
             {
+                WaxStampHead.DestroyGenerated(generated);
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);
             }
             Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
             Debug.Log("09-6 ふち／柄／両方／なしの各設定で、選んだ対象にだけペンの色が付くことを確認しました。");
+            Debug.Log("09-6 柄ヘッド（雪の結晶）でも、選んだ対象にだけペンの色が付くことを確認しました。");
         }
 
         private static void LoadImprint(WaxFluidSimulation fluid, bool forTargets = false)
@@ -140,6 +164,36 @@ namespace Sealingwax.Prototype
                 "溝と欠けのある検証用の蝋を生成できません。");
             fluid.ReadThermalSummary();
             Require(fluid.CanReleaseHead, "検証用の蝋が固まっていません。");
+        }
+
+        private static float LoadProductImprint(WaxFluidSimulation fluid, WaxStampHead head)
+        {
+            const float spacing = WaxFluidSimulation.Spacing;
+            const float discRadius = 12f;
+            const float reliefThreshold = 0.30f;
+            const int landLayers = RaisedLayers - 3;
+            int reliefLayers = landLayers + Mathf.Max(1, Mathf.RoundToInt(head.MaximumDepth / spacing));
+            int halfColumns = Mathf.CeilToInt(discRadius / spacing);
+            var positions = new List<Vector4>();
+            for (int z = -halfColumns; z <= halfColumns; z++)
+            for (int x = -halfColumns; x <= halfColumns; x++)
+            {
+                var local = new Vector2(x * spacing, z * spacing);
+                if (local.sqrMagnitude > discRadius * discRadius) continue;
+                float depth = WaxStampHeightfield.Sample(head.Heightfield, local);
+                int layers = depth >= reliefThreshold ? reliefLayers : landLayers;
+                for (int y = 0; y < layers; y++)
+                    positions.Add(new Vector4(StampOffset + local.x, Bottom + y * spacing, local.y, 1f));
+            }
+            var colors = new int[positions.Count];
+            Array.Fill(colors, WaxParticleColor.Units);
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
+                "柄ヘッド検証用の蝋を生成できません。");
+            fluid.ReadThermalSummary();
+            Require(fluid.CanReleaseHead, "柄ヘッド検証用の蝋が固まっていません。");
+            float reliefTop = Bottom + (reliefLayers - 1) * spacing;
+            return reliefTop - head.MaximumDepth + fluid.CollisionRadius;
         }
 
         private static T[] ReadPixels<T>(RenderTexture texture) where T : struct
@@ -195,6 +249,68 @@ namespace Sealingwax.Prototype
             }
             Require(paintedIndent > 100 && paintedSide > 100,
                 $"ふちの描画を確認できません。くぼんだ青いふち {paintedIndent}／側面の青いふち {paintedSide}");
+        }
+
+        private static void CheckProductTargets(WaxStampHead head, WaxPenCoating pen,
+            (Vector4[] Color, Vector2[] Depth) bare, (Vector4[] Color, Vector2[] Depth) patternOnly,
+            (Vector4[] Color, Vector2[] Depth) rimOnly, (Vector4[] Color, Vector2[] Depth) both,
+            (Vector4[] Color, Vector2[] Depth) none)
+        {
+            const float pixelSize = 2f * HalfSize / Size;
+            const float stampRadius = WaxFluidSimulation.StampRadius;
+            const float depthTolerance = 0.02f;
+            const float patternDepthThreshold = 0.05f;
+            const float maxRimDistance = 2f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
+            float dilation = Mathf.Max(pixelSize, WaxStampHeightfield.Pitch);
+            int paintedPatternCount = 0;
+            int paintedRimCount = 0;
+            for (int z = 0; z < Size; z++)
+            for (int x = 0; x < Size; x++)
+            {
+                int index = z * Size + x;
+                var localXZ = new Vector2((x + 0.5f) * pixelSize - HalfSize, (z + 0.5f) * pixelSize - HalfSize);
+                float depth = bare.Depth[index].x;
+                bool hasWax = depth > 0f;
+                float height = CameraY - depth;
+                Vector4 bareColor = bare.Color[index];
+                bool paintedPattern = ColorChanged(bareColor, patternOnly.Color[index]);
+                bool paintedEdge = ColorChanged(bareColor, rimOnly.Color[index]);
+
+                if (paintedPattern)
+                {
+                    Require(hasWax && localXZ.magnitude < stampRadius
+                        && MaxSampledDepth(head.Heightfield, localXZ, dilation) >= patternDepthThreshold - 0.01f
+                        && height >= pen.MinimumHeight - depthTolerance,
+                        "柄ヘッドの「柄」で範囲外、または盛り上がっていない箇所にペンの色が付きました。");
+                    if (patternOnly.Color[index].z > patternOnly.Color[index].x + 0.15f)
+                        paintedPatternCount++;
+                }
+                Require(!paintedEdge || (hasWax && !paintedPattern
+                    && DistanceToWaxEdge(bare.Depth, x, z, pixelSize, maxRimDistance) <= maxRimDistance),
+                    "柄ヘッドの「ふち」でふちの外、または柄の凸部にペンの色が付きました。");
+                if (paintedEdge && rimOnly.Color[index].z > rimOnly.Color[index].x + 0.15f)
+                    paintedRimCount++;
+
+                Vector4 expectedBoth = paintedEdge ? rimOnly.Color[index] : patternOnly.Color[index];
+                Require(!ColorChanged(expectedBoth, both.Color[index]), "柄ヘッドの「両方」の描画がふちと柄を合わせた色と一致しません。");
+                Require(!ColorChanged(bareColor, none.Color[index]), "柄ヘッドの「なし」でペンの色が付きました。");
+                Require(Mathf.Abs(depth - patternOnly.Depth[index].x) < 0.001f
+                    && Mathf.Abs(depth - rimOnly.Depth[index].x) < 0.001f
+                    && Mathf.Abs(depth - both.Depth[index].x) < 0.001f
+                    && Mathf.Abs(depth - none.Depth[index].x) < 0.001f,
+                    "柄ヘッドで塗布対象を変えると蝋の表面深度が変わりました。");
+            }
+            Require(paintedPatternCount > 100 && paintedRimCount > 100,
+                $"柄ヘッドの描画を確認できません。青い柄 {paintedPatternCount}／青いふち {paintedRimCount}");
+        }
+
+        private static float MaxSampledDepth(Texture2D heightfield, Vector2 localXZ, float step)
+        {
+            float maximum = 0f;
+            for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++)
+                maximum = Mathf.Max(maximum, WaxStampHeightfield.Sample(heightfield, localXZ + new Vector2(dx * step, dz * step)));
+            return maximum;
         }
 
         private static float DistanceToWaxEdge(Vector2[] depth, int x, int z, float pixelSize, float maxDistance)
