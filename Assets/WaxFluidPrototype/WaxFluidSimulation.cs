@@ -35,6 +35,10 @@ namespace Sealingwax.Prototype
         internal const float SpoonRadius = 18f;
         internal const float SpoonBaseHeight = 4f;
         internal const float SpoonCurvature = 0.025f;
+        // 暫定: 注ぎ口（ローカル -X 側）の深さ (mm)、開始半径 (mm)、半角 (度)。
+        internal const float SpoonSpoutDepth = 2.0f;
+        internal const float SpoonSpoutStartRadius = 11.0f;
+        internal const float SpoonSpoutHalfAngleDegrees = 10.0f;
         private const float PourRimTargetX = 3f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         internal const float StirrerRadius = 3.5f;
@@ -414,10 +418,13 @@ namespace Sealingwax.Prototype
             float lift = SpoonRadius * Mathf.Sin(radians);
             // The main stream starts near 64° in 11-1. Ease into a fixed lip X at high
             // tilt, leaving room for the stream to travel left on its way to the tray.
-            // Particle center at the low rim, using the same contact surface as ProjectToContainer.
+            // Particle center at the low rim (spout lip at (-rimRadius, 0)), using the same contact surface as ProjectToContainer.
             float rimRadius = SpoonRadius - CollisionRadius;
+            float spoutT = Mathf.Clamp01((rimRadius - SpoonSpoutStartRadius) / (SpoonRadius - SpoonSpoutStartRadius));
+            float spoutNotch = SpoonSpoutDepth * spoutT * spoutT * (3f - 2f * spoutT);
             float rimHeight = SpoonCurvature * rimRadius * rimRadius
-                + CollisionRadius * Mathf.Sqrt(1f + 4f * SpoonCurvature * SpoonCurvature * rimRadius * rimRadius);
+                + CollisionRadius * Mathf.Sqrt(1f + 4f * SpoonCurvature * SpoonCurvature * rimRadius * rimRadius)
+                - spoutNotch;
             float rimX = (SpoonRadius - rimHeight) * Mathf.Sin(radians) - rimRadius * Mathf.Cos(radians);
             // Smooth positive part of (rimX - target), with matching slope at both ends.
             float approach = Mathf.Max(0f, rimX - PourRimTargetX + NeighborSupport);

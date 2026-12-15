@@ -145,6 +145,9 @@ int _SpoonActive;
 float _SpoonRadius;
 float _SpoonBaseHeight;
 float _SpoonCurvature;
+float _SpoonSpoutDepth;
+float _SpoonSpoutStartRadius;
+float _SpoonSpoutCosHalfAngle;
 float4x4 _SpoonToWorld;
 float4x4 _WorldToSpoon;
 float4x4 _SpoonMotion;
@@ -194,12 +197,43 @@ float3 DensityGradient(float3 offset, float distance)
     return _GradientNormalization * q * q * offset / max(distance, 0.0001);
 }
 
+float SpoonSpoutNotch(float2 xz)
+{
+    float r = length(xz);
+    if (r <= _SpoonSpoutStartRadius || _SpoonSpoutDepth <= 0.0) return 0.0;
+    float alignment = -xz.x / r;
+    if (alignment <= _SpoonSpoutCosHalfAngle) return 0.0;
+    float radialRamp = smoothstep(_SpoonSpoutStartRadius, _SpoonRadius, r);
+    float angularRamp = smoothstep(_SpoonSpoutCosHalfAngle, 1.0, alignment);
+    return _SpoonSpoutDepth * radialRamp * angularRamp;
+}
+
+float2 SpoonSpoutNotchGradient(float2 xz)
+{
+    float r = length(xz);
+    if (r <= _SpoonSpoutStartRadius || _SpoonSpoutDepth <= 0.0) return 0.0;
+    float2 dir = xz / r;
+    float alignment = -dir.x;
+    if (alignment <= _SpoonSpoutCosHalfAngle) return 0.0;
+    float invRadialSpan = 1.0 / (_SpoonRadius - _SpoonSpoutStartRadius);
+    float u = saturate((r - _SpoonSpoutStartRadius) * invRadialSpan);
+    float radialRamp = u * u * (3.0 - 2.0 * u);
+    float2 dRadialRamp = (6.0 * u * (1.0 - u) * invRadialSpan) * dir;
+    float invAngularSpan = 1.0 / (1.0 - _SpoonSpoutCosHalfAngle);
+    float v = saturate((alignment - _SpoonSpoutCosHalfAngle) * invAngularSpan);
+    float angularRamp = v * v * (3.0 - 2.0 * v);
+    float2 dAlignment = (float2(-1.0, 0.0) - alignment * dir) / r;
+    float2 dAngularRamp = (6.0 * v * (1.0 - v) * invAngularSpan) * dAlignment;
+    return _SpoonSpoutDepth * (angularRamp * dRadialRamp + radialRamp * dAngularRamp);
+}
+
 float SpoonFloor(float2 xz)
 {
     float r2 = dot(xz, xz);
     // Offset the inner surface by the particle radius, including the slope of the bowl.
     return _SpoonBaseHeight + _SpoonCurvature * r2
-        + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2);
+        + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2)
+        - SpoonSpoutNotch(xz);
 }
 
 float3 SpoonContactNormal(float2 xz)
@@ -207,6 +241,7 @@ float3 SpoonContactNormal(float2 xz)
     float2 slope = 2.0 * _SpoonCurvature * xz;
     // Differentiate the same radius-offset surface used for particle contact.
     slope *= 1.0 + 2.0 * _Radius * _SpoonCurvature * rsqrt(1.0 + dot(slope, slope));
+    slope -= SpoonSpoutNotchGradient(xz);
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
@@ -303,9 +338,9 @@ float4 ProjectToContainer(uint id, float4 particle)
         float radius = length(local.xz);
         float limit = _SpoonRadius - _Radius;
         float2 edge = local.xz * min(1.0, limit / max(radius, 0.0001));
-        if (_PourEnabled && radius > limit && local.x < 0.0)
+        if (_PourEnabled && radius > limit && dot(local.xz / radius, float2(-1.0, 0.0)) >= _SpoonSpoutCosHalfAngle)
         {
-            // The particle reaches the lowered rim along the bowl, then falls under world gravity.
+            // The particle reaches the lowered rim along the spout, then falls under world gravity.
             local.y = max(local.y, SpoonFloor(edge));
             particle.w = 1.0;
         }
