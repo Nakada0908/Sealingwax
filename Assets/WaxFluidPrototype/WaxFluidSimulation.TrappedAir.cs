@@ -111,7 +111,7 @@ namespace Sealingwax.Prototype
             // 仮: 封止と押し込みだけを比較する制御配置。6層で5,000粒子＝1.5g。
             // 蝋を落とす待ち時間で冷やさず、溝全長を覆った状態から既存PBFで押す。
             var points = new Vector4[BatchParticleCount];
-            var colors = new int[points.Length];
+            var colors = new Vector3Int[points.Length];
             int i = 0;
             int layers = FineParticles ? 9 : 6;
             int length = FineParticles ? 60 : 40;
@@ -123,7 +123,7 @@ namespace Sealingwax.Prototype
                 // Omit only the outermost positions in the top layer to keep the groove covered.
                 if (!FineParticles && y == 5 && (z == 0 || z == 39) && x != 10) continue;
                 points[i] = new Vector4((x - (width - 1) * 0.5f) * ParticleSpacing, CollisionRadius + y * ParticleSpacing, (z - (length - 1) * 0.5f) * ParticleSpacing, 1f);
-                colors[i] = i < PortionsPerBead * 2 ? WaxParticleColor.Units : 0;
+                colors[i] = i < PortionsPerBead * 2 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
                 i++;
             }
             if (!TryAppendParticles(points, points.Length, colors, WaxThermalModel.InitialWaxTemperature) || !CapturePouredWax())
