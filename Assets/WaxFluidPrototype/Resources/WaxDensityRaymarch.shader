@@ -32,6 +32,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _WaxGloss;
         float _WaxRim;
         float _WaxRelief;
+        float _FormedEdgeSmoothing;
         float _GlitterBrightness;
         float _GlitterReferenceInverse;
         float _GlitterTransmissionDepth;
@@ -350,6 +351,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
                 ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
                     - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
+            bool smoothFormedEdge = exactFormedHit && _FormedEdgeSmoothing > 0.0;
+            float3 smoothedOutward = outward;
             [branch]
             if (exactFormedHit)
             {
@@ -363,9 +366,25 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float dz = FormedTop(local - float2(0.0, Tap)) - FormedTop(local + float2(0.0, Tap));
                     outward = float3(dx, FormedPitch, dz);
                 }
+                [branch]
+                if (smoothFormedEdge)
+                {
+                    float tap = FormedPitch * clamp(_FormedEdgeSmoothing, 0.5, 1.5);
+                    float smoothInterior = _FormedPlane.w - tap;
+                    if (dot(local, local) < smoothInterior * smoothInterior && world.y > FormedFloor + tap)
+                    {
+                        float dx = FormedTop(local - float2(tap, 0.0)) - FormedTop(local + float2(tap, 0.0));
+                        float dz = FormedTop(local - float2(0.0, tap)) - FormedTop(local + float2(0.0, tap));
+                        smoothedOutward = float3(dx, 2.0 * tap, dz);
+                    }
+                }
             }
             float3 view = -direction;
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
+            // Keep the original normal for thin-sheet depth and color sampling.
+            float3 shadingNormal = normal;
+            if (smoothFormedEdge)
+                shadingNormal = dot(smoothedOutward, smoothedOutward) > 1e-8 ? normalize(smoothedOutward) : view;
             float sheetDepth = 0.0;
             bool cap = false;
             [branch]
@@ -382,7 +401,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
             }
             float3 worldHit = grid.xyz + hit * grid.w;
-            float3 lightingNormal = sheetDepth > 0.0 ? normal : WaxLightingNormal(worldHit, normal, grid.w);
+            float3 lightingNormal = sheetDepth > 0.0 ? shadingNormal : WaxLightingNormal(worldHit, shadingNormal, grid.w);
 
             // Match the existing composite's raking light and studio reflections.
             const float3 light = normalize(float3(-0.84, 0.44, -0.31));
@@ -398,7 +417,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 streak *= 1.0 - 0.78 * matte;
                 softReflection *= 1.0 - 0.28 * matte;
             }
-            float grazing = 1.0 - saturate(dot(normal, view));
+            float grazing = 1.0 - saturate(dot(shadingNormal, view));
             float fresnel = grazing * grazing * (0.7 + _WaxRim);
             float reliefLight = 0.43 + 0.57 * diffuse;
             float relief = lerp(0.78, saturate(0.78 + 1.25 * (reliefLight - 0.78)), _WaxRelief);
@@ -451,7 +470,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 GlitterLighting lighting;
                 lighting.view = view;
-                lighting.normal = normal;
+                lighting.normal = shadingNormal;
                 lighting.keyHalf = normalize(view + light);
                 lighting.fillHalf = normalize(view + fill);
                 float hue = saturate(2.0 * grazing) * _GlitterAuroraShift;

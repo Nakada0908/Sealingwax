@@ -19,6 +19,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> pressedSurfacePolishText = new();
         private readonly PanelText<float> outlineSmoothingStrengthText = new();
         private readonly PanelText<float> rimHeightSmoothingStrengthText = new();
+        private readonly PanelText<float> formedEdgeSmoothingStrengthText = new();
 
         private void DrawCloseViewControls()
         {
@@ -90,6 +91,7 @@ namespace Sealingwax.Prototype
             float pressedSurfacePolish = densityRenderer.PressedSurfacePolish;
             float outlineSmoothingStrength = densityRenderer.OutlineSmoothingStrength;
             float rimHeightSmoothingStrength = densityRenderer.RimHeightSmoothingStrength;
+            float formedEdgeSmoothingStrength = densityRenderer.FormedEdgeSmoothingStrength;
 
             GUILayout.BeginHorizontal();
             DrawLabel(densityThresholdText.Get(threshold, static v => $"密度しきい値 {v:F2}"));
@@ -144,6 +146,9 @@ namespace Sealingwax.Prototype
                 rimHeightSmoothingStrength = DrawTuningSlider(rimHeightSmoothingStrengthText.Get(rimHeightSmoothingStrength,
                     static v => $"ふち高さの平滑化（仮） {v:F2}"), rimHeightSmoothingStrength, 0f,
                     WaxDensityFieldRenderer.MaxRimHeightSmoothingStrength);
+                formedEdgeSmoothingStrength = DrawTuningSlider(formedEdgeSmoothingStrengthText.Get(formedEdgeSmoothingStrength,
+                    static v => $"柄の縁の滑らかさ（仮） {v:F2}"), formedEdgeSmoothingStrength, 0f,
+                    WaxDensityFieldRenderer.MaxFormedEdgeSmoothingStrength);
             }
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
@@ -156,7 +161,8 @@ namespace Sealingwax.Prototype
                 && colorCutoff == densityRenderer.ColorCutoff
                 && pressedSurfacePolish == densityRenderer.PressedSurfacePolish
                 && outlineSmoothingStrength == densityRenderer.OutlineSmoothingStrength
-                && rimHeightSmoothingStrength == densityRenderer.RimHeightSmoothingStrength) return;
+                && rimHeightSmoothingStrength == densityRenderer.RimHeightSmoothingStrength
+                && formedEdgeSmoothingStrength == densityRenderer.FormedEdgeSmoothingStrength) return;
             densityRenderer.DensityThreshold = threshold;
             densityRenderer.RaymarchSteps = steps;
             densityRenderer.BlurRadius = radius;
@@ -179,6 +185,11 @@ namespace Sealingwax.Prototype
             {
                 densityRenderer.RimHeightSmoothingStrength = rimHeightSmoothingStrength;
                 WaxDensityFieldRenderer.SaveRimHeightSmoothingStrength(rimHeightSmoothingStrength);
+            }
+            if (formedEdgeSmoothingStrength != densityRenderer.FormedEdgeSmoothingStrength)
+            {
+                densityRenderer.FormedEdgeSmoothingStrength = formedEdgeSmoothingStrength;
+                WaxDensityFieldRenderer.SaveFormedEdgeSmoothingStrength(formedEdgeSmoothingStrength);
             }
             ResetMeasurements();
         }
