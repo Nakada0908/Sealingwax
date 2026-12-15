@@ -70,7 +70,8 @@ namespace Sealingwax.Prototype
         internal WaxCutResult CutPattern(WaxCutPattern pattern, float centerX, float grooveWidth,
             IReadOnlyList<Vector3> missingCells)
         {
-            if (spoonActive || Count == 0) return null;
+            if (spoonActive || Count == 0 || UsesPatternStamp) return null;
+            InvalidateFormedStamp();
             // ボタン操作時の同期読み戻し。ソルバーのバッファと気泡の追従先番号は書き換えない。
             var positions = new Vector4[Count];
             var colors = new int[Count];

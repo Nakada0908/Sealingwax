@@ -1,0 +1,23 @@
+#ifndef WAX_FORMED_STAMP_INCLUDED
+#define WAX_FORMED_STAMP_INCLUDED
+
+Texture2D<float> _FormedHeightfield;
+SamplerState sampler_FormedHeightfield;
+float4 _FormedPlane; // offset X, base height, slope X, radius (zero when disabled).
+static const float FormedDiameter = 25.0;
+static const float FormedDepthRange = 2.0;
+static const float FormedPitch = FormedDiameter / 512.0;
+static const float FormedFloor = 0.0;
+
+float2 FormedLocal(float2 worldXZ)
+{
+    return worldXZ - float2(_FormedPlane.x, 0.0);
+}
+
+float FormedTop(float2 local)
+{
+    float depth = _FormedHeightfield.SampleLevel(sampler_FormedHeightfield, local / FormedDiameter + 0.5, 0);
+    return _FormedPlane.y + _FormedPlane.z * local.x + FormedDepthRange * depth;
+}
+
+#endif

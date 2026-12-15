@@ -122,9 +122,31 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private WaxStampHead snowflakeHead;
+        private WaxStampHead generatedSnowflakeHead;
+
+        private string StampPatternName => fluid.StampMode switch
+        {
+            WaxStampMode.SnowflakeTest => "雪の結晶テスト",
+            WaxStampMode.Product => $"{fluid.ActiveStampHead.DisplayName}（製品）",
+            _ => "直溝"
+        };
+
         private void TogglePatternStamp()
         {
-            fluid.SetPatternStamp(!fluid.UsesPatternStamp);
+            switch (fluid.StampMode)
+            {
+                case WaxStampMode.Groove:
+                    fluid.SetStampMode(WaxStampMode.SnowflakeTest);
+                    break;
+                case WaxStampMode.SnowflakeTest:
+                    snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
+                    fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
+                    break;
+                default:
+                    fluid.SetStampMode(WaxStampMode.Groove);
+                    break;
+            }
             UpdateGrooveGuide();
             ResetTrial(usePresetAmount: fluid.IsTrappedAirTrial);
         }
@@ -173,7 +195,9 @@ namespace Sealingwax.Prototype
         private void AdjustStampTilt(float changeDegrees)
         {
             if (DoublePressActive) return;
-            stampTiltDegrees = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
+            float adjusted = Mathf.Clamp(stampTiltDegrees + changeDegrees, -MaxStampTiltDegrees, MaxStampTiltDegrees);
+            if (adjusted != stampTiltDegrees) fluid.InvalidateFormedStamp();
+            stampTiltDegrees = adjusted;
             ResetMeasurements();
         }
 
@@ -200,6 +224,7 @@ namespace Sealingwax.Prototype
             }
             float adjusted = Mathf.Clamp(stampOffset + change, minimum, maximum);
             if (adjusted == stampOffset) return;
+            fluid.InvalidateFormedStamp();
             stampOffset = adjusted;
             if (closeView) PositionCamera();
             ResetMeasurements();

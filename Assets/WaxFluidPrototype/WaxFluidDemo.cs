@@ -232,9 +232,16 @@ namespace Sealingwax.Prototype
                 accumulator = Mathf.Min(accumulator + Time.unscaledDeltaTime, MaxStepsPerFrame * WaxFluidSimulation.StepSeconds);
                 while (!paused && accumulator >= WaxFluidSimulation.StepSeconds)
                 {
+                    bool hadFormedStamp = fluid.FormedStamp != null;
                     Advance();
                     advanced = true;
                     accumulator -= WaxFluidSimulation.StepSeconds;
+                    // Render the endpoint volume before any subsequent step changes the shoulder.
+                    if (!hadFormedStamp && fluid.FormedStamp != null && densityRenderer.Error == null)
+                    {
+                        surfaceMode = useDensityRaymarch = true;
+                        break;
+                    }
                 }
                 if (paused)
                 {
@@ -346,7 +353,11 @@ namespace Sealingwax.Prototype
                 }
             }
             if (!pressed || blockedBySolid || stampHeight > minimumStampHeight) return;
-            if (fullPressAt < 0f) fullPressAt = simulatedTime;
+            if (fullPressAt < 0f)
+            {
+                fullPressAt = simulatedTime;
+                if (!DoublePressActive && cutResult == null) fluid.EvaluateProductForming(minimumStampHeight);
+            }
             if (captureAtFullPress)
             {
                 // Record the full-press endpoint before the next simulation step.

@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
 {
     internal sealed partial class WaxDensityFieldRenderer
     {
-        private sealed class DensityPass : ScriptableRenderPass
+        private sealed partial class DensityPass : ScriptableRenderPass
         {
             private const int VolumeWidth = 128;
             private const int VolumeHeight = 96;
@@ -181,6 +181,9 @@ namespace Sealingwax.Prototype
                 spoonShape = new Vector4(WaxFluidSimulation.SpoonCurvature, spacing * spacing * spacing,
                     SpoonMeniscusWidth, 1f / fluid.BatchParticleCount);
                 spoonContact = new Vector4(WaxFluidSimulation.SpoonRadius, fluid.CollisionRadius, SplatRadius, WaxFluidSimulation.SpoonBaseHeight);
+                measureFormingKernel = compute.FindKernel("MeasureFormingColumns");
+                balanceFormingKernel = compute.FindKernel("AllocateFormingShoulder");
+                applyFormingKernel = compute.FindKernel("ApplyFormedStamp");
                 boundsKernel = compute.FindKernel("FindBounds");
                 clearKernel = compute.FindKernel("ClearVolume");
                 splatKernel = compute.FindKernel("SplatParticles");
@@ -323,6 +326,7 @@ namespace Sealingwax.Prototype
 
             private sealed class FieldData
             {
+                internal Vector4 FormedPlane;
                 internal ComputeShader Compute;
                 internal int Kernel;
                 internal int ClearKernel;
@@ -439,6 +443,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Volume;
                 internal TextureHandle GlitterVolume;
                 internal int ShaderPass;
+                internal WaxFormedStamp FormedStamp;
             }
 
             private sealed class OutlineData
@@ -494,6 +499,7 @@ namespace Sealingwax.Prototype
                 {
                     data.Compute = compute;
                     data.Kernel = boundsKernel;
+                    data.FormedPlane = FormedStamp?.Plane ?? Vector4.zero;
                     data.Count = ParticleCount;
                     data.BlurRadius = blurRadius;
                     data.BaseVoxelSize = BaseVoxelSize;
@@ -511,6 +517,7 @@ namespace Sealingwax.Prototype
                     {
                         var cmd = context.cmd;
                         cmd.SetComputeIntParam(field.Compute, Id.ParticleCount, field.Count);
+                        cmd.SetComputeVectorParam(field.Compute, FormedPlaneId, field.FormedPlane);
                         cmd.SetComputeVectorParam(field.Compute, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                         cmd.SetComputeFloatParam(field.Compute, Id.VoxelSize, field.BaseVoxelSize);
                         cmd.SetComputeFloatParam(field.Compute, Id.SplatRadius, field.SplatRadius);
@@ -657,6 +664,13 @@ namespace Sealingwax.Prototype
                     volume = scratch;
                 }
 
+                if (FormedStamp != null)
+                {
+                    var destination = graph.CreateTexture(VolumeDesc("Wax product stamp density", VolumeFormat, FilterMode.Bilinear));
+                    AddFormedStampPass(graph, grid, volume, destination, FormedStamp);
+                    volume = destination;
+                }
+
                 var resources = frameData.Get<UniversalResourceData>();
 #if UNITY_EDITOR
                 TextureHandle capture = default;
@@ -686,6 +700,7 @@ namespace Sealingwax.Prototype
                     // Supply a valid texture to the shader when its glitter branch is disabled.
                     data.GlitterVolume = hasGlitter ? glitterVolume : volume;
                     data.ShaderPass = 0;
+                    data.FormedStamp = FormedStamp;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
@@ -701,6 +716,8 @@ namespace Sealingwax.Prototype
 #endif
                     builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) =>
                     {
+                        draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
+                        draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
                         draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
                         draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
                         draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);

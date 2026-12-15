@@ -175,10 +175,15 @@ namespace Sealingwax.Prototype
             spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
         }
 
+        private float PatternProtectionRadius => fluid.StampMode == WaxStampMode.Product
+            ? WaxStampHeightfield.FormingRadius : WaxStampTestPattern.ProtectedRadius;
+
+        internal Vector4? ReadFormingVolumeBalance() => pass?.ReadFormingVolumeBalance(fluid.FormedStamp);
+
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
             pressedSurfaceActive = height.HasValue;
-            float protection = fluid.UsesPatternStamp ? -WaxStampTestPattern.ProtectedRadius : 0.5f * grooveWidth;
+            float protection = fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * grooveWidth;
             pressedSurface = height.HasValue
                 ? new Vector4(offset, height.Value, Mathf.Tan(tilt), protection)
                 : Vector4.zero;
@@ -216,6 +221,7 @@ namespace Sealingwax.Prototype
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (count == 0) return;
 
+            pass.FormedStamp = showingCutParticles ? null : fluid.FormedStamp;
             pass.ParticleCount = count;
             pass.SetDetails(showingCutParticles ? default : Details);
             bool matte = UseMatteRim && !showingCutParticles;
@@ -247,7 +253,7 @@ namespace Sealingwax.Prototype
                 * Mathf.Clamp(RimHeightSmoothingStrength, 0f, MaxRimHeightSmoothingStrength);
             // The 09-9 override runs without a pressed plane, but still has the fixture's groove.
             pass.RimHeightGrooveHalfWidth = pressedSurfaceActive ? pressedSurface.w
-                : fluid.UsesPatternStamp ? -WaxStampTestPattern.ProtectedRadius : 0.5f * fluid.GrooveWidth;
+                : fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * fluid.GrooveWidth;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -268,6 +274,7 @@ namespace Sealingwax.Prototype
             pass?.CapturedDepth?.Release();
             pass?.CapturedGrid?.Dispose();
 #endif
+            pass?.ReleaseFormingResources();
             CoreUtils.Destroy(material);
         }
     }

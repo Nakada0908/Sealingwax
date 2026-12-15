@@ -21,6 +21,16 @@
 #pragma kernel ApplyOutlineWarp
 #pragma kernel MeasureRimHeights
 #pragma kernel ApplyRimHeightWarp
+#pragma kernel MeasureFormingColumns
+#pragma kernel AllocateFormingShoulder
+#pragma kernel ApplyFormedStamp
+
+#include "WaxFormedStamp.hlsl"
+
+RWStructuredBuffer<float4> _FormingBalanceOutput;
+StructuredBuffer<float4> _FormingBalance;
+static const float FormingShoulderRadius = 12.5;
+static const float FormingShoulderLimit = 0.5; // mm per column
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -199,6 +209,13 @@ void FindBounds(uint lane : SV_GroupIndex)
             float radius = sqrt(level / _SpoonShape.x);
             lo = min(lo, _SpoonFloor.xyz - float3(radius, 0.0, radius) - support);
             hi = max(hi, _SpoonFloor.xyz + float3(radius, level, radius) + support);
+        }
+        if (_FormedPlane.w > 0.0)
+        {
+            float radius = _FormedPlane.w;
+            float top = _FormedPlane.y + abs(_FormedPlane.z) * radius + FormedDepthRange;
+            lo = min(lo, float3(_FormedPlane.x - radius, FormedFloor, -radius) - _VoxelSize);
+            hi = max(hi, float3(_FormedPlane.x + radius, top, radius) + FormingShoulderLimit + _VoxelSize);
         }
         // The extra cell on each side covers fractional blur taps while keeping a zero border.
         float padding = spread > 0.0 ? 2.0 : 1.0;
@@ -1344,4 +1361,187 @@ void ApplyRimHeightWarp(uint3 voxel : SV_DispatchThreadID)
         }
     }
     _WaxDensityVolume[voxel] = field;
+}
+
+// Follow the floor-connected interval of the final iso-surface just before forming.
+float FormingColumnTop(uint2 column, uint height, float4 grid, out float2 color)
+{
+    color = 0.0;
+    float lastDensity = 0.0;
+    bool hasWax = false;
+    int first = max(0, (int)ceil((FormedFloor - grid.y) / grid.w - 0.5));
+    [loop]
+    for (int y = first; y < (int)height; y++)
+    {
+        float4 field = _BlurInput.Load(int4(column.x, y, column.y, 0));
+        float center = grid.y + (y + 0.5) * grid.w;
+        if (field.r >= _DensityThreshold)
+        {
+            color = field.gb;
+            lastDensity = field.r;
+            hasWax = true;
+        }
+        else if (hasWax)
+        {
+            float lift = saturate((lastDensity - _DensityThreshold) / max(1e-5, lastDensity - field.r));
+            return max(FormedFloor, center + (lift - 1.0) * grid.w);
+        }
+        else if (center >= FormedFloor + grid.w)
+            break; // Skip airborne droplets and gaps above the base layer.
+    }
+    return FormedFloor;
+}
+
+[numthreads(8, 8, 1)]
+void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+    float4 grid = _WaxGrid[0];
+    float2 local = FormedLocal(grid.xz + (column + 0.5) * grid.w);
+    float radius = length(local);
+    float4 entry = 0.0;
+    if (radius < FormingShoulderRadius)
+    {
+        float2 color;
+        float top = FormingColumnTop(column, size.y, grid, color);
+        if (radius < _FormedPlane.w)
+        {
+            // Integrate sub-samples in this coarse column. A single center tap
+            // alone can miss a fine branch when estimating the volume to move.
+            const uint Samples = 8u;
+            float target = 0.0;
+            [loop]
+            for (uint z = 0; z < Samples; z++)
+            [loop]
+            for (uint x = 0; x < Samples; x++)
+            {
+                float2 sub = (float2(x, z) + 0.5) / Samples - 0.5;
+                target += max(FormedFloor, FormedTop(local + sub * grid.w));
+            }
+            entry.x = target / (Samples * Samples) - top;
+        }
+        else if (top > FormedFloor)
+        {
+            // Use contiguous radial runs of occupied tray columns in the same annulus.
+            // A detached column beyond a gap must not take part in the volume exchange.
+            float2 inward = -local / radius;
+            bool connected = true;
+            [loop]
+            for (float distance = grid.w * 0.5; distance <= radius - _FormedPlane.w + grid.w * 0.5;
+                distance += grid.w * 0.5)
+            {
+                int2 neighbor = (int2)floor(float2(column) + 0.5 + inward * (distance / grid.w));
+                if (any(neighbor < 0) || any(neighbor >= (int2)size.xz)
+                    || FormingColumnTop(neighbor, size.y, grid, color) <= FormedFloor)
+                {
+                    connected = false;
+                    break;
+                }
+            }
+            if (connected)
+                entry.yz = float2(FormingShoulderLimit, min(FormingShoulderLimit, top - FormedFloor));
+        }
+    }
+    _FormingBalanceOutput[2u + column.y * size.x + column.x] = entry;
+}
+
+groupshared float3 formingTotals[256];
+
+[numthreads(256, 1, 1)]
+void AllocateFormingShoulder(uint lane : SV_GroupIndex)
+{
+    float4 grid = _WaxGrid[0];
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    uint count = size.x * size.z;
+    float3 totals = 0.0;
+    for (uint index = lane; index < count; index += 256)
+        totals += _FormingBalanceOutput[2u + index].xyz;
+    formingTotals[lane] = totals;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128; stride > 0; stride >>= 1)
+    {
+        if (lane < stride) formingTotals[lane] += formingTotals[lane + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    float delta = formingTotals[0].x;
+    bool removeVolume = delta > 0.0;
+    float capacity = removeVolume ? formingTotals[0].z : formingTotals[0].y;
+    // Proportional to available travel, so shallow columns saturate safely in one allocation.
+    float fraction = saturate(abs(delta) / max(1e-8, capacity));
+    if (lane == 0)
+    {
+        float shoulder = (removeVolume ? -1.0 : 1.0) * capacity * fraction;
+        float area = grid.w * grid.w;
+        _FormingBalanceOutput[0] = float4(grid.xz, grid.w, size.x);
+        _FormingBalanceOutput[1] = float4((delta + shoulder) * area, delta * area, shoulder * area, size.z);
+    }
+    for (uint index = lane; index < count; index += 256)
+    {
+        float4 entry = _FormingBalanceOutput[2u + index];
+        float offset = removeVolume ? -entry.z : entry.y;
+        _FormingBalanceOutput[2u + index] = float4(offset * fraction, 0.0, 0.0, 0.0);
+    }
+}
+
+[numthreads(8, 8, 1)]
+void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+    float4 grid = _WaxGrid[0];
+    float2 worldXZ = grid.xz + (column + 0.5) * grid.w;
+    float2 local = FormedLocal(worldXZ);
+    float radius = length(local);
+    bool inside = radius < _FormedPlane.w;
+    float shift = 0.0;
+    if (!inside && radius < FormingShoulderRadius)
+    {
+        float4 saved = _FormingBalance[0];
+        int2 savedColumn = (int2)floor((worldXZ - saved.xy) / saved.z);
+        if (all(savedColumn >= 0) && all(savedColumn < int2(saved.w, _FormingBalance[1].w)))
+            shift = _FormingBalance[2u + savedColumn.y * (uint)saved.w + savedColumn.x].x;
+    }
+
+    float2 color = 0.0;
+    float target = 0.0;
+    float originalTop = 0.0;
+    if (inside || shift != 0.0)
+    {
+        originalTop = FormingColumnTop(column, size.y, grid, color);
+        target = inside ? FormedTop(local) : max(FormedFloor, originalTop + shift);
+    }
+
+    [loop]
+    for (uint y = 0; y < size.y; y++)
+    {
+        int3 voxel = int3(column.x, y, column.y);
+        float4 field = _BlurInput.Load(int4(voxel, 0));
+        float worldY = grid.y + (y + 0.5) * grid.w;
+        if (inside)
+        {
+            // Box coverage is partial at both the tray and the reconstructed top.
+            float lowest = max(FormedFloor, worldY - 0.5 * grid.w);
+            float covered = saturate((min(target, worldY + 0.5 * grid.w) - lowest) / grid.w);
+            if (abs(worldY - target) <= grid.w && color.x > 1e-5) field.gb = color;
+            if (field.g <= 1e-5) field.gb = float2(1.0, _WaxGrid[2].x);
+            field.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
+        }
+        else if (shift != 0.0 && originalTop > FormedFloor)
+        {
+            // Scale the existing shoulder column about the tray so the base stays put.
+            float newThickness = target - FormedFloor;
+            float previousY = FormedFloor + (worldY - FormedFloor)
+                * (originalTop - FormedFloor) / max(1e-5, newThickness);
+            float sampleY = clamp((previousY - grid.y) / grid.w, 0.5, size.y - 0.5) - 0.5;
+            int below = (int)floor(sampleY);
+            float4 low = _BlurInput.Load(int4(column.x, below, column.y, 0));
+            float4 high = _BlurInput.Load(int4(column.x, min(below + 1, (int)size.y - 1), column.y, 0));
+            field = newThickness > 0.0 ? lerp(low, high, frac(sampleY)) : 0.0;
+        }
+        _WaxDensityVolume[voxel] = field;
+    }
 }

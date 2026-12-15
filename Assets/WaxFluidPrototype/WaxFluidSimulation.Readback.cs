@@ -151,7 +151,7 @@ namespace Sealingwax.Prototype
             // Match Predict's adhesion footprint, including the recessed groove ceiling.
             float x = position.x - offset;
             if (x * x + position.z * position.z >= StampRadius * StampRadius) return false;
-            float depth = UsesPatternStamp ? WaxStampTestPattern.Sample(stampHeightfield, new Vector2(x, position.z))
+            float depth = UsesPatternStamp ? WaxStampHeightfield.Sample(ActiveStampHeightfield, new Vector2(x, position.z))
                 : Mathf.Abs(x) < width * 0.5f ? GrooveDepth : 0f;
             float ceiling = height + slope * x - CollisionRadius + depth;
             return Mathf.Abs(ceiling - position.y) < ParticleSpacing;

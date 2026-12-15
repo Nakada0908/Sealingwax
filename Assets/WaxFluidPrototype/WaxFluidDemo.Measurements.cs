@@ -31,7 +31,7 @@ namespace Sealingwax.Prototype
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * fluid.ParticleGrams:F3}g／"
             + $"台の初温 {fluid.BaseInitialTemperature:F1}℃・離型時 {fluid.BaseTemperature:F2}℃／"
             + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
-            + $"{(fluid.UsesPatternStamp ? "雪の結晶テスト" : $"溝幅 {fluid.GrooveWidth:F1}")}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
+            + $"{(fluid.UsesPatternStamp ? StampPatternName : $"溝幅 {fluid.GrooveWidth:F1}")}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
             + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
 
         private const float FrameTimingDisplayInterval = 0.2f;
@@ -308,7 +308,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"fresh_pour_cooling={fluid.FreshPourCooling} heat_conduction_per_s={fluid.HeatConduction:F2}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
                 + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"
-                + FormattableString.Invariant($"stamp_mode={(fluid.UsesPatternStamp ? "snowflake" : "groove")} groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
+                + FormattableString.Invariant($"stamp_mode={fluid.StampModeCode} groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
                 + FormattableString.Invariant($"furnace={fluid.Furnace} electric_furnace_unlocked={electricFurnaceUnlocked} bubble_stirring_rate_per_particle_s={fluid.EffectiveBubbleStirringRate:F6} bubble_pouring_rate_per_particle={fluid.EffectiveBubblePouringRate:F6}\n")
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={fluid.ParticleSpacing:F2} collision_radius_mm={fluid.CollisionRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")

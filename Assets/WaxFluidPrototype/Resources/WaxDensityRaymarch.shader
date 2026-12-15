@@ -10,6 +10,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "WaxSurfaceDetails.hlsl"
+        #include "WaxFormedStampRay.hlsl"
 
         StructuredBuffer<float4> _WaxGrid;
         ByteAddressBuffer _WaxEdgeDistances;
@@ -76,6 +77,18 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 ReadSurfaceField(float3 position, float3 size, float4 grid, float particleContact)
         {
             float4 field = ReadField(position, size);
+            [branch]
+            if (_FormedPlane.w > 0.0)
+            {
+                float3 world = grid.xyz + position * grid.w;
+                float2 local = FormedLocal(world.xz);
+                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w)
+                {
+                    float gap = min(FormedTop(local) - world.y, world.y - FormedFloor);
+                    field.r = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);
+                    return field;
+                }
+            }
             [branch]
             if (particleContact > 0.0)
             {
@@ -281,6 +294,14 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // within the allotted steps so a deeper surface is still reachable.
             int steps = (int)_RaymarchSteps;
             float stride = max(0.5, (interval.y - interval.x) / steps);
+            float formedHit = 1e20;
+            [branch]
+            if (_FormedPlane.w > 0.0)
+            {
+                formedHit = FirstFormedHit(input.originWS, direction, interval.x * grid.w, interval.y * grid.w) / grid.w;
+                // Still march the foreground shoulder. The analytic crossing caps this ray's search.
+                interval.y = min(interval.y, formedHit);
+            }
             float lower = interval.x;
             float upper = lower;
             float4 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
@@ -293,30 +314,35 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 upper = min(interval.x + (i + 1) * stride, interval.y);
                 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
             }
-            clip(upperField.r - _DensityThreshold);
+            bool exactFormedHit = upper >= formedHit;
+            if (!exactFormedHit) clip(upperField.r - _DensityThreshold);
             // Refine the first threshold crossing for a stable silhouette and scene depth.
-            [unroll]
-            for (int refinement = 0; refinement < 4; refinement++)
+            if (!exactFormedHit)
             {
-                float middle = (lower + upper) * 0.5;
-                float4 middleField = ReadSurfaceField(origin + middle * direction, size, grid, particleContact);
-                if (middleField.r >= _DensityThreshold)
+                [unroll]
+                for (int refinement = 0; refinement < 4; refinement++)
                 {
-                    upper = middle;
-                    upperField = middleField;
-                }
-                else
-                {
-                    lower = middle;
-                    lowerDensity = middleField.r;
+                    float middle = (lower + upper) * 0.5;
+                    float4 middleField = ReadSurfaceField(origin + middle * direction, size, grid, particleContact);
+                    if (middleField.r >= _DensityThreshold)
+                    {
+                        upper = middle;
+                        upperField = middleField;
+                    }
+                    else
+                    {
+                        lower = middle;
+                        lowerDensity = middleField.r;
+                    }
                 }
             }
             // The polished band is linear near the crossing. Resolve it between steps
             // to avoid depth terraces on a flat face seen from an angled camera.
-            if (upperField.a > 0.0 && upper > lower)
+            if (!exactFormedHit && upperField.a > 0.0 && upper > lower)
                 upper = lerp(lower, upper, (_DensityThreshold - lowerDensity) / (upperField.r - lowerDensity));
             float3 hit = origin + upper * direction;
-            float3 axis = float3(1.0, 0.0, 0.0);
+            float normalStep = exactFormedHit ? 0.5 * FormedPitch / grid.w : 1.0;
+            float3 axis = float3(normalStep, 0.0, 0.0);
             float3 outward = float3(
                 ReadSurfaceField(hit - axis.xyy, size, grid, particleContact).r
                     - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact).r,
@@ -324,6 +350,20 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
                 ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
                     - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
+            [branch]
+            if (exactFormedHit)
+            {
+                float3 world = grid.xyz + hit * grid.w;
+                float2 local = FormedLocal(world.xz);
+                const float Tap = 0.5 * FormedPitch;
+                float interior = _FormedPlane.w - Tap;
+                if (dot(local, local) < interior * interior && world.y > FormedFloor + Tap)
+                {
+                    float dx = FormedTop(local - float2(Tap, 0.0)) - FormedTop(local + float2(Tap, 0.0));
+                    float dz = FormedTop(local - float2(0.0, Tap)) - FormedTop(local + float2(0.0, Tap));
+                    outward = float3(dx, FormedPitch, dz);
+                }
+            }
             float3 view = -direction;
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
             float sheetDepth = 0.0;
