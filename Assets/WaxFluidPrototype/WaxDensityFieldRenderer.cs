@@ -31,9 +31,12 @@ namespace Sealingwax.Prototype
         internal const float DefaultPressedSurfacePolish = 1f;
         internal const float DefaultOutlineSmoothingStrength = 1.00f; // 仮: 輪郭平滑化（モード3以上）の強さ。GUI スライダーの既定値。
         internal const float MaxOutlineSmoothingStrength = 1.5f;
+        internal const float DefaultRimHeightSmoothingStrength = 1.00f; // Cancel the common height residual at full weight.
+        internal const float MaxRimHeightSmoothingStrength = 1.5f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private const string OutlineSmoothingStrengthKey = "WaxOutlineSmoothingStrength";
+        private const string RimHeightSmoothingStrengthKey = "WaxRimHeightSmoothingStrength";
         private readonly Camera camera;
         private readonly WaxFluidSimulation fluid;
         private readonly Material material;
@@ -75,6 +78,8 @@ namespace Sealingwax.Prototype
         internal float? OutlineSmoothingOverride { get; set; }
         // 検証メニューは自分のレンダラーを作るため PlayerPrefs 経由で共有する。未保存時は既定値 1.00（対象成分の完全相殺）。
         internal float OutlineSmoothingStrength { get; set; } = LoadOutlineSmoothingStrength();
+        internal float? RimHeightSmoothingOverride { get; set; }
+        internal float RimHeightSmoothingStrength { get; set; } = LoadRimHeightSmoothingStrength();
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurface.w > 0f && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
@@ -101,6 +106,16 @@ namespace Sealingwax.Prototype
         internal static void SaveOutlineSmoothingStrength(float value)
         {
             PlayerPrefs.SetFloat(OutlineSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxOutlineSmoothingStrength));
+            PlayerPrefs.Save();
+        }
+
+        private static float LoadRimHeightSmoothingStrength() =>
+            Mathf.Clamp(PlayerPrefs.GetFloat(RimHeightSmoothingStrengthKey, DefaultRimHeightSmoothingStrength),
+                0f, MaxRimHeightSmoothingStrength);
+
+        internal static void SaveRimHeightSmoothingStrength(float value)
+        {
+            PlayerPrefs.SetFloat(RimHeightSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxRimHeightSmoothingStrength));
             PlayerPrefs.Save();
         }
 
@@ -209,6 +224,10 @@ namespace Sealingwax.Prototype
             pass.PressedRimBlurRadius = PressedRimBlurRadius;
             pass.OutlineSmoothing = Mathf.Clamp01(OutlineSmoothingOverride ?? pass.PressedRimPolish);
             pass.OutlineSmoothingStrength = Mathf.Clamp(OutlineSmoothingStrength, 0f, MaxOutlineSmoothingStrength);
+            pass.RimHeightSmoothing = showingCutParticles ? 0f : Mathf.Clamp01(RimHeightSmoothingOverride ?? pass.PressedRimPolish)
+                * Mathf.Clamp(RimHeightSmoothingStrength, 0f, MaxRimHeightSmoothingStrength);
+            // The 09-9 override runs without a pressed plane, but still has the fixture's groove.
+            pass.RimHeightGrooveHalfWidth = pressedSurface.w > 0f ? pressedSurface.w : 0.5f * fluid.GrooveWidth;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);

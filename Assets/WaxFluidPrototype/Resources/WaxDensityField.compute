@@ -19,6 +19,8 @@
 #pragma kernel PolishPressedRim
 #pragma kernel MeasureOutlineRadii
 #pragma kernel ApplyOutlineWarp
+#pragma kernel MeasureRimHeights
+#pragma kernel ApplyRimHeightWarp
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -61,6 +63,8 @@ float _RimProfileRadius;
 float _OutlineCenterX;
 float _OutlineSmoothing;
 float _OutlineSmoothingStrength;
+float _RimHeightSmoothing;
+float _RimHeightGrooveHalfWidth;
 
 RWStructuredBuffer<float4> _GridOutput;
 StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean red / color contrast / fill level / spoon blend.
@@ -83,6 +87,7 @@ RWStructuredBuffer<float4> _WaxShoulders; // Height above the stamp plane, highe
 RWStructuredBuffer<float> _WaxPressedPlane; // Fitted height offset from the stamp plane in mm.
 RWStructuredBuffer<float4> _WaxRimColumns; // Top crossing in voxel indices, density drop, blend weight, highest dense voxel.
 RWStructuredBuffer<float2> _WaxOutlineRadii; // Current and target radii in mm.
+RWStructuredBuffer<float4> _WaxRimHeights; // Measured radius, vertical shift and highest track in mm, padding.
 
 // Even if all 16,338 live/cut particles land in one voxel, this scale fits in an int.
 static const float FixedScale = 65536.0;
@@ -1116,6 +1121,204 @@ void ApplyOutlineWarp(uint3 voxel : SV_DispatchThreadID)
             // Same Y and azimuth. Clamp to the written extent before trilinear sampling.
             float3 uvw = clamp(center, 0.5, size - 0.5) / _VolumeSize;
             field = _BlurInput.SampleLevel(sampler_BlurInput, uvw, 0);
+        }
+    }
+    _WaxDensityVolume[voxel] = field;
+}
+
+static const float RimHeightInnerTrack = 1.45; // mm, innermost of the three 09-8 R-5 tracks
+static const float RimHeightInnerEnd = 2.50; // mm, return to the inner shoulder
+static const float MaxRimHeightShift = 1.0; // mm, same travel budget as the radial warp
+static const uint RimHeightBasisTerms = 5u; // Constant, cos/sin 1, cos/sin 2.
+static const uint RimHeightFitColumns = RimHeightBasisTerms + 1u;
+static const uint RimHeightLanesPerEntry = 8u;
+groupshared float2 rimHeightSamples[OutlineSections]; // Mean track height and fit weight.
+groupshared float4 rimHeightHarmonics[OutlineSections];
+groupshared float rimHeightFitSums[RimHeightBasisTerms * RimHeightFitColumns * RimHeightLanesPerEntry];
+groupshared float rimHeightFit[RimHeightBasisTerms];
+groupshared uint rimHeightFitValid;
+groupshared float2 rimHeightLimits[OutlineSections]; // Largest shift and any missing radius.
+
+float RimHeightGrooveGuard(float voxelSize)
+{
+    // Keep the existing relief guard plus a voxel for interpolation across XZ columns.
+    return GrooveProfileGuard + voxelSize;
+}
+
+float MeasureRimTop(float2 xz, float4 grid, float3 size)
+{
+    float above = ReadBlurInput(float3(xz.x, size.y - 0.5, xz.y), size).r;
+    if (above >= _DensityThreshold) return 0.0;
+    [loop]
+    for (int y = (int)size.y - 2; y >= 0; y--)
+    {
+        float below = ReadBlurInput(float3(xz.x, y + 0.5, xz.y), size).r;
+        if (below >= _DensityThreshold)
+        {
+            float fraction = (below - _DensityThreshold) / (below - above);
+            float height = grid.y + (y + 0.5 + fraction) * grid.w;
+            return height > 0.0 ? height : 0.0;
+        }
+        above = below;
+    }
+    return 0.0;
+}
+
+float RimHeightBasis(float4 harmonics, uint term)
+{
+    return term == 0u ? 1.0 : harmonics[clamp(term, 1u, RimHeightBasisTerms - 1u) - 1u];
+}
+
+bool FitRimHeightModes()
+{
+    float system[RimHeightBasisTerms][RimHeightFitColumns];
+    for (uint row = 0u; row < RimHeightBasisTerms; row++)
+    for (uint column = 0u; column < RimHeightFitColumns; column++)
+    {
+        uint offset = (row * RimHeightFitColumns + column) * RimHeightLanesPerEntry;
+        float sum = 0.0;
+        for (uint i = 0u; i < RimHeightLanesPerEntry; i++) sum += rimHeightFitSums[offset + i];
+        system[row][column] = sum;
+    }
+
+    float support = system[0][0];
+    // The outline warp fails closed when the contour is unreliable. Permit local height gaps,
+    // but require at least half a circle of effective samples and a well-supported fit.
+    if (support < 0.5 * OutlineSections) return false;
+    for (uint pivot = 0u; pivot < RimHeightBasisTerms; pivot++)
+    {
+        float diagonal = system[pivot][pivot];
+        if (diagonal <= 0.001 * support) return false;
+        for (uint row = pivot + 1u; row < RimHeightBasisTerms; row++)
+        {
+            float factor = system[row][pivot] / diagonal;
+            for (uint column = pivot + 1u; column < RimHeightFitColumns; column++)
+                system[row][column] -= factor * system[pivot][column];
+        }
+    }
+    for (int row = (int)RimHeightBasisTerms - 1; row >= 0; row--)
+    {
+        float value = system[row][RimHeightBasisTerms];
+        for (uint column = (uint)row + 1u; column < RimHeightBasisTerms; column++)
+            value -= system[row][column] * rimHeightFit[column];
+        rimHeightFit[row] = value / system[row][row];
+    }
+    return true;
+}
+
+[numthreads(256, 1, 1)]
+void MeasureRimHeights(uint lane : SV_GroupIndex)
+{
+    float4 grid = _WaxGrid[0];
+    float3 size = _WaxGrid[1].xyz;
+    float2 direction = OutlineHarmonic(1u, lane);
+    // Re-measure the silhouette from the post-outline field, including the resampling of the steep lip.
+    float radius = MeasureOutlineRadius(direction);
+    float3 heights = 0.0;
+    float weight = 0.0;
+    if (radius > RimHeightInnerTrack)
+    {
+        float grooveInset = abs(direction.x) * (radius - RimHeightInnerTrack) - _RimHeightGrooveHalfWidth;
+        float guard = RimHeightGrooveGuard(grid.w) + ShoulderFeather;
+        weight = smoothstep(guard, guard + ShoulderFeather, grooveInset);
+        if (weight > 0.0)
+        {
+            float2 center = (float2(_OutlineCenterX, 0.0) - grid.xz) / grid.w;
+            heights.x = MeasureRimTop(center + direction * ((radius - 0.75) / grid.w), grid, size);
+            heights.y = MeasureRimTop(center + direction * ((radius - 1.10) / grid.w), grid, size);
+            heights.z = MeasureRimTop(center + direction * ((radius - RimHeightInnerTrack) / grid.w), grid, size);
+            // Use the same support for every track. Losing one track must not change the mean roll height.
+            if (any(heights <= 0.0)) weight = 0.0;
+        }
+    }
+    float meanHeight = (heights.x + heights.y + heights.z) / 3.0;
+    float4 harmonics = float4(direction, OutlineHarmonic(2u, lane));
+    rimHeightSamples[lane] = float2(meanHeight, weight);
+    rimHeightHarmonics[lane] = harmonics;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Accumulate the weighted normal equations for the common track mean, preserving modes 0–2.
+    if (lane < RimHeightBasisTerms * RimHeightFitColumns * RimHeightLanesPerEntry)
+    {
+        uint entry = lane / RimHeightLanesPerEntry;
+        uint row = entry / RimHeightFitColumns;
+        uint column = entry % RimHeightFitColumns;
+        float sum = 0.0;
+        [loop]
+        for (uint section = lane % RimHeightLanesPerEntry; section < OutlineSections; section += RimHeightLanesPerEntry)
+        {
+            float4 basis = rimHeightHarmonics[section];
+            float2 measurement = rimHeightSamples[section];
+            float rhs = column == RimHeightBasisTerms ? measurement.x : RimHeightBasis(basis, column);
+            sum += measurement.y * RimHeightBasis(basis, row) * rhs;
+        }
+        rimHeightFitSums[lane] = sum;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) rimHeightFitValid = FitRimHeightModes() ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    float shift = 0.0;
+    if (rimHeightFitValid != 0u && weight > 0.0)
+    {
+        float lowModes = 0.0;
+        for (uint term = 0u; term < RimHeightBasisTerms; term++)
+            lowModes += rimHeightFit[term] * RimHeightBasis(harmonics, term);
+        // Using the application weight in the fit makes this masked residual orthogonal to modes 0–2.
+        shift = -_RimHeightSmoothing * weight * (meanHeight - lowModes);
+    }
+    rimHeightLimits[lane] = float2(abs(shift), radius > 0.0 ? 0.0 : 1.0);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = OutlineSections / 2u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride) rimHeightLimits[lane] = max(rimHeightLimits[lane], rimHeightLimits[lane + stride]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    // A missing silhouette disables the field as in the radial warp. Scale the whole correction
+    // at the 1 mm limit so the travel cap does not feed energy back into the retained modes.
+    float2 limits = rimHeightLimits[0];
+    float scale = limits.y > 0.0 ? 0.0 : MaxRimHeightShift / max(MaxRimHeightShift, limits.x);
+    _WaxRimHeights[lane] = float4(radius, shift * scale, max(heights.x, max(heights.y, heights.z)), 0.0);
+}
+
+[numthreads(4, 4, 4)]
+void ApplyRimHeightWarp(uint3 voxel : SV_DispatchThreadID)
+{
+    float3 size = _WaxGrid[1].xyz;
+    if (any(voxel >= (uint3)size)) return;
+
+    float4 grid = _WaxGrid[0];
+    float3 center = (float3)voxel + 0.5;
+    float3 world = grid.xyz + center * grid.w;
+    float2 rel = world.xz - float2(_OutlineCenterX, 0.0);
+    float radius = length(rel);
+    float grooveInset = abs(rel.x) - _RimHeightGrooveHalfWidth;
+    float grooveGuard = RimHeightGrooveGuard(grid.w);
+    float4 field = _BlurInput.Load(int4(voxel, 0));
+    [branch]
+    if (grooveInset > grooveGuard && world.y > grid.w)
+    {
+        float section = frac(atan2(rel.y, rel.x) / FullTurn) * OutlineSections;
+        uint first = (uint)section % OutlineSections;
+        uint next = (first + 1u) % OutlineSections;
+        float3 rim = lerp(_WaxRimHeights[first].xyz, _WaxRimHeights[next].xyz, frac(section));
+        float inset = rim.x - radius;
+        [branch]
+        if (rim.y != 0.0 && inset > -1.125 && inset < RimHeightInnerEnd)
+        {
+            float radialWeight = smoothstep(-1.125, -0.375, inset)
+                * (1.0 - smoothstep(RimHeightInnerTrack, RimHeightInnerEnd, inset));
+            float travel = rim.y * radialWeight * smoothstep(grooveGuard, grooveGuard + ShoulderFeather, grooveInset);
+            // Widen the Y feather for larger shifts so the inverse map stays monotone and
+            // neither the destination nor the source crosses into the protected floor layer.
+            float feather = max(1.0, 2.0 * abs(travel));
+            float aboveTop = world.y - rim.z;
+            float upperMargin = max(1.5, 2.0 * grid.w);
+            float verticalWeight = smoothstep(grid.w, grid.w + feather, world.y)
+                * (1.0 - smoothstep(upperMargin, upperMargin + feather, aboveTop));
+            center.y -= travel * verticalWeight / grid.w;
+            field = _BlurInput.SampleLevel(sampler_BlurInput, clamp(center, 0.5, size - 0.5) / _VolumeSize, 0);
         }
     }
     _WaxDensityVolume[voxel] = field;
