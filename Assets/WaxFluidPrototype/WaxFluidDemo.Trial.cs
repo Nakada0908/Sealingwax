@@ -295,11 +295,12 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void AdjustSpoon(float tiltChange, float offsetChange)
+        private void AdjustSpoon(float tiltChange, float offsetChange, float offsetZChange = 0f)
         {
             spoonTiltDegrees = Mathf.Clamp(spoonTiltDegrees + tiltChange, 0f, MaxSpoonTiltDegrees);
             pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
-            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset);
+            spoonOffsetZ = Mathf.Clamp(spoonOffsetZ + offsetZChange, -MaxSpoonOffsetZ, MaxSpoonOffsetZ);
+            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
             UpdateTrialPresentation();
             ResetMeasurements();
         }
@@ -360,6 +361,7 @@ namespace Sealingwax.Prototype
             manualStirVelocity = Vector3.zero;
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
+            spoonOffsetZ = 0f;
             if (meltingMode)
             {
                 fluid.ResetMelting(keepBaseHeat);
