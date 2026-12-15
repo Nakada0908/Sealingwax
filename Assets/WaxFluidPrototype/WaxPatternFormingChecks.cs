@@ -89,6 +89,7 @@ namespace Sealingwax.Prototype
                 int? reducedCount = null;
                 (bool displayed, float continuity, float p95) enough = default;
                 (bool rejected, float continuity) shortage = default;
+                var summaries = new List<string>();
                 foreach (bool sufficient in new[] { true, false })
                 {
                     string trial = sufficient ? "A（十分）" : "B（不足）";
@@ -170,6 +171,13 @@ namespace Sealingwax.Prototype
                     float p95 = errors.Count > 0 ? errors[Mathf.CeilToInt(0.95f * errors.Count) - 1] : float.NaN;
                     Debug.Log(FormattableString.Invariant(
                         $"[{Tag}] {trial} 離型後 中心線連続率={continuity:P2} ({transferred}/{points}) 上面高さ誤差p95={p95:F3} mm 欠測={points - errors.Count} 冷却={waitSteps * Step:F2} s 離型条件={releaseReady}"));
+                    string balanceSummary = balance.HasValue
+                        ? FormattableString.Invariant(
+                            $"密度場の体積差 Ω={balance.Value.formed:F2} mm³ 肩={balance.Value.shoulder:F2} mm³ 残差={balance.Value.residual:F2} mm³ 接続残差最大={balance.Value.connectionResidual:F3} mm 最大シフト={balance.Value.maxShift:F3} mm")
+                        : "密度場の体積差=なし";
+                    string reason = result.Value.Formed ? string.Empty : " 理由=蝋量不足";
+                    summaries.Add(FormattableString.Invariant(
+                        $"{trial} {balanceSummary} 中心線連続率={continuity:P2} ({transferred}/{points}) 上面高さ誤差p95={p95:F3} mm 欠測={points - errors.Count} 成形={result.Value.Formed}{reason}"));
 
                     if (sufficient)
                     {
@@ -188,6 +196,7 @@ namespace Sealingwax.Prototype
                 Require(shortage.rejected, $"[{Tag}] 蝋が不足した場合は成形しません。");
                 Require(shortage.continuity < enough.continuity, $"[{Tag}] 不足試行で転写の差を検出できません。");
                 Debug.Log($"[{Tag}] PASS 雪の結晶（製品）の確実な転写と蝋不足");
+                Debug.Log($"[{Tag} まとめ] PASS\n{string.Join("\n", summaries)}");
             }
             finally
             {
