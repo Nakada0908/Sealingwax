@@ -81,8 +81,6 @@ namespace Sealingwax.Prototype
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
         internal void SetBeadPaletteIndex(int bead, int paletteIndex)
             => beadPaletteIndices[bead] = WaxParticleColor.ClampPaletteIndex(paletteIndex);
-        internal void CycleBeadPaletteIndex(int bead)
-            => beadPaletteIndices[bead] = (beadPaletteIndices[bead] + 1) % WaxParticleColor.PaletteCount;
         internal Vector3Int ColorUnitsForBead(int bead)
             => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
