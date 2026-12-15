@@ -219,7 +219,7 @@ namespace Sealingwax.Prototype
             const float pixelSize = 2f * HalfSize / Size;
             const float stampRadius = WaxFluidSimulation.StampRadius;
             // Allow for one nominal voxel and the pixel sampling of the rendered silhouette.
-            const float maxRimDistance = 2f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
+            const float maxRimDistance = 3f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
             int paintedIndent = 0;
             int paintedSide = 0;
             for (int z = 0; z < Size; z++)
@@ -260,7 +260,7 @@ namespace Sealingwax.Prototype
             const float stampRadius = WaxFluidSimulation.StampRadius;
             const float depthTolerance = 0.02f;
             const float patternDepthThreshold = 0.05f;
-            const float maxRimDistance = 2f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
+            const float maxRimDistance = 3f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
             float dilation = Mathf.Max(pixelSize, WaxStampHeightfield.Pitch);
             int paintedPatternCount = 0;
             int paintedRimCount = 0;

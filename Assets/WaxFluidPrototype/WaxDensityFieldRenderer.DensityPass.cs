@@ -19,7 +19,7 @@ namespace Sealingwax.Prototype
             private const float MinRangeSigma = 0.125f; // In normalized density units, at full edge strength.
             private const float SpoonMeniscusWidth = 0.65f; // mm
             private const string SpoonContactKeyword = "WAX_SPOON_CONTACT";
-            private const float PenRimWidth = 2f; // mm
+            private const float PenRimWidth = 3f; // mm (provisional, widened 1.5x in item 67)
             private readonly Vector4 spoonShape;
             private readonly Vector4 spoonContact;
             private readonly float inverseRestDensity;
