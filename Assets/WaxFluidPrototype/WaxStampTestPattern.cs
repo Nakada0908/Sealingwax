@@ -31,6 +31,15 @@ namespace Sealingwax.Prototype
                 return distance >= 0f && distance <= (End - Start).magnitude
                     && Mathf.Abs(local.x * along.y - local.y * along.x) <= 0.5f * Width;
             }
+
+            internal float DistanceTo(Vector2 point)
+            {
+                Vector2 ab = End - Start;
+                float lengthSq = ab.sqrMagnitude;
+                if (lengthSq <= 0f) return Vector2.Distance(point, Start);
+                float s = Mathf.Clamp01(Vector2.Dot(point - Start, ab) / lengthSq);
+                return Vector2.Distance(point, Start + ab * s);
+            }
         }
 
         // Every bar runs radially from 7.05 to 9.35 mm in a different gap between main branches.
@@ -62,16 +71,25 @@ namespace Sealingwax.Prototype
                 const float pitch = Diameter / Size;
                 foreach (Line line in lines)
                 {
-                    Vector2 min = Vector2.Min(line.Start, line.End) - Vector2.one * (line.Width * 0.5f);
-                    Vector2 max = Vector2.Max(line.Start, line.End) + Vector2.one * (line.Width * 0.5f);
+                    float halfW = line.Width * 0.5f;
+                    Vector2 min = Vector2.Min(line.Start, line.End) - Vector2.one * halfW;
+                    Vector2 max = Vector2.Max(line.Start, line.End) + Vector2.one * halfW;
                     for (int y = Mathf.Max(0, Mathf.FloorToInt(min.y / pitch + Size * 0.5f));
                         y < Mathf.Min(Size, Mathf.CeilToInt(max.y / pitch + Size * 0.5f)); y++)
                     for (int x = Mathf.Max(0, Mathf.FloorToInt(min.x / pitch + Size * 0.5f));
                         x < Mathf.Min(Size, Mathf.CeilToInt(max.x / pitch + Size * 0.5f)); x++)
                     {
                         var point = new Vector2(x + 0.5f - Size * 0.5f, y + 0.5f - Size * 0.5f) * pitch;
-                        if (point.sqrMagnitude <= ProtectedRadius * ProtectedRadius && line.Contains(point))
-                            pixels[y * Size + x] = engraved;
+                        if (point.sqrMagnitude > ProtectedRadius * ProtectedRadius) continue;
+                        float q = line.DistanceTo(point);
+                        if (q >= halfW) continue;
+                        float t = q / halfW;
+                        float f = 0.5f + 0.5f * Mathf.Cos(Mathf.PI * t);
+                        float candidateDepth = Depth * f;
+                        ushort candidate = (ushort)Mathf.Clamp(
+                            Mathf.RoundToInt(ushort.MaxValue * candidateDepth / DepthRange), 0, engraved);
+                        int index = y * Size + x;
+                        if (candidate > pixels[index]) pixels[index] = candidate;
                     }
                 }
             }
