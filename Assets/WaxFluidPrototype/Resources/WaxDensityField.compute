@@ -621,6 +621,7 @@ float4 ReadColorPair(float3 voxelCenter, float3 size)
 {
     float distanceInVoxels = _ColorFilterOffset / _WaxGrid[0].w;
     float3 offset = _BlurAxis * distanceInVoxels;
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
     // The nominal 1.125 mm offset is exactly three voxels. Integer loads avoid
     // trilinear filtering at texel centers. Coarser grids can still need interpolation.
     [branch]
@@ -628,10 +629,14 @@ float4 ReadColorPair(float3 voxelCenter, float3 size)
     {
         int3 voxel = (int3)voxelCenter;
         int3 delta = (int3)offset;
-        return _ColorBlurInput.Load(int4(max(0, voxel - delta), 0))
+        result = _ColorBlurInput.Load(int4(max(0, voxel - delta), 0))
             + _ColorBlurInput.Load(int4(min((int3)size - 1, voxel + delta), 0));
     }
-    return ReadColorBlurInput(voxelCenter - offset, size) + ReadColorBlurInput(voxelCenter + offset, size);
+    else
+    {
+        result = ReadColorBlurInput(voxelCenter - offset, size) + ReadColorBlurInput(voxelCenter + offset, size);
+    }
+    return result;
 }
 
 float4 BlendBlurColor(float3 voxelCenter, float3 size, float4 centerColor, float4 filteredColor,
