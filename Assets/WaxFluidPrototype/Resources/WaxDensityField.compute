@@ -1505,16 +1505,19 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
     {
         float4 shoulderEntry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
         float shift = 0.0;
+        float connectionPart = 0.0;
         if (shoulderEntry.z > 0.0)
         {
             float shoulderConnection = clamp(shoulderEntry.y, -shoulderEntry.z, FormingShoulderLimit);
             float available = removeVolume ? -(shoulderEntry.z + shoulderConnection) : FormingShoulderLimit - shoulderConnection;
             shift = shoulderConnection + available * shoulderEntry.w * fraction;
+            connectionPart = shoulderConnection;
             diagnostics.xw += float2(shift, 1.0);
             diagnostics.y = max(diagnostics.y, abs(shoulderConnection - shoulderEntry.y));
             diagnostics.z = max(diagnostics.z, abs(shift));
         }
-        _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, 0.0, 0.0, 0.0);
+        // .y holds the applied connection component so ApplyFormedStamp can re-anchor it against the live surface.
+        _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, connectionPart, 0.0, 0.0);
     }
     formingTotals[lane] = diagnostics;
     GroupMemoryBarrierWithGroupSync();
@@ -1555,22 +1558,47 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     float2 local = FormedLocal(worldXZ);
     float radius = length(local);
     bool inside = radius < _FormedPlane.w;
-    float shift = 0.0;
+    float totalShift = 0.0;
+    float frozenConnection = 0.0;
     if (!inside && radius < FormingShoulderRadius)
     {
         float4 saved = _FormingBalance[0];
         int2 savedColumn = (int2)floor((worldXZ - saved.xy) / saved.z);
         if (all(savedColumn >= 0) && all(savedColumn < int2(saved.w, _FormingBalance[1].w)))
-            shift = _FormingBalance[FormingColumnOffset + savedColumn.y * (uint)saved.w + savedColumn.x].x;
+        {
+            float4 savedEntry = _FormingBalance[FormingColumnOffset + savedColumn.y * (uint)saved.w + savedColumn.x];
+            totalShift = savedEntry.x;
+            frozenConnection = savedEntry.y;
+        }
     }
 
     float2 color = 0.0;
     float target = 0.0;
     float originalTop = 0.0;
-    if (inside || shift != 0.0)
+    if (inside || totalShift != 0.0 || frozenConnection != 0.0)
     {
         originalTop = FormingColumnTop(column, size.y, grid, color);
-        target = inside ? FormedTop(local) : max(FormedFloor, originalTop + shift);
+        if (inside)
+        {
+            target = FormedTop(local);
+        }
+        else
+        {
+            // Re-anchor the connection component against the live surface: the
+            // frozen shift was measured against the surface at capture time, and
+            // any later settling would otherwise pass straight through as a
+            // valley just outside the disc. The redistribution component stays
+            // frozen. At the capture frame connectionNow == frozenConnection,
+            // so that frame's output is identical to the frozen-shift version.
+            float plane = _FormedPlane.y + _FormedPlane.z * local.x;
+            float connectionU = saturate((radius - _FormedPlane.w) / FormingConnectionWidth);
+            float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
+            float capacityNow = max(0.0, min(FormingShoulderLimit, originalTop - FormedFloor));
+            float connectionNow = clamp((1.0 - connectionW) * (plane - originalTop),
+                -capacityNow, FormingShoulderLimit);
+            float redistributionPart = totalShift - frozenConnection;
+            target = max(FormedFloor, originalTop + connectionNow + redistributionPart);
+        }
     }
 
     [loop]
@@ -1588,7 +1616,7 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             if (field.g <= 1e-5) field.gb = float2(1.0, _WaxGrid[2].x);
             field.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
         }
-        else if (shift != 0.0 && originalTop > FormedFloor)
+        else if ((totalShift != 0.0 || frozenConnection != 0.0) && originalTop > FormedFloor)
         {
             // Scale the existing shoulder column about the tray so the base stays put.
             float newThickness = target - FormedFloor;
