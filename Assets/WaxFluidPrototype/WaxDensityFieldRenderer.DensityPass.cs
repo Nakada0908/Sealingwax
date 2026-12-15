@@ -139,6 +139,7 @@ namespace Sealingwax.Prototype
             private bool? hasCoatings;
             private (float brightness, float depth, float shift)? glitterSettings;
             private (float threshold, int steps, float cutoff)? raySettings;
+            private float? formedEdgeSmoothing;
             private Vector4? sheetShape;
             private Vector4? lastSpoonFloor;
             private bool? spoonContactActive;
@@ -231,6 +232,14 @@ namespace Sealingwax.Prototype
                 properties.SetFloat("_GlitterBrightness", brightness);
                 properties.SetFloat("_GlitterTransmissionDepth", Mathf.Clamp(transmissionDepth, 0f, WaxGlitter.MaxTransmissionDepth));
                 properties.SetFloat("_GlitterAuroraShift", Mathf.Clamp01(auroraShift));
+            }
+
+            internal void SetFormedEdgeSmoothing(float strength)
+            {
+                strength = Mathf.Clamp(strength, 0f, MaxFormedEdgeSmoothingStrength);
+                if (formedEdgeSmoothing == strength) return;
+                formedEdgeSmoothing = strength;
+                properties.SetFloat("_FormedEdgeSmoothing", strength);
             }
 
             internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen)

@@ -34,7 +34,7 @@ namespace Sealingwax.Prototype
                 TextureHandle destination, WaxFormedStamp stamp)
             {
                 formingBalance ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured,
-                    2 + VolumeWidth * VolumeDepth, sizeof(float) * 4);
+                    3 + VolumeWidth * VolumeDepth, sizeof(float) * 4);
                 if (formingHeightfield?.externalTexture != stamp.Heightfield)
                 {
                     formingHeightfield?.Release();
@@ -92,14 +92,14 @@ namespace Sealingwax.Prototype
                 });
             }
 
-            // Diagnostics read the saved GPU balance on demand. xyz are residual, added to Ω,
-            // and added to the shoulder, in mm³. The production frame path has no volume readback.
-            internal Vector4? ReadFormingVolumeBalance(WaxFormedStamp stamp)
+            // Read the saved volume balance (mm³) and step proxy (mm) only on demand.
+            internal (float residual, float formed, float shoulder, float stepMax, float stepRms)?
+                ReadFormingVolumeBalance(WaxFormedStamp stamp)
             {
                 if (stamp == null || !ReferenceEquals(measuredStamp, stamp)) return null;
-                var values = new Vector4[1];
-                formingBalance.GetData(values, 0, 1, 1);
-                return values[0];
+                var values = new Vector4[2];
+                formingBalance.GetData(values, 0, 1, values.Length);
+                return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y);
             }
 
             internal void ReleaseFormingResources()

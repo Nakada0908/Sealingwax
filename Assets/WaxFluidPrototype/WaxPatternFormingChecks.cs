@@ -110,10 +110,9 @@ namespace Sealingwax.Prototype
                     Require(result.HasValue, $"[{Tag}] {trial} 押し切りに到達していません。");
                     density.SetPressedSurface(height, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
                     RenderPipeline.SubmitRenderRequest(camera, request); // Capture the shoulder before cooling steps.
-                    var balance = density.ReadFormingVolumeBalance();
-                    if (balance.HasValue)
+                    if (density.ReadFormingVolumeBalance() is { } balance)
                         Debug.Log(FormattableString.Invariant(
-                            $"[{Tag}] {trial} 密度場の体積差 Ω={balance.Value.y:F2} mm³ 肩={balance.Value.z:F2} mm³ 残差={balance.Value.x:F2} mm³"));
+                            $"[{Tag}] {trial} 密度場の体積差 Ω={balance.formed:F2} mm³ 肩={balance.shoulder:F2} mm³ 残差={balance.residual:F2} mm³ 段差プロキシ最大={balance.stepMax:F3} mm RMS={balance.stepRms:F3} mm"));
 
                     int waitSteps = 0;
                     fluid.ReadThermalSummary(measureHeadContact: true);

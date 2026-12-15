@@ -312,6 +312,9 @@ namespace Sealingwax.Prototype
                 : "pattern_forming_target_height_mm=n/a pattern_forming_reached_height_mm=n/a";
             string formingInvalidator = fluid.PatternFormingOutcome == WaxPatternFormingOutcome.Invalidated
                 ? $" pattern_forming_invalidator={fluid.FormingInvalidator}" : "";
+            string formingStep = densityRenderer.ReadFormingVolumeBalance() is { } balance
+                ? FormattableString.Invariant($" pattern_forming_step_max_mm={balance.stepMax:F3} pattern_forming_step_rms_mm={balance.stepRms:F3}")
+                : " pattern_forming_step_max_mm=n/a pattern_forming_step_rms_mm=n/a";
             Debug.Log(FormattableString.Invariant($"[WaxFluid 02-3] {reason}\n")
                 + $"frame_interval_samples={frameWindow.Count}/{WaxFluidFrameWindow.Capacity} {statistics}\n"
                 + FormattableString.Invariant($"wax_kind={fluid.Kind} melting_c={fluid.MeltingTemperature:F1} solidification_c={fluid.SolidificationTemperature:F1} remelting_c={fluid.RemeltingTemperature:F1}\n")
@@ -323,7 +326,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
                 + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"
                 + FormattableString.Invariant($"stamp_mode={fluid.StampModeCode} groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
-                + $"pattern_forming_outcome={formingOutcome} {formingHeights} pattern_forming_surface_alive={fluid.FormedStamp != null} pattern_forming_display_mode={mode}{formingInvalidator}\n"
+                + $"pattern_forming_outcome={formingOutcome} {formingHeights} pattern_forming_surface_alive={fluid.FormedStamp != null} pattern_forming_display_mode={mode}{formingInvalidator}{formingStep}\n"
                 + FormattableString.Invariant($"furnace={fluid.Furnace} electric_furnace_unlocked={electricFurnaceUnlocked} bubble_stirring_rate_per_particle_s={fluid.EffectiveBubbleStirringRate:F6} bubble_pouring_rate_per_particle={fluid.EffectiveBubblePouringRate:F6}\n")
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={fluid.ParticleSpacing:F2} collision_radius_mm={fluid.CollisionRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
                 + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
