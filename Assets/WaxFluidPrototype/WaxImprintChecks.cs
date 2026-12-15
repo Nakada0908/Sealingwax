@@ -278,12 +278,13 @@ namespace Sealingwax.Prototype
                 var request = ConfigureImprintCamera(camera, target, halfSize, cameraY);
                 Require(RenderPipeline.SupportsRenderRequest(camera, request), "09-9 の検証カメラを URP で描画できません。");
                 // Use one density renderer setup across the pour, press, wait and lift.
-                // Isolate outline smoothing from the pressed-surface blur and polish.
+                // Isolate the outline and height warps from the pressed-surface blur and polish.
                 using var density = new WaxDensityFieldRenderer(camera, fluid)
                 {
                     Enabled = true,
                     BlurRadius = WaxDensityFieldRenderer.LegacyRimProfileBlurRadius,
                     OutlineSmoothingOverride = 0f,
+                    RimHeightSmoothingOverride = 0f,
                     UseMatteRim = false
                 };
                 Require(density.Error == null, density.Error);
@@ -298,6 +299,7 @@ namespace Sealingwax.Prototype
                 {
                     var log = new StringBuilder("[09-9] 診断のみ（合否なし）。注ぎ・押し出しで生じたうねりと冷却待ち中の増加を比較。");
                     log.AppendLine().Append(FormattableString.Invariant($"輪郭平滑化は注ぎ完了時はオフ、押印直後からヘッド上昇後までオン（強さ {density.OutlineSmoothingStrength:F2}、既定 {WaxDensityFieldRenderer.DefaultOutlineSmoothingStrength:F2}）。"));
+                    log.AppendLine().Append(FormattableString.Invariant($"ふち高さの平滑化は注ぎ完了時はオフ、押印直後からヘッド上昇後までオン（強さ {density.RimHeightSmoothingStrength:F2}、既定 {WaxDensityFieldRenderer.DefaultRimHeightSmoothingStrength:F2}）。"));
                     // Azimuth is 0° at +X (spout side) and increases toward +Z. The centered groove
                     // spans |X| < GrooveWidth / 2, so its ends lie at 90° and 270°.
                     log.AppendLine().Append("方位 0°=+X（注ぎ口側）、90°=+Z、溝端=90°/270°。半径・高さ・差分=mm、Δpress=押印直後との差。")
@@ -339,6 +341,7 @@ namespace Sealingwax.Prototype
                     // or above each threshold and lift as soon as the usual head-contact rule allows it.
                     // Several thresholds reached in the same step share one capture and label.
                     density.OutlineSmoothingOverride = 1f;
+                    density.RimHeightSmoothingOverride = 1f;
                     var thresholds = new[] { 0.25f, 0.50f, 0.75f, fluid.HeadReleaseSolidFraction };
                     int nextThreshold = 0;
                     int waitSteps = 0;
@@ -376,6 +379,16 @@ namespace Sealingwax.Prototype
                             if (release)
                             {
                                 beforeLift = (frame.rms, frame.size, frame.depth);
+                                // Compare the same particles before the next solver step, with the radial warp fixed.
+                                density.RimHeightSmoothingOverride = 0f;
+                                var heightOff = Capture(readParticles: false);
+                                density.RimHeightSmoothingOverride = 1f;
+                                float radiusChange = frame.radii != null && heightOff.radii != null
+                                    ? MaxOutlineRadiusChange(heightOff.radii, frame.radii) : float.NaN;
+                                double heightChange = MaxRimHeightChange(heightOff.heights, frame.heights);
+                                log.AppendLine().Append($"離型直前・同一粒子で比較（高さワープ オン／オフ）"
+                                    + $" 輪郭の最大半径差 {Mm(radiusChange)} ふちの最大高さ差 {Mm(heightChange)}");
+                                AppendRenderedRimHeightDiagnostics(log, heightOff.heights, "高さワープ オフ ふち高さ");
                                 break;
                             }
                         }
@@ -411,9 +424,9 @@ namespace Sealingwax.Prototype
                     return log.AppendLine().Append($"所見 {atPress}／{atWait}（待機中の最大増分 {Mm(growth)}）").ToString();
                 }
 
-                (double rms, int size, Vector2[] depth, float[] radii, float[] heights) Capture()
+                (double rms, int size, Vector2[] depth, float[] radii, float[] heights) Capture(bool readParticles = true)
                 {
-                    fluid.ReadParticleSnapshot(positions, thermal);
+                    if (readParticles) fluid.ReadParticleSnapshot(positions, thermal);
                     var depth = ReadImprintDepth(camera, request, density, "09-9", out int depthSize).ToArray();
                     // Keep the groove-end azimuths, as in 09-8's outline check. The Fourier modes
                     // use uniform samples around the whole outline. Any groove-end cut-ins count as silhouette.
@@ -425,7 +438,7 @@ namespace Sealingwax.Prototype
 
                 float[] ReadRimHeights(Vector2[] depth, int depthSize, float[] radii)
                 {
-                    if (radii == null || Array.IndexOf(radii, 0f) >= 0) return null;
+                    if (radii == null) return null;
 
                     // Sample the shoulder 0.75 mm inside each measured edge. Its height is less sensitive
                     // to pixel-scale shifts than the steep silhouette slope, and represents the visible rim from the side.
@@ -435,14 +448,19 @@ namespace Sealingwax.Prototype
                     var heights = new float[radii.Length];
                     for (int section = 0; section < heights.Length; section++)
                     {
+                        if (radii[section] == 0f)
+                        {
+                            heights[section] = float.NaN;
+                            continue;
+                        }
                         Vector2 texel = directions[section] * (radii[section] - shoulderInset) / pixelSize + center;
                         int x = Mathf.FloorToInt(texel.x), z = Mathf.FloorToInt(texel.y);
                         int index = z * depthSize + x;
                         float a = depth[index].x, b = depth[index + 1].x;
                         float c = depth[index + depthSize].x, d = depth[index + depthSize + 1].x;
-                        // A missing shoulder sample invalidates the full-circle spectrum.
-                        if (!(a > 0f && b > 0f && c > 0f && d > 0f)) return null;
-                        heights[section] = cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z);
+                        heights[section] = a > 0f && b > 0f && c > 0f && d > 0f
+                            ? cameraY - Mathf.Lerp(Mathf.Lerp(a, b, texel.x - x), Mathf.Lerp(c, d, texel.x - x), texel.y - z)
+                            : float.NaN;
                     }
                     return heights;
                 }
@@ -513,13 +531,19 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void AppendRenderedRimHeightDiagnostics(StringBuilder log, float[] heights)
+        private static void AppendRenderedRimHeightDiagnostics(StringBuilder log, float[] heights, string label = "描画 ふち高さ")
         {
-            log.AppendLine().Append("描画 ふち高さ A0–8=");
-            if (heights == null)
+            log.AppendLine().Append(label).Append(" A0–8=");
+            int missing = 0;
+            if (heights != null)
+                foreach (float height in heights)
+                    if (float.IsNaN(height)) missing++;
+            // A full-circle spectrum needs every azimuth. Keep partial data for the on/off comparison.
+            if (heights == null || missing > 0)
             {
                 log.Append("NA");
-                log.AppendLine().Append("描画 ふち高さ RMS 3–8=NA 9–16=NA 17–32=NA 33–128=NA");
+                log.AppendLine().Append(label).Append(" RMS 3–8=NA 9–16=NA 17–32=NA 33–128=NA");
+                if (missing > 0) log.Append($" 欠測 {missing}/{heights.Length}方位");
                 return;
             }
 
@@ -534,7 +558,7 @@ namespace Sealingwax.Prototype
 
             int nyquist = heights.Length / 2;
             log.AppendLine().Append(FormattableString.Invariant(
-                $"描画 ふち高さ RMS 3–8={BandRms(3, 8):F4}mm 9–16={BandRms(9, 16):F4}mm 17–32={BandRms(17, 32):F4}mm 33–128={BandRms(33, nyquist):F4}mm"));
+                $"{label} RMS 3–8={BandRms(3, 8):F4}mm 9–16={BandRms(9, 16):F4}mm 17–32={BandRms(17, 32):F4}mm 33–128={BandRms(33, nyquist):F4}mm"));
 
             double BandRms(int first, int last)
             {
@@ -544,6 +568,18 @@ namespace Sealingwax.Prototype
                     power += (mode == nyquist ? 1.0 : 2.0) * HarmonicPower(heights, mode, 0.0);
                 return Math.Sqrt(power) / heights.Length;
             }
+        }
+
+        private static double MaxRimHeightChange(float[] reference, float[] heights)
+        {
+            if (reference == null || heights == null) return double.NaN;
+            double maxChange = double.NaN;
+            for (int section = 0; section < heights.Length; section++)
+            {
+                float change = Mathf.Abs(heights[section] - reference[section]);
+                if (!float.IsNaN(change) && (double.IsNaN(maxChange) || change > maxChange)) maxChange = change;
+            }
+            return maxChange;
         }
 
         private static void AppendParticleRimDiagnostics(StringBuilder log, Vector4[] positions, Vector4[] thermal,
@@ -1007,7 +1043,8 @@ namespace Sealingwax.Prototype
             const int firstRimTrack = 2, lastRimTrack = 4;
             var insets = new[] { 0.18f, 0.40f, 0.75f, 1.10f, 1.45f, 1.80f, 2.15f, 2.50f };
             const float originalRadius = WaxDensityFieldRenderer.LegacyRimProfileBlurRadius;
-            using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+            // A–D and the R-4/R-5 budgets compare the original rim treatment in every capture.
+            using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, RimHeightSmoothingOverride = 0f };
             float defaultRadius = density.BlurRadius;
             if (density.Error != null) throw new InvalidOperationException(density.Error);
             density.EnableDepthCapture();
@@ -1059,7 +1096,8 @@ namespace Sealingwax.Prototype
                 + $"D のふち高うねり RMS は A の {lobeRatio:P0} 以下かつ {heightLobeLimit:F2} mm 以下。"
                 + $" 溝の平均高・最大高・平均幅の差は各 {reliefTolerance:F2} mm 以下で断面数を維持。"
                 + $" 測定点は各 {minimumSamples} 点以上で C/D は A の {minimumSampleRatio:P0} 以上。"
-                + $" 輪郭平滑化の強さ {density.OutlineSmoothingStrength:F2}（既定 {WaxDensityFieldRenderer.DefaultOutlineSmoothingStrength:F2}）。");
+                + $" 輪郭平滑化の強さ {density.OutlineSmoothingStrength:F2}（既定 {WaxDensityFieldRenderer.DefaultOutlineSmoothingStrength:F2}）。"
+                + " ふち高さの平滑化は A–D 共通でオフ。");
             Debug.Log($"[09-8 診断] R-1 (仮) {Result(passesR1)} 輪郭半径のうねり RMS（3〜8 周期、mm）"
                 + $" A={outlineA:F4} B={outlineB:F4} C={outlineC:F4} D={outlineD:F4} D上限={Math.Min(lobeRatio * outlineA, outlineLobeLimit):F4}\n"
                 + $"R-2 (仮) {Result(passesR2)} 平均半径（mm） A={meanA:F4} B={meanB:F4} C={meanC:F4} D={meanD:F4}"

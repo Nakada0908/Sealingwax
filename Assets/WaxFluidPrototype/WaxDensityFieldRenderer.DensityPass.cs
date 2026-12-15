@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
             private const int VolumeWidth = 128;
             private const int VolumeHeight = 96;
             private const int VolumeDepth = 128;
-            private const int OutlineSections = 256; // One MeasureOutlineRadii group.
+            private const int OutlineSections = 256; // One measurement group for either warp.
             private const float VoxelSize = WaxFluidSimulation.Spacing * 0.5f;
             // Keep the 2.7 mm splat support diameter below the 3 mm groove width.
             private const float SplatRadius = WaxFluidSimulation.Spacing * 1.8f;
@@ -66,6 +66,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int RedWeightInput = Shader.PropertyToID("_RedWeightInput");
                 internal static readonly int RedWeightSum = Shader.PropertyToID("_RedWeightSum");
                 internal static readonly int RimProfileRadius = Shader.PropertyToID("_RimProfileRadius");
+                internal static readonly int RimHeightGrooveHalfWidth = Shader.PropertyToID("_RimHeightGrooveHalfWidth");
+                internal static readonly int RimHeightSmoothing = Shader.PropertyToID("_RimHeightSmoothing");
                 internal static readonly int RimStrength = Shader.PropertyToID("_RimStrength");
                 internal static readonly int RimWidth = Shader.PropertyToID("_RimWidth");
                 internal static readonly int SplatRadius = Shader.PropertyToID("_SplatRadius");
@@ -89,6 +91,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int WaxPressedPlane = Shader.PropertyToID("_WaxPressedPlane");
                 internal static readonly int WaxRedUnits = Shader.PropertyToID("_WaxRedUnits");
                 internal static readonly int WaxRimColumns = Shader.PropertyToID("_WaxRimColumns");
+                internal static readonly int WaxRimHeights = Shader.PropertyToID("_WaxRimHeights");
                 internal static readonly int WaxShoulders = Shader.PropertyToID("_WaxShoulders");
                 internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
             }
@@ -117,6 +120,8 @@ namespace Sealingwax.Prototype
             private readonly int polishPressedRimKernel;
             private readonly int measureOutlineKernel;
             private readonly int applyOutlineKernel;
+            private readonly int measureRimHeightKernel;
+            private readonly int applyRimHeightKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
             private ComputeBuffer glitterUnits;
@@ -151,6 +156,8 @@ namespace Sealingwax.Prototype
             internal float PressedRimBlurRadius { get; set; }
             internal float OutlineSmoothing { get; set; }
             internal float OutlineSmoothingStrength { get; set; } = DefaultOutlineSmoothingStrength;
+            internal float RimHeightSmoothing { get; set; }
+            internal float RimHeightGrooveHalfWidth { get; set; }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -182,6 +189,8 @@ namespace Sealingwax.Prototype
                 polishPressedRimKernel = compute.FindKernel("PolishPressedRim");
                 measureOutlineKernel = compute.FindKernel("MeasureOutlineRadii");
                 applyOutlineKernel = compute.FindKernel("ApplyOutlineWarp");
+                measureRimHeightKernel = compute.FindKernel("MeasureRimHeights");
+                applyRimHeightKernel = compute.FindKernel("ApplyRimHeightWarp");
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 properties.SetFloat(Id.PenRimWidth, PenRimWidth);
@@ -425,6 +434,22 @@ namespace Sealingwax.Prototype
                 internal float DensityThreshold;
             }
 
+            private sealed class RimHeightData
+            {
+                internal ComputeShader Compute;
+                internal int MeasureKernel;
+                internal int ApplyKernel;
+                internal BufferHandle Grid;
+                internal BufferHandle DispatchArgs;
+                internal BufferHandle Heights;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal float CenterX;
+                internal float GrooveHalfWidth;
+                internal float Smoothing;
+                internal float DensityThreshold;
+            }
+
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 BufferHandle grid = graph.CreateBuffer(new BufferDesc(3, sizeof(float) * 4) { name = "Wax density grid" });
@@ -554,6 +579,7 @@ namespace Sealingwax.Prototype
                 bool polishSurface = PressedSurfacePolish > 0f;
                 bool polishRim = PressedRimPolish > 0f;
                 bool smoothOutline = OutlineSmoothing > 0f;
+                bool smoothRimHeight = RimHeightSmoothing > 0f;
                 bool shadeEdge = traceRim || matteRim.x > 0f;
                 BufferHandle edgeDistances = roundRim || shadeEdge || polishSurface || polishRim
                     ? AddEdgeDistancePass(graph, grid, volume, roundRim) : default;
@@ -572,7 +598,7 @@ namespace Sealingwax.Prototype
                         (volume, scratch) = (scratch, volume);
                     }
                 }
-                if (!scratch.IsValid() && (polishSurface || polishRim || smoothOutline))
+                if (!scratch.IsValid() && (polishSurface || polishRim || smoothOutline || smoothRimHeight))
                     scratch = graph.CreateTexture(VolumeDesc("Wax density scratch", VolumeFormat, FilterMode.Bilinear));
                 if (polishSurface)
                 {
@@ -587,6 +613,11 @@ namespace Sealingwax.Prototype
                 if (smoothOutline)
                 {
                     AddOutlinePass(graph, grid, dispatch, volume, scratch);
+                    (volume, scratch) = (scratch, volume);
+                }
+                if (smoothRimHeight)
+                {
+                    AddRimHeightPass(graph, grid, dispatch, volume, scratch);
                     volume = scratch;
                 }
 
@@ -832,6 +863,49 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeTextureParam(shader, outline.ApplyKernel, Id.BlurInput, outline.Source);
                     cmd.SetComputeTextureParam(shader, outline.ApplyKernel, Id.WaxDensityVolume, outline.Destination);
                     cmd.DispatchCompute(shader, outline.ApplyKernel, (GraphicsBuffer)outline.DispatchArgs, 0);
+                });
+            }
+
+            private void AddRimHeightPass(RenderGraph graph, BufferHandle grid, BufferHandle dispatch,
+                TextureHandle source, TextureHandle destination)
+            {
+                using var builder = graph.AddComputePass<RimHeightData>("Wax density: smooth rim height", out var data);
+                data.Compute = compute;
+                data.MeasureKernel = measureRimHeightKernel;
+                data.ApplyKernel = applyRimHeightKernel;
+                data.Grid = grid;
+                data.DispatchArgs = dispatch;
+                data.Heights = builder.CreateTransientBuffer(new BufferDesc(OutlineSections, sizeof(float) * 4)
+                    { name = "Wax rim radius, vertical shift and top height" });
+                data.Source = source;
+                data.Destination = destination;
+                data.CenterX = PressedSurface.x;
+                data.GrooveHalfWidth = RimHeightGrooveHalfWidth;
+                data.Smoothing = RimHeightSmoothing;
+                data.DensityThreshold = densityThreshold;
+                builder.UseBuffer(grid, AccessFlags.Read);
+                builder.UseBuffer(dispatch, AccessFlags.Read);
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.SetRenderFunc(static (RimHeightData rim, ComputeGraphContext context) =>
+                {
+                    var cmd = context.cmd;
+                    var shader = rim.Compute;
+                    cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                    cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, rim.CenterX);
+                    cmd.SetComputeFloatParam(shader, Id.RimHeightGrooveHalfWidth, rim.GrooveHalfWidth);
+                    cmd.SetComputeFloatParam(shader, Id.RimHeightSmoothing, rim.Smoothing);
+                    cmd.SetComputeFloatParam(shader, Id.DensityThreshold, rim.DensityThreshold);
+                    cmd.SetComputeBufferParam(shader, rim.MeasureKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
+                    cmd.SetComputeBufferParam(shader, rim.MeasureKernel, Id.WaxRimHeights, (GraphicsBuffer)rim.Heights);
+                    cmd.SetComputeTextureParam(shader, rim.MeasureKernel, Id.BlurInput, rim.Source);
+                    cmd.DispatchCompute(shader, rim.MeasureKernel, 1, 1, 1);
+
+                    cmd.SetComputeBufferParam(shader, rim.ApplyKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
+                    cmd.SetComputeBufferParam(shader, rim.ApplyKernel, Id.WaxRimHeights, (GraphicsBuffer)rim.Heights);
+                    cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.BlurInput, rim.Source);
+                    cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.WaxDensityVolume, rim.Destination);
+                    cmd.DispatchCompute(shader, rim.ApplyKernel, (GraphicsBuffer)rim.DispatchArgs, 0);
                 });
             }
 
