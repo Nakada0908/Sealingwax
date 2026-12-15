@@ -236,9 +236,14 @@ namespace Sealingwax.Prototype
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (count == 0) return;
 
+            bool carveBubbles = !showingCutParticles && fluid.Bubbles != null;
+            pass.SetBubbles(carveBubbles ? fluid.Bubbles : null, WaxFluidSimulation.BubbleCapacity);
             pass.FormedStamp = showingCutParticles ? null : fluid.FormedStamp;
             pass.ParticleCount = count;
-            pass.SetDetails(showingCutParticles ? default : Details);
+            WaxSurfaceDetails details = showingCutParticles ? default : Details;
+            if (carveBubbles && details.Pit.w > 0f && HasCarvedPitBubble(fluid.BubbleSamples, details.Pit))
+                details = details.WithoutPit();
+            pass.SetDetails(details);
             bool matte = UseMatteRim && !showingCutParticles;
             if (matte) fluid.EnsureSurfaceGrid();
             Vector4 guard = MatteStamp;
@@ -273,6 +278,18 @@ namespace Sealingwax.Prototype
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+        }
+
+        private static bool HasCarvedPitBubble(WaxBubble[] samples, Vector4 pit)
+        {
+            if (samples == null || pit.w <= 0f) return false;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                WaxBubble bubble = samples[i];
+                if (!bubble.Poured || (bubble.Phase != 2 && bubble.Phase != 3)) continue;
+                if ((bubble.PositionRadius - pit).sqrMagnitude <= 1e-6f) return true;
+            }
+            return false;
         }
 
         private float SpoonBlurWeight()

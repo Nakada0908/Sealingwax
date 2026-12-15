@@ -32,6 +32,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int BlurRadius = Shader.PropertyToID("_BlurRadius");
                 internal static readonly int BlurRangeScale = Shader.PropertyToID("_BlurRangeScale");
                 internal static readonly int BlurStrength = Shader.PropertyToID("_BlurStrength");
+                internal static readonly int Bubbles = Shader.PropertyToID("_Bubbles");
+                internal static readonly int BubbleCapacity = Shader.PropertyToID("_BubbleCapacity");
                 internal static readonly int ColorCutoff = Shader.PropertyToID("_ColorCutoff");
                 internal static readonly int ColorFilterOffset = Shader.PropertyToID("_ColorFilterOffset");
                 internal static readonly int ColorSmoothing = Shader.PropertyToID("_ColorSmoothing");
@@ -122,9 +124,12 @@ namespace Sealingwax.Prototype
             private readonly int applyOutlineKernel;
             private readonly int measureRimHeightKernel;
             private readonly int applyRimHeightKernel;
+            private readonly int carveBubblePitsKernel;
             private ComputeBuffer positions;
             private ComputeBuffer redUnits;
             private ComputeBuffer glitterUnits;
+            private ComputeBuffer bubbles;
+            private int bubbleCapacity;
             private int activeBlurKernel;
             private float blurRadius;
             private float blurStrength;
@@ -208,6 +213,8 @@ namespace Sealingwax.Prototype
                 applyOutlineKernel = compute.FindKernel("ApplyOutlineWarp");
                 measureRimHeightKernel = compute.FindKernel("MeasureRimHeights");
                 applyRimHeightKernel = compute.FindKernel("ApplyRimHeightWarp");
+                carveBubblePitsKernel = compute.FindKernel("CarveBubblePits");
+                SetBubbles(fluid.Bubbles, WaxFluidSimulation.BubbleCapacity);
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 properties.SetFloat(Id.PenRimWidth, PenRimWidth);
@@ -220,6 +227,12 @@ namespace Sealingwax.Prototype
             {
                 positions = particlePositions;
                 redUnits = particleRedUnits;
+            }
+
+            internal void SetBubbles(ComputeBuffer bubbleBuffer, int capacity)
+            {
+                bubbles = bubbleBuffer;
+                bubbleCapacity = bubbleBuffer != null ? capacity : 0;
             }
 
             internal void SetGlitter(ComputeBuffer units, float strength, float transmissionDepth, float auroraShift)
@@ -492,6 +505,18 @@ namespace Sealingwax.Prototype
                 internal float DensityThreshold;
             }
 
+            private sealed class BubbleCarveData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal ComputeBuffer Bubbles;
+                internal int BubbleCapacity;
+                internal BufferHandle Grid;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal float DensityThreshold;
+            }
+
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 BufferHandle grid;
@@ -682,6 +707,12 @@ namespace Sealingwax.Prototype
                     var destination = graph.CreateTexture(VolumeDesc("Wax product stamp density", VolumeFormat, FilterMode.Bilinear));
                     AddFormedStampPass(graph, grid, volume, destination, FormedStamp);
                     volume = destination;
+                }
+                if (bubbles != null && bubbleCapacity > 0)
+                {
+                    var carved = graph.CreateTexture(VolumeDesc("Wax bubble carved density", VolumeFormat, FilterMode.Bilinear));
+                    AddBubbleCarvePass(graph, grid, volume, carved);
+                    volume = carved;
                 }
 
                 var resources = frameData.Get<UniversalResourceData>();
@@ -976,6 +1007,36 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.BlurInput, rim.Source);
                     cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.WaxDensityVolume, rim.Destination);
                     cmd.DispatchCompute(shader, rim.ApplyKernel, (GraphicsBuffer)rim.DispatchArgs, 0);
+                });
+            }
+
+            private void AddBubbleCarvePass(RenderGraph graph, BufferHandle grid, TextureHandle source,
+                TextureHandle destination)
+            {
+                using var builder = graph.AddComputePass<BubbleCarveData>("Wax density: carve bubble pits", out var data);
+                data.Compute = compute;
+                data.Kernel = carveBubblePitsKernel;
+                data.Bubbles = bubbles;
+                data.BubbleCapacity = bubbleCapacity;
+                data.Grid = grid;
+                data.Source = source;
+                data.Destination = destination;
+                data.DensityThreshold = densityThreshold;
+                builder.UseBuffer(grid, AccessFlags.Read);
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.SetRenderFunc(static (BubbleCarveData carve, ComputeGraphContext context) =>
+                {
+                    var cmd = context.cmd;
+                    var shader = carve.Compute;
+                    int kernel = carve.Kernel;
+                    cmd.SetComputeIntParam(shader, Id.BubbleCapacity, carve.BubbleCapacity);
+                    cmd.SetComputeFloatParam(shader, Id.DensityThreshold, carve.DensityThreshold);
+                    cmd.SetComputeBufferParam(shader, kernel, Id.WaxGrid, (GraphicsBuffer)carve.Grid);
+                    cmd.SetComputeBufferParam(shader, kernel, Id.Bubbles, carve.Bubbles);
+                    cmd.SetComputeTextureParam(shader, kernel, Id.BlurInput, carve.Source);
+                    cmd.SetComputeTextureParam(shader, kernel, Id.WaxDensityVolume, carve.Destination);
+                    cmd.DispatchCompute(shader, kernel, VolumeWidth / 8, VolumeDepth / 8, 1);
                 });
             }
 

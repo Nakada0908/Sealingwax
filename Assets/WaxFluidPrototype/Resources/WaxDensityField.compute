@@ -24,6 +24,7 @@
 #pragma kernel MeasureFormingColumns
 #pragma kernel AllocateFormingShoulder
 #pragma kernel ApplyFormedStamp
+#pragma kernel CarveBubblePits
 
 #include "WaxFormedStamp.hlsl"
 
@@ -45,6 +46,15 @@ float3 _WaxCellOrigin;
 float4 _MatteRim; // Width, solidification temperature, spoon active, particle radius.
 StructuredBuffer<int> _WaxRedUnits;
 RWStructuredBuffer<int3> _GlitterUnits;
+// WaxBubbles.hlsl / WaxFluidSimulation.Bubbles.cs と同じ48バイト。読み取り専用SRV。
+struct WaxBubble
+{
+    float4 positionRadius;
+    float4 offsetHost;
+    float4 state; // 未発生0 / 移動1 / 固化残留2 / 脱出3、注いだ印、露出秒、混ぜ1 / 注ぎ2。
+};
+StructuredBuffer<WaxBubble> _Bubbles;
+uint _BubbleCapacity;
 uint _ParticleCount;
 float3 _VolumeSize;
 float _VoxelSize;
@@ -1629,6 +1639,184 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             float4 low = _BlurInput.Load(int4(column.x, below, column.y, 0));
             float4 high = _BlurInput.Load(int4(column.x, min(below + 1, (int)size.y - 1), column.y, 0));
             field = newThickness > 0.0 ? lerp(low, high, frac(sampleY)) : 0.0;
+        }
+        _WaxDensityVolume[voxel] = field;
+    }
+}
+
+// 暫定: 気泡の幾何学的削り（CarveBubblePits）用定数。
+static const float BubbleCarveSurfaceReach = 1.5; // 暫定: 表面から半径の1.5倍以内の気泡を削り対象にする。
+static const float BubbleCarveMaxDepth = 2.50; // 暫定: 列ごとの最大削り深さ (mm)。
+static const float BubbleCarveMaxRadius = 3.00; // 暫定: 有効削り半径の上限 (mm)。メガ気泡の上限半径に合わせる。
+static const uint BubbleCarveMaxPerColumn = 16u; // 暫定: 1列で同時評価する重なり気泡の上限数。
+
+bool BubbleColumnTopY(uint2 col, uint height, float4 grid, out float topY)
+{
+    topY = grid.y;
+    float aboveDensity = 0.0;
+    [loop]
+    for (int y = (int)height - 1; y >= 0; y--)
+    {
+        float d = _BlurInput.Load(int4(col.x, y, col.y, 0)).r;
+        if (d >= _DensityThreshold)
+        {
+            float centerY = grid.y + (y + 0.5) * grid.w;
+            if (y < (int)height - 1)
+            {
+                float fracTop = saturate((d - _DensityThreshold) / max(1e-5, d - aboveDensity));
+                topY = centerY + fracTop * grid.w;
+            }
+            else
+            {
+                topY = centerY;
+            }
+            return true;
+        }
+        aboveDensity = d;
+    }
+    return false;
+}
+
+bool BubbleColumnWaxBounds(uint2 col, uint height, float4 grid, out float bottomY, out float topY)
+{
+    bottomY = grid.y;
+    topY = grid.y;
+    bool hasWax = false;
+    float prevDensity = 0.0;
+    float lastWaxDensity = 0.0;
+    int lastWaxY = -1;
+    [loop]
+    for (uint y = 0; y < height; y++)
+    {
+        float d = _BlurInput.Load(int4(col.x, y, col.y, 0)).r;
+        float centerY = grid.y + (y + 0.5) * grid.w;
+        if (d >= _DensityThreshold)
+        {
+            if (!hasWax)
+            {
+                if (y > 0u)
+                {
+                    float fracBottom = saturate((d - _DensityThreshold) / max(1e-5, d - prevDensity));
+                    bottomY = centerY - fracBottom * grid.w;
+                }
+                else
+                {
+                    bottomY = centerY;
+                }
+                hasWax = true;
+            }
+            lastWaxY = (int)y;
+            lastWaxDensity = d;
+        }
+        prevDensity = d;
+    }
+    if (!hasWax) return false;
+    float lastCenterY = grid.y + (lastWaxY + 0.5) * grid.w;
+    if (lastWaxY + 1 < (int)height)
+    {
+        float nextDensity = _BlurInput.Load(int4(col.x, lastWaxY + 1, col.y, 0)).r;
+        float fracTop = saturate((lastWaxDensity - _DensityThreshold) / max(1e-5, lastWaxDensity - nextDensity));
+        topY = lastCenterY + fracTop * grid.w;
+    }
+    else
+    {
+        topY = lastCenterY;
+    }
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void CarveBubblePits(uint3 id : SV_DispatchThreadID)
+{
+    uint2 column = id.xy;
+    uint3 size = (uint3)_WaxGrid[1].xyz;
+    if (any(column >= size.xz)) return;
+    float4 grid = _WaxGrid[0];
+    float2 worldXZ = grid.xz + (column + 0.5) * grid.w;
+
+    float4 activeBubbles[BubbleCarveMaxPerColumn];
+    uint activeCount = 0u;
+    bool colBoundsComputed = false;
+    bool colHasWax = false;
+    float colBottomY = grid.y;
+    float colTopY = grid.y;
+
+    [loop]
+    for (uint i = 0u; i < _BubbleCapacity; i++)
+    {
+        WaxBubble bubble = _Bubbles[i];
+        // 注いだ蝋の固化残留(2)・脱出(3)のみ対象。未発生(0)・移動中(1)は削らない。
+        if (bubble.state.y <= 0.5 || bubble.state.x < 1.5 || bubble.state.x > 3.5) continue;
+        float rawRadius = bubble.positionRadius.w;
+        if (rawRadius <= 0.0) continue;
+        float effRadius = min(rawRadius, BubbleCarveMaxRadius);
+        float reach = effRadius + 0.5 * grid.w;
+        float2 deltaXZ = worldXZ - bubble.positionRadius.xz;
+        if (dot(deltaXZ, deltaXZ) > reach * reach) continue;
+
+        int2 centerCol = clamp((int2)floor((bubble.positionRadius.xz - grid.xz) / grid.w), 0, (int2)size.xz - 1);
+        float surfaceY = grid.y;
+        bool hasCenterWax = BubbleColumnTopY((uint2)centerCol, size.y, grid, surfaceY);
+        if (!hasCenterWax)
+        {
+            if (!colBoundsComputed)
+            {
+                colHasWax = BubbleColumnWaxBounds(column, size.y, grid, colBottomY, colTopY);
+                colBoundsComputed = true;
+            }
+            if (!colHasWax) continue;
+            surfaceY = colTopY;
+        }
+        if (bubble.positionRadius.y + rawRadius < surfaceY - BubbleCarveSurfaceReach * rawRadius) continue;
+
+        if (activeCount < BubbleCarveMaxPerColumn)
+        {
+            activeBubbles[activeCount] = float4(bubble.positionRadius.xyz, effRadius);
+            activeCount++;
+        }
+    }
+
+    if (activeCount > 0u && !colBoundsComputed)
+    {
+        colHasWax = BubbleColumnWaxBounds(column, size.y, grid, colBottomY, colTopY);
+        colBoundsComputed = true;
+    }
+
+    if (activeCount == 0u || !colHasWax)
+    {
+        [loop]
+        for (uint copyY = 0u; copyY < size.y; copyY++)
+        {
+            int3 copyVoxel = int3(column.x, copyY, column.y);
+            _WaxDensityVolume[copyVoxel] = _BlurInput.Load(int4(copyVoxel, 0));
+        }
+        return;
+    }
+
+    float minSurfaceY = max(colBottomY + grid.w, colTopY - BubbleCarveMaxDepth);
+    [loop]
+    for (uint y = 0u; y < size.y; y++)
+    {
+        int3 voxel = int3(column.x, y, column.y);
+        float4 field = _BlurInput.Load(int4(voxel, 0));
+        if (field.r > 0.0)
+        {
+            float worldY = grid.y + (y + 0.5) * grid.w;
+            float floorMask = smoothstep(minSurfaceY - 0.5 * grid.w, minSurfaceY + 0.5 * grid.w, worldY);
+            if (floorMask > 0.0)
+            {
+                float bestDensity = field.r;
+                [loop]
+                for (uint j = 0u; j < activeCount; j++)
+                {
+                    float4 active = activeBubbles[j];
+                    float3 diff = float3(worldXZ.x, worldY, worldXZ.y) - active.xyz;
+                    float signedDist = length(diff) - active.w;
+                    float carve = (1.0 - smoothstep(-0.5 * grid.w, 0.5 * grid.w, signedDist)) * floorMask;
+                    bestDensity = min(bestDensity, field.r * (1.0 - carve));
+                }
+                field.r = bestDensity;
+            }
         }
         _WaxDensityVolume[voxel] = field;
     }
