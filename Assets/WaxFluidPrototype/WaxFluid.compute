@@ -324,9 +324,9 @@ float4 ProjectToContainer(uint id, float4 particle)
         }
         position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
     }
-    float limit = _StampRadius + _Radius;
+    float stampLimit = _StampRadius + _Radius;
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-    if (_StampActive && dot(stampXZ, stampXZ) < limit * limit)
+    if (_StampActive && dot(stampXZ, stampXZ) < stampLimit * stampLimit)
     {
         position.y = min(position.y, StampCeiling(position));
     }
@@ -373,13 +373,13 @@ void Predict(uint id : SV_DispatchThreadID)
     velocity.y -= _Gravity * _Step;
     if (_StampActive && _HeadAdhesionLift > 0.0)
     {
-        float3 position = previous.xyz;
-        float2 xz = position.xz - float2(_StampOffset, 0.0);
-        if (dot(xz, xz) < _StampRadius * _StampRadius)
+        float3 adhesionPosition = previous.xyz;
+        float2 adhesionXZ = adhesionPosition.xz - float2(_StampOffset, 0.0);
+        if (dot(adhesionXZ, adhesionXZ) < _StampRadius * _StampRadius)
         {
             // 仮のくっつき: 上げる直前の下面・溝に近い液体だけを鉛直に引きずる。
             // 最初の2 mmで付着が切れ、その後は重力と既存PBFで崩れる。固化粒子は上の分岐で固定。
-            float gap = abs(StampCeiling(position) - _HeadLift - position.y);
+            float gap = abs(StampCeiling(adhesionPosition) - _HeadLift - adhesionPosition.y);
             float contact = saturate(1.0 - gap / _HeadAdhesionRange);
             velocity.y = lerp(velocity.y, _HeadAdhesionLift / _Step, contact);
         }
@@ -571,16 +571,16 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         {
             // In a shallow gap, soften vertical PBF corrections and keep the lateral pressure
             // that drives wax out from under the head. Solid contacts are resolved below.
-            float gap = _StampHeight + _StampSlope * stampXZ.x + StampRecess(stampXZ) - _DomainMin.y;
-            correction.y *= lerp(0.55, 1.0, smoothstep(_RimPressGap, _ReferencePressGap, gap));
+            float pressGap = _StampHeight + _StampSlope * stampXZ.x + StampRecess(stampXZ) - _DomainMin.y;
+            correction.y *= lerp(0.55, 1.0, smoothstep(_RimPressGap, _ReferencePressGap, pressGap));
         }
     }
     // 項目39(仮): 押し切り後の固定待ちでは、露出縁の液体だけ固化直前の PBF 補正を温度で漸減する。
     // 固化球投影は後段で従来どおり全強度でかける。
     if (_NearSolidWait != 0 && _MountedPartCount == 0)
     {
-        float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-        if (dot(stampXZ, stampXZ) >= limit * limit)
+        float2 waitStampXZ = position.xz - float2(_StampOffset, 0.0);
+        if (dot(waitStampXZ, waitStampXZ) >= limit * limit)
         {
             float factor = lerp(NearSolidCorrectionFloor, 1.0,
                 smoothstep(_SolidificationTemperature, _SolidificationTemperature + NearSolidBandWidth, _ThermalState[id].x));
@@ -600,13 +600,13 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             int solid = _CellHeads[Flatten(int3(sx, sy, sz)) + _CellCount];
             while (solid >= 0)
             {
-                float3 offset = candidate - _Predicted[solid].xyz;
-                float d2 = dot(offset, offset);
-                if (d2 < 4.0 * _Radius * _Radius)
+                float3 solidOffset = candidate - _Predicted[solid].xyz;
+                float solidD2 = dot(solidOffset, solidOffset);
+                if (solidD2 < 4.0 * _Radius * _Radius)
                 {
-                    float distance = sqrt(d2);
-                    float3 normal = distance > 0.0001 ? offset / distance : float3(0.0, 1.0, 0.0);
-                    candidate += normal * (2.0 * _Radius - distance);
+                    float solidDistance = sqrt(solidD2);
+                    float3 normal = solidDistance > 0.0001 ? solidOffset / solidDistance : float3(0.0, 1.0, 0.0);
+                    candidate += normal * (2.0 * _Radius - solidDistance);
                 }
                 solid = _Next[solid + _ParticleCapacity];
             }
@@ -1042,23 +1042,23 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                     }
                     if (any(glitterDifference))
                     {
-                        float fraction = saturate((_GlitterDiffusion + _GlitterStirring * agitation) * _Step)
+                        float glitterFraction = saturate((_GlitterDiffusion + _GlitterStirring * agitation) * _Step)
                             * weight / denominator;
-                        int3 transfer = (int3)(glitterDifference * fraction);
-                        if (transfer.x != 0)
+                        int3 glitterTransfer = (int3)(glitterDifference * glitterFraction);
+                        if (glitterTransfer.x != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 1], transfer.x);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 1], -transfer.x);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 1], glitterTransfer.x);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 1], -glitterTransfer.x);
                         }
-                        if (transfer.y != 0)
+                        if (glitterTransfer.y != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 2], transfer.y);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 2], -transfer.y);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 2], glitterTransfer.y);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 2], -glitterTransfer.y);
                         }
-                        if (transfer.z != 0)
+                        if (glitterTransfer.z != 0)
                         {
-                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 3], transfer.z);
-                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 3], -transfer.z);
+                            InterlockedAdd(_ExchangeDeltas[deltaIndex + 3], glitterTransfer.z);
+                            InterlockedAdd(_ExchangeDeltas[neighborDeltaIndex + 3], -glitterTransfer.z);
                         }
                     }
                 }
@@ -1081,9 +1081,9 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         }
         if (_GlitterExchangeEnabled)
         {
-            int3 delta = int3(_ExchangeDeltas[deltaIndex + 1], _ExchangeDeltas[deltaIndex + 2],
+            int3 glitterDelta = int3(_ExchangeDeltas[deltaIndex + 1], _ExchangeDeltas[deltaIndex + 2],
                 _ExchangeDeltas[deltaIndex + 3]);
-            if (any(delta)) _GlitterUnits[id] += delta;
+            if (any(glitterDelta)) _GlitterUnits[id] += glitterDelta;
         }
         // The bubble pass has already seen both old and final positions.
         _Positions[id] = _Predicted[id];
