@@ -115,6 +115,8 @@ float _RemeltingTemperature;
 int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 が境界)。
 float _ReheatExchange;
 float4 _EmbossHeat; // x = enabled, y = the thin sheet's left edge in world mm.
+float4 _RimHeaterZone; // x = enabled, y = center X (mm), z = inner radius (mm), w = outer radius (mm).
+float4 _RimHeaterParams; // x = heat exchange (/s), y = overheat temp (C), z = boil bubble rate, w = elapsed (s).
 float _StampRadius;
 float _ReferencePressGap;
 float _RimPressGap;
@@ -816,6 +818,14 @@ void ConductHeat(uint id : SV_DispatchThreadID)
     _TemperatureDeltas[id] = (_HeatConduction * _Step) * delta;
 }
 
+bool InRimHeaterZone(float2 xz)
+{
+    if (_RimHeaterZone.x <= 0.5) return false;
+    float2 delta = xz - float2(_RimHeaterZone.y, 0.0);
+    float r2 = dot(delta, delta);
+    return r2 >= _RimHeaterZone.z * _RimHeaterZone.z && r2 <= _RimHeaterZone.w * _RimHeaterZone.w;
+}
+
 [numthreads(64, 1, 1)]
 void UpdateTemperature(uint id : SV_DispatchThreadID)
 {
@@ -848,6 +858,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     {
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
             || (_EmbossHeat.x > 0.0 && position.x >= _EmbossHeat.y);
+        bool rimHeating = InRimHeaterZone(position.xz);
         // Use the current solids' stop height for heat transfer. Recheck the new phase before Predict.
         float height = _CheckSolidStampHeight ? max(_StampHeight, _SolidStampHeight[0]) : _StampHeight;
         float headGap = StampThermalGap(position, height);
@@ -855,7 +866,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         float remaining = _Velocities[id].w;
         bool fresh = _FreshPourCooling && (remaining > 0.5 * _Step || remaining < 0.0)
             && headGap >= _ThermalContactRange && _MountedPartCount == 0
-            && _ReheatSide == 0 && _EmbossHeat.x == 0.0;
+            && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5;
         float trayGap = max(0.0, position.y - (_DomainMin.y + _Radius));
         // Prototype of the slower heat loss near setting. Blending by superheat
         // keeps the hot spreading stage and the slip timer independent of this change.
@@ -865,6 +876,11 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         {
             rate += _ReheatExchange;
             weightedTemperature += _ReheatExchange * _TemperatureLimit;
+        }
+        else if (rimHeating)
+        {
+            rate += _RimHeaterParams.x;
+            weightedTemperature += _RimHeaterParams.x * _TemperatureLimit;
         }
         else
         {
@@ -1027,7 +1043,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         float normalSpeed = dot(velocity, wallNormal);
         float retention = 0.68;
         // The negative sentinel skips slip after 1.5 s and would also give zero in smoothstep.
-        if (remaining > 0.0 && CanSpreadFreely(particle) && _ReheatSide == 0 && _EmbossHeat.x == 0.0)
+        if (remaining > 0.0 && CanSpreadFreely(particle) && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5)
         {
             // Fade back to normal tray friction during the second half of the window
             // or as the liquid cools to its melting point. Keep normal damping intact.

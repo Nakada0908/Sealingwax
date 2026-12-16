@@ -35,6 +35,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int BlurStrength = Shader.PropertyToID("_BlurStrength");
                 internal static readonly int Bubbles = Shader.PropertyToID("_Bubbles");
                 internal static readonly int BubbleCapacity = Shader.PropertyToID("_BubbleCapacity");
+                internal static readonly int BubbleCarveMaxRadius = Shader.PropertyToID("_BubbleCarveMaxRadius");
                 internal static readonly int ColorCutoff = Shader.PropertyToID("_ColorCutoff");
                 internal static readonly int ColorEmphasisStrength = Shader.PropertyToID("_ColorEmphasisStrength");
                 internal static readonly int ColorEmphasisThresholdLo = Shader.PropertyToID("_ColorEmphasisThresholdLo");
@@ -1096,6 +1097,7 @@ namespace Sealingwax.Prototype
                     var shader = carve.Compute;
                     int kernel = carve.Kernel;
                     cmd.SetComputeIntParam(shader, Id.BubbleCapacity, carve.BubbleCapacity);
+                    cmd.SetComputeFloatParam(shader, Id.BubbleCarveMaxRadius, WaxFluidSimulation.BubbleCarveMaxRadius);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, carve.DensityThreshold);
                     cmd.SetComputeBufferParam(shader, kernel, Id.WaxGrid, (GraphicsBuffer)carve.Grid);
                     cmd.SetComputeBufferParam(shader, kernel, Id.Bubbles, carve.Bubbles);

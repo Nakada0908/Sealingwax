@@ -60,7 +60,7 @@ namespace Sealingwax.Prototype
         }
 
         private bool MatchesBubbleFilter(WaxBubble bubble)
-            => bubble.Phase != 0 && (!frozenBubblesOnly || (bubble.Phase == 2 && bubble.Poured));
+            => bubble.Phase != 0 && bubble.Phase != 4 && (!frozenBubblesOnly || (bubble.Phase == 2 && bubble.Poured));
 
         private void SelectBubble(int direction)
         {
@@ -112,8 +112,8 @@ namespace Sealingwax.Prototype
             if (selectedBubble >= 0)
             {
                 WaxBubble bubble = fluid.BubbleSamples[selectedBubble];
-                string state = bubble.Phase == 3 ? "抜けた位置" : bubble.Phase == 2 ? "固化残留" : "移動中";
-                string source = bubble.State.w == 2f ? "注ぐ時" : "混ぜる時";
+                string state = bubble.Phase == 4 ? "ヒーター除去" : bubble.Phase == 3 ? "抜けた位置" : bubble.Phase == 2 ? "固化残留" : "移動中";
+                string source = bubble.State.w == 3f ? "ヒーター過熱" : bubble.State.w == 2f ? "注ぐ時" : "混ぜる時";
                 DrawLabel(selectedBubbleText.Get((selectedBubble + 1, state, bubble.Poured, source, bubble.PositionRadius, bubble.Diameter),
                     static v => $"気泡番号 {v.number}：{v.state}／{(v.poured ? "注いだ蝋" : "スプーン内")}／{v.source}に発生\n"
                         + $"位置 横{v.position.x:F2}・高さ{v.position.y:F2}・奥行{v.position.z:F2}mm／直径 {v.diameter:F2}mm（仮）"), wrappedStyle);

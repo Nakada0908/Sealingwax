@@ -265,6 +265,7 @@ namespace Sealingwax.Prototype
                 case ControlTab.Tools:
                     DrawSpoonControls();
                     DrawThinSheetControls();
+                    DrawEmbossHeaterControls();
                     DrawUnsoldSealControls();
                     DrawSurfaceCoatingControls();
                     break;

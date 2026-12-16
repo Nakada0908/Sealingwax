@@ -8,45 +8,224 @@ namespace Sealingwax.Prototype
 {
     internal enum WaxFurnace { Candle, Electric }
 
-    // WaxBubbles.hlsl / WaxBubbles.shader と同じ48バイト。識別番号はバッファの添字+1。
+    // WaxBubbles.hlsl / WaxBubbles.shader / WaxDensityField.compute と同じ48バイト。識別番号はバッファの添字+1。
     [StructLayout(LayoutKind.Sequential)]
     internal struct WaxBubble
     {
         internal Vector4 PositionRadius;
         internal Vector4 OffsetHost; // xyz = 蝋粒子からのずれ、w = 追従先の粒子番号。
-        internal Vector4 State; // x = 未発生0 / 移動1 / 固化残留2 / 脱出3、y = 注いだ印、z = 露出秒、w = 発生源（混ぜ1 / 注ぎ2）。
+        internal Vector4 State; // x = 未発生0 / 移動1 / 固化残留2 / 脱出3 / ヒーター除去4、y = 注いだ印、z = 露出・加熱秒、w = 発生源（混ぜ1 / 注ぎ2 / ヒーター過熱3）。
         internal int Phase => (int)State.x;
         internal int Host => (int)OffsetHost.w;
         internal bool Poured => State.y > 0.5f;
         internal float Diameter => PositionRadius.w * 2f;
     }
 
+    internal enum WaxBubbleSizeTier { None, Small, Medium, Large }
+    internal enum WaxBubbleCountTier { None, Few, Moderate, Many }
+
+    internal readonly struct WaxBubbleGateOutcome
+    {
+        internal bool Passed { get; }
+        internal float EffectiveChance { get; }
+        internal WaxBubbleSizeTier SizeTier { get; }
+        internal WaxBubbleCountTier CountTier { get; }
+        internal int MaxBubbleCount { get; }
+        internal float MinimumRadius { get; }
+        internal float MaximumRadius { get; }
+        internal float MegaChance { get; }
+
+        internal WaxBubbleGateOutcome(bool passed, float effectiveChance, WaxBubbleSizeTier sizeTier,
+            WaxBubbleCountTier countTier, int maxBubbleCount, float minimumRadius, float maximumRadius, float megaChance)
+        {
+            Passed = passed;
+            EffectiveChance = effectiveChance;
+            SizeTier = sizeTier;
+            CountTier = countTier;
+            MaxBubbleCount = maxBubbleCount;
+            MinimumRadius = minimumRadius;
+            MaximumRadius = maximumRadius;
+            MegaChance = megaChance;
+        }
+    }
+
+    // 1シールにつき1回の気泡トラブル発生ゲートと、通過時のみの入れ子抽選（大きさ×個数）。
+    // 合成ルール（暫定）: ヒーターは基本確率を置き換える（1/20→1/30）。電気炉の×0.70は有効な基本確率に1回だけ乗算する。
+    internal static class WaxBubbleGate
+    {
+        private const uint GateSalt = 0x2c1b3c6du;
+        private const uint SizeSalt = 0x297a2d39u;
+        private const uint CountTierSalt = 0x1b873593u;
+        private const uint CountValueSalt = 0x85ebca6bu;
+
+        internal static uint Hash(uint value)
+        {
+            value ^= value >> 16;
+            value *= 0x7feb352du;
+            value ^= value >> 15;
+            value *= 0x846ca68bu;
+            return value ^ (value >> 16);
+        }
+
+        internal static float RandomUnit(int seed, uint salt)
+        {
+            uint key = Hash(unchecked((uint)seed) ^ salt);
+            return (key & 0x00ffffffu) / 16777216f;
+        }
+
+        internal static float EffectiveProbability(WaxFurnace furnace, bool embossHeaterUsed)
+        {
+            float baseChance = embossHeaterUsed
+                ? WaxFluidSimulation.BubbleGateEmbossHeaterChance
+                : WaxFluidSimulation.BubbleGateBaseChance;
+            float furnaceFactor = furnace == WaxFurnace.Electric
+                ? WaxFluidSimulation.ElectricFurnaceBubbleRateFactor
+                : 1f;
+            return baseChance * furnaceFactor;
+        }
+
+        internal static WaxBubbleGateOutcome Evaluate(int seed, WaxFurnace furnace, bool embossHeaterUsed)
+        {
+            float effectiveChance = EffectiveProbability(furnace, embossHeaterUsed);
+            if (RandomUnit(seed, GateSalt) >= effectiveChance)
+            {
+                return new WaxBubbleGateOutcome(false, effectiveChance, WaxBubbleSizeTier.None,
+                    WaxBubbleCountTier.None, 0, WaxFluidSimulation.BubbleMinimumRadius,
+                    WaxFluidSimulation.BubbleMaximumRadius, 0f);
+            }
+
+            float uSize = RandomUnit(seed, SizeSalt);
+            WaxBubbleSizeTier sizeTier;
+            float minRadius;
+            float maxRadius;
+            float megaChance;
+            float fewThreshold;
+            float moderateThreshold;
+            if (uSize < WaxFluidSimulation.BubbleSizeSmallChance)
+            {
+                sizeTier = WaxBubbleSizeTier.Small;
+                minRadius = WaxFluidSimulation.BubbleMinimumRadius;
+                maxRadius = WaxFluidSimulation.BubbleSmallMaximumRadius;
+                megaChance = 0f;
+                fewThreshold = WaxFluidSimulation.BubbleCountFewGivenSmall;
+                moderateThreshold = fewThreshold + WaxFluidSimulation.BubbleCountModerateGivenSmall;
+            }
+            else if (uSize < WaxFluidSimulation.BubbleSizeSmallChance + WaxFluidSimulation.BubbleSizeMediumChance)
+            {
+                sizeTier = WaxBubbleSizeTier.Medium;
+                minRadius = WaxFluidSimulation.BubbleMediumMinimumRadius;
+                maxRadius = WaxFluidSimulation.BubbleMaximumRadius;
+                megaChance = WaxFluidSimulation.BubbleMegaChance;
+                fewThreshold = WaxFluidSimulation.BubbleCountFewGivenMedium;
+                moderateThreshold = fewThreshold + WaxFluidSimulation.BubbleCountModerateGivenMedium;
+            }
+            else
+            {
+                sizeTier = WaxBubbleSizeTier.Large;
+                minRadius = WaxFluidSimulation.BubbleMediumMinimumRadius;
+                maxRadius = WaxFluidSimulation.BubbleMaximumRadius;
+                megaChance = 1f;
+                fewThreshold = WaxFluidSimulation.BubbleCountFewGivenLarge;
+                moderateThreshold = fewThreshold + WaxFluidSimulation.BubbleCountModerateGivenLarge;
+            }
+
+            float uCountTier = RandomUnit(seed, CountTierSalt);
+            float uCountValue = RandomUnit(seed, CountValueSalt);
+            WaxBubbleCountTier countTier;
+            int minCount;
+            int maxCount;
+            if (uCountTier < fewThreshold)
+            {
+                countTier = WaxBubbleCountTier.Few;
+                minCount = WaxFluidSimulation.BubbleCountFewMin;
+                maxCount = WaxFluidSimulation.BubbleCountFewMax;
+            }
+            else if (uCountTier < moderateThreshold)
+            {
+                countTier = WaxBubbleCountTier.Moderate;
+                minCount = WaxFluidSimulation.BubbleCountModerateMin;
+                maxCount = WaxFluidSimulation.BubbleCountModerateMax;
+            }
+            else
+            {
+                countTier = WaxBubbleCountTier.Many;
+                minCount = WaxFluidSimulation.BubbleCountManyMin;
+                maxCount = WaxFluidSimulation.BubbleCountManyMax;
+            }
+
+            int count = minCount + (int)(uCountValue * (maxCount - minCount + 1));
+            count = Mathf.Clamp(count, minCount, maxCount);
+            return new WaxBubbleGateOutcome(true, effectiveChance, sizeTier, countTier, count,
+                minRadius, maxRadius, megaChance);
+        }
+    }
+
     internal sealed partial class WaxFluidSimulation
     {
         private static readonly ProfilerMarker BubbleReadbackWait = new("Wax fluid: sync readback (bubbles)");
 
+        // 気泡生成・削り・エンボスヒーター定数の単一正本（B-0 tier (b) 一元化）。
         // 仮: 1仕込みにつき最大256件。脱出後も同じ番号で記録し、再利用しない。
         internal const int BubbleCapacity = 256;
         // 粒子数を変えても質量あたりの発生期待値を保つ。現在は 0.0003g / 0.001g = 0.30。
         private const float RelativeParticleMass = (float)(WaxBeadMelting.GramsPerParticle / 0.001m);
-        // 14 暫定値。CPUモデルの平均攪拌量0.078で4秒混ぜると、5000粒子 × 0.018 × 0.30 × 0.078 × 4 ≈ 8.4個（空き枠補正前）。
-        // 係数0.012では8シードとも表面に残らなかったため、0.018まで戻した。
+        // 14 暫定値。ゲート通過後のスロット内抽選で使う基本発生率。
         internal const float BubbleStirringRate = 0.018f * RelativeParticleMass;
-        // 越境1粒子あたり 0.0012 × 0.30 = 0.00036。3000～5000粒子の注ぎで約1.08～1.80個。
+        // 越境1粒子あたり 0.0012 × 0.30 = 0.00036。
         internal const float BubblePouringRate = 0.0012f * RelativeParticleMass;
-        // 10-1: 仮の気泡耐性 +30% に対し、発生率をろうそく炉の70%にする。
+        // 10-1 / 82: 電気炉の気泡補正（0.70）。ゲート有効確率に対して1回だけ乗算する。
         internal const float ElectricFurnaceBubbleRateFactor = 0.70f;
+        // 82: 1シールにつき1回の気泡トラブル発生ゲート基本確率。
+        internal const float BubbleGateBaseChance = 1f / 20f;
+        internal const float BubbleGateEmbossHeaterChance = 1f / 30f;
+        // 82: ゲート通過時の大きさ入れ子分布（小65% / 中28% / 大7%）。
+        internal const float BubbleSizeSmallChance = 0.65f;
+        internal const float BubbleSizeMediumChance = 0.28f;
         internal const float BubbleMinimumRadius = 0.18f;
+        internal const float BubbleSmallMaximumRadius = 0.32f;
+        internal const float BubbleMediumMinimumRadius = 0.30f;
         internal const float BubbleMaximumRadius = 0.50f;
-        // 暫定: まれに縁を大きくえぐる巨大気泡の発生確率（1発生あたり0.5%、典型ろうそく炉約10個で20印に約1回）。
+        // 暫定: まれに縁を大きくえぐる巨大気泡の発生確率（中サイズ層内 0.5%、大サイズ層は 100%）。
         internal const float BubbleMegaChance = 0.005f;
         // 暫定: 巨大気泡の半径範囲（直径3.0～6.0mm、実物写真の縁クレーター約4.5～6.0mmに基づく）。
         internal const float BubbleMegaMinimumRadius = 1.50f;
         internal const float BubbleMegaMaximumRadius = 3.00f;
+        // 密度 compute（Resources/WaxDensityField.compute: _BubbleCarveMaxRadius）へ渡す単一正本（値は3.00mmを維持）。
+        internal const float BubbleCarveMaxRadius = BubbleMegaMaximumRadius;
+        // 82: 大きさ別の個数入れ子分布（大きい×多い = 0.05×0.07×0.02 = 0.007% 激レア）。
+        internal const int BubbleCountFewMin = 1;
+        internal const int BubbleCountFewMax = 2;
+        internal const int BubbleCountModerateMin = 3;
+        internal const int BubbleCountModerateMax = 5;
+        internal const int BubbleCountManyMin = 6;
+        internal const int BubbleCountManyMax = 10;
+        internal const float BubbleCountFewGivenSmall = 0.55f;
+        internal const float BubbleCountModerateGivenSmall = 0.32f;
+        internal const float BubbleCountFewGivenMedium = 0.70f;
+        internal const float BubbleCountModerateGivenMedium = 0.24f;
+        internal const float BubbleCountFewGivenLarge = 0.88f;
+        internal const float BubbleCountModerateGivenLarge = 0.10f;
         internal const float BubbleRiseSpeed = 0.35f;
         internal const float BubbleExposureSeconds = 0.6f; // 仮: 落下中の疎な粒子を即座に脱出扱いにしない猶予。
+        // 82: エンボスヒーター（フチ気泡除去・過熱逆効果）定数。既存の温度モデル（25～100℃）の範囲で表現する。
+        internal const float EmbossHeaterRimInnerOffset = -1.0f; // mm（StampRadius 12.5mm に対し内径 11.5mm）
+        internal const float EmbossHeaterRimOuterOffset = 8.0f; // mm（外径 20.5mm）
+        internal const float EmbossHeaterExchange = 1.8f; // /秒（表面気泡除去の安全窓を確保しつつ過熱で90℃超へ到達）
+        internal const float EmbossHeaterOverheatTemperature = 90f; // ℃（全ワックスの融点超かつ温度上限100℃未満、焦げ相当の過熱域）
+        internal const float EmbossHeaterRemoveSeconds = 0.15f; // 秒（フチ表面の気泡が消える照射時間）
+        internal const float EmbossHeaterBoilBubbleRate = 0.08f * RelativeParticleMass; // 過熱時の沸騰気泡発生率（/粒子・秒）
+        internal const float BubbleBoilMinimumRadius = 0.22f; // mm
+        internal const float BubbleBoilMaximumRadius = 0.50f; // mm
         internal int BubbleSeed { get; private set; } = 6202;
         internal WaxFurnace Furnace { get; private set; } = WaxFurnace.Candle;
+        internal bool EmbossHeaterUsed { get; private set; }
+        internal bool BubbleGateBypassed { get; private set; }
+        internal WaxBubbleGateOutcome BubbleGate { get; private set; }
+        internal bool RimEmbossHeaterActive { get; private set; }
+        internal float RimHeaterCenterX { get; private set; }
+        internal float RimHeaterInnerRadius { get; private set; } = StampRadius + EmbossHeaterRimInnerOffset;
+        internal float RimHeaterOuterRadius { get; private set; } = StampRadius + EmbossHeaterRimOuterOffset;
+        internal float RimHeaterElapsedSeconds { get; private set; }
         internal float EffectiveBubbleStirringRate { get; private set; }
         internal float EffectiveBubblePouringRate { get; private set; }
         internal ComputeBuffer Bubbles { get; private set; }
@@ -54,6 +233,8 @@ namespace Sealingwax.Prototype
         internal int MobileBubbleCount { get; private set; }
         internal int FrozenBubbleCount { get; private set; }
         internal int EscapedBubbleCount { get; private set; }
+        internal int HeaterRemovedBubbleCount { get; private set; }
+        internal int BoilBubbleCount { get; private set; }
         internal int PouredBubbleCount { get; private set; }
         internal int FrozenPouredBubbleCount { get; private set; }
         internal int BornBubbleCount => MobileBubbleCount + FrozenBubbleCount + EscapedBubbleCount;
@@ -71,15 +252,16 @@ namespace Sealingwax.Prototype
         {
             Bubbles = new ComputeBuffer(BubbleCapacity, Marshal.SizeOf<WaxBubble>());
             solver.SetInt("_BubbleCapacity", BubbleCapacity);
-            SetBubbleSeed(BubbleSeed);
-            SetFurnace(WaxFurnace.Candle);
-            solver.SetFloat("_BubbleMinimumRadius", BubbleMinimumRadius);
-            solver.SetFloat("_BubbleMaximumRadius", BubbleMaximumRadius);
-            solver.SetFloat("_BubbleMegaChance", BubbleMegaChance);
             solver.SetFloat("_BubbleMegaMinimumRadius", BubbleMegaMinimumRadius);
             solver.SetFloat("_BubbleMegaMaximumRadius", BubbleMegaMaximumRadius);
+            solver.SetFloat("_BubbleBoilMinimumRadius", BubbleBoilMinimumRadius);
+            solver.SetFloat("_BubbleBoilMaximumRadius", BubbleBoilMaximumRadius);
             solver.SetFloat("_BubbleRiseSpeed", BubbleRiseSpeed);
             solver.SetFloat("_BubbleExposureSeconds", BubbleExposureSeconds);
+            solver.SetFloat("_RimHeaterRemoveSeconds", EmbossHeaterRemoveSeconds);
+            SetRimEmbossHeater(false);
+            SetBubbleSeed(BubbleSeed);
+            SetFurnace(WaxFurnace.Candle);
             // UAVは7個。読み取りだけで、蝋の位置・温度・色へ書き込まない。
             updateBubbles = Bind("UpdateBubbles", ("_Bubbles", Bubbles), ("_Positions", Positions),
                 ("_Predicted", predicted), ("_ThermalState", ThermalState), ("_Viscosity", viscosity),
@@ -89,10 +271,70 @@ namespace Sealingwax.Prototype
 
         internal void SetFurnace(WaxFurnace furnace)
         {
-            float factor = furnace == WaxFurnace.Electric ? ElectricFurnaceBubbleRateFactor : 1f;
-            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
-            SetBubbleEmissionRates(BubbleStirringRate * factor * massRatio, BubblePouringRate * factor * massRatio);
             Furnace = furnace;
+            // 電気炉の×0.70はゲート確率に1回だけ乗算する。粒子単位の発生率には二重適用しない。
+            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
+            SetBubbleEmissionRates(BubbleStirringRate * massRatio, BubblePouringRate * massRatio);
+            RefreshBubbleGate();
+        }
+
+        internal void SetEmbossHeaterUsedForGate(bool used)
+        {
+            EmbossHeaterUsed = used;
+            RefreshBubbleGate();
+        }
+
+        // 低レベル単体検証（スロット単位の抽選・メガ分布等）でゲートを明示的にバイパスする口。
+        internal void SetBubbleGateBypass(bool bypass)
+        {
+            BubbleGateBypassed = bypass;
+            RefreshBubbleGate();
+        }
+
+        private void RefreshBubbleGate()
+        {
+            BubbleGate = WaxBubbleGate.Evaluate(BubbleSeed, Furnace, EmbossHeaterUsed);
+            if (solver == null) return;
+            if (BubbleGateBypassed)
+            {
+                solver.SetInt("_BubbleGateMaxSlots", BubbleCapacity);
+                solver.SetFloat("_BubbleMinimumRadius", BubbleMinimumRadius);
+                solver.SetFloat("_BubbleMaximumRadius", BubbleMaximumRadius);
+                solver.SetFloat("_BubbleMegaChance", BubbleMegaChance);
+            }
+            else if (BubbleGate.Passed)
+            {
+                solver.SetInt("_BubbleGateMaxSlots", BubbleGate.MaxBubbleCount);
+                solver.SetFloat("_BubbleMinimumRadius", BubbleGate.MinimumRadius);
+                solver.SetFloat("_BubbleMaximumRadius", BubbleGate.MaximumRadius);
+                solver.SetFloat("_BubbleMegaChance", BubbleGate.MegaChance);
+            }
+            else
+            {
+                solver.SetInt("_BubbleGateMaxSlots", 0);
+                solver.SetFloat("_BubbleMinimumRadius", BubbleMinimumRadius);
+                solver.SetFloat("_BubbleMaximumRadius", BubbleMaximumRadius);
+                solver.SetFloat("_BubbleMegaChance", 0f);
+            }
+        }
+
+        internal void SetRimEmbossHeater(bool active, float centerX = 0f, float? innerRadius = null, float? outerRadius = null)
+        {
+            if (active)
+            {
+                fixedPoolSurface = null;
+                InvalidateFormedStamp("エンボスヒーター");
+                RimHeaterCenterX = centerX;
+                RimHeaterInnerRadius = Mathf.Max(0f, innerRadius ?? (StampRadius + EmbossHeaterRimInnerOffset));
+                RimHeaterOuterRadius = Mathf.Max(RimHeaterInnerRadius + 0.5f, outerRadius ?? (StampRadius + EmbossHeaterRimOuterOffset));
+                if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
+            }
+            RimEmbossHeaterActive = active;
+            if (solver == null) return;
+            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
+            solver.SetVector("_RimHeaterZone", new Vector4(active ? 1f : 0f, RimHeaterCenterX, RimHeaterInnerRadius, RimHeaterOuterRadius));
+            solver.SetVector("_RimHeaterParams", new Vector4(EmbossHeaterExchange, EmbossHeaterOverheatTemperature,
+                EmbossHeaterBoilBubbleRate * massRatio, RimHeaterElapsedSeconds));
         }
 
         // 発生率の差し替え口。シェーダーでは TryEmitBubble の抽選だけが参照する。
@@ -111,10 +353,18 @@ namespace Sealingwax.Prototype
         {
             BubbleSeed = seed;
             solver.SetInt("_BubbleSeed", seed);
+            RefreshBubbleGate();
         }
 
         private void StepBubbles()
         {
+            if (RimEmbossHeaterActive)
+            {
+                RimHeaterElapsedSeconds += StepSeconds;
+                float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
+                solver.SetVector("_RimHeaterParams", new Vector4(EmbossHeaterExchange, EmbossHeaterOverheatTemperature,
+                    EmbossHeaterBoilBubbleRate * massRatio, RimHeaterElapsedSeconds));
+            }
             solver.SetInt("_BubbleStep", bubbleStep++);
             solver.Dispatch(updateBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
         }
@@ -122,6 +372,10 @@ namespace Sealingwax.Prototype
         private void ResetBubbles(WaxBubble[] initial = null)
         {
             bubbleStep = 0;
+            RimHeaterElapsedSeconds = 0f;
+            EmbossHeaterUsed = false;
+            SetRimEmbossHeater(false);
+            RefreshBubbleGate();
             Bubbles.SetData(initial ?? emptyBubbles);
             Array.Copy(initial ?? emptyBubbles, BubbleSamples, BubbleCapacity);
             SummarizeBubbles();
@@ -136,7 +390,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < BubbleCapacity; i++)
             {
                 WaxBubble bubble = BubbleSamples[i];
-                if (bubble.Phase == 0 || !bubble.Poured) continue;
+                if (bubble.Phase == 0 || bubble.Phase == 4 || !bubble.Poured) continue;
                 int host = bubble.Host;
                 int mapped = host >= 0 && host < oldToNew.Length ? oldToNew[host] : -1;
                 if (mapped < 0 && bubble.Phase != 3) continue;
@@ -181,13 +435,20 @@ namespace Sealingwax.Prototype
 
         private void SummarizeBubbles()
         {
-            MobileBubbleCount = FrozenBubbleCount = EscapedBubbleCount = PouredBubbleCount = FrozenPouredBubbleCount = 0;
+            MobileBubbleCount = FrozenBubbleCount = EscapedBubbleCount = HeaterRemovedBubbleCount
+                = BoilBubbleCount = PouredBubbleCount = FrozenPouredBubbleCount = 0;
             foreach (WaxBubble bubble in BubbleSamples)
             {
                 if (bubble.Phase == 0) continue;
+                if (bubble.Phase == 4)
+                {
+                    HeaterRemovedBubbleCount++;
+                    continue;
+                }
                 if (bubble.Phase == 1) MobileBubbleCount++;
                 if (bubble.Phase == 2) FrozenBubbleCount++;
                 if (bubble.Phase == 3) EscapedBubbleCount++;
+                if (bubble.State.w == 3f) BoilBubbleCount++;
                 if (bubble.Poured) PouredBubbleCount++;
                 if (bubble.Poured && bubble.Phase == 2) FrozenPouredBubbleCount++;
             }

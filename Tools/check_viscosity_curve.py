@@ -872,6 +872,128 @@ def check_bubble_counts(traces):
     return passed
 
 
+def check_bubble_gate_and_heater(waxes):
+    # 項目82(B-3): 気泡発生ゲート（1/20・ヒーター1/30・電気炉×0.70の1回適用・入れ子分布）、
+    # 定数一元化（BubbleCarveMaxRadius）、エンボスヒーターの気泡除去と過熱逆効果（再溶融・沸騰）のCPU確認。
+    bubbles_cs = (ASSETS / "WaxFluidSimulation.Bubbles.cs").read_text(encoding="utf-8")
+    density_compute = (ASSETS / "Resources" / "WaxDensityField.compute").read_text(encoding="utf-8")
+    density_pass = (ASSETS / "WaxDensityFieldRenderer.DensityPass.cs").read_text(encoding="utf-8")
+
+    mega_max = number(bubbles_cs, "BubbleMegaMaximumRadius")
+    carve_linked = ("BubbleCarveMaxRadius = BubbleMegaMaximumRadius;" in bubbles_cs
+                    and "float _BubbleCarveMaxRadius;" in density_compute
+                    and "static const float BubbleCarveMaxRadius" not in density_compute
+                    and "WaxFluidSimulation.BubbleCarveMaxRadius" in density_pass)
+    furnace_factor = number(bubbles_cs, "ElectricFurnaceBubbleRateFactor")
+    base_num, base_den = re.search(r"BubbleGateBaseChance = (\d+)f / (\d+)f;", bubbles_cs).groups()
+    heater_num, heater_den = re.search(r"BubbleGateEmbossHeaterChance = (\d+)f / (\d+)f;", bubbles_cs).groups()
+    base_chance = float(base_num) / float(base_den)
+    heater_chance = float(heater_num) / float(heater_den)
+    size_small = number(bubbles_cs, "BubbleSizeSmallChance")
+    size_medium = number(bubbles_cs, "BubbleSizeMediumChance")
+    few_small = number(bubbles_cs, "BubbleCountFewGivenSmall")
+    mod_small = number(bubbles_cs, "BubbleCountModerateGivenSmall")
+    few_med = number(bubbles_cs, "BubbleCountFewGivenMedium")
+    mod_med = number(bubbles_cs, "BubbleCountModerateGivenMedium")
+    few_large = number(bubbles_cs, "BubbleCountFewGivenLarge")
+    mod_large = number(bubbles_cs, "BubbleCountModerateGivenLarge")
+
+    # WaxBubbleGate.Hash と同一の 32-bit ハッシュで 20,000 固定シードを検証。
+    seeds = np.arange(100000, 120000, dtype=np.uint32)
+
+    def hash32(values):
+        v = values.astype(np.uint32)
+        v ^= v >> np.uint32(16)
+        v = (v * np.uint32(0x7feb352d)) & np.uint32(0xffffffff)
+        v ^= v >> np.uint32(15)
+        v = (v * np.uint32(0x846ca68b)) & np.uint32(0xffffffff)
+        return v ^ (v >> np.uint32(16))
+
+    def rand_unit(salt):
+        return (hash32(seeds ^ np.uint32(salt)) & np.uint32(0x00ffffff)) / 16777216.0
+
+    u_gate = rand_unit(0x2c1b3c6d)
+    u_size = rand_unit(0x297a2d39)
+    u_count_tier = rand_unit(0x1b873593)
+
+    p_candle = base_chance
+    p_heater = heater_chance
+    p_electric = base_chance * furnace_factor
+    p_electric_heater = heater_chance * furnace_factor
+
+    r_candle = float(np.mean(u_gate < p_candle))
+    r_heater = float(np.mean(u_gate < p_heater))
+    r_electric = float(np.mean(u_gate < p_electric))
+    r_electric_heater = float(np.mean(u_gate < p_electric_heater))
+
+    passed_mask = u_gate < p_candle
+    is_small = passed_mask & (u_size < size_small)
+    is_large = passed_mask & (u_size >= size_small + size_medium)
+    small_few = int(np.sum(is_small & (u_count_tier < few_small)))
+    large_many = int(np.sum(is_large & (u_count_tier >= few_large + mod_large)))
+
+    # SetFurnace 内で粒子単位発生率に電気炉補正を二重適用していないことも確認。
+    set_furnace_block = re.search(r"internal void SetFurnace\(WaxFurnace furnace\)\s*\{[^}]+\}", bubbles_cs)[0]
+    no_double_electric = "ElectricFurnaceBubbleRateFactor" not in set_furnace_block
+
+    gate_pass = (mega_max == 3.0 and carve_linked and no_double_electric
+                 and np.isclose(base_chance, 1 / 20) and np.isclose(heater_chance, 1 / 30)
+                 and np.isclose(p_electric / p_candle, 0.70) and np.isclose(p_electric_heater / p_heater, 0.70)
+                 and abs(r_candle - p_candle) < 0.006 and abs(r_heater - p_heater) < 0.005
+                 and abs(r_electric - p_electric) < 0.005 and abs(r_electric_heater - p_electric_heater) < 0.005
+                 and small_few > large_many * 10 and (large_many / len(seeds)) < 0.002)
+    print(f"82 bubble gate distribution: {'PASS' if gate_pass else 'FAIL'} "
+          f"base={r_candle:.5f} heater={r_heater:.5f} electric={r_electric:.5f} "
+          f"electric+heater={r_electric_heater:.5f} smallFew={small_few} largeMany={large_many} "
+          f"carveLinked={carve_linked} singleElectric={no_double_electric}")
+
+    # エンボスヒーターのフチ加熱・表面気泡除去・過熱逆効果（再溶融＋沸騰気泡）。
+    heater_exchange = number(bubbles_cs, "EmbossHeaterExchange")
+    overheat_temp = number(bubbles_cs, "EmbossHeaterOverheatTemperature")
+    remove_seconds = number(bubbles_cs, "EmbossHeaterRemoveSeconds")
+    boil_rate = float(re.search(r"EmbossHeaterBoilBubbleRate = ([\d.]+)f \* RelativeParticleMass;", bubbles_cs)[1]) * 0.30
+    wax = waxes["Tenacious"]
+
+    def rim_step(temp, tray_contact):
+        rate = LEGACY_AIR + heater_exchange + MARBLE * tray_contact
+        target = (AMBIENT * LEGACY_AIR + LIMIT * heater_exchange + BASE_INITIAL * MARBLE * tray_contact) / rate
+        return min(LIMIT, target + (temp - target) * np.exp(-rate * STEP))
+
+    # 1) 短時間照射 (0.20s): フチ表面の配置気泡が除去され、温度が上昇する（まだ再溶融前）。
+    t_surface = 45.0
+    bubble_phase = 2
+    exposure = 0.0
+    for _ in range(round(0.20 / STEP)):
+        t_surface = rim_step(t_surface, tray_contact=0.0)
+        if bubble_phase in (1, 2):
+            exposure += STEP
+            if exposure >= remove_seconds:
+                bubble_phase = 4
+    removal_pass = (bubble_phase == 4 and 45.0 < t_surface < wax.melting)
+    print(f"82 emboss heater removal: {'PASS' if removal_pass else 'FAIL'} "
+          f"phase=2→{bubble_phase} after 0.20 s (threshold {remove_seconds:g} s), "
+          f"rim T=45.00→{t_surface:.2f}°C (< melt {wax.melting:g}°C)")
+
+    # 2) 過熱 (2.50s): 固化フチが再溶融 (T >= melt) し、90℃超の過熱域で沸騰気泡が発生（T <= 100℃）。
+    t_top = 50.0
+    t_bottom = 50.0
+    solid_top = True
+    boil_expected = 0.0
+    for _ in range(round(2.50 / STEP)):
+        t_top = rim_step(t_top, tray_contact=0.0)
+        t_bottom = rim_step(t_bottom, tray_contact=1.0)
+        if t_top >= wax.melting:
+            solid_top = False
+        if not solid_top and t_top >= overheat_temp:
+            superheat = np.clip((t_top - overheat_temp) / max(1.0, LIMIT - overheat_temp), 0.0, 1.0)
+            boil_expected += boil_rate * (0.25 + 0.75 * superheat) * STEP * 27
+    overheat_pass = (not solid_top and overheat_temp <= t_bottom <= t_top <= LIMIT and boil_expected > 0.5)
+    print(f"82 emboss heater overheat: {'PASS' if overheat_pass else 'FAIL'} "
+          f"2.50 s rim T bottom/top={t_bottom:.2f}/{t_top:.2f}°C (overheat≥{overheat_temp:g}°C, limit≤{LIMIT:g}°C), "
+          f"remelted={not solid_top}, expected boil bubbles (27 rim particles)={boil_expected:.2f}")
+    return gate_pass and removal_pass and overheat_pass
+
+
 def check_spoon_wall_adhesion(wax, hot):
     # 項目81(B-2): WaxFluid.compute の壁面付着式（壁接触層・薄膜条件・粘度/材質依存）の CPU 確認。
     def adhesion_strength(coeff, temperature, wall_gap, above_weight):
@@ -916,6 +1038,7 @@ def main():
     waxes = wax_parameters()
     if waxes.keys() != expected.keys():
         raise ValueError(f"Missing waxes or test cases: {waxes.keys() ^ expected.keys()}")
+    bubble_pass &= check_bubble_gate_and_heater(waxes)
     spoon_pass = check_spoon_pose()
     spoon_pass &= check_spoon_wall_adhesion(waxes["Tenacious"], (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR))
     flow_pass = check_fresh_floor(waxes["Tenacious"])
