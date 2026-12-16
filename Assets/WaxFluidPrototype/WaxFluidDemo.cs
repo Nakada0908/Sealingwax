@@ -201,6 +201,7 @@ namespace Sealingwax.Prototype
                 snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
                 fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
                 fluid.SetFurnace(SelectedFurnace);
+                fluid.SetFluorineSpoon(FluorineSpoonSelected);
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
@@ -237,6 +238,7 @@ namespace Sealingwax.Prototype
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
+            ApplySpoonSelection();
             HandleKeyboard();
             HandlePointer();
             bool advanced = false;

@@ -87,16 +87,30 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private void ApplySpoonSelection()
+        {
+            bool selected = FluorineSpoonSelected;
+            if (fluid.FluorineSpoon == selected) return;
+            fluid.SetFluorineSpoon(selected);
+        }
+
         private void DrawSpoonControls()
         {
             bool enabled = GUI.enabled;
             GUILayout.BeginHorizontal();
             if (DrawButton(FluorineSpoonSelected ? "普通のスプーン" : "普通のスプーン（選択中）"))
+            {
                 useFluorineSpoon = false;
+                ApplySpoonSelection();
+            }
             GUI.enabled = enabled && fluorineSpoonUnlocked;
             string label = !fluorineSpoonUnlocked ? "フッ素加工スプーン（未解放）"
                 : FluorineSpoonSelected ? "フッ素加工スプーン（選択中）" : "フッ素加工スプーン";
-            if (DrawButton(label)) useFluorineSpoon = true;
+            if (DrawButton(label))
+            {
+                useFluorineSpoon = true;
+                ApplySpoonSelection();
+            }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
             DrawMixedStock();

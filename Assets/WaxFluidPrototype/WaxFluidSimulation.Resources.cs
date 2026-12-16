@@ -108,6 +108,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StirrerLength", StirrerLength);
             solver.SetFloat("_StirrerDrag", StirrerDrag);
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
+            SetFluorineSpoon(FluorineSpoon);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),

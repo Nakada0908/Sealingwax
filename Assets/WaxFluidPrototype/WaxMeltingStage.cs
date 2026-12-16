@@ -283,7 +283,7 @@ namespace Sealingwax.Prototype
             return t * t * (3f - 2f * t);
         }
 
-        private static float Floor(float x, float z)
+        internal static float Floor(float x, float z)
         {
             float r2 = x * x + z * z;
             float floor = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * r2;

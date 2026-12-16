@@ -160,6 +160,9 @@ float _StirrerRadius;
 float _StirrerLength;
 float _StirrerDrag;
 float _SpoonCorrectionDamping;
+// 項目81(B-2): スプーン壁面付着（残膜）の材質係数（無次元、普通スプーン > 0、フッ素 = 0）。
+// 残存目標の 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
+float _SpoonWallAdhesion;
 float _ColorDiffusion;
 float _ColorStirring;
 float _GlitterDiffusion;
@@ -408,7 +411,24 @@ void Predict(uint id : SV_DispatchThreadID)
         float influence = saturate(1.0 - distance / _StirrerRadius);
         velocity = lerp(velocity, _StirrerVelocity, saturate(_StirrerDrag * _Step * influence));
     }
-    velocity.y -= _Gravity * _Step;
+    float3 gravityStep = float3(0.0, -_Gravity * _Step, 0.0);
+    if (_SpoonActive && previous.w < 0.5 && _SpoonWallAdhesion > 0.0)
+    {
+        float wallAdhesion = _Velocities[id].w;
+        if (wallAdhesion > 0.0)
+        {
+            float3 local = mul(_WorldToSpoon, float4(previous.xyz, 1.0)).xyz;
+            float3 wallNormal = mul(_SpoonToWorld, float4(SpoonContactNormal(local.xz), 0.0)).xyz;
+            float3 tangentialGravity = gravityStep - dot(gravityStep, wallNormal) * wallNormal;
+            float tangentialMag = length(tangentialGravity);
+            if (tangentialMag > 0.0001)
+            {
+                float resist = min(tangentialMag, wallAdhesion * _Gravity * _Step);
+                gravityStep -= tangentialGravity * (resist / tangentialMag);
+            }
+        }
+    }
+    velocity += gravityStep;
     if (_StampActive && _HeadAdhesionLift > 0.0)
     {
         float3 adhesionPosition = previous.xyz;
@@ -922,6 +942,12 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     float neighborWeightSum = 0.0;
     float3 outward = 0.0;
     bool contained = _SpoonActive && particle.w < 0.5;
+    float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
+    float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
+    float3 wallNormal = contained
+        ? mul(_SpoonToWorld, float4(SpoonContactNormal(contactPosition.xz), 0.0)).xyz
+        : float3(0.0, 1.0, 0.0);
+    float aboveWeight = 0.0;
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -944,19 +970,26 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
                 {
                     outward += weight * offset;
                 }
+                else if (_SpoonWallAdhesion > 0.0)
+                {
+                    float above = dot(-offset, wallNormal);
+                    if (above > 0.25 * _Spacing)
+                    {
+                        aboveWeight += weight * saturate((above - 0.25 * _Spacing) / (0.5 * _Spacing));
+                    }
+                }
             }
             neighbor = _Next[neighbor];
         }
     }
 
-    float3 contactPosition = contained ? mul(_WorldToSpoon, float4(position, 1.0)).xyz : position;
-    float floor = contained ? SpoonFloor(contactPosition.xz) : _DomainMin.y + _Radius;
     // UpdateTemperature sampled containment before Predict. Start the timer only on
     // a true rim crossing, never for a preset pool or an already poured particle.
     static const float FreshPourSeconds = 1.5;
     static const float FreshFloorRetention = 0.98;
     bool justPoured = _SpoonActive && !contained && thermal.y < 0.5;
-    float remaining = _Velocities[id].w;
+    // スプーン内の .w は前ステップの壁面付着強度（Predict の静止摩擦抵抗用）に使い、流出後は床摩擦緩和タイマーに使う。
+    float remaining = contained ? 0.0 : _Velocities[id].w;
     if (justPoured) remaining = FreshPourSeconds;
     else if (remaining > 0.0)
     {
@@ -991,10 +1024,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         * pow(float3(horizontalRetention, 0.92, horizontalRetention), drag * viscosity / 0.42);
     if (contactPosition.y < floor + 0.001)
     {
-        float3 normal = contained
-            ? mul(_SpoonToWorld, float4(SpoonContactNormal(contactPosition.xz), 0.0)).xyz
-            : float3(0.0, 1.0, 0.0);
-        float normalSpeed = dot(velocity, normal);
+        float normalSpeed = dot(velocity, wallNormal);
         float retention = 0.68;
         // The negative sentinel skips slip after 1.5 s and would also give zero in smoothstep.
         if (remaining > 0.0 && CanSpreadFreely(particle) && _ReheatSide == 0 && _EmbossHeat.x == 0.0)
@@ -1005,7 +1035,34 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
                 * smoothstep(_RemeltingTemperature, _RemeltingTemperature + 5.0, thermal.x);
             retention = lerp(retention, FreshFloorRetention, fresh);
         }
-        velocity = retention * (velocity - normalSpeed * normal) + max(0.0, normalSpeed) * normal;
+        velocity = retention * (velocity - normalSpeed * wallNormal) + max(0.0, normalSpeed) * wallNormal;
+    }
+
+    // 項目81(B-2): スプーン壁面付着（残膜）。壁接触層かつ上に十分な液柱がない薄膜粒子に
+    // 粘度依存の降伏しきい値を与え、普通スプーンで 0.3g（1000粒子、実測裏付けのない創作値）近辺を残す。
+    if (contained && _SpoonWallAdhesion > 0.0)
+    {
+        float wallGap = max(0.0, contactPosition.y - floor);
+        float wallContact = 1.0 - smoothstep(0.0, _Spacing, wallGap);
+        float thinFilm = 1.0 - smoothstep(0.6, 2.6, aboveWeight);
+        float radial = length(contactPosition.xz);
+        float spoutAlignment = radial > 0.0001 ? -contactPosition.x / radial : 0.0;
+        // 注ぎ口先端の離脱域では付着を切り、滴の切れと既存の縁越え検証を保つ。
+        float lipTaper = spoutAlignment > _SpoonSpoutCosHalfAngle
+            ? 1.0 - smoothstep(_SpoonRadius - 3.0 * _Spacing, _SpoonRadius - 1.5 * _Spacing, radial)
+            : 1.0;
+        float adhesion = _SpoonWallAdhesion * viscosity * wallContact * thinFilm * lipTaper;
+        if (adhesion > 0.0)
+        {
+            float3 tangential = velocity - dot(velocity, wallNormal) * wallNormal;
+            float tangentialSpeed = length(tangential);
+            float yieldSpeed = adhesion * _Gravity * _Step;
+            if (tangentialSpeed <= yieldSpeed)
+                velocity -= tangential;
+            else
+                velocity -= tangential * (yieldSpeed / tangentialSpeed);
+            remaining = adhesion;
+        }
     }
 
     _Velocities[id] = float4(velocity, remaining);
