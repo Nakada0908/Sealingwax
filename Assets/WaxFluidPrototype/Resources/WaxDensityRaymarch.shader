@@ -599,9 +599,18 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 {
                     // Trace inward from the projected wax edge at the resolved surface hit.
                     const float RimFeather = 0.375; // mm
-                    float rimDistance = ReadEdgeDistance(hit.xz, size.xz) * grid.w;
+                    float centerDistance = ReadEdgeDistance(hit.xz, size.xz);
+                    float rimDistance = centerDistance * grid.w;
+                    // Damp the binary-EDT staircase on the inner transition with a 5-tap voxel average;
+                    // keep the outer edge exact so paint never extends past the band beyond the previous tolerance.
+                    float rimDistanceSmooth = 0.2 * (centerDistance
+                        + ReadEdgeDistance(hit.xz + float2(-0.5, -0.5), size.xz)
+                        + ReadEdgeDistance(hit.xz + float2(0.5, -0.5), size.xz)
+                        + ReadEdgeDistance(hit.xz + float2(-0.5, 0.5), size.xz)
+                        + ReadEdgeDistance(hit.xz + float2(0.5, 0.5), size.xz)) * grid.w;
+                    float innerFeather = max(RimFeather, 0.30 * _PenRimWidth);
                     ink = smoothstep(0.0, RimFeather, rimDistance)
-                        * (1.0 - smoothstep(_PenRimWidth - RimFeather, _PenRimWidth, rimDistance))
+                        * (1.0 - smoothstep(_PenRimWidth - innerFeather, _PenRimWidth, rimDistanceSmooth))
                         * smoothstep(0.0, 0.45, normal.y);
                 }
                 if (ink > 0.0)

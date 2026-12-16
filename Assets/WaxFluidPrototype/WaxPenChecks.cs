@@ -302,6 +302,53 @@ namespace Sealingwax.Prototype
             }
             Require(paintedPatternCount > 100 && paintedRimCount > 100,
                 $"柄ヘッドの描画を確認できません。青い柄 {paintedPatternCount}／青いふち {paintedRimCount}");
+
+            // Verify the inner rim paint transition is gradual along open radial lines (+Z / -Z).
+            int centerColumn = Size / 2;
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                float plateau = 0f;
+                int plateauSamples = 0;
+                for (int step = 0; step < Size / 2; step++)
+                {
+                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
+                    int index = z * Size + centerColumn;
+                    if (bare.Depth[index].x <= 0f) continue;
+                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
+                    if (radius < 10.5f || radius > 11.0f) continue;
+                    plateau += ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude;
+                    plateauSamples++;
+                }
+                Require(plateauSamples > 0 && plateau > 0.01f,
+                    "柄ヘッドの「ふち」の内側遷移を計測する平坦部を取得できません。");
+                plateau /= plateauSamples;
+
+                float innermostPainted = float.PositiveInfinity;
+                float outermostUnpainted = 0f;
+                for (int step = 0; step < Size / 2; step++)
+                {
+                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
+                    int index = z * Size + centerColumn;
+                    if (bare.Depth[index].x <= 0f) continue;
+                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
+                    if (radius < 7.0f || radius > 11.0f) continue;
+                    float fraction = ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude / plateau;
+                    if (fraction >= 0.95f && radius < innermostPainted) innermostPainted = radius;
+                }
+                for (int step = 0; step < Size / 2; step++)
+                {
+                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
+                    int index = z * Size + centerColumn;
+                    if (bare.Depth[index].x <= 0f) continue;
+                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
+                    if (radius < 7.0f || radius >= innermostPainted) continue;
+                    float fraction = ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude / plateau;
+                    if (fraction <= 0.05f && radius > outermostUnpainted) outermostUnpainted = radius;
+                }
+                float transitionSpan = innermostPainted - outermostUnpainted;
+                Require(innermostPainted < float.PositiveInfinity && outermostUnpainted > 0f && transitionSpan >= 0.50f,
+                    $"柄ヘッドの「ふち」の内側遷移が急峻すぎます。幅 {transitionSpan:F2} mm");
+            }
         }
 
         private static float MaxSampledDepth(Texture2D heightfield, Vector2 localXZ, float step)
