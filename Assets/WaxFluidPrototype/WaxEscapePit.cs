@@ -58,8 +58,8 @@ namespace Sealingwax.Prototype
             Vector3 local = fluid.SpoonToWorld.inverse.MultiplyPoint3x4(PositionRadius);
             float r2 = local.x * local.x + local.z * local.z;
             float limit = WaxFluidSimulation.SpoonRadius + PositionRadius.w;
-            float floor = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * r2;
-            return r2 < limit * limit && local.y + PositionRadius.w + WaxFluidSimulation.Spacing >= floor
+            float floor = WaxMeltingStage.Floor(local.x, local.z);
+            return r2 < limit * limit && local.y + PositionRadius.w + fluid.ParticleSpacing >= floor
                 ? Vector4.zero : PositionRadius;
         }
     }

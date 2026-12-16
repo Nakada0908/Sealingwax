@@ -25,7 +25,8 @@ namespace Sealingwax.Prototype
                 bool returnsAndColor = CheckReturnsAndColor(fluid, stage);
                 bool cap = CheckCap();
                 bool peel = CheckPeel(fluid);
-                Require(returnsAndColor && cap && peel, "[10-2] FAIL");
+                bool wallResidue = CheckWallResidue(fluid, stage);
+                Require(returnsAndColor && cap && peel && wallResidue, "[10-2] FAIL");
             }
             finally { UnityEngine.Object.DestroyImmediate(parent); }
         }
@@ -141,6 +142,53 @@ namespace Sealingwax.Prototype
                 && fluid.Count == 1,
                 $"削り取り {scraped * WaxBeadMelting.GramsPerParticle:F3}g → 混合 {added:F3}g、"
                 + $"ペラペラ {stock.Count}/10枚、下地 {fluid.Count}粒子、混合満杯時の削り取り拒否={fullRejected}");
+        }
+
+        private static bool CheckWallResidue(WaxFluidSimulation fluid, WaxMeltingStage stage)
+        {
+            // 項目81(B-2): 壁面付着（残膜）の材質・温度依存。
+            // 普通スプーンの残存目標 0.3g（1000粒子）は実測裏付けのない創作値（実物の公表データなし）。
+            const float dt = WaxFluidSimulation.StepSeconds;
+            const float coolSpoonTemperature = 75f; // Tenacious 融点 70℃ を上回りつつ粘度が高い低温条件。
+            int settleSteps = Mathf.RoundToInt(1f / dt);
+            int pourSteps = Mathf.RoundToInt(4f / dt);
+
+            int MeasureResidue(bool fluorine, float spoonTemperature)
+            {
+                fluid.ResetMelting();
+                fluid.SetWaxKind(WaxKind.Tenacious);
+                fluid.SetFluorineSpoon(fluorine);
+                stage.ResetTools();
+                float waxTemperature = WaxThermalModel.SpoonEquilibrium(spoonTemperature);
+                fluid.SetSpoonTemperature(spoonTemperature);
+                for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                    Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, waxTemperature),
+                        "壁面付着検証用の1.5gを準備できません。");
+                for (int i = 0; i < settleSteps; i++) fluid.Step(false, 28f, 0f);
+                fluid.SetSpoonPose(75f, 0f);
+                for (int i = 0; i < pourSteps; i++) fluid.Step(false, 28f, 0f);
+                return fluid.Count - fluid.ReadPouredCount();
+            }
+
+            try
+            {
+                int hotNormal = MeasureResidue(false, fluid.TemperatureLimit);
+                int hotFluorine = MeasureResidue(true, fluid.TemperatureLimit);
+                int coolNormal = MeasureResidue(false, coolSpoonTemperature);
+                int maxHotNormal = Mathf.RoundToInt(WaxBeadMelting.ParticlesPerBead * 1.3f); // 0.3g (=1000粒子) を大きく超えない上限
+                int maxHotFluorine = WaxBeadMelting.MaximumParticles / 50; // フッ素は残存 ≈ 0（2%以下）
+                bool passed = hotNormal > 0 && hotNormal <= maxHotNormal
+                    && hotFluorine <= maxHotFluorine && hotFluorine < hotNormal
+                    && coolNormal > hotNormal;
+                return Report(passed,
+                    $"壁面付着残存（75°・4秒・Tenacious）高温普通={hotNormal}粒子（{hotNormal * WaxBeadMelting.GramsPerParticle:F3}g）、"
+                    + $"高温フッ素={hotFluorine}粒子（{hotFluorine * WaxBeadMelting.GramsPerParticle:F3}g）、"
+                    + $"低温普通({coolSpoonTemperature:F0}℃)={coolNormal}粒子（{coolNormal * WaxBeadMelting.GramsPerParticle:F3}g）");
+            }
+            finally
+            {
+                fluid.SetFluorineSpoon(false);
+            }
         }
 
         private static bool Report(bool passed, string numbers)

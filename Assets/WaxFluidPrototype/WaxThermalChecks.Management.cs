@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             fluid.SetSpoonPose(75f, 0f);
             float x = -WaxFluidSimulation.SpoonRadius;
-            Vector4 lip = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, SpoonFloor(x, 0f), 0f));
+            Vector4 lip = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, SpoonFloor(fluid, x, 0f), 0f));
             Require(fluid.TryAppendParticles(new[] { lip }, 1, temperature: 100f), "縁越え用の粒子を追加できません。");
             fluid.Step(false, Raised, 0f);
             Require(fluid.ReadPouredCount() == 1 && fluid.CapturePouredWax(), "縁を越えた蝋を引き継げません。");

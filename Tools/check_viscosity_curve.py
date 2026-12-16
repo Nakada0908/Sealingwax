@@ -82,6 +82,8 @@ BOWL_RADIUS = number(FLUID, "SpoonRadius")
 BOWL_HEIGHT = number(FLUID, "SpoonBaseHeight")
 CURVATURE = number(FLUID, "SpoonCurvature")
 SPOON_DAMPING = number(FLUID, "DefaultSpoonCorrectionDamping")
+NORMAL_SPOON_ADHESION = number(FLUID, "NormalSpoonWallAdhesion")
+FLUORINE_SPOON_ADHESION = number(FLUID, "FluorineSpoonWallAdhesion")
 POURED_RETENTION = number(SHADER, "PouredHorizontalRetention")
 FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
 FRESH_RETENTION = number(SHADER, "FreshFloorRetention")
@@ -870,6 +872,32 @@ def check_bubble_counts(traces):
     return passed
 
 
+def check_spoon_wall_adhesion(wax, hot):
+    # 項目81(B-2): WaxFluid.compute の壁面付着式（壁接触層・薄膜条件・粘度/材質依存）の CPU 確認。
+    def adhesion_strength(coeff, temperature, wall_gap, above_weight):
+        mu = float(wax.viscosity(temperature))
+        wall_contact = 1.0 - float(smoothstep(0.0, SPACING, wall_gap))
+        thin_film = 1.0 - float(smoothstep(0.6, 2.6, above_weight))
+        return coeff * mu * wall_contact * thin_film
+
+    cool = (75.0 * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR)
+    hot_normal = adhesion_strength(NORMAL_SPOON_ADHESION, hot, 0.0, 0.0)
+    hot_fluorine = adhesion_strength(FLUORINE_SPOON_ADHESION, hot, 0.0, 0.0)
+    cool_normal = adhesion_strength(NORMAL_SPOON_ADHESION, cool, 0.0, 0.0)
+    away_wall = adhesion_strength(NORMAL_SPOON_ADHESION, hot, SPACING, 0.0)
+    under_column = adhesion_strength(NORMAL_SPOON_ADHESION, hot, 0.0, 2.6)
+    # 75°傾斜のスプーン中心で静止摩擦が接線重力 sin(75°) を上回ることを確認。
+    sin_tilt = sin(TILT)
+    passed = (NORMAL_SPOON_ADHESION > 0.0 and FLUORINE_SPOON_ADHESION == 0.0
+              and hot_normal > sin_tilt and hot_fluorine == 0.0
+              and cool_normal > hot_normal and away_wall == 0.0 and under_column == 0.0)
+    print(f"10-2 spoon wall adhesion: {'PASS' if passed else 'FAIL'} "
+          f"normal={NORMAL_SPOON_ADHESION:g}, fluorine={FLUORINE_SPOON_ADHESION:g}, "
+          f"yield/g hot={hot_normal:.2f}, cool={cool_normal:.2f}, fluorine={hot_fluorine:.2f}, "
+          f"away={away_wall:.2f}, column={under_column:.2f} (sin75°={sin_tilt:.3f})")
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -889,6 +917,7 @@ def main():
     if waxes.keys() != expected.keys():
         raise ValueError(f"Missing waxes or test cases: {waxes.keys() ^ expected.keys()}")
     spoon_pass = check_spoon_pose()
+    spoon_pass &= check_spoon_wall_adhesion(waxes["Tenacious"], (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR))
     flow_pass = check_fresh_floor(waxes["Tenacious"])
     all_land_liquid = all_merge = True
     cooling_pass = SOLIDIFICATION_OFFSET == 10

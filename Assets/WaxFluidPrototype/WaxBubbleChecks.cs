@@ -95,15 +95,15 @@ namespace Sealingwax.Prototype
             }
             Require(fastTotal > slowTotal && seedDifference, "混ぜる速さまたは乱数を変えても発生結果が変わりません。");
             Require(Born(EmitControlled(fluid, 6202, 0f)) == 0, "動かさない棒から気泡が発生しました。");
-            Prepare(fluid, new[] { SpoonPoint(8f) }, 25f);
-            fluid.SetStirrer(true, SpoonPoint(8f), Vector3.forward * 24f);
+            Prepare(fluid, new[] { SpoonPoint(fluid, 8f) }, 25f);
+            fluid.SetStirrer(true, SpoonPoint(fluid, 8f), Vector3.forward * 24f);
             Steps(fluid, 120);
             fluid.ReadBubbles();
             Require(fluid.BornBubbleCount == 0, "固化した蝋に気泡が発生しました。");
 
             // 実際に縁を越える瞬間の抽選。仮の高い率で小配置の偶然の未発生を避ける。
             fluid.SetBubbleEmissionRates(0f, 100f);
-            Prepare(fluid, new[] { SpoonPoint(-WaxFluidSimulation.SpoonRadius + WaxFluidSimulation.ParticleRadius + 0.01f) });
+            Prepare(fluid, new[] { SpoonPoint(fluid, -WaxFluidSimulation.SpoonRadius + fluid.CollisionRadius + 0.01f) });
             Steps(fluid, 30);
             fluid.ReadBubbles();
             Require(fluid.BornBubbleCount == 0, "注ぐ前の水平なスプーンで気泡が発生しました。");
@@ -152,7 +152,7 @@ namespace Sealingwax.Prototype
             const double maxMegaFraction = 0.012;
             int totalBorn = 0;
             int megaCount = 0;
-            Vector4 point = SpoonPoint(8f);
+            Vector4 point = SpoonPoint(fluid, 8f);
             try
             {
                 // 暫定: 1粒子・高撹拌率で多数の発生標本（≥1000個）を短時間に決定論的に取得する。
@@ -408,7 +408,7 @@ namespace Sealingwax.Prototype
 
         private static WaxBubble[] EmitControlled(WaxFluidSimulation fluid, int seed, float speed)
         {
-            Vector4 point = SpoonPoint(8f);
+            Vector4 point = SpoonPoint(fluid, 8f);
             Prepare(fluid, new[] { point });
             fluid.SetBubbleSeed(seed);
             for (int step = 0; step < 120; step++)
@@ -567,7 +567,7 @@ namespace Sealingwax.Prototype
         private static void CheckPartialPour(WaxFluidSimulation fluid)
         {
             // スプーン内の粒子0を除去すると、注いだ粒子1は粒子0へ詰め直される。
-            var points = new[] { SpoonPoint(0f), SpoonPoint(-WaxFluidSimulation.SpoonRadius + WaxFluidSimulation.ParticleRadius + 0.01f) };
+            var points = new[] { SpoonPoint(fluid, 0f), SpoonPoint(fluid, -WaxFluidSimulation.SpoonRadius + fluid.CollisionRadius + 0.01f) };
             Prepare(fluid, points);
             Seed(fluid, 42, 1, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius);
             Seed(fluid, 43, 0, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius, false);
@@ -915,11 +915,11 @@ namespace Sealingwax.Prototype
             for (int step = 0; step < count; step++) fluid.Step(stamp, 2.3f, 0f);
         }
 
-        private static Vector4 SpoonPoint(float x)
+        private static Vector4 SpoonPoint(WaxFluidSimulation fluid, float x)
         {
-            float y = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * x * x
-                + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
-                    * WaxFluidSimulation.SpoonCurvature * x * x);
+            const float curvature = WaxFluidSimulation.SpoonCurvature;
+            float y = WaxMeltingStage.Floor(x, 0f)
+                + fluid.CollisionRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * x * x);
             return new Vector4(x, y, 0f, 0f);
         }
     }

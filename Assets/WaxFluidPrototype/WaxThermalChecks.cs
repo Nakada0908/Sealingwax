@@ -244,7 +244,7 @@ namespace Sealingwax.Prototype
             {
                 // 水平・移動なしなのでワールド座標とスプーン座標は一致する。
                 Vector4 pos = positions[i];
-                float gap = pos.y - SpoonFloor(pos.x, pos.z);
+                float gap = pos.y - SpoonFloor(fluid, pos.x, pos.z);
                 float temperature = thermal[i].x;
                 Require(pos.w < 0.5f && float.IsFinite(gap) && float.IsFinite(temperature),
                     "スプーン内の粒子の位置・分類または温度が不正です。");
@@ -266,12 +266,12 @@ namespace Sealingwax.Prototype
             return pass;
         }
 
-        private static float SpoonFloor(float x, float z)
+        private static float SpoonFloor(WaxFluidSimulation fluid, float x, float z)
         {
             const float curvature = WaxFluidSimulation.SpoonCurvature;
             float r2 = x * x + z * z;
-            return WaxFluidSimulation.SpoonBaseHeight + curvature * r2
-                + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2);
+            return WaxMeltingStage.Floor(x, z)
+                + fluid.CollisionRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2);
         }
 
         [MenuItem("シーリングワックス/検証/05-1 熱モデル（外側から冷える）")]
@@ -319,7 +319,7 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             fluid.SetSpoonPose(75f, 0f);
             float x = -WaxFluidSimulation.SpoonRadius;
-            Vector4 lip = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, SpoonFloor(x, 0f), 0f));
+            Vector4 lip = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, SpoonFloor(fluid, x, 0f), 0f));
             Require(fluid.TryAppendParticles(new[] { lip }, 1), "注ぎ口の検証粒子を準備できません。");
             fluid.Step(false, 28f, 0f);
             var velocities = new Vector4[4];
@@ -370,7 +370,7 @@ namespace Sealingwax.Prototype
                     for (int column = -1; column <= 1; column++)
                     {
                         float z = column * spacing;
-                        float y = SpoonFloor(x, z) + layer * spacing;
+                        float y = SpoonFloor(fluid, x, z) + layer * spacing;
                         positions[index++] = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(x, y, z));
                     }
                 }
