@@ -55,6 +55,7 @@ struct WaxBubble
 };
 StructuredBuffer<WaxBubble> _Bubbles;
 uint _BubbleCapacity;
+float _BubbleCarveMaxRadius; // 単一正本 WaxFluidSimulation.BubbleCarveMaxRadius (3.00mm) から渡す。
 uint _ParticleCount;
 float3 _VolumeSize;
 float _VoxelSize;
@@ -1711,10 +1712,9 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     }
 }
 
-// 暫定: 気泡の幾何学的削り（CarveBubblePits）用定数。
+// 暫定: 気泡の幾何学的削り（CarveBubblePits）用定数。最大削り半径は単一正本 _BubbleCarveMaxRadius (3.00mm) を使用。
 static const float BubbleCarveSurfaceReach = 1.5; // 暫定: 表面から半径の1.5倍以内の気泡を削り対象にする。
 static const float BubbleCarveMaxDepth = 2.50; // 暫定: 列ごとの最大削り深さ (mm)。
-static const float BubbleCarveMaxRadius = 3.00; // 暫定: 有効削り半径の上限 (mm)。メガ気泡の上限半径に合わせる。
 static const float BubbleCarveMinRadiusVoxels = 0.70; // 暫定: 有効削り半径の下限（ボクセル幅の倍率）。最小の既定気泡でもサブボクセル消散せずクレーターが開くようにする。
 static const float BubbleCarveMaxAboveSurfaceVoxels = 0.5; // 暫定: 気泡の底が表面よりこの値（ボクセル幅の倍率）より上にある場合は、浮遊して蝋に触れていない脱出気泡とみなして削らない。
 static const uint BubbleCarveMaxPerColumn = 16u; // 暫定: 1列で同時評価する重なり気泡の上限数。
@@ -1818,7 +1818,7 @@ void CarveBubblePits(uint3 id : SV_DispatchThreadID)
         if (bubble.state.y <= 0.5 || bubble.state.x < 1.5 || bubble.state.x > 3.5) continue;
         float rawRadius = bubble.positionRadius.w;
         if (rawRadius <= 0.0) continue;
-        float effRadius = max(min(rawRadius, BubbleCarveMaxRadius), BubbleCarveMinRadiusVoxels * grid.w);
+        float effRadius = max(min(rawRadius, _BubbleCarveMaxRadius), BubbleCarveMinRadiusVoxels * grid.w);
         float reach = effRadius + 0.5 * grid.w;
         float2 deltaXZ = worldXZ - bubble.positionRadius.xz;
         if (dot(deltaXZ, deltaXZ) > reach * reach) continue;

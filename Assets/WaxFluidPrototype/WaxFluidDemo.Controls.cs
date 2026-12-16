@@ -35,6 +35,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<decimal> sealMeltResultText = new();
         private readonly PanelText<int> thinSheetBeadsText = new();
         private readonly PanelText<double> embossElapsedText = new();
+        private readonly PanelText<double> rimHeaterElapsedText = new();
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int openBeadColorDropdown = -1;
@@ -381,6 +382,59 @@ namespace Sealingwax.Prototype
             }
             else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
             else if (!fluid.HasPouredInitialState) DrawLabel("押印前の注いだ蝋に載せられます。");
+        }
+
+        private bool CanUseRimEmbossHeater => thinSheetKitUnlocked && !meltingMode && pressed && fullPressAt >= 0f
+            && !releasing && !DoublePressActive && !ShowingCutBuffers && fluid.ReheatSide == 0
+            && densityRenderer.ThinSheet == null && fluid.Count > 0;
+
+        private void DrawEmbossHeaterControls()
+        {
+            DrawLabel("エンボスヒーター（フチ気泡除去）");
+            if (!thinSheetKitUnlocked)
+            {
+                DrawLabel("エンボスヒーターは未解放です。");
+                return;
+            }
+            bool ready = CanUseRimEmbossHeater;
+            bool active = fluid.RimEmbossHeaterActive;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && (ready || active);
+            if (DrawButton(active ? "フチのエンボスヒーターを止める" : "スタンプを押したままフチに当てる"))
+            {
+                if (active)
+                {
+                    fluid.SetRimEmbossHeater(false);
+                    ResetMeasurements();
+                }
+                else if (ready)
+                {
+                    fluid.SetRimEmbossHeater(true, stampOffset);
+                    InvalidateSurfaceDetails();
+                    paused = false;
+                    accumulator = 0f;
+                    ResetMeasurements();
+                }
+            }
+            GUI.enabled = enabled;
+            if (active)
+            {
+                DrawLabel(rimHeaterElapsedText.Get(RoundDisplayTime(fluid.RimHeaterElapsedSeconds),
+                    static v => $"フチ照射中 {v:F1}秒"));
+                if (fluid.RimHeaterElapsedSeconds >= 0.8f || fluid.BoilBubbleCount > 0)
+                    DrawLabel("過熱警告（焦げ相当）：当てすぎるとフチが再溶融し、沸騰気泡が発生します。", wrappedLabelStyle);
+            }
+            else if (!ready)
+            {
+                DrawLabel("スタンプを押し切ったままにすると、フチに熱風を当てられます。", wrappedLabelStyle);
+            }
+            else
+            {
+                DrawLabel("フチ表面の気泡を消します。当てすぎると再溶融・沸騰します。", wrappedLabelStyle);
+            }
+            DrawLabel(fluid.EmbossHeaterUsed
+                ? "このシールでヒーター使用済み（気泡ゲート基本 1/30）"
+                : "ヒーター未使用（気泡ゲート基本 1/20）", wrappedLabelStyle);
         }
 
         private void DrawMixedStock()

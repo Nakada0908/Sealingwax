@@ -423,6 +423,7 @@ namespace Sealingwax.Prototype
             {
                 fixedPoolSurface = null;
                 InvalidateFormedStamp("エンボス加熱");
+                if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
             }
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
         }

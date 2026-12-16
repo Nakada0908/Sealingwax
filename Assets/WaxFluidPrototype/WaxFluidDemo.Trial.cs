@@ -65,6 +65,7 @@ namespace Sealingwax.Prototype
             }
             if (pressed)
             {
+                if (fluid.RimEmbossHeaterActive) fluid.SetRimEmbossHeater(false);
                 // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
                 fluid.ReadThermalSummary(!DoublePressActive);
                 lastReleaseSolidification = (fluid.SolidFraction, fluid.HeadContactSolidFraction, ReleaseThreshold);
@@ -308,6 +309,7 @@ namespace Sealingwax.Prototype
         private void StartReheating(int side)
         {
             if (DoublePressActive) return;
+            if (fluid.RimEmbossHeaterActive) fluid.SetRimEmbossHeater(false);
             densityRenderer.ClearSurfaceCoatings();
             imprintMeasurement = null;
             fluid.SetReheating(side);

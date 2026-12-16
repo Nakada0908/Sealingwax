@@ -1,12 +1,13 @@
-// 06-2: 蝋へ反作用を与えない小さい気泡の追跡。既存の最終近傍グリッドを読む。
+// 06-2 / 82: 蝋へ反作用を与えない気泡の追跡（1シール1回ゲート・エンボスヒーター除去/過熱沸騰）。既存の最終近傍グリッドを読む。
 struct WaxBubble
 {
     float4 positionRadius;
     float4 offsetHost;
-    float4 state; // 未発生0 / 移動1 / 固化残留2 / 脱出3、注いだ印、露出秒、混ぜ1 / 注ぎ2。
+    float4 state; // 未発生0 / 移動1 / 固化残留2 / 脱出3 / ヒーター除去4、注いだ印、露出・加熱秒、混ぜ1 / 注ぎ2 / ヒーター過熱3。
 };
 RWStructuredBuffer<WaxBubble> _Bubbles;
 int _BubbleCapacity;
+int _BubbleGateMaxSlots;
 uint _BubbleSeed;
 uint _BubbleStep;
 float _BubbleStirringRate;
@@ -16,8 +17,11 @@ float _BubbleMaximumRadius;
 float _BubbleMegaChance;
 float _BubbleMegaMinimumRadius;
 float _BubbleMegaMaximumRadius;
+float _BubbleBoilMinimumRadius;
+float _BubbleBoilMaximumRadius;
 float _BubbleRiseSpeed;
 float _BubbleExposureSeconds;
+float _RimHeaterRemoveSeconds;
 
 uint BubbleHash(uint value)
 {
@@ -33,13 +37,13 @@ float BubbleRandom(uint value)
     return (BubbleHash(value) & 0x00ffffffu) / 16777216.0;
 }
 
-// 気泡発生はここだけ。発生率はCPUの SetBubbleEmissionRates から差し替える。
+// 気泡発生はゲート通過スロット（slot < _BubbleGateMaxSlots）のみ。発生率はCPUの SetBubbleEmissionRates から差し替える。
 // 仮: 棒の近くでは速度に比例、注ぎでは実際に縁を越えた粒子にだけ抽選する。
-// 一様に選んだ蝋粒子の率をスロット数で正規化し、粒子量・操作の強さを反映する。
+// 一様に選んだ蝋粒子の率を許可スロット数で正規化し、粒子量・操作の強さを反映する。
 bool TryEmitBubble(uint slot, out WaxBubble bubble)
 {
     bubble = (WaxBubble)0;
-    if (!_SpoonActive || _ParticleCount == 0) return false;
+    if (!_SpoonActive || _ParticleCount == 0 || _BubbleGateMaxSlots <= 0 || slot >= (uint)_BubbleGateMaxSlots) return false;
     uint key = BubbleHash(_BubbleSeed + _BubbleStep * 0x9e3779b9u + (slot + 1u) * 0x85ebca6bu);
     uint host = BubbleHash(key) % (uint)_ParticleCount;
     if (_ThermalState[host].z > 0.5) return false;
@@ -47,8 +51,9 @@ bool TryEmitBubble(uint slot, out WaxBubble bubble)
     float4 after = _Predicted[host];
     bool pouring = before.w < 0.5 && after.w >= 0.5;
     float agitation = ColorStirringInfluence(host) * length(_StirrerVelocity) / 12.0; // 仮の基準速度(mm/秒)。
+    float activeSlots = max(1.0, (float)_BubbleGateMaxSlots);
     float expected = (pouring ? _BubblePouringRate : _BubbleStirringRate * agitation * _Step)
-        * _ParticleCount / _BubbleCapacity;
+        * _ParticleCount / activeSlots;
     float probability = 1.0 - exp(-expected);
     if (BubbleRandom(key + 1u) >= probability) return false;
     float radius = lerp(_BubbleMinimumRadius, _BubbleMaximumRadius, BubbleRandom(key + 2u));
@@ -61,6 +66,57 @@ bool TryEmitBubble(uint slot, out WaxBubble bubble)
     bubble.offsetHost = float4(offset, host);
     bubble.state = float4(1.0, after.w, 0.0, pouring ? 2.0 : 1.0);
     return true;
+}
+
+// 82: エンボスヒーター過熱（90℃超・再溶融状態）による逆効果の沸騰気泡。通常の発生ゲートとは独立に発生する。
+bool TryEmitBoilBubble(uint slot, out WaxBubble bubble)
+{
+    bubble = (WaxBubble)0;
+    if (_RimHeaterZone.x <= 0.5 || _SpoonActive || _ParticleCount == 0 || _RimHeaterParams.z <= 0.0) return false;
+    uint key = BubbleHash((_BubbleSeed ^ 0x517cc1b7u) + _BubbleStep * 0x9e3779b9u + (slot + 1u) * 0x85ebca6bu);
+    uint host = BubbleHash(key) % (uint)_ParticleCount;
+    float4 thermal = _ThermalState[host];
+    if (thermal.z > 0.5 || thermal.x < _RimHeaterParams.y) return false;
+    float4 after = _Predicted[host];
+    if (after.w < 0.5 || !InRimHeaterZone(after.xz)) return false;
+    float superheat = saturate((thermal.x - _RimHeaterParams.y) / max(1.0, _TemperatureLimit - _RimHeaterParams.y));
+    float expected = _RimHeaterParams.z * (0.25 + 0.75 * superheat) * _Step
+        * _ParticleCount / max(1.0, (float)_BubbleCapacity);
+    float probability = 1.0 - exp(-expected);
+    if (BubbleRandom(key + 1u) >= probability) return false;
+    float radius = lerp(_BubbleBoilMinimumRadius, _BubbleBoilMaximumRadius, BubbleRandom(key + 2u));
+    float3 offset = (float3(BubbleRandom(key + 3u), BubbleRandom(key + 4u), BubbleRandom(key + 5u)) - 0.5)
+        * max(0.0, _Radius - radius);
+    bubble.positionRadius = float4(after.xyz + offset, radius);
+    bubble.offsetHost = float4(offset, host);
+    bubble.state = float4(1.0, 1.0, 0.0, 3.0);
+    return true;
+}
+
+bool IsSurfaceBubbleCovered(float3 position, float radius, bool poured)
+{
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _CellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            float4 neighborWax = _Predicted[neighbor];
+            if ((neighborWax.w >= 0.5) == poured)
+            {
+                float3 offset = neighborWax.xyz - position;
+                float d2 = dot(offset, offset);
+                if (d2 < _Support * _Support && offset.y > radius * 0.5
+                    && dot(offset.xz, offset.xz) < _Spacing * _Spacing) return true;
+            }
+            neighbor = _Next[neighbor];
+        }
+    }
+    return false;
 }
 
 bool ConstrainBubbleToStamp(inout float3 position, float radius)
@@ -109,10 +165,10 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
     WaxBubble bubble = _Bubbles[id];
     if (bubble.state.x == 0.0)
     {
-        if (TryEmitBubble(id, bubble)) _Bubbles[id] = bubble;
+        if (TryEmitBubble(id, bubble) || TryEmitBoilBubble(id, bubble)) _Bubbles[id] = bubble;
         return;
     }
-    if (bubble.state.x == 3.0) return; // 脱出位置と番号は仕込みのリセットまで残す。
+    if (bubble.state.x >= 3.0) return; // 脱出(3)・ヒーター除去(4)は仕込みのリセットまで残す。
     int host = (int)bubble.offsetHost.w;
     if (host < 0 || host >= _ParticleCount) return;
     float4 wax = _Predicted[host];
@@ -124,11 +180,20 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
         // Keep the frozen host and radius. Preserve the corrected offset across release
         // if the head has displaced the bubble.
         float3 unprojected = position;
-        ConstrainBubbleToStamp(position, radius);
+        bool underHead = ConstrainBubbleToStamp(position, radius);
         if (any(position != unprojected)) bubble.offsetHost.xyz = position - wax.xyz;
         bubble.positionRadius.xyz = position;
         bubble.state.x = 2.0;
-        bubble.state.z = 0.0;
+        if (bubble.state.y > 0.5 && bubble.state.w != 3.0 && !underHead
+            && InRimHeaterZone(position.xz) && !IsSurfaceBubbleCovered(position, radius, true))
+        {
+            bubble.state.z += _Step;
+            if (bubble.state.z >= _RimHeaterRemoveSeconds) bubble.state.x = 4.0;
+        }
+        else
+        {
+            bubble.state.z = 0.0;
+        }
         _Bubbles[id] = bubble;
         return;
     }
@@ -183,9 +248,17 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
             underHead = ConstrainBubbleToStamp(position, radius);
         }
     }
-    bool exposed = !covered && !underHead && position.y + radius >= nearestWax.y + _Radius;
-    bubble.state.z = exposed ? bubble.state.z + _Step : 0.0;
-    if (bubble.state.z >= _BubbleExposureSeconds) bubble.state.x = 3.0;
+    if (bubble.state.y > 0.5 && bubble.state.w != 3.0 && !covered && !underHead && InRimHeaterZone(position.xz))
+    {
+        bubble.state.z += _Step;
+        if (bubble.state.z >= _RimHeaterRemoveSeconds) bubble.state.x = 4.0;
+    }
+    else
+    {
+        bool exposed = !covered && !underHead && position.y + radius >= nearestWax.y + _Radius;
+        bubble.state.z = exposed ? bubble.state.z + _Step : 0.0;
+        if (bubble.state.z >= _BubbleExposureSeconds) bubble.state.x = 3.0;
+    }
     bubble.positionRadius.xyz = position;
     bubble.offsetHost = float4(position - nearestWax, nearest);
     _Bubbles[id] = bubble;

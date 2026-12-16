@@ -52,6 +52,9 @@ namespace Sealingwax.Prototype
 
         private static void CheckBubbles(WaxFluidSimulation fluid)
         {
+            CheckBubbleGateDistribution(fluid);
+            CheckEmbossHeaterRemoval(fluid);
+            CheckEmbossHeaterOverheat(fluid);
             CheckEmission(fluid);
             CheckMegaBubbleTail(fluid);
             CheckHeadContainment(fluid);
@@ -68,8 +71,156 @@ namespace Sealingwax.Prototype
             Require(fluid.BornBubbleCount == 0, "06-1の比較試験に前回の気泡が残っています。");
         }
 
+        private static void CheckBubbleGateDistribution(WaxFluidSimulation fluid)
+        {
+            const int seedStart = 100000;
+            const int sampleCount = 20000;
+            int candleNoHeater = 0;
+            int candleHeater = 0;
+            int electricNoHeater = 0;
+            int electricHeater = 0;
+            int smallFew = 0;
+            int largeMany = 0;
+            int closedSeed = -1;
+            int openSeed = -1;
+
+            for (int i = 0; i < sampleCount; i++)
+            {
+                int seed = seedStart + i;
+                var c0 = WaxBubbleGate.Evaluate(seed, WaxFurnace.Candle, false);
+                var c1 = WaxBubbleGate.Evaluate(seed, WaxFurnace.Candle, true);
+                var e0 = WaxBubbleGate.Evaluate(seed, WaxFurnace.Electric, false);
+                var e1 = WaxBubbleGate.Evaluate(seed, WaxFurnace.Electric, true);
+                if (c0.Passed)
+                {
+                    candleNoHeater++;
+                    if (openSeed < 0) openSeed = seed;
+                    if (c0.SizeTier == WaxBubbleSizeTier.Small && c0.CountTier == WaxBubbleCountTier.Few) smallFew++;
+                    if (c0.SizeTier == WaxBubbleSizeTier.Large && c0.CountTier == WaxBubbleCountTier.Many) largeMany++;
+                }
+                else if (closedSeed < 0)
+                {
+                    closedSeed = seed;
+                }
+                if (c1.Passed) candleHeater++;
+                if (e0.Passed) electricNoHeater++;
+                if (e1.Passed) electricHeater++;
+            }
+
+            double rCandle = (double)candleNoHeater / sampleCount;
+            double rHeater = (double)candleHeater / sampleCount;
+            double rElectric = (double)electricNoHeater / sampleCount;
+            double rElectricHeater = (double)electricHeater / sampleCount;
+            double electricRatioNoHeater = WaxBubbleGate.EffectiveProbability(WaxFurnace.Electric, false)
+                / WaxBubbleGate.EffectiveProbability(WaxFurnace.Candle, false);
+            double electricRatioHeater = WaxBubbleGate.EffectiveProbability(WaxFurnace.Electric, true)
+                / WaxBubbleGate.EffectiveProbability(WaxFurnace.Candle, true);
+
+            Require(Math.Abs(rCandle - 1.0 / 20.0) < 0.006, $"基本ゲート率が 1/20 から乖離しています（{rCandle:F5}）。");
+            Require(Math.Abs(rHeater - 1.0 / 30.0) < 0.005, $"ヒーター時ゲート率が 1/30 から乖離しています（{rHeater:F5}）。");
+            Require(Math.Abs(rElectric - (1.0 / 20.0) * 0.70) < 0.005, $"電気炉ゲート率が 1/20×0.70 から乖離しています（{rElectric:F5}）。");
+            Require(Math.Abs(rElectricHeater - (1.0 / 30.0) * 0.70) < 0.005, $"電気炉+ヒーター時ゲート率が 1/30×0.70 から乖離しています（{rElectricHeater:F5}）。");
+            Require(Math.Abs(electricRatioNoHeater - 0.70) < 1e-5 && Math.Abs(electricRatioHeater - 0.70) < 1e-5,
+                $"電気炉補正が1回だけの×0.70になっていません（{electricRatioNoHeater:F5}, {electricRatioHeater:F5}）。");
+            Require(smallFew > largeMany * 10 && (double)largeMany / sampleCount < 0.002,
+                $"入れ子分布で大きい×多いが激レアになっていません（smallFew={smallFew}, largeMany={largeMany}）。");
+
+            // ゲート不通過シードでは高撹拌率でも発生0、通過シードでは上限個数以内で発生することを確認。
+            Require(closedSeed >= 0 && openSeed >= 0, "ゲート開閉の検証シードを見つけられません。");
+            fluid.SetBubbleGateBypass(false);
+            fluid.SetFurnace(WaxFurnace.Candle);
+            fluid.SetBubbleEmissionRates(30f, 0f);
+            try
+            {
+                var closed = EmitControlled(fluid, closedSeed, 24f);
+                Require(Born(closed) == 0, $"ゲート不通過シード（{closedSeed}）で気泡が発生しました（born={Born(closed)}）。");
+                var opened = EmitControlled(fluid, openSeed, 24f);
+                int openBorn = Born(opened);
+                int openCap = WaxBubbleGate.Evaluate(openSeed, WaxFurnace.Candle, false).MaxBubbleCount;
+                Require(openBorn > 0 && openBorn <= openCap,
+                    $"ゲート通過シード（{openSeed}）の発生数（{openBorn}）が 1..{openCap} の範囲外です。");
+            }
+            finally
+            {
+                fluid.SetFurnace(WaxFurnace.Candle);
+                fluid.SetBubbleSeed(FirstSeed);
+            }
+            Debug.Log($"[82] 気泡ゲート分布 PASS: base={rCandle:F5} heater={rHeater:F5} "
+                + $"electric={rElectric:F5} electric+heater={rElectricHeater:F5} smallFew={smallFew} largeMany={largeMany}");
+        }
+
+        private static void CheckEmbossHeaterRemoval(WaxFluidSimulation fluid)
+        {
+            const float rimX = WaxFluidSimulation.StampRadius + 2.0f; // 14.5mm: フチ加熱ゾーン内、スタンプ外。
+            var points = new[] { new Vector4(rimX, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
+            Prepare(fluid, points, 45f);
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            Seed(fluid, 5, 0, Vector3.up * 0.2f, 0.30f);
+            fluid.Step(true, 2.3f, 0f);
+            fluid.ReadBubbles();
+            Require(fluid.FrozenBubbleCount == 1, "フチに配置した気泡が固化状態になりません。");
+
+            fluid.SetRimEmbossHeater(true, 0f);
+            Steps(fluid, 24, true); // 0.20秒照射（除去時間0.15秒超）
+            fluid.SetRimEmbossHeater(false);
+            fluid.ReadBubbles();
+            var thermal = new Vector4[1];
+            fluid.ThermalState.GetData(thermal, 0, 0, 1);
+            Require(fluid.BubbleSamples[5].Phase == 4 && fluid.HeaterRemovedBubbleCount == 1
+                && fluid.FrozenBubbleCount == 0 && fluid.MobileBubbleCount == 0,
+                $"エンボスヒーターでフチ表面の気泡が消えません（phase={fluid.BubbleSamples[5].Phase}）。");
+            Require(thermal[0].x > 45f && thermal[0].x <= fluid.TemperatureLimit,
+                $"エンボスヒーターでフチ温度が上昇していません（T={thermal[0].x:F2}℃）。");
+            CheckTotals(fluid, 1, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits));
+            Debug.Log($"[82] エンボスヒーター気泡除去 PASS: removed={fluid.HeaterRemovedBubbleCount} T={thermal[0].x:F2}℃");
+        }
+
+        private static void CheckEmbossHeaterOverheat(WaxFluidSimulation fluid)
+        {
+            const float rimX = WaxFluidSimulation.StampRadius + 2.0f;
+            float spacing = WaxFluidSimulation.Spacing;
+            var points = new List<Vector4>();
+            for (int y = 0; y < 3; y++)
+            for (int x = -1; x <= 1; x++)
+            for (int z = -1; z <= 1; z++)
+                points.Add(new Vector4(rimX + x * spacing, WaxFluidSimulation.ParticleRadius + y * spacing, z * spacing, 1f));
+            Prepare(fluid, points.ToArray(), 50f);
+            fluid.SetWaxKind(WaxKind.Tenacious); // 融点 70℃
+            // ゲート不通過シードでも過熱沸騰の逆効果が発生することを確認。
+            int closedSeed = 100000;
+            while (WaxBubbleGate.Evaluate(closedSeed, WaxFurnace.Candle, true).Passed) closedSeed++;
+            fluid.SetBubbleSeed(closedSeed);
+            float initialMaxY = points.Max(p => p.y);
+
+            fluid.SetRimEmbossHeater(true, 0f);
+            Steps(fluid, 300, true); // 2.5秒過熱
+            fluid.SetRimEmbossHeater(false);
+            fluid.ReadBubbles();
+            var thermal = new Vector4[points.Count];
+            fluid.ThermalState.GetData(thermal, 0, 0, points.Count);
+            Vector4[] afterPositions = Positions(fluid);
+            float maxTemp = thermal.Max(t => t.x);
+            int liquidCount = thermal.Count(t => t.z < 0.5f);
+            float afterMaxY = afterPositions.Max(p => p.y);
+            Require(maxTemp >= WaxFluidSimulation.EmbossHeaterOverheatTemperature && maxTemp <= fluid.TemperatureLimit,
+                $"過熱で90℃超の過熱域に到達しません（maxTemp={maxTemp:F2}℃）。");
+            Require(liquidCount > 0 && afterMaxY < initialMaxY - 0.05f,
+                $"過熱でフチの再溶融・形状崩れが起きません（liquid={liquidCount}, maxY {initialMaxY:F3}->{afterMaxY:F3}）。");
+            Require(fluid.BoilBubbleCount > 0,
+                $"過熱で沸騰気泡が発生しません（boil={fluid.BoilBubbleCount}, born={fluid.BornBubbleCount}）。");
+            WaxColorTotals expectedColors = WaxColorTotals.Zero;
+            for (int i = 0; i < points.Count; i++)
+                expectedColors += i % 2 == 0 ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits;
+            CheckTotals(fluid, points.Count, expectedColors);
+            Debug.Log($"[82] エンボスヒーター過熱逆効果 PASS: maxTemp={maxTemp:F2}℃ liquid={liquidCount}/{points.Count} "
+                + $"maxY={initialMaxY:F3}->{afterMaxY:F3}mm boil={fluid.BoilBubbleCount}");
+        }
+
         private static void CheckEmission(WaxFluidSimulation fluid)
         {
+            fluid.SetBubbleGateBypass(true);
+            try
+            {
             // 仮: 小配置でも抽選を十分観測するため、この試験だけ撹拌頻度を18/秒にする。
             fluid.SetBubbleEmissionRates(18f, 0f);
             var first = EmitControlled(fluid, 6202, 12f);
@@ -141,6 +292,13 @@ namespace Sealingwax.Prototype
                 "記録上限を超えて既存の泡を上書きしました。");
             fluid.SetBubbleEmissionRates(WaxFluidSimulation.BubbleStirringRate, WaxFluidSimulation.BubblePouringRate);
             fluid.SetBubbleSeed(6202);
+            }
+            finally
+            {
+                fluid.SetBubbleGateBypass(false);
+                fluid.SetFurnace(WaxFurnace.Candle);
+                fluid.SetBubbleSeed(FirstSeed);
+            }
         }
 
         private static void CheckMegaBubbleTail(WaxFluidSimulation fluid)
@@ -153,6 +311,7 @@ namespace Sealingwax.Prototype
             int totalBorn = 0;
             int megaCount = 0;
             Vector4 point = SpoonPoint(fluid, 8f);
+            fluid.SetBubbleGateBypass(true);
             try
             {
                 // 暫定: 1粒子・高撹拌率で多数の発生標本（≥1000個）を短時間に決定論的に取得する。
@@ -182,6 +341,7 @@ namespace Sealingwax.Prototype
             }
             finally
             {
+                fluid.SetBubbleGateBypass(false);
                 fluid.SetBubbleEmissionRates(WaxFluidSimulation.BubbleStirringRate, WaxFluidSimulation.BubblePouringRate);
                 fluid.SetBubbleSeed(FirstSeed);
             }
@@ -622,6 +782,7 @@ namespace Sealingwax.Prototype
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
             Require(lit != null, "ビーズ検証用シェーダーが見つかりません。");
             var parent = new GameObject("06-2 気泡検証用") { hideFlags = HideFlags.HideAndDontSave };
+            fluid.SetBubbleGateBypass(true);
             try
             {
                 fluid.ResetMelting();
@@ -636,7 +797,11 @@ namespace Sealingwax.Prototype
                 }
                 Require(retained, $"既定率の{SeedCount}シードで、注いだ気泡が固化残留する仕込みがありません。");
             }
-            finally { UnityEngine.Object.DestroyImmediate(parent); }
+            finally
+            {
+                fluid.SetBubbleGateBypass(false);
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
         }
 
         [MenuItem("シーリングワックス/検証/14 注いだ後の表面の気泡数")]
@@ -655,6 +820,7 @@ namespace Sealingwax.Prototype
             int[] stirringSteps = { 0, FullBatchStirringSteps, Mathf.RoundToInt(10f / WaxFluidSimulation.StepSeconds) };
             int completed = 0;
             bool pass = false;
+            fluid.SetBubbleGateBypass(true);
             try
             {
                 foreach (bool previous in new[] { true, false })
@@ -693,7 +859,11 @@ namespace Sealingwax.Prototype
                     }
                 }
             }
-            finally { if (!Application.isBatchMode) EditorUtility.ClearProgressBar(); }
+            finally
+            {
+                fluid.SetBubbleGateBypass(false);
+                if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
+            }
             Require(pass, "[14] 4秒攪拌の表面気泡が全シードで0個、または平均2個を超えています。");
         }
 
@@ -931,8 +1101,6 @@ namespace Sealingwax.Prototype
         // 項目14のろうそく炉基準。炉の選択経路を経由せずに基準を再計測する。
         internal const float ReferenceStirringRate = 0.018f * 0.30f;
         internal const float ReferencePouringRate = 0.0012f * 0.30f;
-        private const double MinimumElectricRatio = 0.55;
-        private const double MaximumElectricRatio = 0.85;
         // 近傍リストの並び順による GPU 計算のばらつきを許容する。
         internal const double CandleCountTolerance = 0.15;
 
@@ -941,49 +1109,31 @@ namespace Sealingwax.Prototype
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
-            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
-            Require(shader != null && lit != null, "10-1 の検証に必要なシェーダーを使用できません。");
+            Require(shader != null, "10-1 の検証に必要なシェーダーを使用できません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
-            fluid.SetWaxKind(WaxKind.Runny); // 06-2 の 1.5g 検証が使う物性。
-            var parent = new GameObject("10-1 気泡検証用") { hideFlags = HideFlags.HideAndDontSave };
-            try
-            {
-                using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
-                fluid.SetBubbleEmissionRates(ReferenceStirringRate, ReferencePouringRate);
-                var baseline = MeasureBeforePour(fluid, stage);
-                fluid.SetFurnace(WaxFurnace.Electric);
-                const float expectedFactor = 0.70f;
-                bool electricRatesMatch = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate * expectedFactor
-                    && fluid.EffectiveBubblePouringRate == ReferencePouringRate * expectedFactor;
-                var electric = MeasureBeforePour(fluid, stage);
-                fluid.SetFurnace(WaxFurnace.Candle);
-                bool candleRatesMatch = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate
-                    && fluid.EffectiveBubblePouringRate == ReferencePouringRate;
-                var candle = MeasureBeforePour(fluid, stage);
-
-                Debug.Log($"[10-1] 注ぐ直前の残存数（括弧内は脱出を含む発生数）。1.5g、{WaxBubbleChecks.FullBatchTemperature:F0}℃、"
-                    + $"撹拌 {WaxBubbleChecks.FullBatchStirringSpeed:F1}rad/s × {WaxBubbleChecks.FullBatchStirringSteps}ステップ。");
-                for (int i = 0; i < SeedCount; i++)
-                    Debug.Log($"[10-1] seed={FirstSeed + i} 06-2基準={baseline[i].present} ({baseline[i].born})　"
-                        + $"ろうそく炉={candle[i].present} ({candle[i].born})　電気炉={electric[i].present} ({electric[i].born})");
-
-                double baselineAverage = baseline.Average(count => count.present);
-                double candleAverage = candle.Average(count => count.present);
-                double electricAverage = electric.Average(count => count.present);
-                double candleRatio = candleAverage / baselineAverage;
-                double electricRatio = electricAverage / candleAverage;
-                bool candlePass = candleRatesMatch && Math.Abs(candleRatio - 1.0) <= CandleCountTolerance;
-                bool electricPass = electricRatesMatch && electricRatio >= MinimumElectricRatio && electricRatio <= MaximumElectricRatio;
-                bool belowCapacity = baseline.Concat(candle).Concat(electric).All(count => count.born < WaxFluidSimulation.BubbleCapacity);
-                string result = $"[10-1] 残存数の平均 06-2基準={baselineAverage:F2}　ろうそく炉={candleAverage:F2}　電気炉={electricAverage:F2}\n"
-                    + $"ろうそく炉/06-2基準={candleRatio:F3}（1.00±{CandleCountTolerance:F2}、発生率一致={candleRatesMatch}）{(candlePass ? "PASS" : "FAIL")}\n"
-                    + $"電気炉/ろうそく炉={electricRatio:F3}（目標 {expectedFactor:F2}、許容 {MinimumElectricRatio:F2}–{MaximumElectricRatio:F2}、発生率一致={electricRatesMatch}）{(electricPass ? "PASS" : "FAIL")}\n"
-                    + $"発生記録が上限未満={(belowCapacity ? "PASS" : "FAIL")}";
-                Require(candlePass && electricPass && belowCapacity, result);
-                Debug.Log(result);
-            }
-            finally { UnityEngine.Object.DestroyImmediate(parent); }
+            const float expectedFactor = WaxFluidSimulation.ElectricFurnaceBubbleRateFactor;
+            fluid.SetFurnace(WaxFurnace.Candle);
+            bool candleRatesMatch = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate
+                && fluid.EffectiveBubblePouringRate == ReferencePouringRate;
+            float candleGate = WaxBubbleGate.EffectiveProbability(WaxFurnace.Candle, false);
+            fluid.SetFurnace(WaxFurnace.Electric);
+            // 82: 電気炉の×0.70はゲート有効確率に1回だけ適用し、粒子単位発生率へは二重適用しない。
+            bool electricRatesUnchanged = fluid.EffectiveBubbleStirringRate == ReferenceStirringRate
+                && fluid.EffectiveBubblePouringRate == ReferencePouringRate;
+            float electricGate = WaxBubbleGate.EffectiveProbability(WaxFurnace.Electric, false);
+            float candleHeaterGate = WaxBubbleGate.EffectiveProbability(WaxFurnace.Candle, true);
+            float electricHeaterGate = WaxBubbleGate.EffectiveProbability(WaxFurnace.Electric, true);
+            double ratioNoHeater = electricGate / candleGate;
+            double ratioWithHeater = electricHeaterGate / candleHeaterGate;
+            bool pass = candleRatesMatch && electricRatesUnchanged
+                && Math.Abs(ratioNoHeater - expectedFactor) < 1e-5
+                && Math.Abs(ratioWithHeater - expectedFactor) < 1e-5;
+            string result = $"[10-1/82] 電気炉ゲート補正: 通常 {candleGate:F5}→{electricGate:F5}（比 {ratioNoHeater:F3}）, "
+                + $"ヒーター時 {candleHeaterGate:F5}→{electricHeaterGate:F5}（比 {ratioWithHeater:F3}）, "
+                + $"粒子発生率の二重適用なし={electricRatesUnchanged} {(pass ? "PASS" : "FAIL")}";
+            Require(pass, result);
+            Debug.Log(result);
         }
 
         internal static (int present, int born)[] MeasureBeforePour(WaxFluidSimulation fluid, WaxMeltingStage stage)
