@@ -225,6 +225,18 @@ namespace Sealingwax.Prototype
 #if UNITY_EDITOR
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal void EnableGridCapture() => pass.CapturedGrid ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, sizeof(float) * 4);
+        internal void EnableDensityVolumeCapture() => pass.CaptureDensityVolume = true;
+        internal void DisableDensityVolumeCapture() => pass.CaptureDensityVolume = false;
+        internal RenderTexture CapturedDensityVolume => pass?.CapturedDensityVolume?.rt;
+        internal Vector4[] CapturedGridData
+        {
+            get
+            {
+                var grid = new Vector4[4];
+                pass.CapturedGrid.GetData(grid);
+                return grid;
+            }
+        }
         internal float CapturedVoxelSize
         {
             get
@@ -320,6 +332,7 @@ namespace Sealingwax.Prototype
             RenderPipelineManager.beginCameraRendering -= BeginCamera;
 #if UNITY_EDITOR
             pass?.CapturedDepth?.Release();
+            pass?.CapturedDensityVolume?.Release();
             pass?.CapturedGrid?.Dispose();
 #endif
             pass?.ReleaseFormingResources();

@@ -157,87 +157,174 @@ namespace Sealingwax.Prototype
         }
     }
 
-    // The depth capture gives the visible top and silhouette, but not the hidden outer wall.
-    // Keep this diagnostic separate so item 96's search range and statistics stay identical.
+    // Separate from item 96: its depth-only summit measurement and statistics stay identical.
     internal static class WaxRimCrossSectionMeasurement
     {
         private const float InnerReach = 3f;
         private const float OuterReach = 3f;
 
-        internal static string Measure(NativeArray<Vector2> depth, int size, float halfSize, float cameraY, float voxel)
-        {
-            var log = new StringBuilder("[100 ふち断面] 診断のみ（合否なし）。離型後、256方位の可視上面を内肩から輪郭外のトレイ基準位置まで採取。");
-            if (!float.IsFinite(voxel) || voxel <= 0f || size <= 0)
-                return log.AppendLine().Append("実ボクセル幅または深度画像を取得できず、全方位を欠測としました。")
-                    .AppendLine().Append("外壁角度: 中央値=NA p95=NA 有効=0/256")
-                    .AppendLine().Append("外縁曲率半径: 中央値=NA p95=NA 有効=0/256").ToString();
+        internal static string Missing(string reason) => "[100 ふち断面] 診断のみ（合否なし）。" + reason
+            + "\n外壁角度: 中央値=NA p95=NA 有効=0/256"
+            + "\n外縁曲率半径: 中央値=NA p95=NA 有効=0/256";
 
-            float pixel = 2f * halfSize / size;
-            float step = voxel * 0.5f;
+        internal static string Measure(NativeArray<Vector2> depth, int size, float halfSize,
+            NativeArray<Vector4> volume, int width, int height, int slices, Vector4[] grid, float threshold)
+        {
+            var log = new StringBuilder("[100 ふち断面] 診断のみ（合否なし）。離型後の最終描画密度場から256方位の半径×高さ等値線を計測。");
             var directions = WaxImprintChecks.RimOutlineDirections();
+            float voxel = grid != null && grid.Length >= 2 ? grid[0].w : float.NaN;
+            if (!float.IsFinite(voxel) || voxel <= 0f || size <= 0 || width <= 0 || height <= 0 || slices <= 0
+                || grid == null || grid.Length < 2 || volume.Length != width * height * slices
+                || !float.IsFinite(threshold) || threshold <= 0f)
+                return Missing("密度場または格子情報が不正のため、全方位を欠測としました。");
+
+            float radialStep = voxel * 0.5f;
+            float heightStep = voxel * 0.5f;
+            float bottomY = Mathf.Max(WaxFluidSimulation.DomainMin.y + voxel, grid[0].y + 2f * voxel);
+            float topY = grid[0].y + (Mathf.Min(height, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+            int heightCount = Mathf.Max(0, Mathf.FloorToInt((topY - bottomY) / heightStep) + 1);
+            int radiusCount = Mathf.CeilToInt((InnerReach + OuterReach) / radialStep) + 1;
             var pixels = depth.ToArray();
             var edges = WaxImprintChecks.ReadOutlineRadii(pixels, size, halfSize, directions, 2.5f);
-            int profiles = 0;
+            var angles = new List<float>();
+            var curvatures = new List<float>();
             var rows = new StringBuilder();
             for (int section = 0; section < directions.Length; section++)
             {
                 float edge = edges[section];
-                if (edge <= InnerReach || edge + OuterReach >= halfSize)
+                Vector2 direction = directions[section];
+                float viewLimit = (halfSize - 2f * halfSize / size)
+                    / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                float wallAngle = float.NaN, cornerRadius = float.NaN;
+                int runStart = -1, runEnd = -1, bestStart = -1, bestEnd = -1;
+                var radii = new float[heightCount];
+                for (int i = 0; i < heightCount; i++)
                 {
-                    rows.AppendLine().Append(FormattableString.Invariant($"{section * 360f / directions.Length:F3}°: 欠測"));
-                    continue;
+                    radii[i] = edge > InnerReach && edge < viewLimit - voxel
+                        ? OuterCrossing(direction, edge, bottomY + i * heightStep) : float.NaN;
+                    if (float.IsFinite(radii[i]))
+                    {
+                        if (runStart < 0) runStart = i;
+                        runEnd = i;
+                    }
+                    else if (runStart >= 0)
+                    {
+                        KeepLongestRun();
+                        runStart = -1;
+                    }
+                }
+                if (runStart >= 0) KeepLongestRun();
+
+                if (bestEnd - bestStart >= 8)
+                {
+                    int middle = (bestStart + bestEnd) / 2;
+                    wallAngle = TangentAngle(middle);
+                    if (float.IsFinite(wallAngle)) angles.Add(wallAngle);
+
+                    // The corner is the upper transition whose tangent is nearest 45°.
+                    // A one-voxel secant on each side damps half-voxel sampling noise.
+                    float bestDeviation = float.PositiveInfinity;
+                    for (int i = middle; i <= bestEnd - 2; i++)
+                    {
+                        float tangent = TangentAngle(i);
+                        if (tangent < 15f || tangent > 75f) continue;
+                        float deviation = Mathf.Abs(tangent - 45f);
+                        if (deviation >= bestDeviation) continue;
+                        float slope = (radii[i + 2] - radii[i - 2]) / (4f * heightStep);
+                        float second = (radii[i - 2] - 2f * radii[i] + radii[i + 2])
+                            / (4f * heightStep * heightStep);
+                        float bend = Mathf.Abs(second) / Mathf.Pow(1f + slope * slope, 1.5f);
+                        if (!float.IsFinite(bend) || bend <= 1e-4f) continue;
+                        cornerRadius = 1f / bend;
+                        bestDeviation = deviation;
+                    }
+                    if (float.IsFinite(cornerRadius)) curvatures.Add(cornerRadius);
+                }
+                rows.AppendLine().Append(FormattableString.Invariant(
+                    $"{section * 360f / directions.Length:F3}°: 外壁角度={Metric(wallAngle)}° 外縁曲率半径={Metric(cornerRadius)}mm 等値線点数={Mathf.Max(0, bestEnd - bestStart + 1)}"));
+
+                void KeepLongestRun()
+                {
+                    if (runEnd - runStart > bestEnd - bestStart)
+                    {
+                        bestStart = runStart;
+                        bestEnd = runEnd;
+                    }
                 }
 
-                float start = edge - InnerReach;
-                int count = Mathf.CeilToInt((InnerReach + OuterReach) / step) + 1;
-                float peakHeight = float.NegativeInfinity, peakRadius = float.NaN;
-                float lastRadius = float.NaN, lastHeight = float.NaN, firstBare = float.NaN;
-                var samples = new StringBuilder();
-                var heights = new float[count];
-                int lastVisibleIndex = -1;
-                for (int i = 0; i < count; i++)
+                float TangentAngle(int index)
                 {
-                    float radius = Mathf.Min(start + i * step, edge + OuterReach);
-                    Vector2 texel = directions[section] * (radius / pixel) + Vector2.one * (0.5f * size - 0.5f);
-                    int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
-                    float eyeDepth = x >= 0 && x < size && z >= 0 && z < size
-                        ? pixels[z * size + x].x : float.NaN;
-                    float height = eyeDepth > 0f && float.IsFinite(eyeDepth) ? cameraY - eyeDepth : float.NaN;
-                    heights[i] = height;
-                    if (i > 0) samples.Append(' ');
-                    samples.Append(FormattableString.Invariant($"{radius:F3}:{Metric(height)}"));
-                    if (float.IsFinite(height) && radius <= edge && height > peakHeight)
-                    {
-                        peakHeight = height;
-                        peakRadius = radius;
-                    }
-                    if (float.IsFinite(height)) lastVisibleIndex = i;
+                    if (index - 2 < bestStart || index + 2 > bestEnd) return float.NaN;
+                    float slope = (radii[index + 2] - radii[index - 2]) / (4f * heightStep);
+                    return float.IsFinite(slope) ? Mathf.Atan2(1f, Mathf.Abs(slope)) * Mathf.Rad2Deg : float.NaN;
                 }
-                if (lastVisibleIndex >= 0)
-                {
-                    lastRadius = Mathf.Min(start + lastVisibleIndex * step, edge + OuterReach);
-                    lastHeight = heights[lastVisibleIndex];
-                    if (lastVisibleIndex + 1 < count)
-                        firstBare = Mathf.Min(start + (lastVisibleIndex + 1) * step, edge + OuterReach);
-                }
-                if (float.IsFinite(peakRadius) && float.IsFinite(firstBare)) profiles++;
-                rows.AppendLine().Append(FormattableString.Invariant(
-                    $"{section * 360f / directions.Length:F3}°: 内肩={start:F3}:{Metric(heights[0])} 山頂={Metric(peakRadius)}:{Metric(peakHeight)} 最外可視={Metric(lastRadius)}:{Metric(lastHeight)} トレイ基準開始={Metric(firstBare)}:{WaxFluidSimulation.DomainMin.y:F3} 上面列mm(半径:高さ)={samples}"));
             }
 
             log.AppendLine().Append(FormattableString.Invariant(
-                $"半径刻み={step:F4}mm、探索=輪郭の内側{InnerReach:F1}mmから外側{OuterReach:F1}mm。上面列のNAは蝋の描画深度がない位置。"));
-            log.AppendLine().Append(FormattableString.Invariant(
-                $"可視上面と輪郭外のトレイ基準を確認できた方位={profiles}/{directions.Length}。トレイ基準Y={WaxFluidSimulation.DomainMin.y:F3}mmは深度測定値ではありません。"));
-            log.AppendLine().Append("3D密度格子の値はチェックから読めません。輪郭とトレイの間の外壁は深度画像では不可視のため、角度・曲率は欠測です。");
-            log.AppendLine().Append($"外壁角度: 中央値=NA p95=NA 有効=0/{directions.Length}");
-            log.AppendLine().Append($"外縁曲率半径: 中央値=NA p95=NA 有効=0/{directions.Length}");
+                $"密度しきい値={threshold:F3}、実ボクセル幅={voxel:F4}mm、半径・高さ刻み={radialStep:F4}mm。半径探索=深度輪郭の内側{InnerReach:F1}mmから外側{OuterReach:F1}mm、高さ探索={bottomY:F3}〜{topY:F3}mm。"));
+            log.AppendLine().Append("外壁角度は最長の連続等値線の中段で水平から測る接線角。外縁曲率半径は上半分で接線が45°に最も近い点の局所曲率の逆数。");
+            AppendStats("外壁角度", angles, "°");
+            AppendStats("外縁曲率半径", curvatures, "mm");
             log.Append("方位別断面（欠測=NA）").Append(rows);
             return log.ToString();
+
+            float OuterCrossing(Vector2 direction, float edge, float y)
+            {
+                float outer = edge + OuterReach;
+                float outside = SampleDensity(direction * outer, y);
+                if (!float.IsFinite(outside) || outside >= threshold) return float.NaN;
+                for (int i = 1; i < radiusCount; i++)
+                {
+                    float inner = Mathf.Max(edge - InnerReach, outer - i * radialStep);
+                    float inside = SampleDensity(direction * inner, y);
+                    if (!float.IsFinite(inside)) return float.NaN;
+                    if (inside >= threshold)
+                        return Mathf.Lerp(inner, outer, (inside - threshold) / (inside - outside));
+                    outside = inside;
+                }
+                return float.NaN;
+            }
+
+            float SampleDensity(Vector2 xz, float y)
+            {
+                float x = (xz.x - grid[0].x) / voxel - 0.5f;
+                float gy = (y - grid[0].y) / voxel - 0.5f;
+                float z = (xz.y - grid[0].z) / voxel - 0.5f;
+                int ix = Mathf.FloorToInt(x), iy = Mathf.FloorToInt(gy), iz = Mathf.FloorToInt(z);
+                if (ix < 0 || iy < 0 || iz < 0 || ix + 1 >= Mathf.Min(width, grid[1].x)
+                    || iy + 1 >= Mathf.Min(height, grid[1].y) || iz + 1 >= Mathf.Min(slices, grid[1].z))
+                    return float.NaN;
+                int index = (iz * height + iy) * width + ix;
+                int nextZ = height * width;
+                float fx = x - ix, fy = gy - iy, fz = z - iz;
+                float lower = Mathf.Lerp(
+                    Mathf.Lerp(volume[index].x, volume[index + 1].x, fx),
+                    Mathf.Lerp(volume[index + width].x, volume[index + width + 1].x, fx), fy);
+                float upper = Mathf.Lerp(
+                    Mathf.Lerp(volume[index + nextZ].x, volume[index + nextZ + 1].x, fx),
+                    Mathf.Lerp(volume[index + nextZ + width].x, volume[index + nextZ + width + 1].x, fx), fy);
+                return Mathf.Lerp(lower, upper, fz);
+            }
+
+            void AppendStats(string label, List<float> values, string unit)
+            {
+                values.Sort();
+                string median = values.Count == 0 ? "NA" : Percentile(values, 0.5f) + unit;
+                string p95 = values.Count == 0 ? "NA" : Percentile(values, 0.95f) + unit;
+                log.AppendLine().Append(FormattableString.Invariant(
+                    $"{label}: 中央値={median} p95={p95} 有効={values.Count}/{directions.Length}"));
+            }
         }
 
         private static string Metric(float value) => float.IsFinite(value)
             ? value.ToString("F3", CultureInfo.InvariantCulture) : "NA";
+
+        private static string Percentile(List<float> sorted, float fraction)
+        {
+            float index = (sorted.Count - 1) * fraction;
+            int lower = Mathf.FloorToInt(index), upper = Mathf.CeilToInt(index);
+            return Metric(Mathf.Lerp(sorted[lower], sorted[upper], index - lower));
+        }
     }
 }
 #endif
