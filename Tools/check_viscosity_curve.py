@@ -592,8 +592,8 @@ def check_heat_transfer():
     print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)} steps {rates[0]:.3f}→{rates[-1]:.3f}/s, "
           f"w={probe.remaining[0]:.2f}")
     for tray in (MARBLE, SILICONE):
-        seconds = fixed_contact(75., 72., tray, melting=82.)[0] * STEP
-        print(f"22 GlueGun, fully exposed 75→72°C on {tray:g}/s tray: {seconds:.3f}s")
+        seconds = fixed_contact(75., 65., tray, melting=75.)[0] * STEP
+        print(f"22 GlueGun, fully exposed 75→65°C on {tray:g}/s tray: {seconds:.3f}s")
         passed &= seconds > 1.
     return passed and timed
 
@@ -1032,7 +1032,7 @@ def main():
         "Tenacious": tenacious,
         "GlitterTenacious": tenacious,
         "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.670], [0.324, 0.820]),
-        "GlueGun": (82, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.313, 0.750]),
+        "GlueGun": (75, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.313, 0.750]),
         "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.900], [0.358, 1.085]),
     }
     waxes = wax_parameters()
