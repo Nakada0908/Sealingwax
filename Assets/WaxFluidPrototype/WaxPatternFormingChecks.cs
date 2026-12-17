@@ -1,6 +1,8 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Text;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -18,6 +20,8 @@ namespace Sealingwax.Prototype
         private const float CameraY = 50f;
         private const float ViewHalfHeight = 18f;
         private const float InitialTemperature = 95f;
+        private const float OffsetPileX = 9f;
+        private const int LocalSectors = 8;
         private const int MaxPressSteps = 4 * 120;
         private static IEnumerator<object> trials;
 
@@ -191,6 +195,37 @@ namespace Sealingwax.Prototype
                         shortage = (!result.Value.Formed && result.Value.Shortfall > 0f && fluid.FormedStamp == null, continuity);
                     }
                 }
+                var localFill = new List<string>();
+                foreach (float pileOffset in new[] { 0f, OffsetPileX })
+                {
+                    string trial = pileOffset == 0f ? "中央" : FormattableString.Invariant($"山を+Xへ{pileOffset:F1} mm");
+                    fluid.Reset(usePresetAmount: true);
+                    fluid.SetAllParticleTemperaturesForDebug(InitialTemperature);
+                    if (pileOffset != 0f)
+                    {
+                        // Move only the trial's initial pile; the product head remains at the origin.
+                        var initial = new Vector4[fluid.Count];
+                        fluid.Positions.GetData(initial, 0, 0, initial.Length);
+                        for (int i = 0; i < initial.Length; i++) initial[i].x += pileOffset;
+                        fluid.Positions.SetData(initial, 0, 0, initial.Length);
+                    }
+                    fluid.ReadPressStart(0f, 0f);
+                    float height = Raised;
+                    for (int steps = 0; height > Gap && steps < MaxPressSteps; steps++)
+                    {
+                        float speed = WaxFluidDemo.PressApproachSpeed(height, Gap, WaxFluidDemo.DefaultPressSpeed);
+                        height = fluid.Step(true, Mathf.MoveTowards(height, Gap, speed * Step), 0f);
+                        if (steps % 8 == 7 && height > Gap) yield return null;
+                    }
+                    fluid.EvaluateProductForming(Gap);
+                    density.SetPressedSurface(height, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+                    var depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int size);
+                    var positions = new Vector4[fluid.Count];
+                    fluid.Positions.GetData(positions, 0, 0, positions.Length);
+                    localFill.Add(FormatLocalFill(trial, height, fluid.PatternFormingResult, positions,
+                        fluid.ParticleVolume, head.Heightfield, depth, size));
+                }
+                Debug.Log($"[95 局所充填] 押し切り直後、柄円内、0°=+X、角度は+Z方向。蝋量は粒子位置、成形深さは押印平面からの描画上面高（柄の目標深さ>0.05 mm の点）。\n{string.Join("\n", localFill)}");
                 Require(enough.displayed, $"[{Tag}] 十分な蝋で形成した形状が離型後に表示されません。");
                 Require(enough.continuity >= 0.95f && enough.p95 <= 0.10f, $"[{Tag}] 十分試行の転写が目安を下回りました。");
                 Require(shortage.rejected, $"[{Tag}] 蝋が不足した場合は成形しません。");
@@ -205,6 +240,68 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(host);
                 UnityEngine.Object.DestroyImmediate(target);
             }
+        }
+
+        private static string FormatLocalFill(string trial, float height, WaxPatternFormingResult? result,
+            Vector4[] positions, float particleVolume, Texture2D heightfield, NativeArray<Vector2> depth, int size)
+        {
+            var particleCounts = new int[LocalSectors];
+            var reliefSums = new double[LocalSectors];
+            var reliefMax = new float[LocalSectors];
+            var samples = new int[LocalSectors];
+            var missing = new int[LocalSectors];
+            float radiusSquared = WaxStampHeightfield.FormingRadius * WaxStampHeightfield.FormingRadius;
+            foreach (Vector4 particle in positions)
+            {
+                var point = new Vector2(particle.x, particle.z);
+                if (particle.y < WaxFluidSimulation.DomainMin.y || point.sqrMagnitude >= radiusSquared) continue;
+                particleCounts[LocalSector(point)]++;
+            }
+
+            // Sample the same captured depth used by the existing imprint check, only where
+            // the product heightfield asks for relief. Invalid depth samples are counted separately.
+            var target = heightfield.GetPixelData<ushort>(0);
+            for (int z = 0; z < WaxStampHeightfield.Size; z++)
+            for (int x = 0; x < WaxStampHeightfield.Size; x++)
+            {
+                var point = WaxStampHeightfield.TexelCenter(x, z);
+                if (point.sqrMagnitude >= radiusSquared || target[z * WaxStampHeightfield.Size + x] * WaxStampHeightfield.DepthUnit < 0.05f)
+                    continue;
+                int sector = LocalSector(point);
+                int px = Mathf.FloorToInt((point.x / (2f * ViewHalfHeight) + 0.5f) * size);
+                int py = Mathf.FloorToInt((point.y / (2f * ViewHalfHeight) + 0.5f) * size);
+                float eyeDepth = depth[py * size + px].x;
+                if (eyeDepth <= 0f || !float.IsFinite(eyeDepth))
+                {
+                    missing[sector]++;
+                    continue;
+                }
+                float relief = Mathf.Max(0f, CameraY - eyeDepth - height);
+                reliefSums[sector] += relief;
+                reliefMax[sector] = Mathf.Max(reliefMax[sector], relief);
+                samples[sector]++;
+            }
+
+            var report = new StringBuilder(FormattableString.Invariant(
+                $"{trial} 押印平面={height:F3} mm 体積判定={result?.ToString() ?? "未到達"}"));
+            for (int sector = 0; sector < LocalSectors; sector++)
+            {
+                string average = samples[sector] > 0
+                    ? (reliefSums[sector] / samples[sector]).ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                    : "-";
+                string maximum = samples[sector] > 0
+                    ? reliefMax[sector].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "-";
+                report.AppendLine();
+                report.Append(FormattableString.Invariant(
+                    $"  セクター{sector} ({sector * 45}°±22.5°): 蝋量={particleCounts[sector] * particleVolume:F2} mm³ 粒子={particleCounts[sector]} 成形深さ平均={average} mm 最大={maximum} mm 深さ標本={samples[sector]} 欠測={missing[sector]}"));
+            }
+            return report.ToString();
+        }
+
+        private static int LocalSector(Vector2 point)
+        {
+            float angle = Mathf.Atan2(point.y, point.x) * Mathf.Rad2Deg;
+            return Mathf.FloorToInt((angle + 22.5f + 360f) / 45f) % LocalSectors;
         }
 
         private static string FormatRadialProfile(Unity.Collections.NativeArray<Vector2> depth, int size)
