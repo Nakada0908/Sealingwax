@@ -118,7 +118,8 @@ namespace Sealingwax.Prototype
                     {
                         Result result = default;
                         foreach (object frame in Measure(fluid, stage, kind, damping, retention, WaxFluidSimulation.DefaultWettingSpread,
-                                     WaxParticleColor.DefaultDiffusion, false, value => result = value))
+                                     WaxFluidSimulation.DefaultViscosityCorrectionFloor, WaxParticleColor.DefaultDiffusion,
+                                     false, value => result = value))
                             yield return frame;
                         if (damping == 0.45f && retention == 0.98f)
                         {
@@ -137,11 +138,26 @@ namespace Sealingwax.Prototype
                         wettingSummary.AppendLine($"{kind} 濡れ={WaxFluidSimulation.DefaultWettingSpread:F2}: {FormatFlow(current)}");
                         Result off = default;
                         foreach (object frame in Measure(fluid, stage, kind, 0.45f, 0.98f, 0f,
-                                     WaxParticleColor.DefaultDiffusion, false, value => off = value))
+                                     WaxFluidSimulation.DefaultViscosityCorrectionFloor, WaxParticleColor.DefaultDiffusion,
+                                     false, value => off = value))
                             yield return frame;
                         wettingSummary.AppendLine($"{kind} 濡れ=0.00: {FormatFlow(off)}");
                     }
                     Debug.Log(wettingSummary.ToString().TrimEnd());
+
+                    var correctionSummary = new StringBuilder($"[29 補正スケール比較] damping=0.45、retention=0.98、濡れ={WaxFluidSimulation.DefaultWettingSpread:F2}（合否なし）\n");
+                    foreach (WaxKind kind in new[] { WaxKind.Runny, WaxKind.Tenacious })
+                    {
+                        Result current = kind == WaxKind.Runny ? runnyCurrent : tenaciousCurrent;
+                        correctionSummary.AppendLine($"{kind} 補正スケール有効: {FormatFlow(current)}");
+                        Result off = default;
+                        // A floor of 1 makes clamp(reference / viscosity, 1, 1) exactly 1.
+                        foreach (object frame in Measure(fluid, stage, kind, 0.45f, 0.98f, WaxFluidSimulation.DefaultWettingSpread,
+                                     1f, WaxParticleColor.DefaultDiffusion, false, value => off = value))
+                            yield return frame;
+                        correctionSummary.AppendLine($"{kind} 補正スケール無効: {FormatFlow(off)}");
+                    }
+                    Debug.Log(correctionSummary.ToString().TrimEnd());
 
                     var colorSummary = new StringBuilder("[29 色比較] 2色ビーズを未撹拌で溶かして注ぐ（合否なし）\n");
                     colorSummary.AppendLine("Runny、damping=0.45、retention=0.98。色変化=融解直後の同一粒子からの平均RGB距離。異色隣接率=初期色が異なる粒子を近傍に持つ割合（融解直後のスプーン内→着地後）。");
@@ -149,7 +165,7 @@ namespace Sealingwax.Prototype
                     {
                         Result result = default;
                         foreach (object frame in Measure(fluid, stage, WaxKind.Runny, 0.45f, 0.98f, WaxFluidSimulation.DefaultWettingSpread,
-                                     diffusion, true, value => result = value))
+                                     WaxFluidSimulation.DefaultViscosityCorrectionFloor, diffusion, true, value => result = value))
                             yield return frame;
                         colorSummary.AppendLine(FormattableString.Invariant(
                             $"拡散={diffusion:F3}: {FormatFlow(result)} 色変化={result.ColorDrift:F5} 異色隣接率={result.InitialOppositeNeighbors:P1}→{result.OppositeNeighbors:P1}"));
@@ -163,6 +179,7 @@ namespace Sealingwax.Prototype
                     fluid.SetSpoonCorrectionDamping(0.45f);
                     fluid.SetFreshFloorRetention(WaxFluidSimulation.DefaultFreshFloorRetention);
                     fluid.SetWettingSpread(WaxFluidSimulation.DefaultWettingSpread);
+                    fluid.SetViscosityCorrectionFloor(WaxFluidSimulation.DefaultViscosityCorrectionFloor);
                     fluid.SetColorExchange(WaxParticleColor.DefaultDiffusion, WaxParticleColor.DefaultStirringExchange);
                     fluid.SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
                 }
@@ -186,7 +203,8 @@ namespace Sealingwax.Prototype
             => millimeters.HasValue ? FormattableString.Invariant($"{millimeters.Value:F3}mm") : "計測不可";
 
         private static IEnumerable<object> Measure(WaxFluidSimulation fluid, WaxMeltingStage stage,
-            WaxKind kind, float damping, float retention, float wettingSpread, float diffusion, bool measureColors,
+            WaxKind kind, float damping, float retention, float wettingSpread, float correctionFloor,
+            float diffusion, bool measureColors,
             Action<Result> completed)
         {
             fluid.ResetMelting();
@@ -195,6 +213,7 @@ namespace Sealingwax.Prototype
             fluid.SetSpoonCorrectionDamping(damping);
             fluid.SetFreshFloorRetention(retention);
             fluid.SetWettingSpread(wettingSpread);
+            fluid.SetViscosityCorrectionFloor(correctionFloor);
             fluid.SetColorExchange(diffusion, WaxParticleColor.DefaultStirringExchange);
             var beads = new WaxBeadMelting { Heating = true };
             Require(beads.AddBatch(), "29 ビーズを投入できません。");

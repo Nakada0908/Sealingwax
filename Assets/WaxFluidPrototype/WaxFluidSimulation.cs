@@ -49,6 +49,9 @@ namespace Sealingwax.Prototype
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;
+        internal static readonly float DefaultViscosityCorrectionReference =
+            WaxThermalModel.ViscosityAt(WaxThermalModel.ReferenceTemperature, WaxKind.Runny);
+        internal const float DefaultViscosityCorrectionFloor = 0.25f;
         // 項目81(B-2): スプーン壁面付着の材質係数（無次元）。
         // 普通スプーンの残存目標 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
         internal const float NormalSpoonWallAdhesion = 22f;
@@ -256,6 +259,8 @@ namespace Sealingwax.Prototype
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float FreshFloorRetention { get; private set; } = DefaultFreshFloorRetention;
         internal float WettingSpread { get; private set; } = DefaultWettingSpread;
+        internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
+        internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         internal bool FluorineSpoon { get; private set; }
         internal float SpoonWallAdhesion => FluorineSpoon ? FluorineSpoonWallAdhesion : NormalSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -393,6 +398,18 @@ namespace Sealingwax.Prototype
         {
             FreshFloorRetention = Mathf.Clamp01(retention);
             solver.SetFloat("_FreshFloorRetention", FreshFloorRetention);
+        }
+
+        internal void SetViscosityCorrectionReference(float reference)
+        {
+            ViscosityCorrectionReference = Mathf.Max(0f, reference);
+            solver.SetFloat("_ViscosityCorrectionReference", ViscosityCorrectionReference);
+        }
+
+        internal void SetViscosityCorrectionFloor(float floor)
+        {
+            ViscosityCorrectionFloor = Mathf.Clamp01(floor);
+            solver.SetFloat("_ViscosityCorrectionFloor", ViscosityCorrectionFloor);
         }
 
         internal void SetWettingSpread(float spread)

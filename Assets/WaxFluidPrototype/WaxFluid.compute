@@ -110,6 +110,8 @@ float _ViscosityReferenceTemperature;
 float _ViscosityTemperatureScale;
 float _MinimumViscosity;
 float _MaximumViscosity;
+float _ViscosityCorrectionReference;
+float _ViscosityCorrectionFloor;
 float _SolidificationTemperature;
 float _RemeltingTemperature;
 int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 が境界)。
@@ -620,6 +622,10 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
 
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
+    // Match UpdateTemperature's current viscosity from the already-bound thermal state.
+    float viscosity = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - _ThermalState[id].x)
+        / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+    correction *= clamp(_ViscosityCorrectionReference / viscosity, _ViscosityCorrectionFloor, 1.0);
     if (_SpoonActive && particle.w < 0.5)
     {
         // Relax each Jacobi update in the shallow pool. Opposing corrections can overshoot
