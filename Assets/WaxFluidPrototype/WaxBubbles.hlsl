@@ -165,7 +165,11 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
     WaxBubble bubble = _Bubbles[id];
     if (bubble.state.x == 0.0)
     {
-        if (TryEmitBubble(id, bubble) || TryEmitBoilBubble(id, bubble)) _Bubbles[id] = bubble;
+        // HLSL の || は両辺を評価し、沸騰側は冒頭で out をゼロ初期化するため、
+        // 通常発生の成功が上書きされて消える。経路ごとに分けて成功した方だけを書く。
+        WaxBubble emitted;
+        if (TryEmitBubble(id, emitted)) _Bubbles[id] = emitted;
+        else if (TryEmitBoilBubble(id, emitted)) _Bubbles[id] = emitted;
         return;
     }
     if (bubble.state.x >= 3.0) return; // 脱出(3)・ヒーター除去(4)は仕込みのリセットまで残す。
