@@ -1345,7 +1345,7 @@ namespace Sealingwax.Prototype
 
         private const int RimOutlineSections = 256; // Must match OutlineSections in WaxDensityFieldRenderer.DensityPass.cs.
 
-        private static Vector2[] RimOutlineDirections()
+        internal static Vector2[] RimOutlineDirections()
         {
             var directions = new Vector2[RimOutlineSections];
             for (int section = 0; section < directions.Length; section++)
@@ -1356,7 +1356,7 @@ namespace Sealingwax.Prototype
             return directions;
         }
 
-        private static float[] ReadOutlineRadii(Vector2[] depth, int size, float halfSize, Vector2[] directions, float innerRadius)
+        internal static float[] ReadOutlineRadii(Vector2[] depth, int size, float halfSize, Vector2[] directions, float innerRadius)
         {
             float pixelSize = 2f * halfSize / size;
             Vector2 center = Vector2.one * (0.5f * size - 0.5f);
