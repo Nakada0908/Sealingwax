@@ -85,6 +85,7 @@ namespace Sealingwax.Prototype
                 using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
                 Require(density.Error == null, density.Error);
                 density.EnableDepthCapture();
+                density.EnableGridCapture();
 
                 int? reducedCount = null;
                 (bool displayed, float continuity, float p95) enough = default;
@@ -143,6 +144,8 @@ namespace Sealingwax.Prototype
                         // Radial profile of the released surface across the forming
                         // boundary, from the same depth capture used below.
                         Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {FormatRadialProfile(depth, size)}");
+                        Debug.Log(WaxRimTipMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
+                            density.CapturedVoxelSize));
                     }
                     int points = 0, transferred = 0;
                     var errors = new List<float>();
