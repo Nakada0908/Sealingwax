@@ -37,15 +37,15 @@ namespace Sealingwax.Prototype
         private static (float melt, float[] curve, Vector2 at80, Vector2 at100) Expected(WaxKind kind) => kind switch
         {
             WaxKind.Runny => (60f, new[] { 0.059f, 0.160f, 0.216f, 0.233f, 0.435f },
-                new Vector2(0.373f, 1.211f), new Vector2(0.397f, 1.438f)),
+                new Vector2(0.373f, 1.212f), new Vector2(0.397f, 1.439f)),
             WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, new[] { 0.344f, 0.480f, 0.530f, 0.544f, 0.670f },
-                new Vector2(0.317f, 0.770f), new Vector2(0.338f, 0.920f)),
+                new Vector2(0.317f, 0.771f), new Vector2(0.338f, 0.921f)),
             WaxKind.Sunflower => (77f, new[] { 0.430f, 0.600f, 0.663f, 0.680f, 0.837f },
-                new Vector2(0.301f, 0.670f), new Vector2(0.324f, 0.820f)),
+                new Vector2(0.301f, 0.670f), new Vector2(0.324f, 0.821f)),
             WaxKind.GlueGun => (75f, new[] { 0.502f, 0.700f, 0.774f, 0.793f, 0.940f },
-                new Vector2(0.289f, 0.603f), new Vector2(0.313f, 0.750f)),
+                new Vector2(0.289f, 0.603f), new Vector2(0.314f, 0.750f)),
             WaxKind.Transparent => (65f, new[] { 0.231f, 0.360f, 0.411f, 0.425f, 0.561f },
-                new Vector2(0.335f, 0.900f), new Vector2(0.358f, 1.085f)),
+                new Vector2(0.335f, 0.901f), new Vector2(0.358f, 1.085f)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
@@ -476,12 +476,12 @@ namespace Sealingwax.Prototype
             float expectedSurfaceRate = Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[surface].w);
             float expectedBulkRate = Mathf.Lerp(fluid.BulkCooling, fluid.AirCooling, first[bulk].w);
             bool pass = first[surface].w >= 0.75f && first[bulk].w <= 0.25f
-                && surfaceRate >= bulkRate + 0.07f
+                && surfaceRate >= bulkRate + 0.049f
                 && Mathf.Abs(surfaceRate - expectedSurfaceRate) <= 0.005f
                 && Mathf.Abs(bulkRate - expectedBulkRate) <= 0.005f;
             ReportCoolingCheck(pass, $"表面と内部 / 露出 {first[surface].w:F3}・{first[bulk].w:F3}"
                 + $"、冷却 {surfaceRate:F3}・{bulkRate:F3}/秒（計算値 {expectedSurfaceRate:F3}・{expectedBulkRate:F3}/秒、"
-                + $"表面と内部の実測差 {surfaceRate - bulkRate:F3}/秒）。合格は表面が 0.07/秒以上速く、各計算値との差 0.005/秒以内。");
+                + $"表面と内部の実測差 {surfaceRate - bulkRate:F3}/秒）。合格は表面が 0.049/秒以上速く、各計算値との差 0.005/秒以内。");
 
             //溝の外に1層だけ置き、上面が開いているときとヘッドで塞いだときを比べる。
             const float radius = WaxFluidSimulation.ParticleRadius;
@@ -968,7 +968,7 @@ namespace Sealingwax.Prototype
                 wax = target + (wax - target) * decay;
                 if (wax <= end) return step;
             }
-            throw new InvalidOperationException("単粒子の接触冷却が40秒以内に目標温度に達しません。");
+            throw new InvalidOperationException("単粒子の接触冷却が60秒以内に目標温度に達しません。");
         }
 
         private static (float begin, float end) CoolingWindow(WaxFluidSimulation fluid, WaxBaseKind kind)

@@ -445,7 +445,7 @@ namespace Sealingwax.Prototype
                             }
                         }
                         if (waitSteps >= WaxHeadReleaseChecks.MaximumWaitSteps)
-                            return log.AppendLine().Append("所見 未計測（40秒で離型条件に未到達）").ToString();
+                            return log.AppendLine().Append("所見 未計測（60秒で離型条件に未到達）").ToString();
                         fluid.Step(true, gap, 0f);
                         waitSteps++;
                     }
@@ -736,12 +736,12 @@ namespace Sealingwax.Prototype
                 fluid.Step(true, height, 0f);
             }
             // Match the 05-3 cooling limit and readback cadence.
-            for (int interval = 0; interval < 80 && !fluid.CanReleaseHead; interval++)
+            for (int interval = 0; interval < WaxHeadReleaseChecks.MaximumWaitSteps / 60 && !fluid.CanReleaseHead; interval++)
             {
                 for (int step = 0; step < 60; step++) fluid.Step(true, pressedHeight, 0f);
                 fluid.ReadThermalSummary();
             }
-            Require(fluid.CanReleaseHead, "押印した蝋が40秒以内に固まりません。");
+            Require(fluid.CanReleaseHead, "押印した蝋が60秒以内に固まりません。");
 
             const float raisedHeight = 28f;
             while (height < raisedHeight)

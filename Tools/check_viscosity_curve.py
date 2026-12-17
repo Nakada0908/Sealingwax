@@ -495,7 +495,9 @@ def check_cooling_times(melting, solid):
     # Preset wax only, away from the tray. Fresh pours use the slower rates below.
     max_seconds = np.log((LIMIT - AMBIENT) / (solid - AMBIENT)) / BULK
     # The core is cooling from liquid, so it can still flow below the melting point.
-    passed = np.isclose(AIR - BULK, 0.08) and core > solid and max_seconds <= 16
+    # Item 98 scales both free-air rates by 0.7; the former 0.08/s gap and
+    # 16 s upper bound therefore become 0.056/s and 16/0.7 s.
+    passed = np.isclose(AIR - BULK, 0.056) and core > solid and max_seconds <= 16 / 0.7
     print(f"05-1 layers: {'PASS' if passed else 'FAIL'} surface freezes at {surface_seconds:.2f} s, "
           f"core then {core:.2f} °C, "
           f"{LIMIT:g}→{solid:g} °C bulk bound: {max_seconds:.2f} s")
@@ -504,7 +506,8 @@ def check_cooling_times(melting, solid):
     def freeze_steps(temperature, tray):
         return fixed_contact(temperature, solid, tray)[0]
 
-    for substrate, tray, rate in (("marble", MARBLE, 0.30), ("silicone", SILICONE, 0.24)):
+    for substrate, tray, rate in (("marble", MARBLE, AIR + MARBLE),
+                                  ("silicone", SILICONE, AIR + SILICONE)):
         seconds = freeze_steps(INITIAL, tray) * STEP
         expected = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / rate
         preheated, cooled = fixed_contact(INITIAL, solid, tray, base=45.)
@@ -718,7 +721,8 @@ def release_balance(setup, wax, hot, timed, conduction, substrate, base=BASE_INI
     exposure, head = geometry(start)
     solid = np.zeros(len(t), dtype=bool)
     poured = np.full(len(t), timed, dtype=bool)
-    for step in range(1, pressed + round(40 / STEP) + 1):
+    # Item 98: 40/0.7 = 57.14 s; observe up to 60 s without changing the release rule.
+    for step in range(1, pressed + round(60 / STEP) + 1):
         if conduction:
             t += conduction * STEP * np.bincount(i, links * (t[j] - t[i]))
         previous = exposure
@@ -734,7 +738,7 @@ def release_balance(setup, wax, hot, timed, conduction, substrate, base=BASE_INI
         if step >= pressed and (step - pressed) % interval == 0:
             if solid.all() or (solid.mean() >= threshold and contact.any() and solid[contact].all()):
                 return PressResult((step - pressed) * STEP, initial, after_pour, base)
-    raise ValueError("Release criterion not reached in 40 s")
+    raise ValueError("Release criterion not reached in 60 s")
 
 
 def seal_cooling(setup, wax, hot, substrate, ratio=BASE_RATIO):
@@ -778,7 +782,7 @@ def check_balance(waxes, hot):
                 (landing, mean, first, full, span, base, _), press, duration = results[wax]
                 passed &= (0 < first <= full < 40 and AMBIENT <= mean <= LIMIT and np.isfinite(span).all()
                            and BASE_INITIAL < base < press.base_at_press < LIMIT
-                           and BASE_INITIAL < press.base_at_release < LIMIT and 0 < press.wait <= 40)
+                           and BASE_INITIAL < press.base_at_release < LIMIT and 0 < press.wait <= 60)
                 if timed and not conduction:
                     if tray == MARBLE:
                         reference[name] = first
@@ -1027,14 +1031,14 @@ def main():
     bubble_pass = check_bubble_counts(parser.parse_args().bubble_traces)
     # Independent regression samples: melt, μ(T), then marble/air travel at 80°C and 100°C.
     temperatures = np.array([100., 80., 74., 72.5, 60., 50.])
-    tenacious = (70, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], [0.317, 0.770], [0.338, 0.920])
+    tenacious = (70, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], [0.317, 0.771], [0.338, 0.921])
     expected = {
-        "Runny": (60, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], [0.373, 1.211], [0.397, 1.438]),
+        "Runny": (60, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], [0.373, 1.212], [0.397, 1.439]),
         "Tenacious": tenacious,
         "GlitterTenacious": tenacious,
-        "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.670], [0.324, 0.820]),
-        "GlueGun": (75, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.313, 0.750]),
-        "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.900], [0.358, 1.085]),
+        "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.670], [0.324, 0.821]),
+        "GlueGun": (75, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.314, 0.750]),
+        "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.901], [0.358, 1.085]),
     }
     waxes = wax_parameters()
     if waxes.keys() != expected.keys():

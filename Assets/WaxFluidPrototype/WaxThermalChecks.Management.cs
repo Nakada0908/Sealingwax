@@ -411,7 +411,7 @@ namespace Sealingwax.Prototype
                     release = $"全体 {fluid.SolidFraction:P2}、接触層 {fluid.HeadContactSolidCount}/{fluid.HeadContactCount}";
                 }
                 if (fluid.SolidCount == fluid.Count) break;
-                Require(hold < WaxHeadReleaseChecks.MaximumWaitSteps, "05-3の観測上限40秒で全固化しません。");
+                Require(hold < WaxHeadReleaseChecks.MaximumWaitSteps, "05-3の観測上限60秒で全固化しません。");
                 for (int i = 0; i < WaxHeadReleaseChecks.SweepSampleSteps; i++) fluid.Step(true, gap, 0f);
                 hold += WaxHeadReleaseChecks.SweepSampleSteps;
                 fluid.ReadThermalSummary(true);

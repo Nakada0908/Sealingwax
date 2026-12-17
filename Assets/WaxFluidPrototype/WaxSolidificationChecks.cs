@@ -73,10 +73,12 @@ namespace Sealingwax.Prototype
             Require(deformed, "温めた側に実際の変形がありません。");
             CheckTotals(fluid, initial.Length, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, initial.Length));
             fluid.SetReheating(0);
-            // 100℃の熱源を切った後、上層も含めて再固化するまでのCPU予測は約4.3秒。
-            Steps(fluid, Mathf.RoundToInt(5f / WaxFluidSimulation.StepSeconds), true);
+            // 旧レートでの再固化予測約4.3秒と5秒の判定枠を、項目98の冷却倍率0.7で伸ばす。
+            // 台・ヘッド接触は倍率の対象外なので、5/0.7秒は放熱だけで見た上限側の判定枠。
+            float coolingWait = 5f / 0.7f;
+            Steps(fluid, Mathf.RoundToInt(coolingWait / WaxFluidSimulation.StepSeconds), true);
             fluid.ReadThermalSummary();
-            Require(fluid.SolidCount == fluid.Count, "片面加熱を止めて5秒以内に全粒子が再固化しません。");
+            Require(fluid.SolidCount == fluid.Count, $"片面加熱を止めて{coolingWait:F2}秒以内に全粒子が再固化しません。");
             Vector4[] cooled = Positions(fluid);
             // ヘッドを押し込んでも、その後に力学上のヘッドがなくても、固化位置を保持する。
             Steps(fluid, 120, true, 1.1f);
