@@ -20,8 +20,8 @@ namespace Sealingwax.Prototype
         internal const float RimProfileBlurRadius = WaxFluidSimulation.Spacing * 2f;
         internal const float LegacyRimProfileBlurRadius = WaxFluidSimulation.Spacing * 1.5f;
         internal const float DefaultBlurStrength = 1f;
-        internal const float DefaultColorSmoothing = 1f;
-        internal const float DefaultColorCutoff = 1f;
+        internal const float DefaultColorSmoothing = 0.30f;
+        internal const float DefaultColorCutoff = 0f;
         internal const float ColorFilterOffset = WaxFluidSimulation.Spacing * 1.5f;
         // 暫定: レイマーチの色差ベース境界強調定数。強度 0 で完全にニュートラル（無強調）。
         internal const float DefaultColorEmphasisStrength = 0.85f;

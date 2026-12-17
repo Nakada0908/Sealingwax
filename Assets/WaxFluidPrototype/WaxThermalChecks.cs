@@ -42,7 +42,7 @@ namespace Sealingwax.Prototype
                 new Vector2(0.317f, 0.770f), new Vector2(0.338f, 0.920f)),
             WaxKind.Sunflower => (77f, new[] { 0.430f, 0.600f, 0.663f, 0.680f, 0.837f },
                 new Vector2(0.301f, 0.670f), new Vector2(0.324f, 0.820f)),
-            WaxKind.GlueGun => (82f, new[] { 0.502f, 0.700f, 0.774f, 0.793f, 0.940f },
+            WaxKind.GlueGun => (75f, new[] { 0.502f, 0.700f, 0.774f, 0.793f, 0.940f },
                 new Vector2(0.289f, 0.603f), new Vector2(0.313f, 0.750f)),
             WaxKind.Transparent => (65f, new[] { 0.231f, 0.360f, 0.411f, 0.425f, 0.561f },
                 new Vector2(0.335f, 0.900f), new Vector2(0.358f, 1.085f)),

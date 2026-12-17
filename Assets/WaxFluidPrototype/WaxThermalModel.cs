@@ -60,7 +60,7 @@ namespace Sealingwax.Prototype
             WaxKind.Sunflower => (77f, 0.60f, 60f),
             // ホットメルト接着剤を最も粘り強く設定。融点もヒマワリより高く、
             // 上限100℃で加熱した蝋の平衡温度（約97.46℃）で溶かせる仮の値。
-            WaxKind.GlueGun => (82f, 0.70f, 60f),
+            WaxKind.GlueGun => (75f, 0.70f, 60f),
             // 透明度から物性は決まらないため、Runny と Tenacious の間でやや粘り強い側に仮置き。
             WaxKind.Transparent => (65f, 0.36f, 45f),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
