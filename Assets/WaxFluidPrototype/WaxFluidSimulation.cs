@@ -48,6 +48,7 @@ namespace Sealingwax.Prototype
         internal const float StirrerLength = 12f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
+        internal const float DefaultWettingSpread = 0.06f;
         // 項目81(B-2): スプーン壁面付着の材質係数（無次元）。
         // 普通スプーンの残存目標 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
         internal const float NormalSpoonWallAdhesion = 22f;
@@ -254,6 +255,7 @@ namespace Sealingwax.Prototype
         internal float HeatConduction { get; private set; } // 既定は注いだ後の冷却緩和だけ。伝導は独立に比較する。
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float FreshFloorRetention { get; private set; } = DefaultFreshFloorRetention;
+        internal float WettingSpread { get; private set; } = DefaultWettingSpread;
         internal bool FluorineSpoon { get; private set; }
         internal float SpoonWallAdhesion => FluorineSpoon ? FluorineSpoonWallAdhesion : NormalSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -391,6 +393,12 @@ namespace Sealingwax.Prototype
         {
             FreshFloorRetention = Mathf.Clamp01(retention);
             solver.SetFloat("_FreshFloorRetention", FreshFloorRetention);
+        }
+
+        internal void SetWettingSpread(float spread)
+        {
+            WettingSpread = Mathf.Max(0f, spread);
+            solver.SetFloat("_WettingSpread", WettingSpread);
         }
 
         internal void SetFluorineSpoon(bool fluorine)

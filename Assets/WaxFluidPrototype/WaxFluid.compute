@@ -163,6 +163,7 @@ float _StirrerLength;
 float _StirrerDrag;
 float _SpoonCorrectionDamping;
 float _FreshFloorRetention;
+float _WettingSpread;
 // 項目81(B-2): スプーン壁面付着（残膜）の材質係数（無次元、普通スプーン > 0、フッ素 = 0）。
 // 残存目標の 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
 float _SpoonWallAdhesion;
@@ -607,7 +608,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
                     float gap = min(position.y, _Predicted[neighbor].y) - (_DomainMin.y + _Radius);
                     float exposure = 0.5 * (_ThermalState[id].w + _ThermalState[neighbor].w);
                     wetting = saturate(1.0 - gap / _Spacing) * smoothstep(0.10, 0.75, exposure);
-                    correction.xz += 0.06 * wetting * weight * offset.xz;
+                    correction.xz += _WettingSpread * wetting * weight * offset.xz;
                 }
                 float cohesion = lerp(cohesionStrength, 0.18, wetting) * _Spacing * _Spacing
                     * saturate((distance / _Spacing - 0.95) / 0.45);

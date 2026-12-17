@@ -87,6 +87,7 @@ FLUORINE_SPOON_ADHESION = number(FLUID, "FluorineSpoonWallAdhesion")
 POURED_RETENTION = number(SHADER, "PouredHorizontalRetention")
 FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
 FRESH_RETENTION = number(FLUID, "DefaultFreshFloorRetention")
+WETTING_SPREAD = number(FLUID, "DefaultWettingSpread")
 RIM_TARGET = number(FLUID, "PourRimTargetX")
 TILT = radians(75)
 ROTATION = np.array([[cos(TILT), sin(TILT), 0], [-sin(TILT), cos(TILT), 0], [0, 0, 1]])
@@ -318,7 +319,7 @@ class PourProbe:
             cohesion = strength * SPACING**2 * np.clip((distance / SPACING - 0.95) / 0.45, 0, 1)
             pressure = lambdas[:, None] + lambdas + repulsion + cohesion
             correction = (pressure[:, :, None] * gradient).sum(axis=1)
-            correction[:, ::2] += 0.06 * ((wetting * weight)[:, :, None] * offset[:, :, ::2]).sum(axis=1)
+            correction[:, ::2] += WETTING_SPREAD * ((wetting * weight)[:, :, None] * offset[:, :, ::2]).sum(axis=1)
             correction *= np.minimum(1, 0.4 * SPACING / np.maximum(np.linalg.norm(correction, axis=1), 0.0001))[:, None]
             correction[self.contained] *= 1 - 0.75 * SPOON_DAMPING
             candidate = predicted[liquid] + correction[liquid]
