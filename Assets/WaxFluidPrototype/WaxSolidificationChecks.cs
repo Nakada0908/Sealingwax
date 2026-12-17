@@ -146,14 +146,18 @@ namespace Sealingwax.Prototype
             float y = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonCurvature * x * x
                 + WaxFluidSimulation.ParticleRadius * Mathf.Sqrt(1f + 4f * WaxFluidSimulation.SpoonCurvature
                     * WaxFluidSimulation.SpoonCurvature * x * x);
-            var initial = new[] { new Vector4(x, y, 0f, 0f), new Vector4(-6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
+            // (x, y, 0) はスプーンのローカル座標。投入はワールド座標で行うため、現在の姿勢（リセット直後は (0,0)）で変換してから渡す。
+            // SetStirrer は引数がローカル座標（内部で変換する）ので、そちらは spoonLocal のまま渡す。
+            var spoonLocal = new Vector3(x, y, 0f);
+            Vector3 spoonWorld = fluid.SpoonToWorld.MultiplyPoint3x4(spoonLocal);
+            var initial = new[] { new Vector4(spoonWorld.x, spoonWorld.y, spoonWorld.z, 0f), new Vector4(-6f, WaxFluidSimulation.ParticleRadius, 0f, 1f) };
             Require(fluid.TryAppendParticles(initial, 2, null, 25f), "スプーン内の固化蝋を準備できません。");
-            fluid.SetStirrer(true, new Vector3(x, y, 0f), Vector3.forward * 24f);
+            fluid.SetStirrer(true, spoonLocal, Vector3.forward * 24f);
             Steps(fluid, 120);
             SameAll(initial, Positions(fluid), "かき混ぜ棒で固化蝋が流れました。");
             fluid.SetSpoonPose(30f, 2f);
             Vector4[] moved = Positions(fluid);
-            Vector3 expected = fluid.SpoonToWorld.MultiplyPoint3x4(initial[0]);
+            Vector3 expected = fluid.SpoonToWorld.MultiplyPoint3x4(spoonLocal);
             Require(Vector3.Distance(expected, moved[0]) < 0.00001f, "固化蝋がスプーンに剛体追従しません。");
             Same(initial[1], moved[1], "スプーンを動かすと注いだ固化蝋まで移動します。");
             Steps(fluid, 120);
