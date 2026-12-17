@@ -47,6 +47,7 @@ namespace Sealingwax.Prototype
         internal const float StirrerRadius = 5.25f;
         internal const float StirrerLength = 12f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
+        internal const float DefaultFreshFloorRetention = 0.98f;
         // 項目81(B-2): スプーン壁面付着の材質係数（無次元）。
         // 普通スプーンの残存目標 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
         internal const float NormalSpoonWallAdhesion = 22f;
@@ -233,6 +234,7 @@ namespace Sealingwax.Prototype
         // x = 温度 (℃)、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。表示は同一バッファを非同期計測。
         internal ComputeBuffer ThermalState { get; private set; }
         internal ComputeBuffer Viscosities => viscosity;
+        internal ComputeBuffer Velocities => velocities;
         internal WaxKind Kind { get; private set; } = WaxKind.Tenacious;
         internal float MeltingTemperature => WaxThermalModel.MeltingTemperature(Kind);
         internal float SolidificationTemperature => WaxThermalModel.SolidificationTemperature(Kind);
@@ -251,6 +253,7 @@ namespace Sealingwax.Prototype
         internal bool FreshPourCooling { get; private set; } = true;
         internal float HeatConduction { get; private set; } // 既定は注いだ後の冷却緩和だけ。伝導は独立に比較する。
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
+        internal float FreshFloorRetention { get; private set; } = DefaultFreshFloorRetention;
         internal bool FluorineSpoon { get; private set; }
         internal float SpoonWallAdhesion => FluorineSpoon ? FluorineSpoonWallAdhesion : NormalSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -382,6 +385,12 @@ namespace Sealingwax.Prototype
         {
             SpoonCorrectionDamping = Mathf.Clamp01(damping);
             solver.SetFloat("_SpoonCorrectionDamping", SpoonCorrectionDamping);
+        }
+
+        internal void SetFreshFloorRetention(float retention)
+        {
+            FreshFloorRetention = Mathf.Clamp01(retention);
+            solver.SetFloat("_FreshFloorRetention", FreshFloorRetention);
         }
 
         internal void SetFluorineSpoon(bool fluorine)

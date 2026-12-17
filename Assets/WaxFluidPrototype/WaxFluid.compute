@@ -162,6 +162,7 @@ float _StirrerRadius;
 float _StirrerLength;
 float _StirrerDrag;
 float _SpoonCorrectionDamping;
+float _FreshFloorRetention;
 // 項目81(B-2): スプーン壁面付着（残膜）の材質係数（無次元、普通スプーン > 0、フッ素 = 0）。
 // 残存目標の 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
 float _SpoonWallAdhesion;
@@ -1004,7 +1005,6 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     // UpdateTemperature sampled containment before Predict. Start the timer only on
     // a true rim crossing, never for a preset pool or an already poured particle.
     static const float FreshPourSeconds = 1.5;
-    static const float FreshFloorRetention = 0.98;
     bool justPoured = _SpoonActive && !contained && thermal.y < 0.5;
     // スプーン内の .w は前ステップの壁面付着強度（Predict の静止摩擦抵抗用）に使い、流出後は床摩擦緩和タイマーに使う。
     float remaining = contained ? 0.0 : _Velocities[id].w;
@@ -1051,7 +1051,7 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
             // or as the liquid cools to its melting point. Keep normal damping intact.
             float fresh = smoothstep(0.0, 0.5 * FreshPourSeconds, remaining)
                 * smoothstep(_RemeltingTemperature, _RemeltingTemperature + 5.0, thermal.x);
-            retention = lerp(retention, FreshFloorRetention, fresh);
+            retention = lerp(retention, _FreshFloorRetention, fresh);
         }
         velocity = retention * (velocity - normalSpeed * wallNormal) + max(0.0, normalSpeed) * wallNormal;
     }
