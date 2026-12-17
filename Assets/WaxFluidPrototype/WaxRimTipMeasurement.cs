@@ -173,10 +173,16 @@ namespace Sealingwax.Prototype
             var log = new StringBuilder("[100 ふち断面] 診断のみ（合否なし）。離型後の最終描画密度場から256方位の半径×高さ等値線を計測。");
             var directions = WaxImprintChecks.RimOutlineDirections();
             float voxel = grid != null && grid.Length >= 2 ? grid[0].w : float.NaN;
-            if (!float.IsFinite(voxel) || voxel <= 0f || size <= 0 || width <= 0 || height <= 0 || slices <= 0
-                || grid == null || grid.Length < 2 || volume.Length != width * height * slices
-                || !float.IsFinite(threshold) || threshold <= 0f)
-                return Missing("密度場または格子情報が不正のため、全方位を欠測としました。");
+            if (grid == null || grid.Length < 2)
+                return Missing($"格子情報がありません (grid={(grid == null ? "null" : grid.Length.ToString())})。");
+            if (!float.IsFinite(voxel) || voxel <= 0f)
+                return Missing($"ボクセル幅が不正です (voxel={voxel})。");
+            if (size <= 0 || width <= 0 || height <= 0 || slices <= 0)
+                return Missing($"寸法が不正です (size={size}, volume={width}x{height}x{slices})。");
+            if (volume.Length != width * height * slices)
+                return Missing($"密度ボリュームの要素数が一致しません (実={volume.Length}, 期待={width * height * slices})。");
+            if (!float.IsFinite(threshold) || threshold <= 0f)
+                return Missing($"密度しきい値が不正です (threshold={threshold})。");
 
             float radialStep = voxel * 0.5f;
             float heightStep = voxel * 0.5f;
