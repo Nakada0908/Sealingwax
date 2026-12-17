@@ -110,6 +110,8 @@ namespace Sealingwax.Prototype
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
             SetFreshFloorRetention(FreshFloorRetention);
             SetWettingSpread(WettingSpread);
+            SetViscosityCorrectionReference(ViscosityCorrectionReference);
+            SetViscosityCorrectionFloor(ViscosityCorrectionFloor);
             SetFluorineSpoon(FluorineSpoon);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
