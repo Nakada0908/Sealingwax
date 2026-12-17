@@ -49,8 +49,9 @@ namespace Sealingwax.Prototype
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;
+        // 項目92: 実機の手触りで「ほんの少しだけさらっと」へ。μ_ref を 1.25 倍して補正スケールを全体に少し弱める。
         internal static readonly float DefaultViscosityCorrectionReference =
-            WaxThermalModel.ViscosityAt(WaxThermalModel.ReferenceTemperature, WaxKind.Runny);
+            WaxThermalModel.ViscosityAt(WaxThermalModel.ReferenceTemperature, WaxKind.Runny) * 1.25f;
         internal const float DefaultViscosityCorrectionFloor = 0.25f;
         // 項目81(B-2): スプーン壁面付着の材質係数（無次元）。
         // 普通スプーンの残存目標 0.3g（1000粒子 / 5000粒子バッチ）は実測裏付けのない創作値（実物の公表データなし）。
