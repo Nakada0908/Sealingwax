@@ -214,6 +214,7 @@ namespace Sealingwax.Prototype
         private int previousGridCount;
         private int previousGridGroups;
         private bool surfaceGridCurrent;
+        private bool supportGridValid;
         private bool surfaceAnisotropyCurrent;
         private int predict;
         private int clearGrid;
@@ -610,6 +611,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
             solver.SetFloat("_StampStickShift", stickShift);
             mountedHeight = stampHeight;
+            solver.SetInt("_SupportGridValid", supportGridValid ? 1 : 0);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             using (DensityMarker.Auto())
@@ -640,6 +642,7 @@ namespace Sealingwax.Prototype
             if (exchangeEnabled) solver.Dispatch(exchangeColors, particleGroups, 1, 1);
             solver.Dispatch(commitParticles, particleGroups, 1, 1);
             surfaceGridCurrent = true; // Commit copied the positions already indexed by the final grid.
+            supportGridValid = true;
             surfaceAnisotropyCurrent = false;
             return stampHeight;
         }

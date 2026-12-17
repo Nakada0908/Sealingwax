@@ -117,6 +117,9 @@ namespace Sealingwax.Prototype
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
+            // These aliases are read-only SRVs. Predict does not add a grid UAV.
+            solver.SetBuffer(predict, "_PredictCellHeads", cellHeads);
+            solver.SetBuffer(predict, "_PredictNext", next);
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));

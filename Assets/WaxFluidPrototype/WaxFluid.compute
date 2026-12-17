@@ -33,6 +33,9 @@ RWStructuredBuffer<float4> _Scratch;
 RWStructuredBuffer<float> _Lambdas;
 RWStructuredBuffer<int> _CellHeads;
 RWStructuredBuffer<int> _Next;
+// Predict reads the completed previous-step grid as SRVs; the rebuild kernels own the UAV bindings.
+StructuredBuffer<int> _PredictCellHeads;
+StructuredBuffer<int> _PredictNext;
 RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int3> _ColorUnits;
 // Six scalar deltas per particle: color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5).
@@ -65,6 +68,7 @@ int _ParticleCount;
 int _CellCount;
 int _ParticleCapacity;
 int _PreviousGridCount;
+int _SupportGridValid;
 int _ExchangeEnabled;
 int _ColorExchangeEnabled;
 int _GlitterExchangeEnabled;
@@ -324,6 +328,31 @@ bool CanSpreadFreely(float4 particle)
     return !_StampActive && _MountedPartCount == 0 && particle.w >= 0.5;
 }
 
+// Only the poured state uses 2 while a solid particle follows the motion path.
+// Commit restores w to 1, so the persistent containment state stays 0 or 1.
+bool MobileSolid(uint id)
+{
+    return _ThermalState[id].z > 0.5 && _Predicted[id].w > 1.5;
+}
+
+bool SolidHasSupport(uint id, float4 particle)
+{
+    if (_SupportGridValid == 0 || (_SpoonActive && particle.w < 0.5)
+        || particle.y <= _DomainMin.y + _Radius + 0.001) return true;
+
+    int3 center = CellOf(particle.xyz);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int head = _PredictCellHeads[Flatten(int3(x, y, z))];
+        if (head >= 0 && (head != (int)id || _PredictNext[head] >= 0)) return true;
+    }
+    return false;
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
 float4 ProjectToContainer(uint id, float4 particle)
 {
@@ -394,18 +423,26 @@ void Predict(uint id : SV_DispatchThreadID)
 
     if (_ThermalState[id].z > 0.5)
     {
-        // 固化部は重力・棒・ヘッドの投影を受けず、装着部とヘッド接触層だけがここで追従する。
         float4 fixedWax = _Positions[id];
-        if (id < (uint)_MountedPartCount) fixedWax.y += _MountedPartShift;
-        else if (_StampActive && _StampStickShift != 0.0)
+        if (id < (uint)_MountedPartCount)
         {
-            float3 position = fixedWax.xyz;
-            float2 xz = position.xz - float2(_StampOffset, 0.0);
-            if (dot(xz, xz) < _StampRadius * _StampRadius && abs(StampCeiling(position) - position.y) < _HeadAdhesionRange)
-                fixedWax.x += _StampStickShift;
+            fixedWax.y += _MountedPartShift;
+            _Predicted[id] = fixedWax;
+            return;
         }
-        _Predicted[id] = fixedWax;
-        return;
+        float2 xz = fixedWax.xz - float2(_StampOffset, 0.0);
+        if (_StampActive && dot(xz, xz) < _StampRadius * _StampRadius
+            && abs(StampCeiling(fixedWax.xyz) - fixedWax.y) < _HeadAdhesionRange)
+        {
+            fixedWax.x += _StampStickShift;
+            _Predicted[id] = fixedWax;
+            return;
+        }
+        if (SolidHasSupport(id, fixedWax))
+        {
+            _Predicted[id] = fixedWax;
+            return;
+        }
     }
     float4 previous = _Positions[id];
     float3 velocity = _Velocities[id].xyz;
@@ -449,6 +486,7 @@ void Predict(uint id : SV_DispatchThreadID)
         }
     }
     float4 predicted = ProjectToContainer(id, float4(previous.xyz + _Step * velocity, previous.w));
+    if (_ThermalState[id].z > 0.5) predicted.w = 2.0;
     _Predicted[id] = predicted;
     if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
     {
@@ -521,7 +559,7 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
         return;
     }
 
-    if (_ThermalState[id].z > 0.5)
+    if (_ThermalState[id].z > 0.5 && !MobileSolid(id))
     {
         _Lambdas[id] = 0.0;
         return;
@@ -549,8 +587,8 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
                 density += Weight(d2);
                 float3 gradient = DensityGradient(offset, sqrt(d2));
                 ownGradient += gradient;
-                // 固化粒子の逆質量は0。ただし密度と液体自身の勾配には寄与する静止境界。
-                if (!hasSolids || _ThermalState[neighbor].z < 0.5)
+                // 固定された固化粒子だけ逆質量0。支持のない固化粒子は移動体として数える。
+                if (!hasSolids || _ThermalState[neighbor].z < 0.5 || MobileSolid((uint)neighbor))
                     gradientSquares += dot(gradient, gradient);
             }
             neighbor = _Next[neighbor];
@@ -569,7 +607,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         return;
     }
 
-    if (_ThermalState[id].z > 0.5)
+    if (_ThermalState[id].z > 0.5 && !MobileSolid(id))
     {
         _Scratch[id] = 0.0;
         return;
@@ -658,7 +696,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         }
     }
     // 固液境界では密度補正だけに頼らず、固化粒子の衝突球から液体を押し出す。
-    // 読み取りはこのパス中に変わらない _Predicted のみ。固定部に反作用を適用しない。
+    // 読み取りはこのパス中に変わらない _Predicted のみ。
     [branch]
     if (_CellHeads[2 * _CellCount] != 0)
     {
@@ -672,13 +710,41 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
             {
                 float3 solidOffset = candidate - _Predicted[solid].xyz;
                 float solidD2 = dot(solidOffset, solidOffset);
-                if (solidD2 < 4.0 * _Radius * _Radius)
+                if (solid != (int)id && solidD2 < 4.0 * _Radius * _Radius)
                 {
                     float solidDistance = sqrt(solidD2);
                     float3 normal = solidDistance > 0.0001 ? solidOffset / solidDistance : float3(0.0, 1.0, 0.0);
                     candidate += normal * (2.0 * _Radius - solidDistance);
                 }
                 solid = _Next[solid + _ParticleCapacity];
+            }
+        }
+        correction = candidate - position;
+    }
+    if (MobileSolid(id))
+    {
+        // Liquids already project away from this solid through the solid list above.
+        // Give the moving side the same contact limit when it reaches a liquid.
+        float3 candidate = position + correction;
+        for (int nz = first.z; nz <= last.z; nz++)
+        for (int ny = first.y; ny <= last.y; ny++)
+        for (int nx = first.x; nx <= last.x; nx++)
+        {
+            int neighbor = _CellHeads[Flatten(int3(nx, ny, nz))];
+            while (neighbor >= 0)
+            {
+                if (_ThermalState[neighbor].z < 0.5)
+                {
+                    float3 offset = candidate - _Predicted[neighbor].xyz;
+                    float d2 = dot(offset, offset);
+                    if (d2 < 4.0 * _Radius * _Radius)
+                    {
+                        float distance = sqrt(d2);
+                        float3 normal = distance > 0.0001 ? offset / distance : float3(0.0, 1.0, 0.0);
+                        candidate += normal * (2.0 * _Radius - distance);
+                    }
+                }
+                neighbor = _Next[neighbor];
             }
         }
         correction = candidate - position;
@@ -713,7 +779,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
     // CalculateCorrection finished all neighbor reads in the preceding dispatch.
     // Retire every list (including solid-only cells) before the next FillGrid.
     ClearOccupiedCell(id);
-    if (_ThermalState[id].z < 0.5)
+    if (_ThermalState[id].z < 0.5 || MobileSolid(id))
     {
         float4 particle = _Predicted[id];
         particle.xyz += _Scratch[id].xyz;
@@ -746,7 +812,7 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
         float4 previous = _Positions[id];
         float4 predicted = _Predicted[id];
         float3 velocity = 0.0;
-        if (_ThermalState[id].z < 0.5)
+        if (_ThermalState[id].z < 0.5 || MobileSolid(id))
         {
             velocity = (predicted.xyz - previous.xyz) / _Step;
             // Keep world gravity and motion along the bowl when damping PBF velocity feedback.
@@ -958,7 +1024,9 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
     float4 thermal = _ThermalState[id];
     if (thermal.z > 0.5)
     {
-        _Velocities[id] = 0.0;
+        float3 velocity = MobileSolid(id) ? _Scratch[id].xyz : 0.0;
+        if (_Predicted[id].y <= _DomainMin.y + _Radius + 0.001) velocity.y = max(0.0, velocity.y);
+        _Velocities[id] = float4(velocity, 0.0);
         return;
     }
     float4 particle = _Predicted[id];
@@ -1225,7 +1293,9 @@ void CommitParticles(uint id : SV_DispatchThreadID)
             if (any(glitterDelta)) _GlitterUnits[id] += glitterDelta;
         }
         // The bubble pass has already seen both old and final positions.
-        _Positions[id] = _Predicted[id];
+        float4 particle = _Predicted[id];
+        if (particle.w > 1.5) particle.w = 1.0;
+        _Positions[id] = particle;
     }
 }
 
