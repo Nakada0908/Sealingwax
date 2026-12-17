@@ -844,6 +844,7 @@ namespace Sealingwax.Prototype
                     {
                         draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
                         draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
+                        draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
                         draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
                         draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
                         draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);

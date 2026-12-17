@@ -161,6 +161,8 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            if (formedStamp?.LocalFill != null) UnityEngine.Rendering.CoreUtils.Destroy(formedStamp.LocalFill);
+            formedStamp = null;
             DisposeBubbles();
             if (airReadbackPending)
             {

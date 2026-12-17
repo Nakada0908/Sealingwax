@@ -126,7 +126,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float3 world = grid.xyz + position * grid.w;
                 float2 local = FormedLocal(world.xz);
-                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w)
+                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w && FormedFill(local) > 0.0)
                 {
                     float gap = min(FormedTop(local) - world.y, world.y - FormedFloor);
                     field.r = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);

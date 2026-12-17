@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
         {
             private static readonly int FormedPlaneId = Shader.PropertyToID("_FormedPlane");
             private static readonly int FormedHeightfieldId = Shader.PropertyToID("_FormedHeightfield");
+            private static readonly int FormedLocalFillId = Shader.PropertyToID("_FormedLocalFill");
             private static readonly int FormingBalanceId = Shader.PropertyToID("_FormingBalance");
             private static readonly int FormingBalanceOutputId = Shader.PropertyToID("_FormingBalanceOutput");
             private readonly int measureFormingKernel;
@@ -17,6 +18,7 @@ namespace Sealingwax.Prototype
             private readonly int applyFormingKernel;
             private GraphicsBuffer formingBalance;
             private RTHandle formingHeightfield;
+            private RTHandle formingLocalFill;
             private WaxFormedStamp measuredStamp;
             internal WaxFormedStamp FormedStamp { get; set; }
 
@@ -25,7 +27,7 @@ namespace Sealingwax.Prototype
                 internal DensityPass Pass;
                 internal WaxFormedStamp Stamp;
                 internal BufferHandle Grid, Balance;
-                internal TextureHandle Source, Destination, ColorSource, ColorDestination, Heightfield;
+                internal TextureHandle Source, Destination, ColorSource, ColorDestination, Heightfield, LocalFill;
                 internal bool CaptureShoulder;
                 internal float Threshold;
             }
@@ -41,7 +43,13 @@ namespace Sealingwax.Prototype
                     formingHeightfield?.Release();
                     formingHeightfield = RTHandles.Alloc(stamp.Heightfield);
                 }
+                if (formingLocalFill?.externalTexture != stamp.LocalFill)
+                {
+                    formingLocalFill?.Release();
+                    formingLocalFill = RTHandles.Alloc(stamp.LocalFill);
+                }
                 var heightfield = graph.ImportTexture(formingHeightfield);
+                var localFill = graph.ImportTexture(formingLocalFill);
                 using var builder = graph.AddComputePass<FormingData>("Wax density: form product stamp", out var data);
                 data.Pass = this;
                 data.Stamp = stamp;
@@ -49,6 +57,7 @@ namespace Sealingwax.Prototype
                 data.Balance = graph.ImportBuffer(formingBalance);
                 data.Source = source;
                 data.Heightfield = heightfield;
+                data.LocalFill = localFill;
                 data.Destination = destination;
                 data.ColorSource = colorSource;
                 data.ColorDestination = colorDestination;
@@ -59,6 +68,7 @@ namespace Sealingwax.Prototype
                 builder.UseTexture(source, AccessFlags.Read);
                 builder.UseTexture(colorSource, AccessFlags.Read);
                 builder.UseTexture(heightfield, AccessFlags.Read);
+                builder.UseTexture(localFill, AccessFlags.Read);
                 builder.UseTexture(destination, AccessFlags.WriteAll);
                 builder.UseTexture(colorDestination, AccessFlags.WriteAll);
                 builder.SetRenderFunc(static (FormingData forming, ComputeGraphContext context) =>
@@ -78,6 +88,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeBufferParam(shader, measure, FormingBalanceOutputId, balance);
                         cmd.SetComputeTextureParam(shader, measure, Id.BlurInput, forming.Source);
                         cmd.SetComputeTextureParam(shader, measure, FormedHeightfieldId, forming.Heightfield);
+                        cmd.SetComputeTextureParam(shader, measure, FormedLocalFillId, forming.LocalFill);
                         cmd.DispatchCompute(shader, measure, VolumeWidth / 8, VolumeDepth / 8, 1);
 
                         int allocate = pass.balanceFormingKernel;
@@ -93,6 +104,7 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeTextureParam(shader, apply, Id.BlurInput, forming.Source);
                     cmd.SetComputeTextureParam(shader, apply, Id.ColorBlurInput, forming.ColorSource);
                     cmd.SetComputeTextureParam(shader, apply, FormedHeightfieldId, forming.Heightfield);
+                    cmd.SetComputeTextureParam(shader, apply, FormedLocalFillId, forming.LocalFill);
                     cmd.SetComputeTextureParam(shader, apply, Id.WaxDensityVolume, forming.Destination);
                     cmd.SetComputeTextureParam(shader, apply, Id.WaxColorVolume, forming.ColorDestination);
                     cmd.DispatchCompute(shader, apply, VolumeWidth / 8, VolumeDepth / 8, 1);
@@ -105,10 +117,10 @@ namespace Sealingwax.Prototype
                 ReadFormingVolumeBalance(WaxFormedStamp stamp, bool includeComponents)
             {
                 if (stamp == null || !ReferenceEquals(measuredStamp, stamp)) return null;
-                var values = new Vector4[2];
-                formingBalance.GetData(values, 0, 1, values.Length);
+                var values = new Vector4[3];
+                formingBalance.GetData(values, 0, 0, values.Length);
                 if (!includeComponents)
-                    return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y, 0f, 0f);
+                    return (values[1].x, values[1].y, values[1].z, values[2].x, values[2].y, 0f, 0f);
                 int columns = Mathf.RoundToInt(values[0].w) * Mathf.RoundToInt(values[1].w);
                 var shifts = new Vector4[columns];
                 formingBalance.GetData(shifts, 0, 3, columns);
@@ -119,7 +131,7 @@ namespace Sealingwax.Prototype
                     redistribution += shift.x - shift.y;
                 }
                 double area = values[0].z * values[0].z;
-                return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y,
+                return (values[1].x, values[1].y, values[1].z, values[2].x, values[2].y,
                     (float)(connection * area), (float)(redistribution * area));
             }
 
@@ -127,6 +139,7 @@ namespace Sealingwax.Prototype
             {
                 formingBalance?.Dispose();
                 formingHeightfield?.Release();
+                formingLocalFill?.Release();
             }
         }
     }
