@@ -316,9 +316,9 @@ namespace Sealingwax.Prototype
                 SelectAmount(true);
             }
             GUILayout.EndHorizontal();
-            particleCountInput ??= fluid.BatchParticleCount.ToString();
+            particleCountInput ??= WaxBeadMelting.BeadsPerBatch.ToString();
             GUILayout.BeginHorizontal();
-            DrawLabel(particleCountRangeText.Get(fluid.Capacity, static capacity => $"粒数（1〜{capacity:N0}）"));
+            DrawLabel(particleCountRangeText.Get(BeadCapacity, static capacity => $"粒（ビーズ）の数（1〜{capacity:N0}）"));
             string input = GUILayout.TextField(particleCountInput, 20, GUILayout.Width(85f));
             if (input != particleCountInput)
             {
@@ -327,15 +327,16 @@ namespace Sealingwax.Prototype
             }
             if (DrawButton("この粒数で開始"))
             {
-                if (TryReadParticleCount(particleCountInput, fluid.Capacity, out int count, out bool clamped))
+                if (TryReadParticleCount(particleCountInput, BeadCapacity, out int beads, out bool clamped))
                 {
-                    particleCountInput = count.ToString();
-                    SelectParticleCount(count);
+                    particleCountInput = beads.ToString();
+                    SelectBeadCount(beads);
+                    int particles = beads * ParticlesPerBeadAtResolution;
                     particleCountNotice = clamped
-                        ? $"入力値を 1〜{fluid.Capacity:N0} に丸め、{count:N0} 粒子で開始しました。"
-                        : null;
+                        ? $"入力値を 1〜{BeadCapacity:N0} 粒に丸め、{beads:N0} 粒（{particles:N0} 粒子）で開始しました。"
+                        : $"{beads:N0} 粒（{particles:N0} 粒子）で開始しました。";
                 }
-                else particleCountNotice = "粒数は整数で入力してください。";
+                else particleCountNotice = "粒の数は整数で入力してください。";
             }
             GUILayout.EndHorizontal();
             if (particleCountNotice != null) DrawLabel(particleCountNotice, wrappedLabelStyle);
