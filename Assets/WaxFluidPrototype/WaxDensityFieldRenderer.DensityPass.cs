@@ -208,7 +208,9 @@ namespace Sealingwax.Prototype
             }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
+            internal bool CaptureDensityVolume { get; set; }
             internal RTHandle CapturedDepth;
+            internal RTHandle CapturedDensityVolume;
             internal GraphicsBuffer CapturedGrid;
 #endif
 
@@ -797,6 +799,24 @@ namespace Sealingwax.Prototype
 
                 var resources = frameData.Get<UniversalResourceData>();
 #if UNITY_EDITOR
+                if (CaptureDensityVolume)
+                {
+                    // Copy the exact field supplied to the raymarcher. The diagnostic texture
+                    // is imported only for an explicitly requested check frame.
+                    var copyDesc = VolumeDesc("Wax density diagnostic copy", VolumeFormat, FilterMode.Point);
+                    copyDesc.enableRandomWrite = false;
+                    RenderingUtils.ReAllocateHandleIfNeeded(ref CapturedDensityVolume, copyDesc,
+                        "Wax density diagnostic copy");
+                    TextureHandle copy = graph.ImportTexture(CapturedDensityVolume);
+                    using var builder = graph.AddUnsafePass<DensityCopyData>("Wax density: diagnostic copy", out var data);
+                    data.Source = volume;
+                    data.Destination = copy;
+                    builder.UseTexture(volume, AccessFlags.Read);
+                    builder.UseTexture(copy, AccessFlags.Write);
+                    builder.SetRenderFunc(static (DensityCopyData capture, UnsafeGraphContext context) =>
+                        CommandBufferHelpers.GetNativeCommandBuffer(context.cmd).CopyTexture(
+                            (Texture)capture.Source, (Texture)capture.Destination));
+                }
                 TextureHandle capture = default;
                 if (CaptureDepth)
                 {
@@ -855,6 +875,14 @@ namespace Sealingwax.Prototype
                     });
                 }
             }
+
+#if UNITY_EDITOR
+            private sealed class DensityCopyData
+            {
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+            }
+#endif
 
             private BufferHandle AddEdgeDistancePass(RenderGraph graph, BufferHandle grid, TextureHandle volume, bool roundRim)
             {

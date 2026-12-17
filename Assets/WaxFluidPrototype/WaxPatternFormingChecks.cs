@@ -5,6 +5,7 @@ using System.Text;
 using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
@@ -142,7 +143,9 @@ namespace Sealingwax.Prototype
                         if (i % 8 == 7) yield return null;
                     }
 
+                    if (sufficient) density.EnableDensityVolumeCapture();
                     var depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int size);
+                    density.DisableDensityVolumeCapture();
                     if (sufficient)
                     {
                         // Radial profile of the released surface across the forming
@@ -150,8 +153,19 @@ namespace Sealingwax.Prototype
                         Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {FormatRadialProfile(depth, size)}");
                         Debug.Log(WaxRimTipMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
                             density.CapturedVoxelSize));
-                        Debug.Log(WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
-                            density.CapturedVoxelSize));
+                        var volume = density.CapturedDensityVolume;
+                        if (volume == null || volume.dimension != TextureDimension.Tex3D)
+                            Debug.Log(WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームが見つかりません。"));
+                        else
+                        {
+                            var volumeReadback = AsyncGPUReadback.Request(volume, 0, GraphicsFormat.R32G32B32A32_SFloat);
+                            volumeReadback.WaitForCompletion();
+                            Debug.Log(volumeReadback.hasError
+                                ? WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームを読み取れません。")
+                                : WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight,
+                                    volumeReadback.GetData<Vector4>(), volume.width, volume.height, volume.volumeDepth,
+                                    density.CapturedGridData, density.DensityThreshold));
+                        }
                     }
                     int points = 0, transferred = 0;
                     var errors = new List<float>();
