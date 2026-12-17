@@ -459,7 +459,9 @@ void MoveSpoon(uint id : SV_DispatchThreadID)
     if (id < (uint)_ParticleCount && _Positions[id].w < 0.5)
     {
         _Positions[id] = float4(mul(_SpoonMotion, float4(_Positions[id].xyz, 1.0)).xyz, 0.0);
-        _Velocities[id] = float4(mul(_SpoonMotion, float4(_Velocities[id].xyz, 0.0)).xyz, 0.0);
+        // 速度の w はスプーン内では前ステップの壁面付着強度（Predict の静止摩擦抵抗用）。
+        // 姿勢更新のたびに 0 へ戻すと付着が抜けるため、xyz だけ回して w は保持する（項目86）。
+        _Velocities[id] = float4(mul(_SpoonMotion, float4(_Velocities[id].xyz, 0.0)).xyz, _Velocities[id].w);
     }
 }
 
