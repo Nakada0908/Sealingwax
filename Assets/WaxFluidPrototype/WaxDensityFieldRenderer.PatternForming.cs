@@ -100,13 +100,27 @@ namespace Sealingwax.Prototype
             }
 
             // Read the saved volume balance (mm³) and connection/shift diagnostics (mm) only on demand.
-            internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift)?
-                ReadFormingVolumeBalance(WaxFormedStamp stamp)
+            internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift,
+                float connection, float redistribution)?
+                ReadFormingVolumeBalance(WaxFormedStamp stamp, bool includeComponents)
             {
                 if (stamp == null || !ReferenceEquals(measuredStamp, stamp)) return null;
                 var values = new Vector4[2];
                 formingBalance.GetData(values, 0, 1, values.Length);
-                return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y);
+                if (!includeComponents)
+                    return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y, 0f, 0f);
+                int columns = Mathf.RoundToInt(values[0].w) * Mathf.RoundToInt(values[1].w);
+                var shifts = new Vector4[columns];
+                formingBalance.GetData(shifts, 0, 3, columns);
+                double connection = 0d, redistribution = 0d;
+                foreach (Vector4 shift in shifts)
+                {
+                    connection += shift.y;
+                    redistribution += shift.x - shift.y;
+                }
+                double area = values[0].z * values[0].z;
+                return (values[0].x, values[0].y, values[0].z, values[1].x, values[1].y,
+                    (float)(connection * area), (float)(redistribution * area));
             }
 
             internal void ReleaseFormingResources()

@@ -65,6 +65,7 @@ namespace Sealingwax.Prototype
             }
             if (pressed)
             {
+                LogRimObservation("離型直前", 2);
                 if (fluid.RimEmbossHeaterActive) fluid.SetRimEmbossHeater(false);
                 // 操作時に1回だけ同期し、約0.2秒前の表示値ではなく離型開始直前の状態を記録する。
                 fluid.ReadThermalSummary(!DoublePressActive);
@@ -93,6 +94,7 @@ namespace Sealingwax.Prototype
                 }
                 pressed = false;
                 releasing = true;
+                QueueRimObservation("離型直後", 4);
                 captureAtFullPress = false;
             }
             else
@@ -114,6 +116,10 @@ namespace Sealingwax.Prototype
                 pressStartOffset = stampOffset;
                 pressed = true;
                 releasing = false;
+                rimCurrentPressId = ++rimPressId;
+                rimObservationMask = 0;
+                rimPendingPoint = null;
+                rimLiftAt = -1f;
                 captureAtFullPress = !DoublePressActive;
             }
             blockedBySolid = false;
@@ -333,6 +339,11 @@ namespace Sealingwax.Prototype
 
         private void ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false)
         {
+            rimTrialId++;
+            rimCurrentPressId = 0;
+            rimObservationMask = 0;
+            rimPendingPoint = null;
+            rimLiftAt = -1f;
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;

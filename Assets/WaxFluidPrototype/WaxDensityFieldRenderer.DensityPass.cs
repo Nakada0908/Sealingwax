@@ -160,6 +160,9 @@ namespace Sealingwax.Prototype
             private bool? spoonContactActive;
             private Matrix4x4 lastSpoonPose;
             private Matrix4x4 worldToSpoon;
+            private GraphicsBuffer diagnosticOutlineRadii;
+            private GraphicsBuffer diagnosticRimHeights;
+            private bool outlineDiagnosticReady, heightDiagnosticReady;
 
             internal int ParticleCount { get; set; }
             internal float ColorSmoothing { get; set; }
@@ -179,6 +182,30 @@ namespace Sealingwax.Prototype
             internal bool PressedSurfaceActive { get; set; }
             internal bool ProtectPatternSurface { get; set; }
             internal float RimHeightGrooveHalfWidth { get; set; }
+            internal bool CaptureRimDiagnostics { get; set; }
+            internal (Vector2[] outline, Vector4[] heights)? ReadRimDiagnostics()
+            {
+                if (diagnosticOutlineRadii == null && diagnosticRimHeights == null) return null;
+                Vector2[] outline = null;
+                Vector4[] heights = null;
+                if (outlineDiagnosticReady)
+                {
+                    outline = new Vector2[OutlineSections];
+                    diagnosticOutlineRadii.GetData(outline);
+                }
+                if (heightDiagnosticReady)
+                {
+                    heights = new Vector4[OutlineSections];
+                    diagnosticRimHeights.GetData(heights);
+                }
+                return (outline, heights);
+            }
+
+            internal void ReleaseRimDiagnostics()
+            {
+                diagnosticOutlineRadii?.Dispose();
+                diagnosticRimHeights?.Dispose();
+            }
 #if UNITY_EDITOR
             internal bool CaptureDepth { get; set; }
             internal RTHandle CapturedDepth;
@@ -702,6 +729,8 @@ namespace Sealingwax.Prototype
                 bool polishRim = PressedRimPolish > 0f;
                 bool smoothOutline = OutlineSmoothing > 0f;
                 bool smoothRimHeight = RimHeightSmoothing > 0f;
+                outlineDiagnosticReady = CaptureRimDiagnostics && smoothOutline;
+                heightDiagnosticReady = CaptureRimDiagnostics && smoothRimHeight;
                 bool shadeEdge = traceRim || matteRim.x > 0f;
                 BufferHandle edgeDistances = roundRim || shadeEdge || polishSurface || polishRim
                     ? AddEdgeDistancePass(graph, grid, volume, roundRim) : default;
@@ -985,7 +1014,13 @@ namespace Sealingwax.Prototype
                 data.ApplyKernel = applyOutlineKernel;
                 data.Grid = grid;
                 data.DispatchArgs = dispatch;
-                data.Radii = builder.CreateTransientBuffer(new BufferDesc(OutlineSections, sizeof(float) * 2)
+                if (CaptureRimDiagnostics)
+                {
+                    diagnosticOutlineRadii ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured,
+                        OutlineSections, sizeof(float) * 2);
+                    data.Radii = graph.ImportBuffer(diagnosticOutlineRadii);
+                }
+                else data.Radii = builder.CreateTransientBuffer(new BufferDesc(OutlineSections, sizeof(float) * 2)
                     { name = "Wax outline current and target radii" });
                 data.Source = source;
                 data.Destination = destination;
@@ -998,6 +1033,7 @@ namespace Sealingwax.Prototype
                 data.DensityThreshold = densityThreshold;
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(dispatch, AccessFlags.Read);
+                if (CaptureRimDiagnostics) builder.UseBuffer(data.Radii, AccessFlags.ReadWrite);
                 builder.UseTexture(source, AccessFlags.Read);
                 builder.UseTexture(destination, AccessFlags.WriteAll);
                 builder.UseTexture(colorSource, AccessFlags.Read);
@@ -1036,7 +1072,13 @@ namespace Sealingwax.Prototype
                 data.ApplyKernel = applyRimHeightKernel;
                 data.Grid = grid;
                 data.DispatchArgs = dispatch;
-                data.Heights = builder.CreateTransientBuffer(new BufferDesc(OutlineSections, sizeof(float) * 4)
+                if (CaptureRimDiagnostics)
+                {
+                    diagnosticRimHeights ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured,
+                        OutlineSections, sizeof(float) * 4);
+                    data.Heights = graph.ImportBuffer(diagnosticRimHeights);
+                }
+                else data.Heights = builder.CreateTransientBuffer(new BufferDesc(OutlineSections, sizeof(float) * 4)
                     { name = "Wax rim radius, vertical shift and top height" });
                 data.Source = source;
                 data.Destination = destination;
@@ -1048,6 +1090,7 @@ namespace Sealingwax.Prototype
                 data.DensityThreshold = densityThreshold;
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(dispatch, AccessFlags.Read);
+                if (CaptureRimDiagnostics) builder.UseBuffer(data.Heights, AccessFlags.ReadWrite);
                 builder.UseTexture(source, AccessFlags.Read);
                 builder.UseTexture(destination, AccessFlags.WriteAll);
                 builder.UseTexture(colorSource, AccessFlags.Read);

@@ -59,6 +59,7 @@ namespace Sealingwax.Prototype
         private (float gloss, float rim, float relief)? finish;
 
         internal bool Enabled { get; set; }
+        internal bool CaptureRimDiagnostics { get; set; }
         internal WaxSurfaceDetails Details { get; set; }
         internal bool UseMatteRim { get; set; } = true;
         internal const float MatteWidth = 1f; // mm inward from the tray-side footprint
@@ -98,6 +99,9 @@ namespace Sealingwax.Prototype
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurfaceActive && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
             && BlurStrength > 0f ? Mathf.Clamp01(RimStrength) * pressedRimFade : 0f;
+        internal float PressedRimFadeValue => pressedRimFade;
+        internal bool PressedSurfaceActiveValue => pressedSurfaceActive;
+        internal (Vector2[] outline, Vector4[] heights)? ReadRimDiagnostics() => pass?.ReadRimDiagnostics();
         internal float PressedRimBlurRadius
         {
             get
@@ -197,8 +201,10 @@ namespace Sealingwax.Prototype
         private float PatternProtectionRadius => fluid.StampMode == WaxStampMode.Product
             ? WaxStampHeightfield.FormingRadius : WaxStampTestPattern.ProtectedRadius;
 
-        internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift)?
-            ReadFormingVolumeBalance() => pass?.ReadFormingVolumeBalance(fluid.FormedStamp);
+        internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift,
+            float connection, float redistribution)?
+            ReadFormingVolumeBalance(bool includeComponents = false) =>
+                pass?.ReadFormingVolumeBalance(fluid.FormedStamp, includeComponents);
 
         internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
         {
@@ -283,6 +289,7 @@ namespace Sealingwax.Prototype
             // The 09-9 override runs without a pressed plane, but still has the fixture's groove.
             pass.RimHeightGrooveHalfWidth = pressedSurfaceActive ? pressedSurface.w
                 : fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * fluid.GrooveWidth;
+            pass.CaptureRimDiagnostics = CaptureRimDiagnostics;
             pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
@@ -316,6 +323,7 @@ namespace Sealingwax.Prototype
             pass?.CapturedGrid?.Dispose();
 #endif
             pass?.ReleaseFormingResources();
+            pass?.ReleaseRimDiagnostics();
             CoreUtils.Destroy(material);
         }
     }

@@ -1384,7 +1384,9 @@ void MeasureRimHeights(uint lane : SV_GroupIndex)
     // at the 1 mm limit so the travel cap does not feed energy back into the retained modes.
     float2 limits = rimHeightLimits[0];
     float scale = limits.y > 0.0 ? 0.0 : MaxRimHeightShift / max(MaxRimHeightShift, limits.x);
-    _WaxRimHeights[lane] = float4(radius, shift * scale, max(heights.x, max(heights.y, heights.z)), 0.0);
+    // Diagnostic channel: nonnegative is a valid fit and stores its effective weight.
+    _WaxRimHeights[lane] = float4(radius, shift * scale, max(heights.x, max(heights.y, heights.z)),
+        rimHeightFitValid != 0u ? weight : -1.0 - weight);
 }
 
 [numthreads(4, 4, 4)]

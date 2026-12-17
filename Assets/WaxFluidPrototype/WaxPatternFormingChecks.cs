@@ -111,7 +111,7 @@ namespace Sealingwax.Prototype
                     Require(result.HasValue, $"[{Tag}] {trial} 押し切りに到達していません。");
                     density.SetPressedSurface(height, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
                     RenderPipeline.SubmitRenderRequest(camera, request); // Capture the shoulder before cooling steps.
-                    var balance = density.ReadFormingVolumeBalance();
+                    var balance = density.ReadFormingVolumeBalance(includeComponents: true);
                     if (balance.HasValue)
                         Debug.Log(FormattableString.Invariant(
                             $"[{Tag}] {trial} 密度場の体積差 Ω={balance.Value.formed:F2} mm³ 肩={balance.Value.shoulder:F2} mm³ 残差={balance.Value.residual:F2} mm³ 接続残差最大={balance.Value.connectionResidual:F3} mm 最大シフト={balance.Value.maxShift:F3} mm"));
@@ -173,7 +173,7 @@ namespace Sealingwax.Prototype
                         $"[{Tag}] {trial} 離型後 中心線連続率={continuity:P2} ({transferred}/{points}) 上面高さ誤差p95={p95:F3} mm 欠測={points - errors.Count} 冷却={waitSteps * Step:F2} s 離型条件={releaseReady}"));
                     string balanceSummary = balance.HasValue
                         ? FormattableString.Invariant(
-                            $"密度場の体積差 Ω={balance.Value.formed:F2} mm³ 肩={balance.Value.shoulder:F2} mm³ 残差={balance.Value.residual:F2} mm³ 接続残差最大={balance.Value.connectionResidual:F3} mm 最大シフト={balance.Value.maxShift:F3} mm")
+                            $"密度場の体積差 Ω={balance.Value.formed:F2} mm³ 肩={balance.Value.shoulder:F2} mm³ 残差={balance.Value.residual:F2} mm³ 必要量(内側の不足量)={-balance.Value.formed:F2} mm³ C={balance.Value.connection:F2} mm³ D={balance.Value.redistribution:F2} mm³ 接続残差最大={balance.Value.connectionResidual:F3} mm 最大シフト={balance.Value.maxShift:F3} mm")
                         : "密度場の体積差=なし";
                     string reason = result.Value.Formed ? string.Empty : " 理由=蝋量不足";
                     summaries.Add(FormattableString.Invariant(
