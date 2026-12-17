@@ -269,9 +269,14 @@ namespace Sealingwax.Prototype
             ResetTrial(true);
         }
 
-        private void SelectParticleCount(int count)
+        // The user-facing amount unit is beads: one bead is ParticlesPerBead particles
+        // at standard resolution, scaled to the active resolution via the batch size.
+        private int ParticlesPerBeadAtResolution => fluid.BatchParticleCount / WaxBeadMelting.BeadsPerBatch;
+        private int BeadCapacity => fluid.Capacity / ParticlesPerBeadAtResolution;
+
+        private void SelectBeadCount(int beads)
         {
-            freeParticleCount = count;
+            freeParticleCount = beads * ParticlesPerBeadAtResolution;
             lowAmount = false;
             ResetTrial(usePresetAmount: true);
         }
