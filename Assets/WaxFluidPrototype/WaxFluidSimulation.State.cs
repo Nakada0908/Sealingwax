@@ -6,7 +6,8 @@ namespace Sealingwax.Prototype
     // Trial initial states, reset/capture and active-particle emission.
     internal sealed partial class WaxFluidSimulation
     {
-        internal void Reset(bool lowAmount = false, bool usePresetAmount = false, int? presetParticleLimit = null)
+        internal void Reset(bool lowAmount = false, bool usePresetAmount = false, int? presetParticleLimit = null,
+            int? requestedParticleCount = null)
         {
             ResetDoublePress();
             SetReheating(0);
@@ -44,7 +45,7 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                CreateInitialState(lowAmount, presetParticleLimit);
+                CreateInitialState(lowAmount, presetParticleLimit, requestedParticleCount);
                 SetActiveCount(initialPositions.Length);
                 Positions.SetData(initialPositions);
                 velocities.SetData(initialVelocities);
@@ -390,24 +391,37 @@ namespace Sealingwax.Prototype
             supportGridValid = false;
         }
 
-        private void CreateInitialState(bool lowAmount, int? presetParticleLimit)
+        private void CreateInitialState(bool lowAmount, int? presetParticleLimit, int? requestedParticleCount)
         {
             // Keep the previous drop proportions and choose the exact mass on the finer grid.
             int count = lowAmount ? ScaleParticleCount(1710) : BatchParticleCount;
             if (presetParticleLimit.HasValue) count = Mathf.Clamp(presetParticleLimit.Value, 1, count);
+            if (requestedParticleCount.HasValue) count = Mathf.Clamp(requestedParticleCount.Value, 1, Capacity);
             float horizontalRadius = (lowAmount ? 4 : 7) * PreviousSpacing;
-            const float verticalRadius = 8f * PreviousSpacing;
-            int horizontalExtent = Mathf.CeilToInt(horizontalRadius / ParticleSpacing) + 1;
-            int verticalExtent = Mathf.CeilToInt(verticalRadius / ParticleSpacing) + 1;
+            float verticalRadius = 8f * PreviousSpacing;
             var candidates = new System.Collections.Generic.List<(Vector3 position, float distance)>();
-            for (int y = -verticalExtent; y <= verticalExtent; y++)
-            for (int z = -horizontalExtent; z <= horizontalExtent; z++)
-            for (int x = -horizontalExtent; x <= horizontalExtent; x++)
+            while (true)
             {
-                var position = new Vector3(x, y, z) * ParticleSpacing;
-                float distance = (position.x * position.x + position.z * position.z) / (horizontalRadius * horizontalRadius)
-                    + position.y * position.y / (verticalRadius * verticalRadius);
-                candidates.Add((position, distance));
+                candidates.Clear();
+                int horizontalExtent = Mathf.CeilToInt(horizontalRadius / ParticleSpacing) + 1;
+                int verticalExtent = Mathf.CeilToInt(verticalRadius / ParticleSpacing) + 1;
+                int insideEllipsoid = 0;
+                for (int y = -verticalExtent; y <= verticalExtent; y++)
+                for (int z = -horizontalExtent; z <= horizontalExtent; z++)
+                for (int x = -horizontalExtent; x <= horizontalExtent; x++)
+                {
+                    var position = new Vector3(x, y, z) * ParticleSpacing;
+                    float distance = (position.x * position.x + position.z * position.z) / (horizontalRadius * horizontalRadius)
+                        + position.y * position.y / (verticalRadius * verticalRadius);
+                    candidates.Add((position, distance));
+                    if (requestedParticleCount.HasValue && distance <= 1f) insideEllipsoid++;
+                }
+                if (!requestedParticleCount.HasValue || insideEllipsoid >= count) break;
+                // Scale all axes by the cube root of the missing volume. The small margin
+                // covers lattice rounding; repeat if the next grid still has too few points.
+                float scale = Mathf.Pow(count / (float)insideEllipsoid, 1f / 3f) * 1.02f;
+                horizontalRadius *= scale;
+                verticalRadius *= scale;
             }
             // Break ties deterministically so a reset always creates the same trial.
             candidates.Sort((a, b) =>
