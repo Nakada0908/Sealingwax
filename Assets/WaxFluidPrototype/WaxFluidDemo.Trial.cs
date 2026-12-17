@@ -5,6 +5,8 @@ namespace Sealingwax.Prototype
     // Trial transitions, tool settings and replay actions shared by keyboard and GUI.
     public sealed partial class WaxFluidDemo
     {
+        private int? freeParticleCount;
+
         private bool CanPlaceThinSheet => thinSheetKitUnlocked && !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive && cutResult == null && fluid.Count > 0
             && pressBeganAt < 0f && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0
@@ -261,8 +263,17 @@ namespace Sealingwax.Prototype
 
         private void SelectAmount(bool useLowAmount)
         {
+            freeParticleCount = null;
+            particleCountNotice = null;
             lowAmount = useLowAmount;
             ResetTrial(true);
+        }
+
+        private void SelectParticleCount(int count)
+        {
+            freeParticleCount = count;
+            lowAmount = false;
+            ResetTrial(usePresetAmount: true);
         }
 
         private void SelectTrialMode(bool useMelting)
@@ -381,7 +392,7 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                fluid.Reset(lowAmount, usePresetAmount);
+                fluid.Reset(lowAmount, usePresetAmount, requestedParticleCount: freeParticleCount);
             }
             meltingStage.ResetTools();
             accumulator = 0f;

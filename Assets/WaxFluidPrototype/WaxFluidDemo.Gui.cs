@@ -19,6 +19,9 @@ namespace Sealingwax.Prototype
 
         private readonly PanelText<(int count, int offcuts)> doublePressMassText = new();
         private readonly PanelText<(int count, string amount)> stampMassText = new();
+        private readonly PanelText<int> particleCountRangeText = new();
+        private string particleCountInput;
+        private string particleCountNotice;
         private readonly PanelText<double> stampElapsedText = new();
         private readonly PanelText<float> stampTiltText = new();
         private readonly PanelText<float> stampOffsetText = new();
@@ -294,7 +297,8 @@ namespace Sealingwax.Prototype
             {
                 DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
                     : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
-                    : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋" : lowAmount ? "少量" : "十分"),
+                    : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋"
+                        : freeParticleCount.HasValue ? "自由入力" : lowAmount ? "少量" : "十分"),
                         v => $"蝋：{v.amount} {v.count * fluid.ParticleGrams:F3}g | {v.count:N0} 粒子"));
                 DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
                     : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
@@ -312,11 +316,61 @@ namespace Sealingwax.Prototype
                 SelectAmount(true);
             }
             GUILayout.EndHorizontal();
+            particleCountInput ??= fluid.BatchParticleCount.ToString();
+            GUILayout.BeginHorizontal();
+            DrawLabel(particleCountRangeText.Get(fluid.Capacity, static capacity => $"粒数（1〜{capacity:N0}）"));
+            string input = GUILayout.TextField(particleCountInput, 20, GUILayout.Width(85f));
+            if (input != particleCountInput)
+            {
+                particleCountInput = input;
+                particleCountNotice = null;
+            }
+            if (DrawButton("この粒数で開始"))
+            {
+                if (TryReadParticleCount(particleCountInput, fluid.Capacity, out int count, out bool clamped))
+                {
+                    particleCountInput = count.ToString();
+                    SelectParticleCount(count);
+                    particleCountNotice = clamped
+                        ? $"入力値を 1〜{fluid.Capacity:N0} に丸め、{count:N0} 粒子で開始しました。"
+                        : null;
+                }
+                else particleCountNotice = "粒数は整数で入力してください。";
+            }
+            GUILayout.EndHorizontal();
+            if (particleCountNotice != null) DrawLabel(particleCountNotice, wrappedLabelStyle);
             if (fluid.HasPouredInitialState)
             {
-                DrawLabel("十分／少量を選ぶと従来の試験に戻ります。");
+                DrawLabel("十分／少量／自由粒数を選ぶと押印試験に戻ります。");
             }
             GUILayout.Space(4f);
+        }
+
+        private static bool TryReadParticleCount(string input, int capacity, out int count, out bool clamped)
+        {
+            count = 0;
+            clamped = false;
+            input = input.Trim();
+            if (input.Length == 0) return false;
+            int start = input[0] == '-' || input[0] == '+' ? 1 : 0;
+            if (start == input.Length) return false;
+            for (int i = start; i < input.Length; i++)
+            {
+                int digit = input[i] - '0';
+                if (digit < 0 || digit > 9) return false;
+                if (count > capacity / 10 || count == capacity / 10 && digit > capacity % 10)
+                {
+                    count = capacity;
+                    clamped = true;
+                }
+                else if (!clamped) count = count * 10 + digit;
+            }
+            if (input[0] == '-' || count == 0)
+            {
+                count = 1;
+                clamped = true;
+            }
+            return true;
         }
 
         private void DrawStampSettings()

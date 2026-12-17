@@ -14,6 +14,8 @@ namespace Sealingwax.Prototype
         {
             meltingMode = false;
             lowAmount = false;
+            freeParticleCount = null;
+            particleCountNotice = null;
             stampTiltDegrees = 0f;
             stampOffset = 0f;
             grooveWidthIndex = gapIndex = 0;
