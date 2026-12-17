@@ -138,8 +138,8 @@ namespace Sealingwax.Prototype
                     if (thermal.y < 0.5f || local.sqrMagnitude > StampRadius * StampRadius) continue;
                     if (local.sqrMagnitude < radius * radius && particle.y >= floor)
                     {
-                        float top = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
-                        if (particle.y - CollisionRadius <= top)
+                        float idealTop = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
+                        if (particle.y - CollisionRadius <= idealTop)
                         {
                             int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
                             int maxX = Mathf.Min(size - 1, Mathf.FloorToInt((local.x + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
