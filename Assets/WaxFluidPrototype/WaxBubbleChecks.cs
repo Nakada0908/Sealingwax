@@ -568,7 +568,10 @@ namespace Sealingwax.Prototype
 
         private static WaxBubble[] EmitControlled(WaxFluidSimulation fluid, int seed, float speed)
         {
-            Vector4 point = SpoonPoint(fluid, 8f);
+            // SpoonPoint はスプーンローカル座標。粒子配置は世界座標へ変換し、SetStirrer にはローカルのまま渡す。
+            Vector4 local = SpoonPoint(fluid, 8f);
+            Vector3 world = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(local.x, local.y, local.z));
+            Vector4 point = new Vector4(world.x, world.y, world.z, local.w);
             Prepare(fluid, new[] { point });
             fluid.SetBubbleSeed(seed);
             for (int step = 0; step < 120; step++)
@@ -576,7 +579,7 @@ namespace Sealingwax.Prototype
                 // 同じ接触位置と液体温度を保ち、発生率への速さの寄与だけを比較する。
                 fluid.Positions.SetData(new[] { point });
                 fluid.ThermalState.SetData(new[] { new Vector4(80f, 0f, 0f, 0f) });
-                fluid.SetStirrer(true, point, Vector3.forward * speed);
+                fluid.SetStirrer(true, local, Vector3.forward * speed);
                 fluid.Step(false, 28f, 0f);
             }
             fluid.ReadBubbles();
