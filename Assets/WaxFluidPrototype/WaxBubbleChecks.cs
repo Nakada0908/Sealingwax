@@ -735,9 +735,11 @@ namespace Sealingwax.Prototype
             Seed(fluid, 42, 1, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius);
             Seed(fluid, 43, 0, Vector3.zero, WaxFluidSimulation.BubbleMinimumRadius, false);
             Vector4 before = Snapshot(fluid)[42].PositionRadius;
+            // 実装は M1 × inverse(M0) の相対行列で動かす。期待値も旧姿勢を保存して相対行列で計算する（旧姿勢は +3mm オフセットを含み単位行列ではない）。
+            Matrix4x4 beforePose = fluid.SpoonToWorld;
             fluid.SetSpoonPose(75f, 0f);
             WaxBubble transformed = Snapshot(fluid)[42];
-            Vector3 expected = fluid.SpoonToWorld.MultiplyPoint3x4(before);
+            Vector3 expected = (fluid.SpoonToWorld * beforePose.inverse).MultiplyPoint3x4(before);
             Require(Vector3.Distance(expected, transformed.PositionRadius) < 0.001f,
                 "スプーンの剛体移動に気泡が追従しません。");
             Steps(fluid, 30);
