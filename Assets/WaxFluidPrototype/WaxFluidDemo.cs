@@ -95,6 +95,7 @@ namespace Sealingwax.Prototype
         [Header("11 表面の見た目")]
         [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
         [SerializeField] private bool matteRim = true;
+        [SerializeField] private bool logRimDiagnostics = true;
         private int pitBatchSeed = Environment.TickCount;
         private WaxEscapePit escapePit;
         private WaxEscapePit pouredPit;
@@ -234,6 +235,8 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            FlushRimObservation();
+
             // Record completed frame intervals before applying this frame's inputs.
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
@@ -275,6 +278,8 @@ namespace Sealingwax.Prototype
                 fluid.UpdatePouredCount();
             }
             fluid.UpdateColorTotals();
+            if (rimLiftAt >= 0f && simulatedTime - rimLiftAt >= 2f)
+                QueueRimObservation("冷却後", 16);
             fluid.UpdateThermalSummary(pressed && fullPressAt >= 0f && !DoublePressActive);
             fluid.UpdateBubbleSummary();
             ObserveEscapePit();
@@ -371,6 +376,8 @@ namespace Sealingwax.Prototype
             if (releasing && stampHeight >= RaisedStampHeight)
             {
                 releasing = false;
+                rimLiftAt = simulatedTime;
+                QueueRimObservation("引き上げ完了後", 8);
                 if (patternFormingSummaryPending) LogPatternFormingSummary();
                 if (DoublePressActive)
                 {
@@ -383,6 +390,7 @@ namespace Sealingwax.Prototype
             {
                 fullPressAt = simulatedTime;
                 if (!DoublePressActive && cutResult == null) fluid.EvaluateProductForming(minimumStampHeight);
+                QueueRimObservation("押し切り直後", 1);
             }
             if (captureAtFullPress)
             {

@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -8,6 +9,12 @@ namespace Sealingwax.Prototype
     {
         private const float RimFadeStartGap = 3.5f;
         private const float RimFadeEndGap = 0.5f;
+        private int rimTrialId = 1;
+        private int rimPressId;
+        private int rimCurrentPressId;
+        private int rimObservationMask;
+        private (string name, int bit)? rimPendingPoint;
+        private float rimLiftAt = -1f;
 
         internal static float PressedRimFade(float gap)
             => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
@@ -23,12 +30,94 @@ namespace Sealingwax.Prototype
             meltingStage.Update(meltingMode, beadMelting);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
+            densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
+                && (rimObservationMask & 16) == 0;
             UpdateImprintPresentation();
             if (densityRenderer.Enabled)
             {
                 densityRenderer.UseMatteRim = matteRim;
                 densityRenderer.SetFinish(surfaceRenderer.Gloss, surfaceRenderer.Rim, surfaceRenderer.Relief);
             }
+        }
+
+        private void QueueRimObservation(string point, int bit)
+        {
+            if (!logRimDiagnostics || rimCurrentPressId == 0 || (rimObservationMask & bit) != 0) return;
+            rimPendingPoint = (point, bit);
+        }
+
+        private void FlushRimObservation()
+        {
+            if (rimPendingPoint is not { } point) return;
+            rimPendingPoint = null;
+            LogRimObservation(point.name, point.bit);
+        }
+
+        private void LogRimObservation(string point, int bit)
+        {
+            if (!logRimDiagnostics || rimCurrentPressId == 0 || (rimObservationMask & bit) != 0) return;
+            rimObservationMask |= bit;
+            var gpu = densityRenderer.Enabled && densityRenderer.CaptureRimDiagnostics
+                ? densityRenderer.ReadRimDiagnostics() : null;
+            Vector2[] outline = gpu?.outline;
+            Vector4[] heights = gpu?.heights;
+            int outlineMissing = -1, heightMissing = -1;
+            string outlineAngles = "n/a", outlineFit = "n/a", heightAngles = "n/a", heightFit = "n/a";
+            float outlineMax = float.NaN, heightWeight = float.NaN, heightMax = float.NaN;
+            if (outline != null)
+            {
+                outlineMissing = 0;
+                outlineMax = 0f;
+                var angles = new System.Collections.Generic.List<string>();
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    if (outline[i].x <= 0f)
+                    {
+                        outlineMissing++;
+                        angles.Add(FormattableString.Invariant($"{i * 360f / outline.Length:F2}"));
+                    }
+                    outlineMax = Mathf.Max(outlineMax, Mathf.Abs(outline[i].y - outline[i].x));
+                }
+                outlineAngles = $"[{string.Join(",", angles)}]";
+                outlineFit = outlineMissing == 0 ? "true" : "false";
+            }
+            if (heights != null)
+            {
+                heightMissing = 0;
+                heightWeight = heightMax = 0f;
+                heightFit = heights[0].w >= 0f ? "true" : "false";
+                var angles = new System.Collections.Generic.List<string>();
+                for (int i = 0; i < heights.Length; i++)
+                {
+                    if (heights[i].x <= 0f)
+                    {
+                        heightMissing++;
+                        angles.Add(FormattableString.Invariant($"{i * 360f / heights.Length:F2}"));
+                    }
+                    heightWeight += heights[i].w >= 0f ? heights[i].w : -1f - heights[i].w;
+                    heightMax = Mathf.Max(heightMax, Mathf.Abs(heights[i].y));
+                }
+                heightAngles = $"[{string.Join(",", angles)}]";
+            }
+            float outlineGate = Mathf.Clamp01(densityRenderer.OutlineSmoothingOverride
+                ?? densityRenderer.PressedRimPolishWeight);
+            float outlineEffective = outlineGate * Mathf.Clamp(densityRenderer.OutlineSmoothingStrength,
+                0f, WaxDensityFieldRenderer.MaxOutlineSmoothingStrength);
+            float heightGate = Mathf.Clamp01(densityRenderer.RimHeightSmoothingOverride
+                ?? densityRenderer.PressedRimPolishWeight) * Mathf.Clamp(densityRenderer.RimHeightSmoothingStrength,
+                0f, WaxDensityFieldRenderer.MaxRimHeightSmoothingStrength);
+            if (ShowingCutBuffers && cutDrawCount > 0) heightGate = 0f;
+            Debug.Log(
+                FormattableString.Invariant($"[ふち観測] trial={rimTrialId} press={rimCurrentPressId} point={point} time_s={simulatedTime:F3} ")
+                + FormattableString.Invariant($"pressed={pressed} releasing={releasing} head_y_mm={stampHeight:F3} full_press={fullPressAt >= 0f} ")
+                + FormattableString.Invariant($"density_display={densityRenderer.Enabled} cut_particles={ShowingCutBuffers && cutDrawCount > 0} pressed_surface={densityRenderer.PressedSurfaceActiveValue} ")
+                + FormattableString.Invariant($"rim_fade={densityRenderer.PressedRimFadeValue:F3} rim_enabled={densityRenderer.UseRimRounding} rim_strength={densityRenderer.RimStrength:F3} ")
+                + FormattableString.Invariant($"edge_blur_enabled={densityRenderer.UseEdgePreservingBlur} edge_strength={densityRenderer.EdgePreservationStrength:F3} ")
+                + FormattableString.Invariant($"blur_strength={densityRenderer.BlurStrength:F3} polish_enabled={densityRenderer.UsePressedRimPolish} ")
+                + FormattableString.Invariant($"polish_gate={densityRenderer.PressedRimPolishWeight:F3} outline_gate={outlineGate:F3} outline_effective={outlineEffective:F3} height_effective={heightGate:F3} ")
+                + FormattableString.Invariant($"outline_missing={outlineMissing}/256 outline_missing_deg={outlineAngles} outline_fit={outlineFit} outline_max_mm={outlineMax:F3} ")
+                + FormattableString.Invariant($"height_missing={heightMissing}/256 height_missing_deg={heightAngles} height_weight_sum={heightWeight:F2} ")
+                + FormattableString.Invariant($"height_fit={heightFit} height_max_mm={heightMax:F3}"), this);
         }
 
         private void UpdateImprintPresentation()
