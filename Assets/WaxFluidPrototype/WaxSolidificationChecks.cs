@@ -24,6 +24,7 @@ namespace Sealingwax.Prototype
                 CheckOneSidedReheat(fluid, 1);
                 CheckSolidLiquidContact(fluid);
                 CheckSpoonMotion(fluid);
+                CheckUnsupportedSolidFalls(fluid);
                 foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
                 foreach (WaxBaseKind substrate in new[] { WaxBaseKind.Marble, WaxBaseKind.SiliconeMat })
                     CheckCoolingAndHold(fluid, kind, substrate);
@@ -168,6 +169,38 @@ namespace Sealingwax.Prototype
             Require(thermal[0].z == 0f && thermal[1].z == 1f, "スプーン接触部だけの再融解ができません。");
             Require(fluid.ReadPouredCount() == 0, "固化や剛体追従で注いだ量が増えました。");
             CheckTotals(fluid, 2, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits);
+        }
+
+        private static void CheckUnsupportedSolidFalls(WaxFluidSimulation fluid)
+        {
+            float radius = WaxFluidSimulation.ParticleRadius;
+            var initial = new[]
+            {
+                new Vector4(6f, 3f, 0f, 1f),
+                new Vector4(0f, radius, 0f, 1f),
+                new Vector4(-6f, 3f, 0f, 1f),
+                new Vector4(-6f + WaxFluidSimulation.Spacing, 3f, 0f, 1f)
+            };
+            Prepare(fluid, initial, 80f);
+            fluid.SetAllParticleTemperaturesForDebug(25f);
+            Require(Thermal(fluid)[0].z == 1f, "空中の粒子を固化できません。");
+
+            // リセット直後の最初のステップはグリッド無効のため全粒子が固定される（改訂節のガードが優先）。
+            // 支持のある粒子はその後も動かず、支持のない粒子はグリッド有効化後に落ち始めること。
+            Steps(fluid, 1);
+            Vector4[] firstStep = Positions(fluid);
+            Same(initial[1], firstStep[1], "トレイ上の固化粒子が動きました。");
+            Same(initial[2], firstStep[2], "近傍のある固化粒子が動きました。");
+            Same(initial[3], firstStep[3], "薄い連なりの固化粒子が動きました。");
+            Steps(fluid, 5);
+            Require(Positions(fluid)[0].y < initial[0].y, "支持のない固化粒子が空中に留まりました。");
+
+            Steps(fluid, 300);
+            Vector4[] landed = Positions(fluid);
+            Require(Mathf.Abs(landed[0].y - radius) < 0.001f && Thermal(fluid)[0].z == 1f,
+                "空中で固化した粒子がトレイに着地し、固化状態を保てません。");
+            Steps(fluid, 60);
+            SameAll(landed, Positions(fluid), "着地後または支持のある固化粒子が位置を保持しません。");
         }
 
         private static void CheckWaitingBeforePress(WaxFluidSimulation fluid)
