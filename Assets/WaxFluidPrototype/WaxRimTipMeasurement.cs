@@ -156,5 +156,88 @@ namespace Sealingwax.Prototype
             return Metric(Mathf.Lerp(sorted[lower], sorted[upper], index - lower));
         }
     }
+
+    // The depth capture gives the visible top and silhouette, but not the hidden outer wall.
+    // Keep this diagnostic separate so item 96's search range and statistics stay identical.
+    internal static class WaxRimCrossSectionMeasurement
+    {
+        private const float InnerReach = 3f;
+        private const float OuterReach = 3f;
+
+        internal static string Measure(NativeArray<Vector2> depth, int size, float halfSize, float cameraY, float voxel)
+        {
+            var log = new StringBuilder("[100 ふち断面] 診断のみ（合否なし）。離型後、256方位の可視上面を内肩から輪郭外のトレイ基準位置まで採取。");
+            if (!float.IsFinite(voxel) || voxel <= 0f || size <= 0)
+                return log.AppendLine().Append("実ボクセル幅または深度画像を取得できず、全方位を欠測としました。")
+                    .AppendLine().Append("外壁角度: 中央値=NA p95=NA 有効=0/256")
+                    .AppendLine().Append("外縁曲率半径: 中央値=NA p95=NA 有効=0/256").ToString();
+
+            float pixel = 2f * halfSize / size;
+            float step = voxel * 0.5f;
+            var directions = WaxImprintChecks.RimOutlineDirections();
+            var pixels = depth.ToArray();
+            var edges = WaxImprintChecks.ReadOutlineRadii(pixels, size, halfSize, directions, 2.5f);
+            int profiles = 0;
+            var rows = new StringBuilder();
+            for (int section = 0; section < directions.Length; section++)
+            {
+                float edge = edges[section];
+                if (edge <= InnerReach || edge + OuterReach >= halfSize)
+                {
+                    rows.AppendLine().Append(FormattableString.Invariant($"{section * 360f / directions.Length:F3}°: 欠測"));
+                    continue;
+                }
+
+                float start = edge - InnerReach;
+                int count = Mathf.CeilToInt((InnerReach + OuterReach) / step) + 1;
+                float peakHeight = float.NegativeInfinity, peakRadius = float.NaN;
+                float lastRadius = float.NaN, lastHeight = float.NaN, firstBare = float.NaN;
+                var samples = new StringBuilder();
+                var heights = new float[count];
+                int lastVisibleIndex = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    float radius = Mathf.Min(start + i * step, edge + OuterReach);
+                    Vector2 texel = directions[section] * (radius / pixel) + Vector2.one * (0.5f * size - 0.5f);
+                    int x = Mathf.RoundToInt(texel.x), z = Mathf.RoundToInt(texel.y);
+                    float eyeDepth = x >= 0 && x < size && z >= 0 && z < size
+                        ? pixels[z * size + x].x : float.NaN;
+                    float height = eyeDepth > 0f && float.IsFinite(eyeDepth) ? cameraY - eyeDepth : float.NaN;
+                    heights[i] = height;
+                    if (i > 0) samples.Append(' ');
+                    samples.Append(FormattableString.Invariant($"{radius:F3}:{Metric(height)}"));
+                    if (float.IsFinite(height) && radius <= edge && height > peakHeight)
+                    {
+                        peakHeight = height;
+                        peakRadius = radius;
+                    }
+                    if (float.IsFinite(height)) lastVisibleIndex = i;
+                }
+                if (lastVisibleIndex >= 0)
+                {
+                    lastRadius = Mathf.Min(start + lastVisibleIndex * step, edge + OuterReach);
+                    lastHeight = heights[lastVisibleIndex];
+                    if (lastVisibleIndex + 1 < count)
+                        firstBare = Mathf.Min(start + (lastVisibleIndex + 1) * step, edge + OuterReach);
+                }
+                if (float.IsFinite(peakRadius) && float.IsFinite(firstBare)) profiles++;
+                rows.AppendLine().Append(FormattableString.Invariant(
+                    $"{section * 360f / directions.Length:F3}°: 内肩={start:F3}:{Metric(heights[0])} 山頂={Metric(peakRadius)}:{Metric(peakHeight)} 最外可視={Metric(lastRadius)}:{Metric(lastHeight)} トレイ基準開始={Metric(firstBare)}:{WaxFluidSimulation.DomainMin.y:F3} 上面列mm(半径:高さ)={samples}"));
+            }
+
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"半径刻み={step:F4}mm、探索=輪郭の内側{InnerReach:F1}mmから外側{OuterReach:F1}mm。上面列のNAは蝋の描画深度がない位置。"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"可視上面と輪郭外のトレイ基準を確認できた方位={profiles}/{directions.Length}。トレイ基準Y={WaxFluidSimulation.DomainMin.y:F3}mmは深度測定値ではありません。"));
+            log.AppendLine().Append("3D密度格子の値はチェックから読めません。輪郭とトレイの間の外壁は深度画像では不可視のため、角度・曲率は欠測です。");
+            log.AppendLine().Append($"外壁角度: 中央値=NA p95=NA 有効=0/{directions.Length}");
+            log.AppendLine().Append($"外縁曲率半径: 中央値=NA p95=NA 有効=0/{directions.Length}");
+            log.Append("方位別断面（欠測=NA）").Append(rows);
+            return log.ToString();
+        }
+
+        private static string Metric(float value) => float.IsFinite(value)
+            ? value.ToString("F3", CultureInfo.InvariantCulture) : "NA";
+    }
 }
 #endif

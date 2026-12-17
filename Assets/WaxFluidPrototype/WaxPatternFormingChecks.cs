@@ -150,6 +150,8 @@ namespace Sealingwax.Prototype
                         Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {FormatRadialProfile(depth, size)}");
                         Debug.Log(WaxRimTipMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
                             density.CapturedVoxelSize));
+                        Debug.Log(WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
+                            density.CapturedVoxelSize));
                     }
                     int points = 0, transferred = 0;
                     var errors = new List<float>();
