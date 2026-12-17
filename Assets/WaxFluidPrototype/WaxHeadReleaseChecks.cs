@@ -15,7 +15,8 @@ namespace Sealingwax.Prototype
         private const float SweepHeight = WaxFluidSimulation.ReferencePressGap;
         private const float SweepSpeed = 22f;
         internal const int SweepSampleSteps = 6; // 0.05 seconds after reaching full pressure.
-        internal const int MaximumWaitSteps = 40 * 120;
+        // 項目98: 冷却0.7倍に合わせた検証の観測上限。離型判定や実際の保持時間は変えない。
+        internal const int MaximumWaitSteps = 60 * 120;
         private const int DragObservationSteps = 12; // Observe another 0.10 s after adhesion cuts off.
         private const float MinimumReliefRetention = 0.90f;
         private const float MaximumReliefChange = 0.25f; // mm
@@ -216,7 +217,7 @@ namespace Sealingwax.Prototype
                     fluid.ReadThermalSummary();
                     if (fluid.CanReleaseHead) break;
                 }
-                Require(fluid.CanReleaseHead, "1.5gの押印が40秒以内に固まりません。");
+                Require(fluid.CanReleaseHead, "1.5gの押印が60秒以内に固まりません。");
                 Vector4[] cooled = Positions(fluid);
                 Vector3Int[] cooledColors = Colors(fluid);
                 Lift(fluid, 2.3f, 22f);
@@ -279,7 +280,7 @@ namespace Sealingwax.Prototype
             {
                 fluid.ReadThermalSummary(true);
                 if (useReleaseCriterion ? fluid.CanReleaseHead : fluid.SolidFraction >= target) break;
-                Require(waitSteps < MaximumWaitSteps, $"05-3 {wax}/{substrate} {label} FAIL：40秒以内に基準未到達。");
+                Require(waitSteps < MaximumWaitSteps, $"05-3 {wax}/{substrate} {label} FAIL：60秒以内に基準未到達。");
                 for (int step = 0; step < SweepSampleSteps; step++) fluid.Step(true, SweepHeight, 0f);
                 waitSteps += SweepSampleSteps;
             }
