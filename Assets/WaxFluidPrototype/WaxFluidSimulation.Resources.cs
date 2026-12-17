@@ -108,6 +108,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_StirrerLength", StirrerLength);
             solver.SetFloat("_StirrerDrag", StirrerDrag);
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
+            SetFreshFloorRetention(FreshFloorRetention);
             SetFluorineSpoon(FluorineSpoon);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
