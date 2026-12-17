@@ -747,7 +747,7 @@ namespace Sealingwax.Prototype
             float thickTravel = StirAndRelease(fluid, WaxKind.Tenacious, 80f, out float thickTemperature, out float thickViscosity);
             Require(Mathf.Abs(runnyTemperature - thickTemperature) < 0.0001f, "蝋の種類で同条件の温度が変わっています。");
             Require(thickViscosity > runnyViscosity * 2f && runnyTravel > thickTravel + 0.01f,
-                "同温度で蝋の種類による粘度と実際の流動の差が出ません。");
+                $"同温度で蝋の種類による粘度と実際の流動の差が出ません（Runny μ={runnyViscosity:F6} 移動={runnyTravel:F4}mm、Tenacious μ={thickViscosity:F6} 移動={thickTravel:F4}mm）。");
             float coldTravel = StirAndRelease(fluid, WaxKind.Runny, 55f, out _, out float coldViscosity);
             Require(coldViscosity > runnyViscosity && coldTravel < runnyTravel,
                 "同じ蝋を冷やしても粘度と流れにくさが増しません。");
@@ -805,24 +805,61 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             fluid.SetWaxKind(kind);
             fluid.SetSpoonTemperature(temperature);
-            var position = new Vector4(0f, WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius, 0f, 0f);
-            Require(fluid.TryAppendParticles(new[] { position }, 1, new[] { WaxParticleColor.RedUnits }, temperature),
+            // 粒子間粘性を働かせるため、スプーン底に近接した小さな蝋だまりを置く。
+            const int side = 5;
+            const int layers = 2;
+            const int stirSteps = 24;
+            const int releaseSteps = 60;
+            var particles = new Vector4[side * side * layers];
+            var colors = new Vector3Int[particles.Length];
+            int index = 0;
+            for (int layer = 0; layer < layers; layer++)
+            for (int z = 0; z < side; z++)
+            for (int x = 0; x < side; x++)
+            {
+                float localX = (x - (side - 1) * 0.5f) * WaxFluidSimulation.Spacing;
+                float localZ = (z - (side - 1) * 0.5f) * WaxFluidSimulation.Spacing;
+                float localY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius
+                    + WaxFluidSimulation.SpoonCurvature * (localX * localX + localZ * localZ)
+                    + layer * WaxFluidSimulation.Spacing;
+                Vector3 world = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(localX, localY, localZ));
+                particles[index] = new Vector4(world.x, world.y, world.z, 0f);
+                colors[index++] = WaxParticleColor.RedUnits;
+            }
+            Require(fluid.TryAppendParticles(particles, particles.Length, colors, temperature),
                 "流動比較用の液体を生成できません。");
-            fluid.SetStirrer(true, new Vector3(position.x, position.y, position.z), Vector3.forward * 24f);
-            fluid.Step(false, 28f, 0f);
+            float stirY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius
+                + WaxFluidSimulation.Spacing;
+            for (int step = 0; step < stirSteps; step++)
+            {
+                // SetStirrer の位置と速度はスプーンローカル。位置だけ世界座標にしない。
+                float localZ = -2.4f + 24f * WaxFluidSimulation.StepSeconds * step;
+                fluid.SetStirrer(true, new Vector3(0f, stirY, localZ), Vector3.forward * 24f);
+                fluid.Step(false, 28f, 0f);
+            }
             fluid.SetStirrer(false, Vector3.zero, Vector3.zero);
-            fluid.Step(false, 28f, 0f);
+            var before = new Vector4[particles.Length];
+            fluid.Positions.GetData(before, 0, 0, before.Length);
+            for (int step = 0; step < releaseSteps; step++) fluid.Step(false, 28f, 0f);
             measuredTemperature = ReadTemperature(fluid);
             var viscosity = new float[1];
             fluid.Viscosities.GetData(viscosity, 0, 0, 1);
             measuredViscosity = viscosity[0];
             Require(Mathf.Abs(measuredViscosity - WaxThermalModel.ViscosityAt(measuredTemperature, kind)) < 0.00001f,
                 "GPUの粘度が温度から計算した係数と一致しません。");
-            Require(fluid.Count == 1 && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits),
+            Require(fluid.Count == particles.Length
+                && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) * particles.Length,
                 "温度・粘度を変えると質量または色が変わりました。");
-            var positions = new Vector4[1];
-            fluid.Positions.GetData(positions, 0, 0, 1);
-            return positions[0].z;
+            var after = new Vector4[particles.Length];
+            fluid.Positions.GetData(after, 0, 0, after.Length);
+            Vector2 beforeCenter = Vector2.zero;
+            Vector2 afterCenter = Vector2.zero;
+            for (int i = 0; i < particles.Length; i++)
+            {
+                beforeCenter += new Vector2(before[i].x, before[i].z);
+                afterCenter += new Vector2(after[i].x, after[i].z);
+            }
+            return Vector2.Distance(beforeCenter, afterCenter) / particles.Length;
         }
 
         private static void CheckContacts(WaxFluidSimulation fluid)
