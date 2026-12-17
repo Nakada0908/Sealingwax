@@ -3,6 +3,8 @@
 
 Texture2D<float> _FormedHeightfield;
 SamplerState sampler_FormedHeightfield;
+Texture2D<float> _FormedLocalFill;
+SamplerState sampler_FormedLocalFill;
 float4 _FormedPlane; // offset X, base height, slope X, radius (zero when disabled).
 // Mirrors Size/Diameter/DepthRange/Pitch in WaxStampHeightfield.cs (C# source of truth).
 static const float FormedDiameter = 25.0;
@@ -15,10 +17,17 @@ float2 FormedLocal(float2 worldXZ)
     return worldXZ - float2(_FormedPlane.x, 0.0);
 }
 
+float FormedFill(float2 local)
+{
+    return FormedDepthRange * _FormedLocalFill.SampleLevel(sampler_FormedLocalFill,
+        local / FormedDiameter + 0.5, 0);
+}
+
 float FormedTop(float2 local)
 {
     float depth = _FormedHeightfield.SampleLevel(sampler_FormedHeightfield, local / FormedDiameter + 0.5, 0);
-    return _FormedPlane.y + _FormedPlane.z * local.x + FormedDepthRange * depth;
+    return _FormedPlane.y + _FormedPlane.z * local.x
+        + min(FormedDepthRange * depth, FormedFill(local));
 }
 
 #endif

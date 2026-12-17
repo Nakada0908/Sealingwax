@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Sealingwax.Prototype
 {
@@ -8,13 +9,15 @@ namespace Sealingwax.Prototype
     internal sealed class WaxFormedStamp
     {
         internal Texture2D Heightfield { get; }
+        internal Texture2D LocalFill { get; }
         internal uint HeightfieldRevision { get; }
         // X offset, center height, slope, forming radius. Y is the surface, including no collision offset.
         internal Vector4 Plane { get; }
 
-        internal WaxFormedStamp(Texture2D heightfield, float height, float slope, float offset)
+        internal WaxFormedStamp(Texture2D heightfield, Texture2D localFill, float height, float slope, float offset)
         {
             Heightfield = heightfield;
+            LocalFill = localFill;
             HeightfieldRevision = heightfield.updateCount;
             Plane = new Vector4(offset, height, slope, WaxStampHeightfield.FormingRadius);
         }
@@ -51,6 +54,7 @@ namespace Sealingwax.Prototype
 
         internal void InvalidateFormedStamp(string reason = "不明")
         {
+            if (formedStamp?.LocalFill != null) CoreUtils.Destroy(formedStamp.LocalFill);
             formedStamp = null;
             if (PatternFormingResult.HasValue
                 && (PatternFormingOutcome == WaxPatternFormingOutcome.Formed || PatternFormingOutcome == WaxPatternFormingOutcome.InsufficientWax))
@@ -62,6 +66,7 @@ namespace Sealingwax.Prototype
 
         private void ResetPatternForming()
         {
+            if (formedStamp?.LocalFill != null) CoreUtils.Destroy(formedStamp.LocalFill);
             formedStamp = null;
             PatternFormingResult = null;
             PatternFormingOutcome = WaxPatternFormingOutcome.None;
@@ -108,6 +113,12 @@ namespace Sealingwax.Prototype
             }
             float volume = (float)(sum * WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch);
             int liquid = 0, retainedSolid = 0;
+            // A particle represents a finite horizontal patch. Spread its volume evenly over
+            // that patch, then divide each texel's accumulated volume by its area.
+            var localHeight = new float[size * size];
+            float footprint = ParticleSpacing * 0.5f;
+            float footprintSquared = footprint * footprint;
+            float texelArea = WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch;
             if (Count > 0)
             {
                 // One endpoint snapshot. The current stop test returns only a scalar height.
@@ -125,6 +136,29 @@ namespace Sealingwax.Prototype
                     // v1 uses poured wax inside the head footprint as a proxy for pool membership.
                     // The spoon-active path is excluded above. Separated droplets can fall inside this radius.
                     if (thermal.y < 0.5f || local.sqrMagnitude > StampRadius * StampRadius) continue;
+                    if (local.sqrMagnitude < radius * radius && particle.y >= floor)
+                    {
+                        float top = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
+                        if (particle.y - CollisionRadius <= top)
+                        {
+                            int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
+                            int maxX = Mathf.Min(size - 1, Mathf.FloorToInt((local.x + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
+                            int minZ = Mathf.Max(0, Mathf.FloorToInt((local.y - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
+                            int maxZ = Mathf.Min(size - 1, Mathf.FloorToInt((local.y + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
+                            int covered = 0;
+                            for (int z = minZ; z <= maxZ; z++)
+                            for (int x = minX; x <= maxX; x++)
+                                if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared) covered++;
+                            if (covered > 0)
+                            {
+                                float contribution = ParticleVolume / (covered * texelArea);
+                                for (int z = minZ; z <= maxZ; z++)
+                                for (int x = minX; x <= maxX; x++)
+                                    if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared)
+                                        localHeight[z * size + x] += contribution;
+                            }
+                        }
+                    }
                     if (thermal.z <= 0.5f)
                     {
                         liquid++;
@@ -142,7 +176,14 @@ namespace Sealingwax.Prototype
             var result = new WaxPatternFormingResult(volume - credit, liquid * ParticleVolume, credit);
             PatternFormingResult = result;
             PatternFormingOutcome = result.Formed ? WaxPatternFormingOutcome.Formed : WaxPatternFormingOutcome.InsufficientWax;
-            if (result.Formed) formedStamp = new WaxFormedStamp(texture, targetHeight, slope, offset);
+            if (result.Formed)
+            {
+                var fillPixels = new ushort[size * size];
+                for (int i = 0; i < fillPixels.Length; i++)
+                    fillPixels[i] = (ushort)Mathf.RoundToInt(Mathf.Clamp01(localHeight[i] / WaxStampHeightfield.DepthRange) * ushort.MaxValue);
+                formedStamp = new WaxFormedStamp(texture,
+                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset);
+            }
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");
         }
     }

@@ -6,7 +6,10 @@
 float FormedGap(float3 origin, float3 direction, float distance)
 {
     float3 world = origin + distance * direction;
-    return FormedTop(FormedLocal(world.xz)) - world.y;
+    float2 local = FormedLocal(world.xz);
+    // Keep empty columns outside the analytic surface. A finite miss gap also
+    // preserves the quadratic cell search near the edge of a filled patch.
+    return FormedFill(local) > 0.0 ? FormedTop(local) - world.y : -FormedDepthRange;
 }
 
 // Clip the traversal to the forming disk, the tray, and the maximum recessed ceiling.
@@ -42,6 +45,8 @@ float FirstFormedHit(float3 origin, float3 direction, float entry, float exit)
 {
     const float Miss = 1e20;
     if (!ClipFormedRay(origin, direction, entry, exit)) return Miss;
+    if (dot(direction.xz, direction.xz) < 1e-12
+        && FormedFill(FormedLocal(origin.xz)) <= 0.0) return Miss;
 
     float startGap = FormedGap(origin, direction, entry);
     if (startGap >= 0.0) return entry;
