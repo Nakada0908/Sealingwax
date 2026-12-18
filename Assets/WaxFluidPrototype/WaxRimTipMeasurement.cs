@@ -279,14 +279,19 @@ namespace Sealingwax.Prototype
                 float outer = edge + OuterReach;
                 float outside = SampleDensity(direction * outer, y);
                 if (!float.IsFinite(outside) || outside >= threshold) return float.NaN;
+                // The bracket is the previous sample point, not the search start:
+                // lerping toward `outer` with the previous sample's density pushed
+                // every crossing outward by up to (i - 1) steps (pkg10 finding).
+                float prevR = outer;
                 for (int i = 1; i < radiusCount; i++)
                 {
                     float inner = Mathf.Max(edge - InnerReach, outer - i * radialStep);
                     float inside = SampleDensity(direction * inner, y);
                     if (!float.IsFinite(inside)) return float.NaN;
                     if (inside >= threshold)
-                        return Mathf.Lerp(inner, outer, (inside - threshold) / (inside - outside));
+                        return Mathf.Lerp(inner, prevR, (inside - threshold) / (inside - outside));
                     outside = inside;
+                    prevR = inner;
                 }
                 return float.NaN;
             }
