@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
         {
             float strength = pressing && ClosedGrooveEnds && TrappedAir.AirVolume > 0f
                 ? TrappedAirPressureStrength : 0f;
-            solver.SetFloat("_TrappedAirStrength", strength);
+            solver.SetFloat(ShaderId.TrappedAirStrength, strength);
             if (strength <= 0f) return;
 
             // 旧方式は同じPBFで押し、深さ2層・半分に仮圧縮した小さな空気領域のうち、
@@ -44,11 +44,11 @@ namespace Sealingwax.Prototype
             float sectionLayerVolume = TrappedAir.TotalVolume / (WaxTrappedAir.Sections * WaxTrappedAir.DepthSamples);
             for (int i = 0; i < trappedAirSections.Length; i++)
                 trappedAirSections[i].x = Mathf.Clamp01(TrappedAir.SectionAir(i) / sectionLayerVolume);
-            solver.SetVectorArray("_TrappedAirSections", trappedAirSections);
+            solver.SetVectorArray(ShaderId.TrappedAirSections, trappedAirSections);
 
             // 粒子中心が空気層の下面に届く手前から、1粒子間隔かけて圧力を立ち上げる。
             float airHalfLayer = 0.5f * GrooveDepth / WaxTrappedAir.DepthSamples;
-            solver.SetFloat("_TrappedAirPressureStart",
+            solver.SetFloat(ShaderId.TrappedAirPressureStart,
                 TrappedAir.AirLocalCenter.y - airHalfLayer - TrappedAir.CoverageRadius - ParticleSpacing);
         }
 

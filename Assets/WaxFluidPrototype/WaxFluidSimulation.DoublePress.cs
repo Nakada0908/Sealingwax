@@ -143,15 +143,7 @@ namespace Sealingwax.Prototype
             Array.Fill(thermalEmission, new Vector4(temperature, 1f, 0f, 0f), 0, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
             ExpectedColorUnits += WaxColorTotals.FromUnits(color, count);
-            if (colorIsUniform)
-            {
-                if (!uniformColor.HasValue) uniformColor = color;
-                else if (uniformColor.Value != color)
-                {
-                    colorIsUniform = false;
-                    uniformColor = null;
-                }
-            }
+            TrackUniformColor(color);
             BackgroundCount = count;
             SetActiveCount(Count + count);
             stateVersion++;

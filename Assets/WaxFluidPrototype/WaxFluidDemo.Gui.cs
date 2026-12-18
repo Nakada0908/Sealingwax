@@ -17,8 +17,8 @@ namespace Sealingwax.Prototype
         private ControlTab controlTab;
         private bool showingMeltingTabs;
 
-        private readonly PanelText<(int count, int offcuts)> doublePressMassText = new();
-        private readonly PanelText<(int count, string amount)> stampMassText = new();
+        private readonly PanelText<(int count, int offcuts, decimal particleGrams)> doublePressMassText = new();
+        private readonly PanelText<(int count, string amount, decimal particleGrams)> stampMassText = new();
         private readonly PanelText<int> particleCountRangeText = new();
         private string particleCountInput;
         private string particleCountNotice;
@@ -27,6 +27,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> stampOffsetText = new();
         private readonly PanelText<float> pressSpeedText = new();
         private readonly PanelText<float> grooveWidthText = new();
+        private readonly PanelText<(WaxStampMode mode, string displayName, float depth)> stampPatternDepthText = new();
         private readonly PanelText<float> gapSettingText = new();
         private readonly PanelText<(float center, float edge)> gapText = new();
         private readonly PanelText<(float temperature, float solid, float viscosity)> closeTemperatureText = new();
@@ -290,16 +291,16 @@ namespace Sealingwax.Prototype
         {
             if (DoublePressActive)
             {
-                DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount), v =>
-                    $"封蝋の蝋 {v.count * fluid.ParticleGrams:F3}g／端材 {v.offcuts * fluid.ParticleGrams:F3}g"));
+                DrawLabel(doublePressMassText.Get((fluid.Count, fluid.OffcutCount, fluid.ParticleGrams), static v =>
+                    $"封蝋の蝋 {v.count * v.particleGrams:F3}g／端材 {v.offcuts * v.particleGrams:F3}g"));
             }
             else
             {
                 DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
                     : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
                     : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋"
-                        : freeParticleCount.HasValue ? "自由入力" : lowAmount ? "少量" : "十分"),
-                        v => $"蝋：{v.amount} {v.count * fluid.ParticleGrams:F3}g | {v.count:N0} 粒子"));
+                        : freeParticleCount.HasValue ? "自由入力" : lowAmount ? "少量" : "十分", fluid.ParticleGrams),
+                        static v => $"蝋：{v.amount} {v.count * v.particleGrams:F3}g | {v.count:N0} 粒子"));
                 DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
                     : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
                     : fluid.HasPouredInitialState
@@ -412,7 +413,9 @@ namespace Sealingwax.Prototype
             else
             {
                 float depth = fluid.ActiveStampHead?.MaximumDepth ?? WaxStampTestPattern.Depth;
-                DrawLabel($"{StampPatternName} | 深さ {depth:F2}mm", useValueWidth: true);
+                string displayName = fluid.StampMode == WaxStampMode.Product ? fluid.ActiveStampHead.DisplayName : null;
+                DrawLabel(stampPatternDepthText.Get((fluid.StampMode, displayName, depth),
+                    static v => $"{FormatStampPatternName(v.mode, v.displayName)} | 深さ {v.depth:F2}mm"), useValueWidth: true);
             }
             if (DrawButton("柄を切替")) TogglePatternStamp();
             GUILayout.EndHorizontal();

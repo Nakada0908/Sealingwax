@@ -5,6 +5,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private readonly PanelText<float> powderRadiusText = new();
+        private readonly PanelText<string> penPatternLabelText = new();
         private readonly PanelText<float> penHeightToleranceText = new();
 
         private bool CanApplySurfaceCoating => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
@@ -67,21 +68,12 @@ namespace Sealingwax.Prototype
             string patternLabel;
             if (useHeightfieldPattern)
             {
-                string patternName = cutImprintPatternName ?? (fluid.StampMode switch
-                {
-                    WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
-                    WaxStampMode.SnowflakeTest => "雪の結晶テスト",
-                    _ => null
-                }) ?? string.Empty;
-                patternLabel = penPattern == WaxPenPattern.StampHeightfield
-                    ? $"柄：{patternName}の刻印（選択中）"
-                    : $"柄：{patternName}の刻印";
+                string patternName = cutImprintPatternName ?? ActiveStampPatternName ?? string.Empty;
+                patternLabel = penPatternLabelText.Get(patternName, static name => $"柄：{name}の刻印（選択中）");
             }
             else
             {
-                patternLabel = penPattern == WaxPenPattern.StraightGroove
-                    ? "柄：直線溝の刻印（選択中）"
-                    : "柄：直線溝の刻印";
+                patternLabel = "柄：直線溝の刻印（選択中）";
             }
             if (DrawButton(patternLabel))
                 penPattern = effectivePattern;

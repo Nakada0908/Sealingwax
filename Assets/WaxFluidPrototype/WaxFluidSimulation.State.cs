@@ -16,12 +16,7 @@ namespace Sealingwax.Prototype
             {
                 IsSolidificationTrial = false;
                 IsTrappedAirTrial = false;
-                pouredInitialPositions = null;
-                pouredInitialVelocities = null;
-                pouredInitialColors = null;
-                pouredInitialGlitter = null;
-                pouredInitialThermalState = null;
-                pouredInitialBubbles = null;
+                ClearPouredInitialState();
             }
             spoonActive = false;
             solver.SetInt("_SpoonActive", 0);
@@ -77,12 +72,7 @@ namespace Sealingwax.Prototype
             spoonActive = true;
             solver.SetInt("_SpoonActive", 1);
             solver.SetInt("_StirrerActive", 0);
-            pouredInitialPositions = null;
-            pouredInitialVelocities = null;
-            pouredInitialColors = null;
-            pouredInitialGlitter = null;
-            pouredInitialThermalState = null;
-            pouredInitialBubbles = null;
+            ClearPouredInitialState();
             pouredBaseRise = null;
             if (!keepBaseHeat) ResetBaseTemperature();
             SetActiveCount(0);
@@ -366,20 +356,33 @@ namespace Sealingwax.Prototype
                 addR += color.x;
                 addG += color.y;
                 addB += color.z;
-                if (colorIsUniform)
-                {
-                    if (!uniformColor.HasValue) uniformColor = color;
-                    else if (uniformColor.Value != color)
-                    {
-                        colorIsUniform = false;
-                        uniformColor = null;
-                    }
-                }
+                TrackUniformColor(color);
             }
             ExpectedColorUnits += new WaxColorTotals(addR, addG, addB);
             SetActiveCount(Count + count);
             HasGlitter |= containsGlitter;
             return true;
+        }
+
+        private void ClearPouredInitialState()
+        {
+            pouredInitialPositions = null;
+            pouredInitialVelocities = null;
+            pouredInitialColors = null;
+            pouredInitialGlitter = null;
+            pouredInitialThermalState = null;
+            pouredInitialBubbles = null;
+        }
+
+        private void TrackUniformColor(Vector3Int color)
+        {
+            if (!colorIsUniform) return;
+            if (!uniformColor.HasValue) uniformColor = color;
+            else if (uniformColor.Value != color)
+            {
+                colorIsUniform = false;
+                uniformColor = null;
+            }
         }
 
         private void SetActiveCount(int count)

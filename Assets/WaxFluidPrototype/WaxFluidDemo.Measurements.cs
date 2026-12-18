@@ -47,8 +47,9 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
         private readonly PanelText<(int side, float limit)> reheatText = new();
         private readonly PanelText<(float temperature, string readiness)> pouredTemperatureText = new();
-        private readonly PanelText<(decimal input, decimal solid, int count, int poured, int solidCount, bool heating, bool paused)> meltingMassText = new();
-        private readonly PanelText<(WaxColorTotals expected, WaxColorTotals error)> colorTotalsText = new();
+        private readonly PanelText<(float elapsed, float temperature)> firstPourTimingText = new();
+        private readonly PanelText<(decimal input, decimal solid, int count, int poured, int solidCount, bool heating, bool paused, int portionsPerBead, decimal particleGrams)> meltingMassText = new();
+        private readonly PanelText<(WaxColorTotals expected, WaxColorTotals error, decimal particleGrams)> colorTotalsText = new();
         private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
 
         private static readonly string ThermalGuideText =
@@ -134,7 +135,8 @@ namespace Sealingwax.Prototype
                     static v => $"スプーンの温度 {v.spoon:F1}℃／ビーズの温度 {v.beads:F1}℃（融点 {v.melt:F0}℃）"), wrappedLabelStyle);
             if (firstPourAt is float pourAt && spoonHeatingStoppedAt is float heatStoppedAt
                 && spoonTemperatureAtFirstPour is float pourTemperature)
-                DrawLabel($"加熱停止から初流出の観測まで {pourAt - heatStoppedAt:F2}秒／観測時のスプーン {pourTemperature:F1}℃");
+                DrawLabel(firstPourTimingText.Get((pourAt - heatStoppedAt, pourTemperature),
+                    static v => $"加熱停止から初流出の観測まで {v.elapsed:F2}秒／観測時のスプーン {v.temperature:F1}℃"));
             DrawLabel(fluid.Count > 0
                 ? viscosityText.Get(fluid.AverageViscosity, static v => $"蝋の平均粘度 {v:F3}")
                 : "蝋の温度・粘度：まだ粒子がありません。");
@@ -155,15 +157,15 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("蝋の量と内訳（03-2）", statusStyle);
             DrawLabel(meltingMassText.Get((beadMelting.InputGrams, beadMelting.SolidGrams, fluid.Count,
-                fluid.PouredCount, fluid.SolidCount, beadMelting.Heating, paused), v =>
+                fluid.PouredCount, fluid.SolidCount, beadMelting.Heating, paused, fluid.PortionsPerBead, fluid.ParticleGrams), static v =>
             {
-                decimal liquid = WaxBeadMelting.GramsPerBead * v.count / fluid.PortionsPerBead;
-                decimal poured = v.poured * fluid.ParticleGrams;
+                decimal liquid = WaxBeadMelting.GramsPerBead * v.count / v.portionsPerBead;
+                decimal poured = v.poured * v.particleGrams;
                 decimal total = v.solid + liquid;
                 decimal difference = total - v.input;
                 return $"投入量：{v.input:F3} g\n未融解のビーズ：{v.solid:F3} g\n"
                     + $"スプーンに残った量（固化蝋も含む）：{liquid - poured:F3} g\n注いだ量（落下中を含む）：{poured:F3} g\n"
-                    + $"粒子化した蝋：{liquid:F3} g（うち再固化 {v.solidCount * fluid.ParticleGrams:F3} g）\n"
+                    + $"粒子化した蝋：{liquid:F3} g（うち再固化 {v.solidCount * v.particleGrams:F3} g）\n"
                     + $"合計：{total:F3} g（{(Math.Abs(difference) < 0.0005m ? "投入量と一致" : "投入量と不一致")}）\n投入量との差：{difference:F3} g\n"
                     + $"加熱：{(v.heating ? "入" : "切")}／{(v.paused ? "一時停止中" : "進行中")}";
             }), wrappedLabelStyle);
@@ -177,14 +179,14 @@ namespace Sealingwax.Prototype
                 : fluid.ExpectedColorUnits + fluid.OffcutColorUnits;
             // Include the un-emitted solid color and use the error from the matching GPU snapshot.
             DrawLabel("色ごとの量（固形分＋液体分・04-1）", statusStyle);
-            DrawLabel(colorTotalsText.Get((expected, fluid.ColorErrorUnits), v =>
+            DrawLabel(colorTotalsText.Get((expected, fluid.ColorErrorUnits, fluid.ParticleGrams), static v =>
             {
-                decimal r = WaxParticleColor.Grams(v.expected.R, fluid.ParticleGrams);
-                decimal g = WaxParticleColor.Grams(v.expected.G, fluid.ParticleGrams);
-                decimal b = WaxParticleColor.Grams(v.expected.B, fluid.ParticleGrams);
-                decimal er = WaxParticleColor.Grams(v.error.R, fluid.ParticleGrams);
-                decimal eg = WaxParticleColor.Grams(v.error.G, fluid.ParticleGrams);
-                decimal eb = WaxParticleColor.Grams(v.error.B, fluid.ParticleGrams);
+                decimal r = WaxParticleColor.Grams(v.expected.R, v.particleGrams);
+                decimal g = WaxParticleColor.Grams(v.expected.G, v.particleGrams);
+                decimal b = WaxParticleColor.Grams(v.expected.B, v.particleGrams);
+                decimal er = WaxParticleColor.Grams(v.error.R, v.particleGrams);
+                decimal eg = WaxParticleColor.Grams(v.error.G, v.particleGrams);
+                decimal eb = WaxParticleColor.Grams(v.error.B, v.particleGrams);
                 decimal maxError = Math.Max(Math.Abs(er), Math.Max(Math.Abs(eg), Math.Abs(eb)));
                 return $"R：{r + er:F6} g（基準 {r:F6} g）\nG：{g + eg:F6} g（基準 {g:F6} g）\nB：{b + eb:F6} g（基準 {b:F6} g）\n"
                     + $"基準との差：R {er:F6}／G {eg:F6}／B {eb:F6} g\n"

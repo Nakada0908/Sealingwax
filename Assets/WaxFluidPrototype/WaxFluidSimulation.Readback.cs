@@ -70,7 +70,7 @@ namespace Sealingwax.Prototype
             }
             // 仮の表示更新間隔 (秒)。リセット前の要求は stateVersion で破棄する。
             if (Time.unscaledTime < nextThermalReadbackTime) return;
-            nextThermalReadbackTime = Time.unscaledTime + 0.2f;
+            nextThermalReadbackTime = Time.unscaledTime + SummaryReadbackInterval;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 thermalReadbackCount = Count;
@@ -263,7 +263,7 @@ namespace Sealingwax.Prototype
                 return;
             }
             // 仮: 色の総量の計測間隔 (秒)。非同期の結果と同時点の投入量を比較する。
-            nextColorReadbackTime = Time.unscaledTime + 0.2f;
+            nextColorReadbackTime = Time.unscaledTime + SummaryReadbackInterval;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 colorReadbackCount = Count;

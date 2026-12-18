@@ -5,6 +5,10 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        private static readonly int SelectedBubbleId = Shader.PropertyToID("_SelectedBubble");
+        private static readonly int FrozenBubblesOnlyId = Shader.PropertyToID("_FrozenBubblesOnly");
+        private static readonly int WaxCloseViewId = Shader.PropertyToID("_WaxCloseView");
+
         private readonly PanelText<(int mobile, int frozen, int escaped, int poured, int frozenPoured)> bubbleCountsText = new();
         private readonly PanelText<(int number, string state, bool poured, string source, Vector4 position, float diameter)> selectedBubbleText = new();
         private readonly PanelText<(int born, int seed)> bubbleHistoryText = new();
@@ -45,13 +49,13 @@ namespace Sealingwax.Prototype
             if (!ShowingCutBuffers && !fluid.SpoonActive && fluid.BornBubbleCount == 0) return;
             int count = ShowingCutBuffers ? cutBubbleDrawCount : WaxFluidSimulation.BubbleCapacity;
             if (count == 0) return;
-            bubbleProperties.SetInt("_SelectedBubble", ShowingCutBuffers ? -1 : selectedBubble);
-            bubbleProperties.SetInt("_FrozenBubblesOnly", frozenBubblesOnly ? 1 : 0);
-            bubbleProperties.SetInt("_WaxCloseView", closeView ? 1 : 0);
+            bubbleProperties.SetInt(SelectedBubbleId, ShowingCutBuffers ? -1 : selectedBubble);
+            bubbleProperties.SetInt(FrozenBubblesOnlyId, frozenBubblesOnly ? 1 : 0);
+            bubbleProperties.SetInt(WaxCloseViewId, closeView ? 1 : 0);
             var parameters = new RenderParams(bubbleMaterial)
             {
                 camera = demoCamera,
-                worldBounds = ShowingCutBuffers ? cutDrawBounds : new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : DefaultDrawBounds,
                 matProps = bubbleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false

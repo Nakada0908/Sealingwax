@@ -7,6 +7,8 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
+        private static readonly Bounds DefaultDrawBounds = new(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f));
+
         private const float RimFadeStartGap = 3.5f;
         private const float RimFadeEndGap = 0.5f;
         private int rimTrialId = 1;
@@ -310,7 +312,7 @@ namespace Sealingwax.Prototype
             var parameters = new RenderParams(waxMaterial)
             {
                 camera = demoCamera,
-                worldBounds = ShowingCutBuffers ? cutDrawBounds : new Bounds(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f)),
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : DefaultDrawBounds,
                 matProps = particleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false

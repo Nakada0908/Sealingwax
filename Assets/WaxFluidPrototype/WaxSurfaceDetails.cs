@@ -36,11 +36,15 @@ namespace Sealingwax.Prototype
             return Mathf.SmoothStep(0f, 1f, (threshold - temperature) / 5f);
         }
 
+        private static readonly int ImprintId = Shader.PropertyToID("_WaxImprint");
+        private static readonly int EscapePitId = Shader.PropertyToID("_WaxEscapePit");
+        private static readonly int DetailStrengthId = Shader.PropertyToID("_WaxDetailStrength");
+
         internal void ApplyTo(MaterialPropertyBlock properties)
         {
-            properties.SetVector("_WaxImprint", imprint);
-            properties.SetVector("_WaxEscapePit", pit);
-            properties.SetVector("_WaxDetailStrength", new Vector4(wrinkle,
+            properties.SetVector(ImprintId, imprint);
+            properties.SetVector(EscapePitId, pit);
+            properties.SetVector(DetailStrengthId, new Vector4(wrinkle,
                 imprint.w > 0f ? WaxFluidSimulation.StampRadius : 0f, pit.w > 0f ? 1f : 0f, 0f));
         }
     }

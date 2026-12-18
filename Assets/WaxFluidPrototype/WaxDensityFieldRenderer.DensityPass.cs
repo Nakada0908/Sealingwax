@@ -64,7 +64,14 @@ namespace Sealingwax.Prototype
                 internal static readonly int WaxCellGrid = Shader.PropertyToID("_WaxCellGrid");
                 internal static readonly int WaxCellOrigin = Shader.PropertyToID("_WaxCellOrigin");
                 internal static readonly int ParticleCount = Shader.PropertyToID("_ParticleCount");
+                internal static readonly int PenHeightfield = Shader.PropertyToID("_PenHeightfield");
+                internal static readonly int PenPatternMode = Shader.PropertyToID("_PenPatternMode");
                 internal static readonly int PenRimWidth = Shader.PropertyToID("_PenRimWidth");
+                internal static readonly int PenTint = Shader.PropertyToID("_PenTint");
+                internal static readonly int PenTrace = Shader.PropertyToID("_PenTrace");
+                internal static readonly int PowderBrush = Shader.PropertyToID("_PowderBrush");
+                internal static readonly int PowderTint = Shader.PropertyToID("_PowderTint");
+                internal static readonly int RaymarchSteps = Shader.PropertyToID("_RaymarchSteps");
                 internal static readonly int PressedRimPolish = Shader.PropertyToID("_PressedRimPolish");
                 internal static readonly int PressedSurfaceActive = Shader.PropertyToID("_PressedSurfaceActive");
                 internal static readonly int ProtectPatternSurface = Shader.PropertyToID("_ProtectPatternSurface");
@@ -308,12 +315,12 @@ namespace Sealingwax.Prototype
                 bool applied = powder.HasValue || pen.HasValue;
                 if (!applied && hasCoatings == false) return;
                 hasCoatings = applied;
-                (powder?.ShaderVectors ?? default).ApplyTo(properties, "_PowderBrush", "_PowderTint");
-                (pen?.ShaderVectors ?? default).ApplyTo(properties, "_PenTrace", "_PenTint");
+                (powder?.ShaderVectors ?? default).ApplyTo(properties, Id.PowderBrush, Id.PowderTint);
+                (pen?.ShaderVectors ?? default).ApplyTo(properties, Id.PenTrace, Id.PenTint);
                 bool useHeightfield = pen.HasValue && pen.Value.Pattern == WaxPenPattern.StampHeightfield
                     && pen.Value.Heightfield != null;
-                properties.SetTexture("_PenHeightfield", useHeightfield ? pen.Value.Heightfield : Texture2D.blackTexture);
-                properties.SetFloat("_PenPatternMode", useHeightfield ? 1f : 0f);
+                properties.SetTexture(Id.PenHeightfield, useHeightfield ? pen.Value.Heightfield : Texture2D.blackTexture);
+                properties.SetFloat(Id.PenPatternMode, useHeightfield ? 1f : 0f);
                 traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
             }
 
@@ -364,7 +371,7 @@ namespace Sealingwax.Prototype
                 {
                     raySettings = (densityThreshold, steps, ColorCutoff, ColorEmphasisStrength, ColorEmphasisThresholdLo, ColorEmphasisThresholdHi);
                     properties.SetFloat(Id.DensityThreshold, densityThreshold);
-                    properties.SetFloat("_RaymarchSteps", Mathf.Clamp(steps, MinSteps, MaxSteps));
+                    properties.SetFloat(Id.RaymarchSteps, Mathf.Clamp(steps, MinSteps, MaxSteps));
                     properties.SetFloat(Id.ColorCutoff, ColorCutoff);
                     properties.SetFloat(Id.ColorEmphasisStrength, ColorEmphasisStrength);
                     properties.SetFloat(Id.ColorEmphasisThresholdLo, ColorEmphasisThresholdLo);
