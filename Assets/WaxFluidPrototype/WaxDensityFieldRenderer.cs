@@ -228,6 +228,7 @@ namespace Sealingwax.Prototype
         internal void EnableDensityVolumeCapture() => pass.CaptureDensityVolume = true;
         internal void DisableDensityVolumeCapture() => pass.CaptureDensityVolume = false;
         internal RenderTexture CapturedDensityVolume => pass?.CapturedDensityVolume?.rt;
+        internal void SetDensityStageCaptures(RTHandle[] captures) => pass.DensityStageCaptures = captures;
         internal Vector4[] CapturedGridData
         {
             get

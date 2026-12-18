@@ -24,6 +24,11 @@ namespace Sealingwax.Prototype
         private const float OffsetPileX = 9f;
         private const int LocalSectors = 8;
         private const int MaxPressSteps = 4 * 120;
+        private static readonly string[] DensityStageNames =
+        {
+            "スプラット・正規化後", "ぼかし後", "ふち補正後", "輪郭・高さワープ後",
+            "成形合成後", "項目104パス後", "気泡削り後（最終）"
+        };
         private static IEnumerator<object> trials;
 
         [MenuItem(Menu)]
@@ -76,6 +81,7 @@ namespace Sealingwax.Prototype
             var target = new RenderTexture(1024, 1024, 24, RenderTextureFormat.ARGB32);
             WaxStampHead generated = null;
             ComputeShader solver = null;
+            RTHandle[] stageCaptures = null;
             try
             {
                 // The check spans Editor frames and keeps its binding state local to this trial.
@@ -143,9 +149,15 @@ namespace Sealingwax.Prototype
                         if (i % 8 == 7) yield return null;
                     }
 
-                    if (sufficient) density.EnableDensityVolumeCapture();
+                    if (sufficient)
+                    {
+                        stageCaptures = CreateDensityStageCaptures();
+                        density.SetDensityStageCaptures(stageCaptures);
+                        density.EnableDensityVolumeCapture();
+                    }
                     var depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int size);
                     density.DisableDensityVolumeCapture();
+                    density.SetDensityStageCaptures(null);
                     if (sufficient)
                     {
                         // Radial profile of the released surface across the forming
@@ -179,6 +191,9 @@ namespace Sealingwax.Prototype
                                     density.CapturedGridData, density.DensityThreshold));
                             volumeData.Dispose();
                         }
+                        Debug.Log(MeasureDensityStages(depth, size, density, stageCaptures));
+                        foreach (var capture in stageCaptures) capture.Release();
+                        stageCaptures = null;
                     }
                     int points = 0, transferred = 0;
                     var errors = new List<float>();
@@ -294,10 +309,91 @@ namespace Sealingwax.Prototype
             }
             finally
             {
+                if (stageCaptures != null)
+                    foreach (var capture in stageCaptures) capture?.Release();
                 WaxStampHead.DestroyGenerated(generated);
                 UnityEngine.Object.DestroyImmediate(solver);
                 UnityEngine.Object.DestroyImmediate(host);
                 UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
+        private static RTHandle[] CreateDensityStageCaptures()
+        {
+            var descriptor = new RenderTextureDescriptor(128, 96, GraphicsFormat.R16G16B16A16_SFloat, 0)
+            {
+                dimension = TextureDimension.Tex3D,
+                volumeDepth = 128,
+                msaaSamples = 1,
+                enableRandomWrite = false
+            };
+            var captures = new RTHandle[DensityStageNames.Length];
+            try
+            {
+                for (int i = 0; i < captures.Length; i++)
+                    captures[i] = RTHandles.Alloc(descriptor, filterMode: FilterMode.Point,
+                        name: $"09-11 item 108 stage {i + 1}");
+                return captures;
+            }
+            catch
+            {
+                foreach (var capture in captures) capture?.Release();
+                throw;
+            }
+        }
+
+        private static string MeasureDensityStages(NativeArray<Vector2> depth, int size,
+            WaxDensityFieldRenderer density, RTHandle[] captures)
+        {
+            var log = new StringBuilder("[108 段別] 診断のみ（合否なし）。09-11 A（十分）の同一離型後フレーム。深度輪郭・格子・しきい値は全段共通。");
+            log.AppendLine().Append("スプラット段はクリア・加算・正規化を同一パスで実行するため正規化後。ぼかし段はX/Y/Zを同一パスで実行するためZ後。ふち補正段は表面・ふちの補正後、ワープ段は輪郭・高さの両ワープ後。条件付きパスが無効ならその段は前段と同じ密度。");
+            Vector4[] grid = density.CapturedGridData;
+            for (int stage = 0; stage < captures.Length; stage++)
+            {
+                var volume = captures[stage]?.rt;
+                if (volume == null || volume.dimension != TextureDimension.Tex3D)
+                {
+                    log.AppendLine().Append($"{DensityStageNames[stage]}: 外壁角度中央値=NA 外縁曲率半径中央値=NA 有効方位数=0/256, 0/256（密度なし）");
+                    continue;
+                }
+                int sliceSize = volume.width * volume.height;
+                using var volumeData = new NativeArray<Vector4>(sliceSize * volume.volumeDepth, Allocator.Temp);
+                bool readbackError = false;
+                for (int z = 0; z < volume.volumeDepth; z++)
+                {
+                    var slice = AsyncGPUReadback.Request(volume, 0, 0, volume.width,
+                        0, volume.height, z, 1, GraphicsFormat.R32G32B32A32_SFloat);
+                    slice.WaitForCompletion();
+                    if (slice.hasError) { readbackError = true; break; }
+                    slice.GetData<Vector4>().CopyTo(volumeData.GetSubArray(z * sliceSize, sliceSize));
+                }
+                if (readbackError)
+                {
+                    log.AppendLine().Append($"{DensityStageNames[stage]}: 外壁角度中央値=NA 外縁曲率半径中央値=NA 有効方位数=0/256, 0/256（読み戻し失敗）");
+                    continue;
+                }
+                string report = WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight,
+                    volumeData, volume.width, volume.height, volume.volumeDepth, grid, density.DensityThreshold);
+                ExtractStageMetric(report, "外壁角度", out string angle, out string angleValid);
+                ExtractStageMetric(report, "外縁曲率半径", out string curvature, out string curvatureValid);
+                log.AppendLine().Append($"{DensityStageNames[stage]}: 外壁角度中央値={angle} 外縁曲率半径中央値={curvature} 有効方位数={angleValid}, {curvatureValid}");
+            }
+            return log.ToString();
+        }
+
+        private static void ExtractStageMetric(string report, string label, out string median, out string valid)
+        {
+            median = "NA";
+            valid = "0/256";
+            foreach (string line in report.Split('\n'))
+            {
+                if (!line.StartsWith(label + ":", StringComparison.Ordinal)) continue;
+                int start = line.IndexOf("中央値=", StringComparison.Ordinal) + "中央値=".Length;
+                int end = line.IndexOf(" p95=", start, StringComparison.Ordinal);
+                int count = line.IndexOf("有効=", StringComparison.Ordinal);
+                if (end > start) median = line.Substring(start, end - start);
+                if (count >= 0) valid = line.Substring(count + "有効=".Length).Trim();
+                return;
             }
         }
 

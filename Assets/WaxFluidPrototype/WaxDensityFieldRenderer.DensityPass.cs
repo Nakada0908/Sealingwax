@@ -213,6 +213,7 @@ namespace Sealingwax.Prototype
             internal RTHandle CapturedDepth;
             internal RTHandle CapturedDensityVolume;
             internal GraphicsBuffer CapturedGrid;
+            internal RTHandle[] DensityStageCaptures;
 #endif
 
             internal DensityPass(ComputeShader compute, Material material, WaxFluidSimulation fluid, bool linkSamplingToParticles)
@@ -741,6 +742,9 @@ namespace Sealingwax.Prototype
                     });
                 }
 
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 0); // Normalized splat, before the silhouette pass.
+#endif
                 bool roundRim = activeBlurKernel == rimBlurKernel;
                 bool polishSurface = PressedSurfacePolish > 0f;
                 bool polishRim = PressedRimPolish > 0f;
@@ -770,6 +774,9 @@ namespace Sealingwax.Prototype
                         (volume, scratch) = (scratch, volume);
                     }
                 }
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 1);
+#endif
                 if (!scratch.IsValid() && (polishSurface || polishRim || smoothOutline || smoothRimHeight))
                     scratch = graph.CreateTexture(VolumeDesc("Wax density scratch", VolumeFormat, FilterMode.Bilinear));
                 if (!colorScratch.IsValid() && (smoothOutline || smoothRimHeight))
@@ -784,6 +791,9 @@ namespace Sealingwax.Prototype
                     AddPolishPass(graph, grid, dispatch, edgeDistances, volume, scratch, rim: true);
                     (volume, scratch) = (scratch, volume);
                 }
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 2);
+#endif
                 if (smoothOutline)
                 {
                     AddOutlinePass(graph, grid, dispatch, volume, scratch, colorVolume, colorScratch);
@@ -796,6 +806,9 @@ namespace Sealingwax.Prototype
                     volume = scratch;
                     colorVolume = colorScratch;
                 }
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 3);
+#endif
 
                 if (FormedStamp != null)
                 {
@@ -805,6 +818,9 @@ namespace Sealingwax.Prototype
                     AddFormedStampPass(graph, grid, volume, destination, colorVolume, colorDestination, FormedStamp);
                     volume = destination;
                     colorVolume = colorDestination;
+#if UNITY_EDITOR
+                    CaptureDensityStage(graph, volume, 4);
+#endif
                     if (roundRim && PressedRimPolish > 0f)
                     {
                         // Forming can rescale the outer shoulder after the usual rim blur.
@@ -813,12 +829,21 @@ namespace Sealingwax.Prototype
                         volume = profileScratch;
                     }
                 }
+#if UNITY_EDITOR
+                else CaptureDensityStage(graph, volume, 4); // No formed stamp: record the unchanged field.
+#endif
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 5);
+#endif
                 if (bubbles != null && bubbleCapacity > 0)
                 {
                     var carved = graph.CreateTexture(VolumeDesc("Wax bubble carved density", VolumeFormat, FilterMode.Bilinear));
                     AddBubbleCarvePass(graph, grid, volume, carved);
                     volume = carved;
                 }
+#if UNITY_EDITOR
+                CaptureDensityStage(graph, volume, 6);
+#endif
 
                 var resources = frameData.Get<UniversalResourceData>();
 #if UNITY_EDITOR
@@ -904,6 +929,21 @@ namespace Sealingwax.Prototype
             {
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
+            }
+
+            private void CaptureDensityStage(RenderGraph graph, TextureHandle source, int stage)
+            {
+                if (DensityStageCaptures == null || stage >= DensityStageCaptures.Length
+                    || DensityStageCaptures[stage] == null) return;
+                TextureHandle copy = graph.ImportTexture(DensityStageCaptures[stage]);
+                using var builder = graph.AddUnsafePass<DensityCopyData>("Wax density: stage diagnostic copy", out var data);
+                data.Source = source;
+                data.Destination = copy;
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(copy, AccessFlags.Write);
+                builder.SetRenderFunc(static (DensityCopyData capture, UnsafeGraphContext context) =>
+                    CommandBufferHelpers.GetNativeCommandBuffer(context.cmd).CopyTexture(
+                        (Texture)capture.Source, (Texture)capture.Destination));
             }
 #endif
 
