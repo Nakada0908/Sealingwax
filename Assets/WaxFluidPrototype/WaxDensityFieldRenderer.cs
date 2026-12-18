@@ -196,8 +196,7 @@ namespace Sealingwax.Prototype
             spoonFloor = new Vector4(floor.x, floor.y, floor.z, Mathf.Clamp01(strength));
         }
 
-        private float PatternProtectionRadius => fluid.StampMode == WaxStampMode.Product
-            ? WaxStampHeightfield.FormingRadius : WaxStampTestPattern.ProtectedRadius;
+        private const float PatternProtectionRadius = WaxStampHeightfield.Radius;
 
         internal (float residual, float formed, float shoulder, float connectionResidual, float maxShift,
             float connection, float redistribution)?
