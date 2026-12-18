@@ -29,6 +29,11 @@ namespace Sealingwax.Prototype
         private readonly Vector3Int[] displayedBeadColors = new Vector3Int[WaxBeadMelting.BeadsPerBatch];
         private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.BeadsPerBatch];
         private readonly Mesh spoonMesh;
+        private readonly MeshRenderer filmRenderer;
+        private Mesh filmMesh;
+        private Material[] filmMaterials = Array.Empty<Material>();
+        private WaxSpoonFilm displayedFilm;
+        private readonly Shader litShader;
         private readonly Transform stirrer;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
         private const float StirringOrbitRadius = 8f;
@@ -39,6 +44,7 @@ namespace Sealingwax.Prototype
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
             this.fluid = fluid;
+            this.litShader = litShader;
             root = new GameObject("溶かす試験");
             root.transform.SetParent(parent, false);
             spoonMaterial = new Material(litShader);
@@ -54,6 +60,10 @@ namespace Sealingwax.Prototype
             bowl.transform.SetParent(root.transform, false);
             bowl.GetComponent<MeshFilter>().sharedMesh = spoonMesh;
             bowl.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
+            var coating = new GameObject("スプーン内面の薄膜", typeof(MeshFilter), typeof(MeshRenderer));
+            coating.transform.SetParent(root.transform, false);
+            filmRenderer = coating.GetComponent<MeshRenderer>();
+            coating.SetActive(false);
             GameObject handle = CreateProp("スプーンの柄", PrimitiveType.Cube, spoonMaterial);
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
@@ -79,6 +89,84 @@ namespace Sealingwax.Prototype
             emissionColors = new Vector3Int[particleOffsets.Length];
             emissionGlitter = new Vector3Int[particleOffsets.Length];
             root.SetActive(false);
+        }
+
+        internal void SetFilm(WaxSpoonFilm film)
+        {
+            if (ReferenceEquals(displayedFilm, film)) return;
+            displayedFilm = film;
+            if (filmMesh != null) UnityEngine.Object.Destroy(filmMesh);
+            foreach (Material material in filmMaterials) UnityEngine.Object.Destroy(material);
+            filmMesh = null;
+            filmMaterials = Array.Empty<Material>();
+            filmRenderer.gameObject.SetActive(film != null);
+            if (film == null) return;
+
+            const int rings = 18;
+            const int segments = 64;
+            var vertices = new List<Vector3> { new(0f, Floor(0f) + 0.12f, 0f) };
+            for (int ring = 1; ring <= rings; ring++)
+            for (int segment = 0; segment < segments; segment++)
+            {
+                float angle = segment * 2f * Mathf.PI / segments;
+                float x = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Cos(angle);
+                float z = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Sin(angle);
+                vertices.Add(new Vector3(x, Floor(x, z) + 0.12f, z));
+            }
+            var triangles = new List<int>[film.Colors.Length];
+            filmMaterials = new Material[film.Colors.Length];
+            for (int i = 0; i < triangles.Length; i++)
+            {
+                triangles[i] = new List<int>();
+                filmMaterials[i] = new Material(litShader);
+                filmMaterials[i].SetColor("_BaseColor", WaxParticleColor.ToColor(film.Colors[i].Units));
+                filmMaterials[i].SetFloat("_Smoothness", 0.3f);
+            }
+            for (int segment = 0; segment < segments; segment++)
+                AddFilmTriangle(triangles[FilmColorIndex(film, 0, segment)],
+                    0, 1 + (segment + 1) % segments, 1 + segment);
+            for (int ring = 1; ring < rings; ring++)
+            for (int segment = 0; segment < segments; segment++)
+            {
+                int a = 1 + (ring - 1) * segments + segment;
+                int b = 1 + (ring - 1) * segments + (segment + 1) % segments;
+                int c = a + segments;
+                int d = b + segments;
+                List<int> band = triangles[FilmColorIndex(film, ring, segment)];
+                AddFilmTriangle(band, a, b, c);
+                AddFilmTriangle(band, b, d, c);
+            }
+            filmMesh = new Mesh { name = "スプーン内面の蝋膜" };
+            filmMesh.SetVertices(vertices);
+            filmMesh.subMeshCount = triangles.Length;
+            for (int i = 0; i < triangles.Length; i++) filmMesh.SetTriangles(triangles[i], i);
+            filmMesh.RecalculateNormals();
+            filmMesh.RecalculateBounds();
+            filmRenderer.GetComponent<MeshFilter>().sharedMesh = filmMesh;
+            filmRenderer.sharedMaterials = filmMaterials;
+        }
+
+        private static void AddFilmTriangle(List<int> triangles, int a, int b, int c)
+        {
+            triangles.Add(a);
+            triangles.Add(b);
+            triangles.Add(c);
+        }
+
+        private static int FilmColorIndex(WaxSpoonFilm film, int ring, int segment)
+        {
+            // Broad diagonal bands read as marble; the stored seed makes the pattern repeatable.
+            uint key = unchecked((uint)film.MarbleSeed + (uint)((segment + ring * 3) / 5) * 0x9e3779b9u);
+            key ^= key >> 16;
+            key *= 0x7feb352d;
+            key ^= key >> 15;
+            float sample = (key & 0x00ffffff) / 16777216f;
+            for (int i = 0; i < film.Colors.Length; i++)
+            {
+                sample -= film.Colors[i].Fraction;
+                if (sample < 0f) return i;
+            }
+            return film.Colors.Length - 1;
         }
 
         internal void Update(bool visible, WaxBeadMelting melting)
@@ -258,6 +346,8 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            if (filmMesh != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMesh);
+            foreach (Material material in filmMaterials) UnityEngine.Rendering.CoreUtils.Destroy(material);
             UnityEngine.Rendering.CoreUtils.Destroy(root);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);

@@ -32,6 +32,31 @@ namespace Sealingwax.Prototype
             spoonPeelMessage = $"削り取った蝋 {portions * fluid.ParticleGrams:F3}g を混合ストックに入れました。";
         }
 
+        private void CompleteSpoonFilm()
+        {
+            if (spoonFilm != null || spoonFilmCreatedForBatch) return;
+            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.PouredCount,
+                spoonHeatingStoppedAt, firstPourAt, spoonTemperatureAtFirstPour,
+                unchecked(++spoonFilmSeed), System.DateTime.UtcNow, FluorineSpoonSelected);
+            if (spoonFilm != null)
+            {
+                spoonFilmCreatedForBatch = true;
+                meltingStage.SetFilm(spoonFilm);
+            }
+        }
+
+        private void CollectSpoonFilm()
+        {
+            if (!spoonFilmStock.TryCollect(spoonFilm, FluorineSpoonSelected)) return;
+            ClearSpoonFilm();
+        }
+
+        private void ClearSpoonFilm()
+        {
+            spoonFilm = null;
+            meltingStage.SetFilm(null);
+        }
+
         private bool FluorineSpoonSelected => fluorineSpoonUnlocked && useFluorineSpoon;
 
         private bool CanMeltUnsoldSeal => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
@@ -291,10 +316,11 @@ namespace Sealingwax.Prototype
             {
                 fluid.ReadPouredCount();
                 RecordFirstPour();
+                CompleteSpoonFilm();
                 fluid.CapturePouredWax();
             }
             meltingMode = useMelting;
-            ResetTrial(keepBaseHeat: useMelting);
+            ResetTrial(keepBaseHeat: useMelting, preserveSpoonFilm: spoonFilm != null);
         }
 
         private void ToggleStirring()
@@ -373,7 +399,8 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false)
+        private void ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false,
+            bool preserveSpoonFilm = false)
         {
             rimTrialId++;
             rimCurrentPressId = 0;
@@ -404,6 +431,8 @@ namespace Sealingwax.Prototype
             }
             escapePit = pouredPit;
             beadMelting.Reset();
+            spoonFilmCreatedForBatch = false;
+            if (!preserveSpoonFilm) ClearSpoonFilm();
             // Keep the first-pour measurement with captured wax through the stamping phase.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState
                 || fluid.IsSolidificationTrial || fluid.IsTrappedAirTrial)
