@@ -116,6 +116,11 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
+            if (DrawButton(spoonWallAdhesionEnabled ? "こびりつき ON（切り替え）" : "こびりつき OFF（切り替え）"))
+            {
+                spoonWallAdhesionEnabled = !spoonWallAdhesionEnabled;
+                fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
+            }
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m

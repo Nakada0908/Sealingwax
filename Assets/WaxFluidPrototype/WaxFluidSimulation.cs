@@ -309,7 +309,9 @@ namespace Sealingwax.Prototype
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         internal bool FluorineSpoon { get; private set; }
-        internal float SpoonWallAdhesion => FluorineSpoon ? FluorineSpoonWallAdhesion : NormalSpoonWallAdhesion;
+        internal bool SpoonWallAdhesionEnabled { get; private set; } = true;
+        internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
+            ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
         private float glitterDiffusion = WaxGlitter.DefaultDiffusion;
@@ -475,6 +477,12 @@ namespace Sealingwax.Prototype
         internal void SetFluorineSpoon(bool fluorine)
         {
             FluorineSpoon = fluorine;
+            solver.SetFloat("_SpoonWallAdhesion", SpoonWallAdhesion);
+        }
+
+        internal void SetSpoonWallAdhesionEnabled(bool enabled)
+        {
+            SpoonWallAdhesionEnabled = enabled;
             solver.SetFloat("_SpoonWallAdhesion", SpoonWallAdhesion);
         }
 

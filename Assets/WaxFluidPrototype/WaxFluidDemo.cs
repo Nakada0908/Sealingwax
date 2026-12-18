@@ -92,6 +92,7 @@ namespace Sealingwax.Prototype
         [Header("10-2 スプーン")]
         [SerializeField] private bool fluorineSpoonUnlocked = true;
         [SerializeField] private bool useFluorineSpoon;
+        [SerializeField] private bool spoonWallAdhesionEnabled = true;
         [Header("11 表面の見た目")]
         [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
         [SerializeField] private bool matteRim = true;
@@ -210,6 +211,7 @@ namespace Sealingwax.Prototype
                 fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);
+                fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();

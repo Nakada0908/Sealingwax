@@ -153,11 +153,12 @@ namespace Sealingwax.Prototype
             int settleSteps = Mathf.RoundToInt(1f / dt);
             int pourSteps = Mathf.RoundToInt(4f / dt);
 
-            int MeasureResidue(bool fluorine, float spoonTemperature)
+            int MeasureResidue(bool fluorine, float spoonTemperature, bool adhesionEnabled = true)
             {
                 fluid.ResetMelting();
                 fluid.SetWaxKind(WaxKind.Tenacious);
                 fluid.SetFluorineSpoon(fluorine);
+                fluid.SetSpoonWallAdhesionEnabled(adhesionEnabled);
                 stage.ResetTools();
                 float waxTemperature = WaxThermalModel.SpoonEquilibrium(spoonTemperature);
                 fluid.SetSpoonTemperature(spoonTemperature);
@@ -175,19 +176,27 @@ namespace Sealingwax.Prototype
                 int hotNormal = MeasureResidue(false, fluid.TemperatureLimit);
                 int hotFluorine = MeasureResidue(true, fluid.TemperatureLimit);
                 int coolNormal = MeasureResidue(false, coolSpoonTemperature);
+                int hotAdhesionOff = MeasureResidue(false, fluid.TemperatureLimit, false);
                 int maxHotNormal = Mathf.RoundToInt(WaxBeadMelting.ParticlesPerBead * 1.3f); // 0.3g (=1000粒子) を大きく超えない上限
                 int maxHotFluorine = WaxBeadMelting.MaximumParticles / 50; // フッ素は残存 ≈ 0（2%以下）
                 bool passed = hotNormal > 0 && hotNormal <= maxHotNormal
                     && hotFluorine <= maxHotFluorine && hotFluorine < hotNormal
                     && coolNormal > hotNormal;
-                return Report(passed,
+                bool togglePassed = !fluid.FluorineSpoon && !fluid.SpoonWallAdhesionEnabled
+                    && fluid.SpoonWallAdhesion == WaxFluidSimulation.FluorineSpoonWallAdhesion
+                    && hotAdhesionOff <= hotFluorine;
+                bool residuePassed = Report(passed,
                     $"壁面付着残存（75°・4秒・Tenacious）高温普通={hotNormal}粒子（{hotNormal * WaxBeadMelting.GramsPerParticle:F3}g）、"
                     + $"高温フッ素={hotFluorine}粒子（{hotFluorine * WaxBeadMelting.GramsPerParticle:F3}g）、"
                     + $"低温普通({coolSpoonTemperature:F0}℃)={coolNormal}粒子（{coolNormal * WaxBeadMelting.GramsPerParticle:F3}g）");
+                bool toggleReported = Report(togglePassed,
+                    $"こびりつき OFF（普通スプーン・高温）={hotAdhesionOff}粒子、フッ素条件={hotFluorine}粒子（OFF <= フッ素）");
+                return residuePassed && toggleReported;
             }
             finally
             {
                 fluid.SetFluorineSpoon(false);
+                fluid.SetSpoonWallAdhesionEnabled(true);
             }
         }
 
