@@ -116,7 +116,7 @@ namespace Sealingwax.Prototype
             // A particle represents a finite horizontal patch. Spread its volume evenly over
             // that patch, then divide each texel's accumulated volume by its area.
             var localHeight = new float[size * size];
-            float footprint = ParticleSpacing * 0.5f;
+            float footprint = ParticleSpacing * 0.75f;
             float footprintSquared = footprint * footprint;
             float texelArea = WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch;
             if (Count > 0)
