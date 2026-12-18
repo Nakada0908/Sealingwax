@@ -385,6 +385,7 @@ namespace Sealingwax.Prototype
                     + $"p95 {frameWindow.Summarize().p95:F3}ms", this);
             blockedBySolid = stopped;
             densityRenderer.ThinSheet?.AdvanceHeating(fluid);
+            densityRenderer.SpoonFilmSheet?.AdvanceHeating(fluid);
             simulatedTime += WaxFluidSimulation.StepSeconds;
             if (releasing && stampHeight >= RaisedStampHeight)
             {
