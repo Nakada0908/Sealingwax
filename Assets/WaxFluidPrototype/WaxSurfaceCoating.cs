@@ -14,7 +14,7 @@ namespace Sealingwax.Prototype
             this.tint = tint;
         }
 
-        internal void ApplyTo(MaterialPropertyBlock properties, string shapeProperty, string tintProperty)
+        internal void ApplyTo(MaterialPropertyBlock properties, int shapeProperty, int tintProperty)
         {
             properties.SetVector(shapeProperty, shape);
             properties.SetVector(tintProperty, tint);

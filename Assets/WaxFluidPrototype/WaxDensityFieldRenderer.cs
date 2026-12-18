@@ -118,34 +118,32 @@ namespace Sealingwax.Prototype
         internal string Error { get; }
         private float EffectiveBlurRadius => BlurStrength > 0f ? Mathf.Clamp(BlurRadius, MinBlurRadius, MaxBlurRadius) : 0f;
 
-        internal static float LoadOutlineSmoothingStrength() =>
-            Mathf.Clamp(PlayerPrefs.GetFloat(OutlineSmoothingStrengthKey, DefaultOutlineSmoothingStrength), 0f, MaxOutlineSmoothingStrength);
+        private static float LoadClampedPref(string key, float defaultValue, float max) =>
+            Mathf.Clamp(PlayerPrefs.GetFloat(key, defaultValue), 0f, max);
 
-        internal static void SaveOutlineSmoothingStrength(float value)
+        private static void SaveClampedPref(string key, float value, float max)
         {
-            PlayerPrefs.SetFloat(OutlineSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxOutlineSmoothingStrength));
+            PlayerPrefs.SetFloat(key, Mathf.Clamp(value, 0f, max));
             PlayerPrefs.Save();
         }
+
+        internal static float LoadOutlineSmoothingStrength() =>
+            LoadClampedPref(OutlineSmoothingStrengthKey, DefaultOutlineSmoothingStrength, MaxOutlineSmoothingStrength);
+
+        internal static void SaveOutlineSmoothingStrength(float value) =>
+            SaveClampedPref(OutlineSmoothingStrengthKey, value, MaxOutlineSmoothingStrength);
 
         private static float LoadRimHeightSmoothingStrength() =>
-            Mathf.Clamp(PlayerPrefs.GetFloat(RimHeightSmoothingStrengthKey, DefaultRimHeightSmoothingStrength),
-                0f, MaxRimHeightSmoothingStrength);
+            LoadClampedPref(RimHeightSmoothingStrengthKey, DefaultRimHeightSmoothingStrength, MaxRimHeightSmoothingStrength);
 
-        internal static void SaveRimHeightSmoothingStrength(float value)
-        {
-            PlayerPrefs.SetFloat(RimHeightSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxRimHeightSmoothingStrength));
-            PlayerPrefs.Save();
-        }
+        internal static void SaveRimHeightSmoothingStrength(float value) =>
+            SaveClampedPref(RimHeightSmoothingStrengthKey, value, MaxRimHeightSmoothingStrength);
 
         private static float LoadFormedEdgeSmoothingStrength() =>
-            Mathf.Clamp(PlayerPrefs.GetFloat(FormedEdgeSmoothingStrengthKey, DefaultFormedEdgeSmoothingStrength),
-                0f, MaxFormedEdgeSmoothingStrength);
+            LoadClampedPref(FormedEdgeSmoothingStrengthKey, DefaultFormedEdgeSmoothingStrength, MaxFormedEdgeSmoothingStrength);
 
-        internal static void SaveFormedEdgeSmoothingStrength(float value)
-        {
-            PlayerPrefs.SetFloat(FormedEdgeSmoothingStrengthKey, Mathf.Clamp(value, 0f, MaxFormedEdgeSmoothingStrength));
-            PlayerPrefs.Save();
-        }
+        internal static void SaveFormedEdgeSmoothingStrength(float value) =>
+            SaveClampedPref(FormedEdgeSmoothingStrengthKey, value, MaxFormedEdgeSmoothingStrength);
 
         internal WaxDensityFieldRenderer(Camera camera, WaxFluidSimulation fluid, bool linkSamplingToParticles = false)
         {

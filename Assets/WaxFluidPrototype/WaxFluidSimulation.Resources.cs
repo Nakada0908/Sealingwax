@@ -215,18 +215,7 @@ namespace Sealingwax.Prototype
             solidStampHeight?.Release();
             backgroundPourXZ?.Release();
             UnityEngine.Rendering.CoreUtils.Destroy(testStampHeightfield);
-
-            if (solver != null)
-            {
-                if (Application.isPlaying)
-                {
-                    UnityEngine.Object.Destroy(solver);
-                }
-                else
-                {
-                    UnityEngine.Object.DestroyImmediate(solver);
-                }
-            }
+            UnityEngine.Rendering.CoreUtils.Destroy(solver);
         }
 
         private int Bind(string kernelName, params (string name, ComputeBuffer buffer)[] bindings)

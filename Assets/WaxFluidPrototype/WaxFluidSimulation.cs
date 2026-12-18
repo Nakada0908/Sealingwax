@@ -59,6 +59,9 @@ namespace Sealingwax.Prototype
         internal const float FluorineSpoonWallAdhesion = 0f;
         private const float StirrerDrag = 80f;
         private const float PourReadbackInterval = 0.2f;
+        private const float SummaryReadbackInterval = 0.2f;
+        private static readonly int[] ZeroInt = { 0 };
+        private readonly float particleMassRatio;
         internal const float Support = Spacing * 2f;
         internal bool FineParticles { get; }
         internal float ParticleSpacing => FineParticles ? 0.50f : Spacing;
@@ -73,7 +76,44 @@ namespace Sealingwax.Prototype
         internal WaxFluidSimulation(WaxParticleResolution resolution = WaxParticleResolution.Standard)
         {
             FineParticles = resolution == WaxParticleResolution.Fine;
+            particleMassRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
             TrappedAir = new WaxTrappedAir(ParticleSpacing);
+        }
+
+        private static class ShaderId
+        {
+            internal static readonly int StampActive = Shader.PropertyToID("_StampActive");
+            internal static readonly int StampHeight = Shader.PropertyToID("_StampHeight");
+            internal static readonly int StampSlope = Shader.PropertyToID("_StampSlope");
+            internal static readonly int StampOffset = Shader.PropertyToID("_StampOffset");
+            internal static readonly int MountedPartCount = Shader.PropertyToID("_MountedPartCount");
+            internal static readonly int CheckSolidStampHeight = Shader.PropertyToID("_CheckSolidStampHeight");
+            internal static readonly int HeadLift = Shader.PropertyToID("_HeadLift");
+            internal static readonly int NearSolidWait = Shader.PropertyToID("_NearSolidWait");
+            internal static readonly int HeadAdhesionLift = Shader.PropertyToID("_HeadAdhesionLift");
+            internal static readonly int MountedPartShift = Shader.PropertyToID("_MountedPartShift");
+            internal static readonly int StampStickShift = Shader.PropertyToID("_StampStickShift");
+            internal static readonly int SupportGridValid = Shader.PropertyToID("_SupportGridValid");
+            internal static readonly int ExchangeEnabled = Shader.PropertyToID("_ExchangeEnabled");
+            internal static readonly int ColorExchangeEnabled = Shader.PropertyToID("_ColorExchangeEnabled");
+            internal static readonly int GlitterExchangeEnabled = Shader.PropertyToID("_GlitterExchangeEnabled");
+            internal static readonly int PreviousGridCount = Shader.PropertyToID("_PreviousGridCount");
+            internal static readonly int Predicted = Shader.PropertyToID("_Predicted");
+            internal static readonly int SpoonTemperature = Shader.PropertyToID("_SpoonTemperature");
+            internal static readonly int SpoonToWorld = Shader.PropertyToID("_SpoonToWorld");
+            internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
+            internal static readonly int PourEnabled = Shader.PropertyToID("_PourEnabled");
+            internal static readonly int SpoonMotion = Shader.PropertyToID("_SpoonMotion");
+            internal static readonly int StirrerActive = Shader.PropertyToID("_StirrerActive");
+            internal static readonly int StirrerPosition = Shader.PropertyToID("_StirrerPosition");
+            internal static readonly int StirrerVelocity = Shader.PropertyToID("_StirrerVelocity");
+            internal static readonly int StirrerAxis = Shader.PropertyToID("_StirrerAxis");
+            internal static readonly int StampHeightfield = Shader.PropertyToID("_StampHeightfield");
+            internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
+            internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
+            internal static readonly int TrappedAirStrength = Shader.PropertyToID("_TrappedAirStrength");
+            internal static readonly int TrappedAirSections = Shader.PropertyToID("_TrappedAirSections");
+            internal static readonly int TrappedAirPressureStart = Shader.PropertyToID("_TrappedAirPressureStart");
         }
 
         private const int ThreadsPerGroup = 64;
@@ -115,9 +155,14 @@ namespace Sealingwax.Prototype
             };
             if (mode != WaxStampMode.Product) head = null;
             solver.SetInt("_UseStampHeightfield", texture != null ? 1 : 0);
-            foreach (int kernel in new[] { predict, findSolidStampHeight, calculateCorrection, applyCorrection,
-                updateTemperature, applyViscosity, updateBubbles })
-                solver.SetTexture(kernel, "_StampHeightfield", texture != null ? texture : Texture2D.blackTexture);
+            Texture2D boundHeightfield = texture != null ? texture : Texture2D.blackTexture;
+            solver.SetTexture(predict, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(findSolidStampHeight, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(calculateCorrection, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(applyCorrection, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(updateTemperature, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(applyViscosity, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(updateBubbles, ShaderId.StampHeightfield, boundHeightfield);
 
             uint revision = texture != null ? texture.updateCount : 0;
             bool switched = StampMode != mode || ActiveStampHead != head || ActiveStampHeightfield != texture;
@@ -354,7 +399,7 @@ namespace Sealingwax.Prototype
             thermalReadbackVersion = -1;
             baseRiseReadback[0] = rise ?? (BaseInitialTemperature - WaxThermalModel.AmbientTemperature);
             baseTemperatureRise.SetData(baseRiseReadback);
-            baseHeat.SetData(new int[1]);
+            baseHeat.SetData(ZeroInt);
         }
 
         internal void SetCoolingRates(float air, float bulk, float marble, float siliconeMat, float head)
@@ -388,7 +433,14 @@ namespace Sealingwax.Prototype
             solver.SetInt("_DebugHotParticleCount", 0);
         }
 
-        internal void SetSpoonTemperature(float temperature) => solver.SetFloat("_SpoonTemperature", temperature);
+        private float? lastSpoonTemperature;
+
+        internal void SetSpoonTemperature(float temperature)
+        {
+            if (lastSpoonTemperature == temperature) return;
+            lastSpoonTemperature = temperature;
+            solver.SetFloat(ShaderId.SpoonTemperature, temperature);
+        }
 
         internal void SetSpoonCorrectionDamping(float damping)
         {
@@ -486,33 +538,33 @@ namespace Sealingwax.Prototype
             Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + SpoonRestHeight + lift, offsetZ);
             SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
                 * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);
-            solver.SetMatrix("_SpoonToWorld", SpoonToWorld);
-            solver.SetMatrix("_WorldToSpoon", SpoonToWorld.inverse);
-            solver.SetInt("_PourEnabled", tiltDegrees > 0f ? 1 : 0);
+            solver.SetMatrix(ShaderId.SpoonToWorld, SpoonToWorld);
+            solver.SetMatrix(ShaderId.WorldToSpoon, SpoonToWorld.inverse);
+            solver.SetInt(ShaderId.PourEnabled, tiltDegrees > 0f ? 1 : 0);
             if (spoonActive && Count > 0)
             {
                 // 固化部も含め、スプーン内の蝋だけを剛体移動。注いだ蝋は世界座標に残す。
-                solver.SetMatrix("_SpoonMotion", SpoonToWorld * previous.inverse);
+                solver.SetMatrix(ShaderId.SpoonMotion, SpoonToWorld * previous.inverse);
                 solver.Dispatch(moveSpoon, particleGroups, 1, 1);
                 solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
                 surfaceGridCurrent = surfaceAnisotropyCurrent = false;
             }
-            solver.SetInt("_StirrerActive", 0); // Refreshed with the rod's new pose before the next step.
+            solver.SetInt(ShaderId.StirrerActive, 0); // Refreshed with the rod's new pose before the next step.
         }
 
         internal void SetStirrer(bool active, Vector3 localPosition, Vector3 localVelocity)
         {
-            solver.SetInt("_StirrerActive", active && spoonActive ? 1 : 0);
-            solver.SetVector("_StirrerPosition", SpoonToWorld.MultiplyPoint3x4(localPosition));
-            solver.SetVector("_StirrerVelocity", SpoonToWorld.MultiplyVector(localVelocity));
-            solver.SetVector("_StirrerAxis", SpoonRotation * Vector3.up);
+            solver.SetInt(ShaderId.StirrerActive, active && spoonActive ? 1 : 0);
+            solver.SetVector(ShaderId.StirrerPosition, SpoonToWorld.MultiplyPoint3x4(localPosition));
+            solver.SetVector(ShaderId.StirrerVelocity, SpoonToWorld.MultiplyVector(localVelocity));
+            solver.SetVector(ShaderId.StirrerAxis, SpoonRotation * Vector3.up);
         }
 
         private void SetStampFootprint(float slope, float offset)
         {
-            solver.SetFloat("_StampSlope", slope);
-            solver.SetFloat("_StampOffset", offset);
-            solver.SetInt("_MountedPartCount", MountedPartCount);
+            solver.SetFloat(ShaderId.StampSlope, slope);
+            solver.SetFloat(ShaderId.StampOffset, offset);
+            solver.SetInt(ShaderId.MountedPartCount, MountedPartCount);
         }
 
         private float ReadLimitedStampHeight(float candidate)
@@ -567,10 +619,10 @@ namespace Sealingwax.Prototype
                 || slope != previousStampSlope || stampOffset != previousStampOffset || GrooveWidth != previousGrooveWidth);
             if (Count > 0)
             {
-                solver.SetInt("_StampActive", active ? 1 : 0);
-                solver.SetFloat("_StampHeight", stampHeight);
+                solver.SetInt(ShaderId.StampActive, active ? 1 : 0);
+                solver.SetFloat(ShaderId.StampHeight, stampHeight);
                 SetStampFootprint(slope, stampOffset);
-                solver.SetInt("_CheckSolidStampHeight", checkHeight ? 1 : 0);
+                solver.SetInt(ShaderId.CheckSolidStampHeight, checkHeight ? 1 : 0);
                 if (checkHeight) solver.Dispatch(findSolidStampHeight, 1, 1, 1);
                 if (HeatConduction > 0f)
                 {
@@ -587,7 +639,7 @@ namespace Sealingwax.Prototype
             {
                 // One current-step scalar, including newly frozen particles, before any motion.
                 stampHeight = ReadLimitedStampHeight(stampHeight);
-                solver.SetFloat("_StampHeight", stampHeight);
+                solver.SetFloat(ShaderId.StampHeight, stampHeight);
             }
             float lift = active && previousStampActive && releasing
                 ? Mathf.Max(0f, stampHeight - previousStampHeight) : 0f;
@@ -605,13 +657,13 @@ namespace Sealingwax.Prototype
             wasReleasing = releasing;
             if (Count == 0) return stampHeight; // A zero-group dispatch is invalid on some graphics APIs.
             SetTrappedAirPressureForStep(active && !releasing);
-            solver.SetFloat("_HeadLift", lift);
-            solver.SetInt("_NearSolidWait", nearSolidWait ? 1 : 0);
-            solver.SetFloat("_HeadAdhesionLift", adhesionLift);
-            solver.SetFloat("_MountedPartShift", MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
-            solver.SetFloat("_StampStickShift", stickShift);
+            solver.SetFloat(ShaderId.HeadLift, lift);
+            solver.SetInt(ShaderId.NearSolidWait, nearSolidWait ? 1 : 0);
+            solver.SetFloat(ShaderId.HeadAdhesionLift, adhesionLift);
+            solver.SetFloat(ShaderId.MountedPartShift, MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
+            solver.SetFloat(ShaderId.StampStickShift, stickShift);
             mountedHeight = stampHeight;
-            solver.SetInt("_SupportGridValid", supportGridValid ? 1 : 0);
+            solver.SetInt(ShaderId.SupportGridValid, supportGridValid ? 1 : 0);
             solver.Dispatch(predict, particleGroups, 1, 1);
 
             using (DensityMarker.Auto())
@@ -632,9 +684,9 @@ namespace Sealingwax.Prototype
             bool colorExchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f) && !colorIsUniform;
             bool glitterExchangeEnabled = HasGlitter && (glitterDiffusion > 0f || glitterStirringExchange > 0f);
             bool exchangeEnabled = colorExchangeEnabled || glitterExchangeEnabled;
-            solver.SetInt("_ExchangeEnabled", exchangeEnabled ? 1 : 0);
-            solver.SetInt("_ColorExchangeEnabled", colorExchangeEnabled ? 1 : 0);
-            solver.SetInt("_GlitterExchangeEnabled", glitterExchangeEnabled ? 1 : 0);
+            solver.SetInt(ShaderId.ExchangeEnabled, exchangeEnabled ? 1 : 0);
+            solver.SetInt(ShaderId.ColorExchangeEnabled, colorExchangeEnabled ? 1 : 0);
+            solver.SetInt(ShaderId.GlitterExchangeEnabled, glitterExchangeEnabled ? 1 : 0);
             RebuildGrid(alreadyCleared: true);
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
@@ -661,14 +713,14 @@ namespace Sealingwax.Prototype
         internal void EnsureSurfaceGrid()
         {
             if (surfaceGridCurrent || Count == 0) return;
-            solver.SetBuffer(fillGrid, "_Predicted", Positions);
+            solver.SetBuffer(fillGrid, ShaderId.Predicted, Positions);
             try
             {
                 RebuildGrid();
             }
             finally
             {
-                solver.SetBuffer(fillGrid, "_Predicted", predicted);
+                solver.SetBuffer(fillGrid, ShaderId.Predicted, predicted);
             }
             surfaceGridCurrent = true;
         }
@@ -677,7 +729,7 @@ namespace Sealingwax.Prototype
         {
             if (!alreadyCleared && previousGridCount > 0)
             {
-                solver.SetInt("_PreviousGridCount", previousGridCount);
+                solver.SetInt(ShaderId.PreviousGridCount, previousGridCount);
                 solver.Dispatch(clearGrid, previousGridGroups, 1, 1);
             }
             solver.Dispatch(fillGrid, particleGroups, 1, 1);

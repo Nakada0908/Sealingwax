@@ -30,6 +30,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterTransmissionDepthText = new();
         private readonly PanelText<float> glitterAuroraShiftText = new();
         private readonly PanelText<string> thinSheetStockText = new();
+        private readonly PanelText<(int bead, int paletteIndex)>[] beadColorButtonText =
+            new PanelText<(int bead, int paletteIndex)>[WaxBeadMelting.BeadsPerBatch];
         private readonly PanelText<(decimal residue, decimal mixed)> mixedStockText = new();
         private readonly PanelText<decimal> sealMeltActionText = new();
         private readonly PanelText<decimal> sealMeltResultText = new();
@@ -261,8 +263,10 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
             {
-                string colorName = WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead));
-                if (DrawButton($"{bead + 1}:{colorName}▾"))
+                int paletteIndex = beadMelting.BeadPaletteIndex(bead);
+                beadColorButtonText[bead] ??= new();
+                if (DrawButton(beadColorButtonText[bead].Get((bead, paletteIndex),
+                    static v => $"{v.bead + 1}:{WaxParticleColor.PaletteName(v.paletteIndex)}▾")))
                 {
                     if (openBeadColorDropdown == bead)
                     {

@@ -139,9 +139,11 @@ namespace Sealingwax.Prototype
                     // v1 uses poured wax inside the head footprint as a proxy for pool membership.
                     // The spoon-active path is excluded above. Separated droplets can fall inside this radius.
                     if (thermal.y < 0.5f || local.sqrMagnitude > StampRadius * StampRadius) continue;
-                    if (local.sqrMagnitude < radius * radius && particle.y >= floor)
+                    bool inFormingDisk = local.sqrMagnitude < radius * radius && particle.y >= floor;
+                    float idealTop = 0f;
+                    if (inFormingDisk)
                     {
-                        float idealTop = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
+                        idealTop = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
                         if (particle.y - CollisionRadius <= idealTop)
                         {
                             int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
@@ -167,9 +169,8 @@ namespace Sealingwax.Prototype
                         liquid++;
                         continue;
                     }
-                    if (local.sqrMagnitude >= radius * radius || particle.y < floor) continue;
-                    float top = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
-                    if (particle.y + CollisionRadius <= top) retainedSolid++;
+                    if (!inFormingDisk) continue;
+                    if (particle.y + CollisionRadius <= idealTop) retainedSolid++;
                 }
                 // The scratch arrays also serve release-contact measurement. Invalidate any previous pose.
                 headContactPose = null;

@@ -273,8 +273,7 @@ namespace Sealingwax.Prototype
         {
             Furnace = furnace;
             // 電気炉の×0.70はゲート確率に1回だけ乗算する。粒子単位の発生率には二重適用しない。
-            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
-            SetBubbleEmissionRates(BubbleStirringRate * massRatio, BubblePouringRate * massRatio);
+            SetBubbleEmissionRates(BubbleStirringRate * particleMassRatio, BubblePouringRate * particleMassRatio);
             RefreshBubbleGate();
         }
 
@@ -331,10 +330,8 @@ namespace Sealingwax.Prototype
             }
             RimEmbossHeaterActive = active;
             if (solver == null) return;
-            float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
             solver.SetVector("_RimHeaterZone", new Vector4(active ? 1f : 0f, RimHeaterCenterX, RimHeaterInnerRadius, RimHeaterOuterRadius));
-            solver.SetVector("_RimHeaterParams", new Vector4(EmbossHeaterExchange, EmbossHeaterOverheatTemperature,
-                EmbossHeaterBoilBubbleRate * massRatio, RimHeaterElapsedSeconds));
+            UploadRimHeaterParams();
         }
 
         // 発生率の差し替え口。シェーダーでは TryEmitBubble の抽選だけが参照する。
@@ -356,16 +353,20 @@ namespace Sealingwax.Prototype
             RefreshBubbleGate();
         }
 
+        private void UploadRimHeaterParams()
+        {
+            solver.SetVector(ShaderId.RimHeaterParams, new Vector4(EmbossHeaterExchange, EmbossHeaterOverheatTemperature,
+                EmbossHeaterBoilBubbleRate * particleMassRatio, RimHeaterElapsedSeconds));
+        }
+
         private void StepBubbles()
         {
             if (RimEmbossHeaterActive)
             {
                 RimHeaterElapsedSeconds += StepSeconds;
-                float massRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
-                solver.SetVector("_RimHeaterParams", new Vector4(EmbossHeaterExchange, EmbossHeaterOverheatTemperature,
-                    EmbossHeaterBoilBubbleRate * massRatio, RimHeaterElapsedSeconds));
+                UploadRimHeaterParams();
             }
-            solver.SetInt("_BubbleStep", bubbleStep++);
+            solver.SetInt(ShaderId.BubbleStep, bubbleStep++);
             solver.Dispatch(updateBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
         }
 
@@ -423,7 +424,7 @@ namespace Sealingwax.Prototype
             }
             // 仮: 表示だけ0.2秒間隔の非同期読み戻し。運搬・脱出判定は固定ステップのGPUで行う。
             if (Count == 0 || Time.unscaledTime < nextBubbleReadbackTime) return;
-            nextBubbleReadbackTime = Time.unscaledTime + 0.2f;
+            nextBubbleReadbackTime = Time.unscaledTime + SummaryReadbackInterval;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 bubbleReadbackVersion = stateVersion;

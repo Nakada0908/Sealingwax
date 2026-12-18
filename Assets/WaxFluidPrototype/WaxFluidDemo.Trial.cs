@@ -111,12 +111,7 @@ namespace Sealingwax.Prototype
                     cutImprintPatternDepth = fluid.ActiveStampHead != null
                         ? fluid.ActiveStampHead.MaximumDepth
                         : cutImprintHeightfield != null ? WaxStampHeightfield.MaximumDepth(cutImprintHeightfield) : 0f;
-                    cutImprintPatternName = fluid.StampMode switch
-                    {
-                        WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
-                        WaxStampMode.SnowflakeTest => "雪の結晶テスト",
-                        _ => null
-                    };
+                    cutImprintPatternName = ActiveStampPatternName;
                     if (fluid.ClosedGrooveEnds) MeasureTrappedAirNow();
                 }
                 pressed = false;
@@ -172,12 +167,22 @@ namespace Sealingwax.Prototype
         private WaxStampHead snowflakeHead;
         private WaxStampHead generatedSnowflakeHead;
 
-        private string StampPatternName => fluid.StampMode switch
+        private string ActiveStampPatternName => fluid.StampMode switch
+        {
+            WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
+            WaxStampMode.SnowflakeTest => "雪の結晶テスト",
+            _ => null
+        };
+
+        private static string FormatStampPatternName(WaxStampMode mode, string displayName) => mode switch
         {
             WaxStampMode.SnowflakeTest => "雪の結晶テスト",
-            WaxStampMode.Product => $"{fluid.ActiveStampHead.DisplayName}（製品）",
+            WaxStampMode.Product => $"{displayName}（製品）",
             _ => "直溝"
         };
+
+        private string StampPatternName => FormatStampPatternName(
+            fluid.StampMode, fluid.StampMode == WaxStampMode.Product ? fluid.ActiveStampHead.DisplayName : null);
 
         private void TogglePatternStamp()
         {
