@@ -290,9 +290,7 @@ namespace Sealingwax.Prototype
                 Debug.Log($"[95 局所充填] 押し切り直後、柄円内、0°=+X、角度は+Z方向。蝋量は粒子位置、成形深さは押印平面からの描画上面高（柄の目標深さ>0.05 mm の点）。\n{string.Join("\n", localFill)}");
                 Require(shiftedNegativeXWax < centralNegativeXWax * 0.6f,
                     $"[{Tag}] ずらし試行の−X側で蝋量の減少を再現できません。");
-                // A 10 mm-radius sector covers ~39.27 mm². The recorded 120.66 vs
-                // 40.08 mm³ implies 3.07 vs 1.02 mm of average available height;
-                // 0.10 mm is well above R16 depth quantization and capture noise.
+                // The 0.10 mm difference is above R16 depth quantization and capture noise.
                 // The means here count unformed (missing) samples as depth 0: a point
                 // the wax never reached forms nothing, so a measured-only mean hides
                 // exactly the shortage this assertion exists to catch (the shifted

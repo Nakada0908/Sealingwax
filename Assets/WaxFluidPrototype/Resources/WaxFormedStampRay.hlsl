@@ -66,9 +66,9 @@ float FirstFormedHit(float3 origin, float3 direction, float entry, float exit)
     if (speed.x < 1e-8) next.x = Miss;
     if (speed.y < 1e-8) next.y = Miss;
 
-    // The longest projected path crosses at most 2 * sqrt(2) * 10 mm / pitch cells.
+    // The longest projected path crosses at most sqrt(2) * FormedDiameter / FormedPitch cells.
     [loop]
-    for (int cell = 0; cell < 600 && entry < exit; cell++)
+    for (int cell = 0; cell < 768 && entry < exit; cell++)
     {
         float boundary = min(next.x, next.y);
         float end = min(exit, boundary);

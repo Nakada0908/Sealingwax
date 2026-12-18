@@ -7,7 +7,7 @@ namespace Sealingwax.Prototype
     {
         internal const int Size = WaxStampHeightfield.Size;
         internal const float Diameter = WaxStampHeightfield.Diameter;
-        internal const float ProtectedRadius = 9.5f;
+        internal const float ProtectedRadius = WaxStampHeightfield.Radius;
         internal const float DepthRange = WaxStampHeightfield.DepthRange;
         internal const float Depth = 0.60f;
 

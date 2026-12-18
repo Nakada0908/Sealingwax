@@ -175,7 +175,6 @@ namespace Sealingwax.Prototype
             const int size = WaxStampHeightfield.Size;
             const float roundingTolerance = 2f * WaxStampHeightfield.DepthUnit;
             int samples = 0, negative = 0, deeplyNegative = 0, overRange = 0, missing = 0;
-            bool reliefOutsideFormingDisk = false;
             var marks = result.Marks = new byte[size * size];
             for (int z = 0; z < size; z++)
             for (int x = 0; x < size; x++)
@@ -208,9 +207,6 @@ namespace Sealingwax.Prototype
                         if (inner && depth < -LandTolerance) deeplyNegative++;
                         marks[index] |= 1;
                     }
-                    if (depth > LandTolerance
-                        && point.sqrMagnitude >= WaxStampHeightfield.FormingRadius * WaxStampHeightfield.FormingRadius)
-                        reliefOutsideFormingDisk = true;
                     if (depth > maxDepth + WaxStampHeightfield.DepthUnit)
                     {
                         if (inner) overRange++;
@@ -224,8 +220,6 @@ namespace Sealingwax.Prototype
             Warn(negative, deeplyNegative > 0.03f * samples, "基準面より下（赤）");
             Warn(overRange, overRange > 0.03f * samples, "深さ 2 mm 超（黄）");
             Warn(missing, missing > 0.015f * samples, "円内のレイ未ヒット（紫）");
-            if (reliefOutsideFormingDisk) result.Warn("半径 10 mm を越える凹部は、蝋量による確実な転写の対象領域外です。");
-
             void Warn(int count, bool invalid, string message)
             {
                 if (count == 0) return;

@@ -16,7 +16,7 @@ namespace Sealingwax.Prototype
         internal const float DepthRange = 2f;
         internal const float Pitch = Diameter / Size;
         internal const float DepthUnit = DepthRange / ushort.MaxValue;
-        internal const float FormingRadius = 10f;
+        internal const float FormingRadius = Radius;
 
         internal static Vector2 TexelCenter(int x, int z)
             => new Vector2(x + 0.5f - Size * 0.5f, z + 0.5f - Size * 0.5f) * Pitch;
