@@ -68,6 +68,8 @@ INITIAL = number(THERMAL, "InitialWaxTemperature")
 LIMIT = number(THERMAL, "DefaultTemperatureLimit")
 LEGACY_AIR = number(THERMAL, "LegacyAirExchange")
 SPOON_EXCHANGE = number(THERMAL, "SpoonExchange")
+SPOON_HEATING = number(THERMAL, "DefaultSpoonHeatingExchange")
+SPOON_COOLING = number(THERMAL, "SpoonCoolingExchange")
 FLOOR = number(THERMAL, "MinimumViscosity")
 CAP = number(THERMAL, "MaximumViscosity")
 REFERENCE_TEMPERATURE = number(THERMAL, "ReferenceTemperature")
@@ -171,6 +173,27 @@ def check_spoon_heating(melting):
               and np.allclose(warm, old_warm[0]) and np.allclose(cool, old_cool))
     print(f"05-1 spoon heating: {'PASS' if passed else 'FAIL'} at gaps {gaps} mm, "
           f"hot spoon (3 s) {old_warm} → {warm} °C, cold spoon (0.5 s) {cool} °C")
+    return passed
+
+
+def check_spoon_heat_cycle(solid):
+    # Mirror WaxBeadMelting.Step: the level spoon heats, then cools after leaving the furnace.
+    heated = LIMIT + (AMBIENT - LIMIT) * np.exp(-SPOON_HEATING * 15.)
+    stopped = AMBIENT + (heated - AMBIENT) * np.exp(-SPOON_COOLING * 5.)
+    gaps = np.array([0., 2 * CONTACT])
+    wax = np.full(2, heated)
+    freeze = np.full(2, np.nan)
+    for step in range(1, int(30 / STEP) + 1):
+        spoon = AMBIENT + (heated - AMBIENT) * np.exp(-SPOON_COOLING * step * STEP)
+        wax = spoon_exchange(wax, spoon, gaps, STEP)
+        freeze[np.isnan(freeze) & (wax <= solid)] = step * STEP
+    passed = (SPOON_HEATING == 0.6 and SPOON_COOLING == 0.2
+              and AMBIENT < stopped < heated < LIMIT
+              and np.isclose((stopped - AMBIENT) / (heated - AMBIENT), np.exp(-1))
+              and np.isfinite(freeze).all() and freeze[0] < freeze[1])
+    print(f"113 spoon heat cycle: {'PASS' if passed else 'FAIL'} "
+          f"15 s heat {heated:.2f} °C → 5 s away {stopped:.2f} °C; "
+          f"wall/core reach {solid:g} °C at {freeze[0]:.2f}/{freeze[1]:.2f} s")
     return passed
 
 
@@ -1045,6 +1068,7 @@ def main():
         raise ValueError(f"Missing waxes or test cases: {waxes.keys() ^ expected.keys()}")
     bubble_pass &= check_bubble_gate_and_heater(waxes)
     spoon_pass = check_spoon_pose()
+    spoon_pass &= check_spoon_heat_cycle(waxes["Tenacious"].solid)
     spoon_pass &= check_spoon_wall_adhesion(waxes["Tenacious"], (LIMIT * SPOON_EXCHANGE + AMBIENT * LEGACY_AIR) / (SPOON_EXCHANGE + LEGACY_AIR))
     flow_pass = check_fresh_floor(waxes["Tenacious"])
     all_land_liquid = all_merge = True

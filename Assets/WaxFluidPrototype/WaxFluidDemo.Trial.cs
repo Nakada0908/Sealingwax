@@ -289,6 +289,8 @@ namespace Sealingwax.Prototype
             }
             if (meltingMode)
             {
+                fluid.ReadPouredCount();
+                RecordFirstPour();
                 fluid.CapturePouredWax();
             }
             meltingMode = useMelting;
@@ -323,9 +325,27 @@ namespace Sealingwax.Prototype
             spoonTiltDegrees = Mathf.Clamp(spoonTiltDegrees + tiltChange, 0f, MaxSpoonTiltDegrees);
             pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
             spoonOffsetZ = Mathf.Clamp(spoonOffsetZ + offsetZChange, -MaxSpoonOffsetZ, MaxSpoonOffsetZ);
+            if (!SpoonOverFurnace) StopSpoonHeating();
             fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
             UpdateTrialPresentation();
             ResetMeasurements();
+        }
+
+        private bool SpoonOverFurnace => meltingMode && spoonTiltDegrees == 0f
+            && pourOffset == 0f && spoonOffsetZ == 0f;
+
+        private void StopSpoonHeating()
+        {
+            if (!beadMelting.Heating) return;
+            beadMelting.Heating = false;
+            if (!firstPourAt.HasValue) spoonHeatingStoppedAt = simulatedTime;
+        }
+
+        private void RecordFirstPour()
+        {
+            if (firstPourAt.HasValue || fluid.PouredCount <= 0) return;
+            firstPourAt = simulatedTime;
+            spoonTemperatureAtFirstPour = beadMelting.SpoonTemperature;
         }
 
         private void StartReheating(int side)
@@ -384,6 +404,14 @@ namespace Sealingwax.Prototype
             }
             escapePit = pouredPit;
             beadMelting.Reset();
+            // Keep the first-pour measurement with captured wax through the stamping phase.
+            if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState
+                || fluid.IsSolidificationTrial || fluid.IsTrappedAirTrial)
+            {
+                spoonHeatingStoppedAt = null;
+                firstPourAt = null;
+                spoonTemperatureAtFirstPour = null;
+            }
             stirring = false;
             stirringSpeed = DefaultStirringSpeed;
             manualStirring = false;

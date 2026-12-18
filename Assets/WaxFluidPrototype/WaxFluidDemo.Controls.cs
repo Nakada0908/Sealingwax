@@ -187,10 +187,16 @@ namespace Sealingwax.Prototype
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
-            GUI.enabled = previousEnabled && beadMelting.HasBatch;
+            GUI.enabled = previousEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
             if (DrawButton(beadMelting.Heating ? "加熱を止める" : "加熱する"))
             {
-                beadMelting.Heating = !beadMelting.Heating;
+                if (beadMelting.Heating)
+                    StopSpoonHeating();
+                else
+                {
+                    beadMelting.Heating = true;
+                    if (!firstPourAt.HasValue) spoonHeatingStoppedAt = null;
+                }
                 ResetMeasurements();
             }
             GUI.enabled = previousEnabled;
