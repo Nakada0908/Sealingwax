@@ -134,6 +134,7 @@ namespace Sealingwax.Prototype
             private readonly int applyOutlineKernel;
             private readonly int measureRimHeightKernel;
             private readonly int applyRimHeightKernel;
+            private readonly int roundOuterProfileKernel;
             private readonly int carveBubblePitsKernel;
             private ComputeBuffer positions;
             private ComputeBuffer colorUnits;
@@ -255,6 +256,7 @@ namespace Sealingwax.Prototype
                 applyOutlineKernel = compute.FindKernel("ApplyOutlineWarp");
                 measureRimHeightKernel = compute.FindKernel("MeasureRimHeights");
                 applyRimHeightKernel = compute.FindKernel("ApplyRimHeightWarp");
+                roundOuterProfileKernel = compute.FindKernel("RoundOuterProfile");
                 carveBubblePitsKernel = compute.FindKernel("CarveBubblePits");
                 SetBubbles(fluid.Bubbles, WaxFluidSimulation.BubbleCapacity);
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
@@ -579,6 +581,19 @@ namespace Sealingwax.Prototype
                 internal float DensityThreshold;
             }
 
+            private sealed class OuterProfileData
+            {
+                internal ComputeShader Compute;
+                internal int Kernel;
+                internal BufferHandle Grid;
+                internal BufferHandle DispatchArgs;
+                internal BufferHandle EdgeDistances;
+                internal TextureHandle Source;
+                internal TextureHandle Destination;
+                internal float CenterX;
+                internal float Threshold;
+            }
+
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 BufferHandle grid;
@@ -784,11 +799,19 @@ namespace Sealingwax.Prototype
 
                 if (FormedStamp != null)
                 {
+                    TextureHandle profileScratch = volume;
                     var destination = graph.CreateTexture(VolumeDesc("Wax product stamp density", VolumeFormat, FilterMode.Bilinear));
                     var colorDestination = graph.CreateTexture(VolumeDesc("Wax product stamp color", VolumeFormat, FilterMode.Bilinear));
                     AddFormedStampPass(graph, grid, volume, destination, colorVolume, colorDestination, FormedStamp);
                     volume = destination;
                     colorVolume = colorDestination;
+                    if (roundRim && PressedRimPolish > 0f)
+                    {
+                        // Forming can rescale the outer shoulder after the usual rim blur.
+                        // Reuse its former input as the output; no additional volume is allocated.
+                        AddOuterProfilePass(graph, grid, dispatch, edgeDistances, volume, profileScratch);
+                        volume = profileScratch;
+                    }
                 }
                 if (bubbles != null && bubbleCapacity > 0)
                 {
@@ -1145,6 +1168,40 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.WaxDensityVolume, rim.Destination);
                     cmd.SetComputeTextureParam(shader, rim.ApplyKernel, Id.WaxColorVolume, rim.ColorDestination);
                     cmd.DispatchCompute(shader, rim.ApplyKernel, (GraphicsBuffer)rim.DispatchArgs, 0);
+                });
+            }
+
+            private void AddOuterProfilePass(RenderGraph graph, BufferHandle grid, BufferHandle dispatch,
+                BufferHandle edgeDistances, TextureHandle source, TextureHandle destination)
+            {
+                using var builder = graph.AddComputePass<OuterProfileData>("Wax density: round outer profile", out var data);
+                data.Compute = compute;
+                data.Kernel = roundOuterProfileKernel;
+                data.Grid = grid;
+                data.DispatchArgs = dispatch;
+                data.EdgeDistances = edgeDistances;
+                data.Source = source;
+                data.Destination = destination;
+                data.CenterX = PressedSurface.x;
+                data.Threshold = densityThreshold;
+                builder.UseBuffer(grid, AccessFlags.Read);
+                builder.UseBuffer(dispatch, AccessFlags.Read);
+                builder.UseBuffer(edgeDistances, AccessFlags.Read);
+                builder.UseTexture(source, AccessFlags.Read);
+                builder.UseTexture(destination, AccessFlags.WriteAll);
+                builder.SetRenderFunc(static (OuterProfileData profile, ComputeGraphContext context) =>
+                {
+                    var cmd = context.cmd;
+                    var shader = profile.Compute;
+                    cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
+                    cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, profile.CenterX);
+                    cmd.SetComputeFloatParam(shader, Id.DensityThreshold, profile.Threshold);
+                    cmd.SetComputeFloatParam(shader, Id.StampRadius, WaxFluidSimulation.StampRadius);
+                    cmd.SetComputeBufferParam(shader, profile.Kernel, Id.WaxGrid, (GraphicsBuffer)profile.Grid);
+                    cmd.SetComputeBufferParam(shader, profile.Kernel, Id.WaxEdgeDistances, (GraphicsBuffer)profile.EdgeDistances);
+                    cmd.SetComputeTextureParam(shader, profile.Kernel, Id.BlurInput, profile.Source);
+                    cmd.SetComputeTextureParam(shader, profile.Kernel, Id.WaxDensityVolume, profile.Destination);
+                    cmd.DispatchCompute(shader, profile.Kernel, (GraphicsBuffer)profile.DispatchArgs, 0);
                 });
             }
 
