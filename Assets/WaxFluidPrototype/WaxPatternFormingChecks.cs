@@ -153,8 +153,8 @@ namespace Sealingwax.Prototype
                     {
                         stageCaptures = CreateDensityStageCaptures();
                         density.SetDensityStageCaptures(stageCaptures);
-                        density.EnableDensityVolumeCapture();
                     }
+                    density.EnableDensityVolumeCapture();
                     var depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int size);
                     density.DisableDensityVolumeCapture();
                     density.SetDensityStageCaptures(null);
@@ -165,32 +165,42 @@ namespace Sealingwax.Prototype
                         Debug.Log($"[{Tag}] {trial} 径方向プロファイル 上面高さ(mm) {FormatRadialProfile(depth, size)}");
                         Debug.Log(WaxRimTipMeasurement.Measure(depth, size, ViewHalfHeight, CameraY,
                             density.CapturedVoxelSize));
-                        var volume = density.CapturedDensityVolume;
-                        if (volume == null || volume.dimension != TextureDimension.Tex3D)
+                    }
+                    var volume = density.CapturedDensityVolume;
+                    if (volume == null || volume.dimension != TextureDimension.Tex3D)
+                    {
+                        if (sufficient)
                             Debug.Log(WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームが見つかりません。"));
-                        else
+                        Debug.Log(WaxRimGrainMeasurement.Missing(trial, fluid.Count, "密度ボリュームが見つかりません。"));
+                    }
+                    else
+                    {
+                        // A plain 3D readback contains only the first slice on PC.
+                        int sliceSize = volume.width * volume.height;
+                        using var volumeData = new NativeArray<Vector4>(sliceSize * volume.volumeDepth, Allocator.Temp);
+                        bool readbackError = false;
+                        for (int z = 0; z < volume.volumeDepth && !readbackError; z++)
                         {
-                            // The plain readback request returns only the first slice of a
-                            // 3D texture (128x96 = 12288 of 1572864 elements on PC), so read
-                            // the volume back slice by slice and reassemble it.
-                            int sliceSize = volume.width * volume.height;
-                            var volumeData = new NativeArray<Vector4>(sliceSize * volume.volumeDepth, Allocator.Temp);
-                            bool readbackError = false;
-                            for (int z = 0; z < volume.volumeDepth && !readbackError; z++)
-                            {
-                                var sliceReadback = AsyncGPUReadback.Request(volume, 0, 0, volume.width,
-                                    0, volume.height, z, 1, GraphicsFormat.R32G32B32A32_SFloat);
-                                sliceReadback.WaitForCompletion();
-                                if (sliceReadback.hasError) { readbackError = true; break; }
-                                sliceReadback.GetData<Vector4>().CopyTo(volumeData.GetSubArray(z * sliceSize, sliceSize));
-                            }
+                            var sliceReadback = AsyncGPUReadback.Request(volume, 0, 0, volume.width,
+                                0, volume.height, z, 1, GraphicsFormat.R32G32B32A32_SFloat);
+                            sliceReadback.WaitForCompletion();
+                            if (sliceReadback.hasError) { readbackError = true; break; }
+                            sliceReadback.GetData<Vector4>().CopyTo(volumeData.GetSubArray(z * sliceSize, sliceSize));
+                        }
+                        if (sufficient)
                             Debug.Log(readbackError
                                 ? WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームを読み取れません。")
                                 : WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight,
                                     volumeData, volume.width, volume.height, volume.volumeDepth,
                                     density.CapturedGridData, density.DensityThreshold));
-                            volumeData.Dispose();
-                        }
+                        Debug.Log(readbackError
+                            ? WaxRimGrainMeasurement.Missing(trial, fluid.Count, "密度ボリュームを読み取れません。")
+                            : WaxRimGrainMeasurement.Measure(trial, fluid.Count, depth, size, ViewHalfHeight,
+                                volumeData, volume.width, volume.height, volume.volumeDepth,
+                                density.CapturedGridData, density.DensityThreshold));
+                    }
+                    if (sufficient)
+                    {
                         Debug.Log(MeasureDensityStages(depth, size, density, stageCaptures));
                         foreach (var capture in stageCaptures) capture.Release();
                         stageCaptures = null;
