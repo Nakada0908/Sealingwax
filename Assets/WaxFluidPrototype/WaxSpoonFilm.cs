@@ -21,9 +21,8 @@ namespace Sealingwax.Prototype
     // One completed pour makes one spoon-sized sheet, independently of the fluid particles.
     internal sealed class WaxSpoonFilm
     {
-        // 仮置き: 実物での固まり方を見て調整する等級閾値。ここだけを変更する。
-        internal const float NormalGradeDelaySeconds = 5f;
-        internal const float NormalGradeMaximumSpoonCelsius = 85f;
+        // 仮置き: 実物での固まり方を見て調整する、凝固点からの等級判定の余裕 (℃)。ここだけを変更する。
+        internal const float NormalGradeSolidificationMarginCelsius = 5f;
 
         internal readonly WaxSpoonFilmColor[] Colors;
         internal readonly int MarbleSeed;
@@ -45,7 +44,7 @@ namespace Sealingwax.Prototype
             FluorineSpoon = fluorineSpoon;
         }
 
-        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, int pouredCount,
+        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, WaxKind kind, int pouredCount,
             float? heatingStoppedAt, float? firstPourAt, float? spoonTemperatureAtFirstPour,
             int marbleSeed, DateTime createdAtUtc, bool fluorineSpoon)
         {
@@ -69,8 +68,10 @@ namespace Sealingwax.Prototype
                     color.Value / (float)WaxBeadMelting.BeadsPerBatch);
 
             float delay = firstPourAt.Value - heatingStoppedAt.Value;
-            WaxSpoonFilmGrade grade = delay >= NormalGradeDelaySeconds
-                && spoonTemperatureAtFirstPour.Value <= NormalGradeMaximumSpoonCelsius
+            float normalGradeTemperature = WaxThermalModel.SolidificationTemperature(kind)
+                + NormalGradeSolidificationMarginCelsius;
+            // 初回注ぎ時の温度で、加熱停止後に凝固点近くまで冷えたかを判定する。
+            WaxSpoonFilmGrade grade = spoonTemperatureAtFirstPour.Value < normalGradeTemperature
                 ? WaxSpoonFilmGrade.Normal : WaxSpoonFilmGrade.Thin;
             return new WaxSpoonFilm(colors, marbleSeed, grade, createdAtUtc,
                 spoonTemperatureAtFirstPour.Value, delay, fluorineSpoon);
