@@ -263,12 +263,12 @@ namespace Sealingwax.Prototype
                     localFill.Add(report.text);
                     if (pileOffset == 0f)
                     {
-                        centralNegativeXDepth = report.meanDepth[4];
+                        centralNegativeXDepth = report.meanDepthCoverage[4];
                         centralNegativeXWax = report.waxVolume[4];
                     }
                     else
                     {
-                        shiftedNegativeXDepth = report.meanDepth[4];
+                        shiftedNegativeXDepth = report.meanDepthCoverage[4];
                         shiftedNegativeXWax = report.waxVolume[4];
                     }
                 }
@@ -278,9 +278,13 @@ namespace Sealingwax.Prototype
                 // A 10 mm-radius sector covers ~39.27 mm². The recorded 120.66 vs
                 // 40.08 mm³ implies 3.07 vs 1.02 mm of average available height;
                 // 0.10 mm is well above R16 depth quantization and capture noise.
+                // The means here count unformed (missing) samples as depth 0: a point
+                // the wax never reached forms nothing, so a measured-only mean hides
+                // exactly the shortage this assertion exists to catch (the shifted
+                // sector's shortfall shows up as missing samples, not shallower ones).
                 Require(float.IsFinite(centralNegativeXDepth) && float.IsFinite(shiftedNegativeXDepth)
                     && centralNegativeXDepth - shiftedNegativeXDepth >= 0.10f,
-                    $"[{Tag}] 局所充填の成形深さ差が 0.10 mm 未満です。中央={centralNegativeXDepth:F3} mm ずらし={shiftedNegativeXDepth:F3} mm");
+                    $"[{Tag}] 局所充填の成形深さ差が 0.10 mm 未満です（欠測は深さ0換算）。中央={centralNegativeXDepth:F3} mm ずらし={shiftedNegativeXDepth:F3} mm");
                 Require(enough.displayed, $"[{Tag}] 十分な蝋で形成した形状が離型後に表示されません。");
                 Require(enough.continuity >= 0.95f && enough.p95 <= 0.10f, $"[{Tag}] 十分試行の転写が目安を下回りました。");
                 Require(shortage.rejected, $"[{Tag}] 蝋が不足した場合は成形しません。");
@@ -297,7 +301,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static (string text, float[] meanDepth, float[] waxVolume) FormatLocalFill(string trial, float height, WaxPatternFormingResult? result,
+        private static (string text, float[] meanDepthCoverage, float[] waxVolume) FormatLocalFill(string trial, float height, WaxPatternFormingResult? result,
             Vector4[] positions, float particleVolume, Texture2D heightfield, NativeArray<Vector2> depth, int size)
         {
             var particleCounts = new int[LocalSectors];
@@ -306,6 +310,7 @@ namespace Sealingwax.Prototype
             var samples = new int[LocalSectors];
             var missing = new int[LocalSectors];
             var meanDepth = new float[LocalSectors];
+            var meanDepthCoverage = new float[LocalSectors];
             var waxVolume = new float[LocalSectors];
             float radiusSquared = WaxStampHeightfield.FormingRadius * WaxStampHeightfield.FormingRadius;
             foreach (Vector4 particle in positions)
@@ -344,17 +349,22 @@ namespace Sealingwax.Prototype
             for (int sector = 0; sector < LocalSectors; sector++)
             {
                 meanDepth[sector] = samples[sector] > 0 ? (float)(reliefSums[sector] / samples[sector]) : float.NaN;
+                int coverageSamples = samples[sector] + missing[sector];
+                meanDepthCoverage[sector] = coverageSamples > 0 ? (float)(reliefSums[sector] / coverageSamples) : float.NaN;
                 waxVolume[sector] = particleCounts[sector] * particleVolume;
                 string average = samples[sector] > 0
                     ? (reliefSums[sector] / samples[sector]).ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                    : "-";
+                string coverageAverage = coverageSamples > 0
+                    ? meanDepthCoverage[sector].ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                     : "-";
                 string maximum = samples[sector] > 0
                     ? reliefMax[sector].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "-";
                 report.AppendLine();
                 report.Append(FormattableString.Invariant(
-                    $"  セクター{sector} ({sector * 45}°±22.5°): 蝋量={particleCounts[sector] * particleVolume:F2} mm³ 粒子={particleCounts[sector]} 成形深さ平均={average} mm 最大={maximum} mm 深さ標本={samples[sector]} 欠測={missing[sector]}"));
+                    $"  セクター{sector} ({sector * 45}°±22.5°): 蝋量={particleCounts[sector] * particleVolume:F2} mm³ 粒子={particleCounts[sector]} 成形深さ平均={average} mm 欠測0換算平均={coverageAverage} mm 最大={maximum} mm 深さ標本={samples[sector]} 欠測={missing[sector]}"));
             }
-            return (report.ToString(), meanDepth, waxVolume);
+            return (report.ToString(), meanDepthCoverage, waxVolume);
         }
 
         private static int LocalSector(Vector2 point)
