@@ -335,10 +335,8 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.MatteStamp, width > 0f ? stamp : Vector4.zero);
             }
 
-            internal void SetThinSheet(WaxThinSheetPlacement sheet)
+            internal void SetThinSheet(Vector4 shape, Vector4 color)
             {
-                Vector4 shape = sheet?.ShaderShape ?? Vector4.zero;
-                Vector4 color = sheet?.ShaderColor ?? Vector4.zero;
                 if (sheetState.HasValue && sheetState.Value.shape.Equals(shape) && sheetState.Value.color.Equals(color)) return;
                 sheetState = (shape, color);
                 properties.SetVector("_ThinSheet", shape);

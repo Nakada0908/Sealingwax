@@ -82,6 +82,10 @@ namespace Sealingwax.Prototype
         internal WaxPowderCoating? Powder { get; set; }
         internal WaxPenCoating? Pen { get; set; }
         internal WaxThinSheetPlacement ThinSheet { get; set; }
+        internal WaxSpoonFilmPlacement SpoonFilmSheet { get; set; }
+        internal bool HasPlacedSheet => ThinSheet != null || SpoonFilmSheet != null;
+        internal bool PlacedSheetReadyToPress => (ThinSheet == null || ThinSheet.ReadyToPress)
+            && (SpoonFilmSheet == null || SpoonFilmSheet.ReadyToPress);
         internal bool UseEdgePreservingBlur { get; set; } = true;
         internal float EdgePreservationStrength { get; set; } = DefaultEdgePreservationStrength;
         internal bool UseRimRounding { get; set; } = true;
@@ -280,7 +284,22 @@ namespace Sealingwax.Prototype
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
-            pass.SetThinSheet(showingCutParticles ? null : ThinSheet);
+            Vector4 sheetShape = Vector4.zero;
+            Vector4 sheetColor = Vector4.zero;
+            if (!showingCutParticles)
+            {
+                if (ThinSheet != null)
+                {
+                    sheetShape = ThinSheet.ShaderShape;
+                    sheetColor = ThinSheet.ShaderColor;
+                }
+                else if (SpoonFilmSheet != null)
+                {
+                    sheetShape = SpoonFilmSheet.ShaderShape;
+                    sheetColor = SpoonFilmSheet.ShaderColor;
+                }
+            }
+            pass.SetThinSheet(sheetShape, sheetColor);
             pass.SpoonFloor = spoonFloor;
             bool spoonActive = fluid.SpoonActive && !showingCutParticles;
             pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);

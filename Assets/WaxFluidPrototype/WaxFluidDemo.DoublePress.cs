@@ -70,6 +70,7 @@ namespace Sealingwax.Prototype
 
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;
+            densityRenderer.SpoonFilmSheet = null;
             secondPressHeight = target;
             InvalidateSurfaceDetails();
             stampTiltDegrees = tilt;

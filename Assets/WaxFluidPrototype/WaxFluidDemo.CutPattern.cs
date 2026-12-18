@@ -34,7 +34,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !pressed && !releasing && stampHeight >= RaisedStampHeight
-                && (densityRenderer.ThinSheet == null || pressBeganAt >= 0f);
+                && (!densityRenderer.HasPlacedSheet || pressBeganAt >= 0f);
             if (DrawButton("固まった蝋を切り出す")) CutWax();
             GUI.enabled = enabled;
             if (pressed || releasing) DrawLabel("冷やしてヘッドを上げると切り出せます。");

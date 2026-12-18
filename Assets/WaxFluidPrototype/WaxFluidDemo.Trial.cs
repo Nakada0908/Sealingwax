@@ -7,16 +7,30 @@ namespace Sealingwax.Prototype
     {
         private int? freeParticleCount;
 
-        private bool CanPlaceThinSheet => thinSheetKitUnlocked && !meltingMode && fluid.HasPouredInitialState
+        private bool CanPlaceSheetBase => !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive && cutResult == null && fluid.Count > 0
             && pressBeganAt < 0f && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0
-            && densityRenderer.Error == null && densityRenderer.ThinSheet == null && thinSheetStock.CountOf(thinSheetColorIndex) > 0;
+            && densityRenderer.Error == null && !densityRenderer.HasPlacedSheet;
+
+        private bool CanPlaceThinSheet => thinSheetKitUnlocked && CanPlaceSheetBase
+            && thinSheetStock.CountOf(thinSheetColorIndex) > 0;
+
+        private bool CanPlaceSpoonFilmSheet => CanPlaceSheetBase && spoonFilmStock.Count > 0;
 
         private void PlaceThinSheet()
         {
             float splitX = fluid.ReadPouredMidpointX();
             if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
             densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, splitX, thinSheetThickness, embossHeatingSeconds);
+            ShowSurfaceCoatings();
+        }
+
+        private void PlaceSpoonFilmSheet()
+        {
+            if (!CanPlaceSpoonFilmSheet) return;
+            float splitX = fluid.ReadPouredMidpointX();
+            if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
+            densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, splitX, thinSheetThickness, embossHeatingSeconds);
             ShowSurfaceCoatings();
         }
 
@@ -78,9 +92,8 @@ namespace Sealingwax.Prototype
 
         private void TogglePress()
         {
-            WaxThinSheetPlacement sheet = densityRenderer.ThinSheet;
-            if (!pressed && sheet != null && !sheet.ReadyToPress) return;
-            bool keepEmbossTiming = !pressed && sheet != null && pressBeganAt < 0f;
+            if (!pressed && !densityRenderer.PlacedSheetReadyToPress) return;
+            bool keepEmbossTiming = !pressed && densityRenderer.HasPlacedSheet && pressBeganAt < 0f;
             if (DoublePressActive)
             {
                 if (pressed)
@@ -415,6 +428,7 @@ namespace Sealingwax.Prototype
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;
+            densityRenderer.SpoonFilmSheet = null;
             ClearCutResult();
             imprintMeasurement = null;
             spoonPeelMessage = null;

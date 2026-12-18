@@ -53,7 +53,7 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && (densityRenderer.ThinSheet == null || densityRenderer.ThinSheet.ReadyToPress);
+            GUI.enabled = enabled && densityRenderer.PlacedSheetReadyToPress;
             if (DrawButton(pressed ? "Space ヘッドを上げる" : "Space ヘッドを押す")) TogglePress();
             GUI.enabled = enabled && pressed && fullPressAt >= 0f;
             if (DrawButton("下げたまま冷やす"))
@@ -354,46 +354,54 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("09-5 ペラペラとエンボスヒーター");
             DrawLabel($"注ぎの膜アイテム {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚");
+            bool enabled = GUI.enabled;
             if (!thinSheetKitUnlocked)
             {
-                DrawLabel("ペラペラとエンボスヒーターは未解放です。");
-                return;
+                DrawLabel("旧ペラペラキットは未解放です。");
             }
-
-            paletteTextBuilder.Clear();
-            paletteTextBuilder.Append($"ペラペラ在庫 {thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚（");
-            for (int i = 0; i < WaxParticleColor.PaletteCount; i++)
+            else
             {
-                if (i > 0) paletteTextBuilder.Append('／');
-                paletteTextBuilder.Append(WaxParticleColor.PaletteName(i));
-                paletteTextBuilder.Append(' ');
-                paletteTextBuilder.Append(thinSheetStock.CountOf(i));
-            }
-            paletteTextBuilder.Append('）');
-            DrawLabel(thinSheetStockText.Get(paletteTextBuilder.ToString(), static text => text), wrappedLabelStyle);
-            const int buttonsPerRow = 3;
-            int selectedSheetColor = WaxParticleColor.ClampPaletteIndex(thinSheetColorIndex);
-            for (int rowStart = 0; rowStart < WaxParticleColor.PaletteCount; rowStart += buttonsPerRow)
-            {
-                GUILayout.BeginHorizontal();
-                int rowEnd = Mathf.Min(rowStart + buttonsPerRow, WaxParticleColor.PaletteCount);
-                for (int i = rowStart; i < rowEnd; i++)
+                paletteTextBuilder.Clear();
+                paletteTextBuilder.Append($"ペラペラ在庫 {thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚（");
+                for (int i = 0; i < WaxParticleColor.PaletteCount; i++)
                 {
-                    string name = WaxParticleColor.PaletteName(i);
-                    if (DrawButton(selectedSheetColor == i ? $"{name}（選択中）" : name)) thinSheetColorIndex = i;
+                    if (i > 0) paletteTextBuilder.Append('／');
+                    paletteTextBuilder.Append(WaxParticleColor.PaletteName(i));
+                    paletteTextBuilder.Append(' ');
+                    paletteTextBuilder.Append(thinSheetStock.CountOf(i));
                 }
-                GUILayout.EndHorizontal();
+                paletteTextBuilder.Append('）');
+                DrawLabel(thinSheetStockText.Get(paletteTextBuilder.ToString(), static text => text), wrappedLabelStyle);
+                const int buttonsPerRow = 3;
+                int selectedSheetColor = WaxParticleColor.ClampPaletteIndex(thinSheetColorIndex);
+                for (int rowStart = 0; rowStart < WaxParticleColor.PaletteCount; rowStart += buttonsPerRow)
+                {
+                    GUILayout.BeginHorizontal();
+                    int rowEnd = Mathf.Min(rowStart + buttonsPerRow, WaxParticleColor.PaletteCount);
+                    for (int i = rowStart; i < rowEnd; i++)
+                    {
+                        string name = WaxParticleColor.PaletteName(i);
+                        if (DrawButton(selectedSheetColor == i ? $"{name}（選択中）" : name)) thinSheetColorIndex = i;
+                    }
+                    GUILayout.EndHorizontal();
+                }
+                thinSheetBeads = Mathf.RoundToInt(DrawTuningSlider(thinSheetBeadsText.Get(thinSheetBeads,
+                    static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
+                GUI.enabled = enabled && thinSheetStock.CanMake(thinSheetBeads);
+                if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads);
+                GUI.enabled = enabled && CanPlaceThinSheet;
+                if (DrawButton("下地の右半分にペラペラを載せる")) PlaceThinSheet();
             }
-            thinSheetBeads = Mathf.RoundToInt(DrawTuningSlider(thinSheetBeadsText.Get(thinSheetBeads,
-                static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
-            bool enabled = GUI.enabled;
-            GUI.enabled = enabled && thinSheetStock.CanMake(thinSheetBeads);
-            if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads);
-            GUI.enabled = enabled && CanPlaceThinSheet;
-            if (DrawButton("下地の右半分にペラペラを載せる")) PlaceThinSheet();
+            GUI.enabled = enabled && CanPlaceSpoonFilmSheet;
+            if (DrawButton("注ぎの膜シートを下地の右半分に載せる")) PlaceSpoonFilmSheet();
             WaxThinSheetPlacement sheet = densityRenderer.ThinSheet;
-            GUI.enabled = enabled && sheet != null && !sheet.IsHeating && !sheet.ReadyToPress;
-            if (DrawButton("エンボスヒーターで照射する") && sheet?.TryStartHeating(fluid) == true)
+            WaxSpoonFilmPlacement filmSheet = densityRenderer.SpoonFilmSheet;
+            bool isHeating = sheet?.IsHeating ?? filmSheet?.IsHeating ?? false;
+            bool readyToPress = sheet?.ReadyToPress ?? filmSheet?.ReadyToPress ?? false;
+            float elapsedSeconds = sheet?.ElapsedSeconds ?? filmSheet?.ElapsedSeconds ?? 0f;
+            GUI.enabled = enabled && densityRenderer.HasPlacedSheet && !isHeating && !readyToPress;
+            if (DrawButton("エンボスヒーターで照射する")
+                && (sheet?.TryStartHeating(fluid) ?? filmSheet?.TryStartHeating(fluid)) == true)
             {
                 InvalidateSurfaceDetails();
                 paused = false;
@@ -401,10 +409,11 @@ namespace Sealingwax.Prototype
                 ShowSurfaceCoatings();
             }
             GUI.enabled = enabled;
-            if (sheet != null)
+            if (densityRenderer.HasPlacedSheet)
             {
-                DrawLabel(sheet.ReadyToPress ? "照射完了。Space で押印できます。"
-                    : sheet.IsHeating ? embossElapsedText.Get(RoundDisplayTime(sheet.ElapsedSeconds), static v => $"照射中 {v:F1}秒")
+                DrawLabel(readyToPress ? "照射完了。Space で押印できます。"
+                    : isHeating ? embossElapsedText.Get(RoundDisplayTime(elapsedSeconds), static v => $"照射中 {v:F1}秒")
+                    : filmSheet != null ? "注ぎの膜シートを載せました。エンボスヒーターで温めてから押印します。"
                     : "ペラペラを載せました。エンボスヒーターで温めてから押印します。");
             }
             else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
@@ -413,7 +422,7 @@ namespace Sealingwax.Prototype
 
         private bool CanUseRimEmbossHeater => thinSheetKitUnlocked && !meltingMode && pressed && fullPressAt >= 0f
             && !releasing && !DoublePressActive && !ShowingCutBuffers && fluid.ReheatSide == 0
-            && densityRenderer.ThinSheet == null && fluid.Count > 0;
+            && !densityRenderer.HasPlacedSheet && fluid.Count > 0;
 
         private void DrawEmbossHeaterControls()
         {
@@ -669,7 +678,7 @@ namespace Sealingwax.Prototype
         private void DrawReheatButtons()
         {
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && densityRenderer.ThinSheet == null;
+            GUI.enabled = enabled && !densityRenderer.HasPlacedSheet;
             GUILayout.BeginHorizontal();
             if (DrawButton(fluid.ReheatSide < 0 ? "左半分を加熱中" : "左半分を温める")) StartReheating(-1);
             if (DrawButton(fluid.ReheatSide > 0 ? "右半分を加熱中" : "右半分を温める")) StartReheating(1);
