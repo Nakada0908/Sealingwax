@@ -118,6 +118,9 @@ namespace Sealingwax.Prototype
             var localHeight = new float[size * size];
             float footprint = ParticleSpacing * 0.75f;
             float footprintSquared = footprint * footprint;
+            // Only part of each contacting particle fills the stamped relief locally;
+            // the rest stays in the surrounding wax. Sparse columns should not reach full depth alone.
+            const float localFillEfficiency = 0.65f;
             float texelArea = WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch;
             if (Count > 0)
             {
@@ -151,7 +154,7 @@ namespace Sealingwax.Prototype
                                 if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared) covered++;
                             if (covered > 0)
                             {
-                                float contribution = ParticleVolume / (covered * texelArea);
+                                float contribution = localFillEfficiency * ParticleVolume / (covered * texelArea);
                                 for (int z = minZ; z <= maxZ; z++)
                                 for (int x = minX; x <= maxX; x++)
                                     if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared)
