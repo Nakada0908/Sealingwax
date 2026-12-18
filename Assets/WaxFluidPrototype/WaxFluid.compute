@@ -660,11 +660,15 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     }
 
     correction *= min(1.0, 0.4 * _Spacing / max(length(correction), 0.0001));
-    // Match UpdateTemperature's current viscosity from the already-bound thermal state.
-    float viscosity = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - _ThermalState[id].x)
-        / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
-    correction *= clamp(_ViscosityCorrectionReference / viscosity, _ViscosityCorrectionFloor, 1.0);
-    if (_SpoonActive && particle.w < 0.5)
+    bool contained = _SpoonActive && particle.w < 0.5;
+    if (!contained)
+    {
+        // Match UpdateTemperature's current viscosity from the already-bound thermal state.
+        float viscosity = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - _ThermalState[id].x)
+            / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+        correction *= clamp(_ViscosityCorrectionReference / viscosity, _ViscosityCorrectionFloor, 1.0);
+    }
+    if (contained)
     {
         // Relax each Jacobi update in the shallow pool. Opposing corrections can overshoot
         // even with little velocity, especially when new melt crowds particles at the bowl floor.
