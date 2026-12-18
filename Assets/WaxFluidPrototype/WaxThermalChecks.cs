@@ -874,7 +874,7 @@ namespace Sealingwax.Prototype
             float melt = fluid.MeltingTemperature;
             Require(ReadTemperature(fluid) > melt, "加熱したスプーンから蝋へ熱が伝わりません。");
 
-            // 床の接触範囲外にある同温の粒子を、容器内と流出済みで比較する。落下前の1ステップだけ測る。
+            // スプーン内と流出済みの同温粒子を、落下前の1ステップだけ比較する。
             const float dt = WaxFluidSimulation.StepSeconds;
             const float ambient = WaxThermalModel.AmbientTemperature;
             float poured = ambient + (melt - ambient) * Mathf.Exp(-fluid.BulkCooling * dt);
@@ -887,8 +887,14 @@ namespace Sealingwax.Prototype
                 Require(fluid.TryAppendParticles(pair, pair.Length, null, melt), "スプーン上層の検証を準備できません。");
                 fluid.Step(false, 28f, 0f);
                 fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
-                float rate = spoon > melt ? WaxThermalModel.SpoonExchange : 0f;
-                float expected = WaxThermalModel.Exchange(melt, spoon, rate, dt);
+                // 中央の粒子は SpoonRestHeight を差し引くと冷たいスプーンの接触範囲内にある。
+                Vector3 local = fluid.SpoonToWorld.inverse.MultiplyPoint3x4(new Vector3(pair[0].x, pair[0].y, pair[0].z));
+                float gap = local.y - (WaxFluidSimulation.SpoonBaseHeight + fluid.CollisionRadius);
+                float spoonTemperature = Mathf.Min(spoon, fluid.TemperatureLimit);
+                float contact = spoonTemperature > melt ? 1f
+                    : Mathf.Clamp01(1f - gap / WaxFluidSimulation.PreviousSpacing);
+                float expected = WaxThermalModel.Exchange(melt, spoonTemperature,
+                    WaxThermalModel.SpoonExchange * contact, dt);
                 Require(Mathf.Abs(thermal[0].x - expected) < 0.001f, "スプーン上層の加熱または放熱が不正です。");
                 Require(Mathf.Abs(thermal[1].x - poured) < 0.001f, "流出済みの蝋の初回冷却が不正です。");
             }
