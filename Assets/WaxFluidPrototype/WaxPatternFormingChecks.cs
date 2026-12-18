@@ -158,13 +158,26 @@ namespace Sealingwax.Prototype
                             Debug.Log(WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームが見つかりません。"));
                         else
                         {
-                            var volumeReadback = AsyncGPUReadback.Request(volume, 0, GraphicsFormat.R32G32B32A32_SFloat);
-                            volumeReadback.WaitForCompletion();
-                            Debug.Log(volumeReadback.hasError
+                            // The plain readback request returns only the first slice of a
+                            // 3D texture (128x96 = 12288 of 1572864 elements on PC), so read
+                            // the volume back slice by slice and reassemble it.
+                            int sliceSize = volume.width * volume.height;
+                            var volumeData = new NativeArray<Vector4>(sliceSize * volume.volumeDepth, Allocator.Temp);
+                            bool readbackError = false;
+                            for (int z = 0; z < volume.volumeDepth && !readbackError; z++)
+                            {
+                                var sliceReadback = AsyncGPUReadback.Request(volume, 0, 0, volume.width,
+                                    0, volume.height, z, 1, GraphicsFormat.R32G32B32A32_SFloat);
+                                sliceReadback.WaitForCompletion();
+                                if (sliceReadback.hasError) { readbackError = true; break; }
+                                sliceReadback.GetData<Vector4>().CopyTo(volumeData.GetSubArray(z * sliceSize, sliceSize));
+                            }
+                            Debug.Log(readbackError
                                 ? WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームを読み取れません。")
                                 : WaxRimCrossSectionMeasurement.Measure(depth, size, ViewHalfHeight,
-                                    volumeReadback.GetData<Vector4>(), volume.width, volume.height, volume.volumeDepth,
+                                    volumeData, volume.width, volume.height, volume.volumeDepth,
                                     density.CapturedGridData, density.DensityThreshold));
+                            volumeData.Dispose();
                         }
                     }
                     int points = 0, transferred = 0;
