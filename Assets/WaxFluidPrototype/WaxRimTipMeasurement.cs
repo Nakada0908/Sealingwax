@@ -192,6 +192,7 @@ namespace Sealingwax.Prototype
             int radiusCount = Mathf.CeilToInt((InnerReach + OuterReach) / radialStep) + 1;
             var pixels = depth.ToArray();
             var edges = WaxImprintChecks.ReadOutlineRadii(pixels, size, halfSize, directions, 2.5f);
+            var crossing = new CrossingSampler(volume, width, height, slices, grid, threshold, radialStep, radiusCount);
             var angles = new List<float>();
             var curvatures = new List<float>();
             var rows = new StringBuilder();
@@ -207,7 +208,7 @@ namespace Sealingwax.Prototype
                 for (int i = 0; i < heightCount; i++)
                 {
                     radii[i] = edge > InnerReach && edge < viewLimit - voxel
-                        ? OuterCrossing(direction, edge, bottomY + i * heightStep) : float.NaN;
+                        ? crossing.OuterCrossing(direction, edge, bottomY + i * heightStep) : float.NaN;
                     if (float.IsFinite(radii[i]))
                     {
                         if (runStart < 0) runStart = i;
@@ -274,14 +275,66 @@ namespace Sealingwax.Prototype
             log.Append("方位別断面（欠測=NA）").Append(rows);
             return log.ToString();
 
-            float OuterCrossing(Vector2 direction, float edge, float y)
+            void AppendStats(string label, List<float> values, string unit)
+            {
+                values.Sort();
+                string median = values.Count == 0 ? "NA" : Percentile(values, 0.5f) + unit;
+                string p95 = values.Count == 0 ? "NA" : Percentile(values, 0.95f) + unit;
+                log.AppendLine().Append(FormattableString.Invariant(
+                    $"{label}: 中央値={median} p95={p95} 有効={values.Count}/{directions.Length}"));
+            }
+        }
+
+        // Shared with item 120 so both diagnostics use the same density threshold crossing.
+        internal static float[] ReadOuterRadii(NativeArray<Vector2> depth, int size, float halfSize,
+            NativeArray<Vector4> volume, int width, int height, int slices, Vector4[] grid,
+            float threshold, Vector2[] directions, float y)
+        {
+            float voxel = grid[0].w;
+            float radialStep = voxel * 0.5f;
+            int radiusCount = Mathf.CeilToInt((InnerReach + OuterReach) / radialStep) + 1;
+            var crossing = new CrossingSampler(volume, width, height, slices, grid, threshold, radialStep, radiusCount);
+            var edges = WaxImprintChecks.ReadOutlineRadii(depth.ToArray(), size, halfSize, directions, 2.5f);
+            var result = new float[directions.Length];
+            for (int section = 0; section < directions.Length; section++)
+            {
+                float edge = edges[section];
+                Vector2 direction = directions[section];
+                float viewLimit = (halfSize - 2f * halfSize / size)
+                    / Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                result[section] = edge > InnerReach && edge < viewLimit - voxel
+                    ? crossing.OuterCrossing(direction, edge, y) : float.NaN;
+            }
+            return result;
+        }
+
+        private readonly struct CrossingSampler
+        {
+            private readonly NativeArray<Vector4> volume;
+            private readonly int width, height, slices, radiusCount;
+            private readonly Vector4[] grid;
+            private readonly float threshold, radialStep, voxel;
+
+            internal CrossingSampler(NativeArray<Vector4> volume, int width, int height, int slices,
+                Vector4[] grid, float threshold, float radialStep, int radiusCount)
+            {
+                this.volume = volume;
+                this.width = width;
+                this.height = height;
+                this.slices = slices;
+                this.grid = grid;
+                this.threshold = threshold;
+                this.radialStep = radialStep;
+                this.radiusCount = radiusCount;
+                voxel = grid[0].w;
+            }
+
+            internal float OuterCrossing(Vector2 direction, float edge, float y)
             {
                 float outer = edge + OuterReach;
                 float outside = SampleDensity(direction * outer, y);
                 if (!float.IsFinite(outside) || outside >= threshold) return float.NaN;
-                // The bracket is the previous sample point, not the search start:
-                // lerping toward `outer` with the previous sample's density pushed
-                // every crossing outward by up to (i - 1) steps (pkg10 finding).
+                // Bracket with the previous sample, matching item 100's corrected crossing.
                 float prevR = outer;
                 for (int i = 1; i < radiusCount; i++)
                 {
@@ -296,7 +349,7 @@ namespace Sealingwax.Prototype
                 return float.NaN;
             }
 
-            float SampleDensity(Vector2 xz, float y)
+            private float SampleDensity(Vector2 xz, float y)
             {
                 float x = (xz.x - grid[0].x) / voxel - 0.5f;
                 float gy = (y - grid[0].y) / voxel - 0.5f;
@@ -316,15 +369,6 @@ namespace Sealingwax.Prototype
                     Mathf.Lerp(volume[index + nextZ + width].x, volume[index + nextZ + width + 1].x, fx), fy);
                 return Mathf.Lerp(lower, upper, fz);
             }
-
-            void AppendStats(string label, List<float> values, string unit)
-            {
-                values.Sort();
-                string median = values.Count == 0 ? "NA" : Percentile(values, 0.5f) + unit;
-                string p95 = values.Count == 0 ? "NA" : Percentile(values, 0.95f) + unit;
-                log.AppendLine().Append(FormattableString.Invariant(
-                    $"{label}: 中央値={median} p95={p95} 有効={values.Count}/{directions.Length}"));
-            }
         }
 
         private static string Metric(float value) => float.IsFinite(value)
@@ -335,6 +379,93 @@ namespace Sealingwax.Prototype
             float index = (sorted.Count - 1) * fraction;
             int lower = Mathf.FloorToInt(index), upper = Mathf.CeilToInt(index);
             return Metric(Mathf.Lerp(sorted[lower], sorted[upper], index - lower));
+        }
+    }
+
+    internal static class WaxRimGrainMeasurement
+    {
+        private const int Sections = 512;
+        private const float SampleY = WaxFluidSimulation.RimPressGap * 0.5f;
+
+        internal static string Missing(string trial, int count, string reason) =>
+            FormattableString.Invariant($"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。{reason} 平均半径=NA 隣接差RMS=NA 高周波RMS=NA 主波長=NA 有効=0/{Sections}");
+
+        internal static string Measure(string trial, int count, NativeArray<Vector2> depth, int size,
+            float halfSize, NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || size <= 0 || depth.Length != size * size || width <= 0 || height <= 0 || slices <= 0
+                || volume.Length != width * height * slices || !float.IsFinite(threshold) || threshold <= 0f)
+                return Missing(trial, count, "格子・深度・密度の入力が不正です。");
+
+            var directions = new Vector2[Sections];
+            for (int i = 0; i < Sections; i++)
+            {
+                float angle = 2f * Mathf.PI * i / Sections;
+                directions[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            }
+            var radii = WaxRimCrossSectionMeasurement.ReadOuterRadii(depth, size, halfSize,
+                volume, width, height, slices, grid, threshold, directions, SampleY);
+            int valid = 0, adjacent = 0;
+            double sum = 0d, differenceSquares = 0d;
+            for (int i = 0; i < Sections; i++)
+            {
+                if (!float.IsFinite(radii[i])) continue;
+                valid++;
+                sum += radii[i];
+                float next = radii[(i + 1) % Sections];
+                if (!float.IsFinite(next)) continue;
+                adjacent++;
+                differenceSquares += (next - radii[i]) * (double)(next - radii[i]);
+            }
+            double mean = valid > 0 ? sum / valid : double.NaN;
+            double pitch = 2d * Math.PI * mean / Sections;
+            double minimumWavelength = Math.Max(0.6d, 2d * Math.Max(pitch, grid[0].w));
+            double adjacentRms = adjacent > 0 ? Math.Sqrt(differenceSquares / adjacent) : double.NaN;
+            double highRms = double.NaN, peakWavelength = double.NaN;
+            var bandSquares = new double[3];
+            if (valid == Sections && pitch > 0d)
+            {
+                // Subtract a circular 4 mm running mean before resolving short wavelengths.
+                int window = Math.Max(3, (int)Math.Round(4d / pitch) | 1);
+                var high = new double[Sections];
+                double highSquares = 0d;
+                for (int i = 0; i < Sections; i++)
+                {
+                    double local = 0d;
+                    for (int j = -window / 2; j <= window / 2; j++)
+                        local += radii[(i + j + Sections) % Sections];
+                    high[i] = radii[i] - local / window;
+                    highSquares += high[i] * high[i];
+                }
+                highRms = Math.Sqrt(highSquares / Sections);
+                double strongest = 0d;
+                for (int frequency = 1; frequency <= Sections / 2; frequency++)
+                {
+                    double wavelength = Sections * pitch / frequency;
+                    if (wavelength < minimumWavelength || wavelength >= 4d) continue;
+                    double real = 0d, imaginary = 0d;
+                    for (int i = 0; i < Sections; i++)
+                    {
+                        double phase = 2d * Math.PI * frequency * i / Sections;
+                        real += high[i] * Math.Cos(phase);
+                        imaginary += high[i] * Math.Sin(phase);
+                    }
+                    double power = (real * real + imaginary * imaginary) * 2d / (Sections * Sections);
+                    int band = wavelength < 1d ? 0 : wavelength < 2d ? 1 : 2;
+                    bandSquares[band] += power;
+                    if (power > strongest)
+                    {
+                        strongest = power;
+                        peakWavelength = wavelength;
+                    }
+                }
+            }
+            string metric(double value) => double.IsFinite(value) ? value.ToString("F3", CultureInfo.InvariantCulture) : "NA";
+            string band(int i) => valid == Sections ? metric(Math.Sqrt(bandSquares[i])) : "NA";
+            return FormattableString.Invariant(
+                $"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。離型後の最終描画密度場、y={SampleY:F3}mm、しきい値={threshold:F3}、512方位。平均半径={metric(mean)}mm 隣接差RMS={metric(adjacentRms)}mm 高周波RMS(4mm移動平均差)={metric(highRms)}mm 主波長({metric(minimumWavelength)}〜4mm)={metric(peakWavelength)}mm 帯域RMS(下限〜1/1〜2/2〜4mm)={band(0)}/{band(1)}/{band(2)}mm 方位刻み={metric(pitch)}mm ボクセル幅={grid[0].w:F3}mm 有効={valid}/{Sections} 隣接={adjacent}/{Sections}。波長は欠測なしの場合のみ算出、下限は方位・格子の各2標本幅以上。");
         }
     }
 }
