@@ -195,6 +195,7 @@ namespace Sealingwax.Prototype
                 else
                 {
                     beadMelting.Heating = true;
+                    ClearSpoonFilm();
                     if (!firstPourAt.HasValue) spoonHeatingStoppedAt = null;
                 }
                 ResetMeasurements();
@@ -325,6 +326,16 @@ namespace Sealingwax.Prototype
         private void DrawSpoonPeelControls()
         {
             bool enabled = GUI.enabled;
+            DrawLabel($"注ぎの膜在庫 {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚");
+            if (spoonFilm != null)
+                DrawLabel($"スプーンの膜: {(spoonFilm.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い")}／色 {spoonFilm.Colors.Length}種／初流出まで {spoonFilm.HeatingStopToFirstPourSeconds:F1}秒", wrappedLabelStyle);
+            GUI.enabled = enabled && spoonFilm == null && !spoonFilmCreatedForBatch
+                && firstPourAt.HasValue && spoonHeatingStoppedAt.HasValue
+                && spoonTemperatureAtFirstPour.HasValue && fluid.PouredCount > 0 && !beadMelting.Heating;
+            if (DrawButton("注ぎ完了（スプーンの膜を記録）")) CompleteSpoonFilm();
+            GUI.enabled = enabled && spoonFilm != null && spoonFilm.FluorineSpoon && FluorineSpoonSelected
+                && spoonFilmStock.Count < WaxSpoonFilmStock.Capacity;
+            if (DrawButton("膜を剥がして1枚を在庫へ")) CollectSpoonFilm();
             GUI.enabled = enabled && beadMelting.HasBatch && beadMelting.SolidGrams == 0m && !beadMelting.Heating;
             if (DrawButton("道具でスプーンの固化蝋を削り取って混合へ")) CollectSpoonPeel();
             GUI.enabled = enabled;
@@ -333,6 +344,7 @@ namespace Sealingwax.Prototype
         private void DrawThinSheetControls()
         {
             DrawLabel("09-5 ペラペラとエンボスヒーター");
+            DrawLabel($"注ぎの膜アイテム {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚");
             if (!thinSheetKitUnlocked)
             {
                 DrawLabel("ペラペラとエンボスヒーターは未解放です。");
