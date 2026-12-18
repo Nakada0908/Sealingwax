@@ -125,15 +125,40 @@ namespace Sealingwax.Prototype
                 "早い離型で赤と金の空間配置に変化がありません。");
             CheckTotals(fluid, imprint.Length, imprintColors);
 
-            Prepare(fluid, imprint, colors, WaxThermalModel.AmbientTemperature);
+            // 固化粒子は前ステップの格子に近傍粒子がないと落ちる。各印影粒の下を床までつなぐ。
+            float floor = WaxFluidSimulation.ParticleRadius;
+            float layer = WaxFluidSimulation.Spacing;
+            var coldImprint = new[]
+            {
+                imprint[0], imprint[1], imprint[2],
+                new Vector4(-6f, floor, 0f, 1f),
+                new Vector4(-6f, floor + layer, 0f, 1f),
+                new Vector4(0f, floor, 0f, 1f),
+                new Vector4(0f, floor + layer, 0f, 1f),
+                new Vector4(0f, floor + 2f * layer, 0f, 1f),
+                new Vector4(0f, floor + 3f * layer, 0f, 1f),
+                new Vector4(0f, floor + 4f * layer, 0f, 1f),
+                new Vector4(6f, floor, 0f, 1f),
+                new Vector4(6f, floor + layer, 0f, 1f)
+            };
+            var coldColors = new[]
+            {
+                colors[0], colors[1], colors[2],
+                colors[0], colors[0],
+                colors[1], colors[1], colors[1], colors[1], colors[1],
+                colors[2], colors[2]
+            };
+            WaxColorTotals coldImprintColors = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 6)
+                + WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, 6);
+            Prepare(fluid, coldImprint, coldColors, WaxThermalModel.AmbientTemperature);
             fluid.ReadThermalSummary();
             Require(fluid.CanReleaseHead, "全粒子が固化しても離型可の目安になりません。");
             fluid.Step(true, height, 0f);
             Lift(fluid, height, speed);
             for (int i = 0; i < 240; i++) fluid.Step(false, 28f, 0f);
-            SameAll(imprint, Positions(fluid), "冷えた凹凸が離型または時間経過で変形しました。");
-            SameColors(colors, Colors(fluid));
-            CheckTotals(fluid, imprint.Length, imprintColors);
+            SameAll(coldImprint, Positions(fluid), "冷えた凹凸が離型または時間経過で変形しました。");
+            SameColors(coldColors, Colors(fluid));
+            CheckTotals(fluid, coldImprint.Length, coldImprintColors);
         }
 
         private static void CheckCoolingTimes(WaxFluidSimulation fluid)
