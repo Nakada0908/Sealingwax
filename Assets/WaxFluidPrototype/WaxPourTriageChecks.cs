@@ -34,10 +34,14 @@ namespace Sealingwax.Prototype
             internal readonly float ColorDrift;
             internal readonly float InitialOppositeNeighbors;
             internal readonly float OppositeNeighbors;
+            internal readonly float? HalfPouredSeconds;
+            internal readonly float? NinetyPouredSeconds;
+            internal readonly int PourEndResidue;
 
             internal Result(int poured, int landed, int spoonResidue, float spoonMaxSpeed,
                 float radius, float? stopSeconds, float? landingCompleteSeconds, float? centerDrift, float colorDrift,
-                float initialOppositeNeighbors, float oppositeNeighbors)
+                float initialOppositeNeighbors, float oppositeNeighbors,
+                float? halfPouredSeconds, float? ninetyPouredSeconds, int pourEndResidue)
             {
                 Poured = poured;
                 Landed = landed;
@@ -50,6 +54,9 @@ namespace Sealingwax.Prototype
                 ColorDrift = colorDrift;
                 InitialOppositeNeighbors = initialOppositeNeighbors;
                 OppositeNeighbors = oppositeNeighbors;
+                HalfPouredSeconds = halfPouredSeconds;
+                NinetyPouredSeconds = ninetyPouredSeconds;
+                PourEndResidue = pourEndResidue;
             }
         }
 
@@ -146,18 +153,22 @@ namespace Sealingwax.Prototype
                     Debug.Log(wettingSummary.ToString().TrimEnd());
 
                     var correctionSummary = new StringBuilder($"[29 補正スケール比較] damping=0.45、retention=0.98、濡れ={WaxFluidSimulation.DefaultWettingSpread:F2}（合否なし）\n");
+                    var outflowSummary = new StringBuilder("[29 流出比較] 1.5g、80°/sで75°まで傾け12秒保持。補正ON=現行μ_ref・フロア、OFF=フロア1.0。50%/90%=全粒子数に対するスプーンからの流出時刻（0.1秒刻み）、最終残量=12秒時点（合否なし）\n");
                     foreach (WaxKind kind in new[] { WaxKind.Runny, WaxKind.Tenacious })
                     {
                         Result current = kind == WaxKind.Runny ? runnyCurrent : tenaciousCurrent;
                         correctionSummary.AppendLine($"{kind} 補正スケール有効: {FormatFlow(current)}");
+                        outflowSummary.AppendLine($"{kind} ON: {FormatOutflow(current)}");
                         Result off = default;
                         // A floor of 1 makes clamp(reference / viscosity, 1, 1) exactly 1.
                         foreach (object frame in Measure(fluid, stage, kind, 0.45f, 0.98f, WaxFluidSimulation.DefaultWettingSpread,
                                      1f, WaxParticleColor.DefaultDiffusion, false, value => off = value))
                             yield return frame;
                         correctionSummary.AppendLine($"{kind} 補正スケール無効: {FormatFlow(off)}");
+                        outflowSummary.AppendLine($"{kind} OFF: {FormatOutflow(off)}");
                     }
                     Debug.Log(correctionSummary.ToString().TrimEnd());
+                    Debug.Log(outflowSummary.ToString().TrimEnd());
 
                     var colorSummary = new StringBuilder("[29 色比較] 2色ビーズを未撹拌で溶かして注ぐ（合否なし）\n");
                     colorSummary.AppendLine("Runny、damping=0.45、retention=0.98。色変化=融解直後の同一粒子からの平均RGB距離。異色隣接率=初期色が異なる粒子を近傍に持つ割合（融解直後のスプーン内→着地後）。");
@@ -195,6 +206,12 @@ namespace Sealingwax.Prototype
 
         private static string FormatFlow(Result result) => FormattableString.Invariant(
             $"着地={result.Landed}/{result.Poured}粒子 半径={result.Radius:F2}mm 着地静止={FormatTime(result.StopSeconds)} 残液={result.SpoonResidue}粒子 最大速度={result.SpoonMaxSpeed:F2}mm/s 着地完了={FormatCompletion(result.LandingCompleteSeconds)} 重心ドリフト(+10s)={FormatDrift(result.CenterDrift)}");
+
+        private static string FormatOutflow(Result result) =>
+            $"50%={FormatOutflowTime(result.HalfPouredSeconds)} 90%={FormatOutflowTime(result.NinetyPouredSeconds)} 最終残量={result.PourEndResidue}粒子";
+
+        private static string FormatOutflowTime(float? seconds)
+            => seconds.HasValue ? FormattableString.Invariant($"{seconds.Value:F2}s") : ">12s";
 
         private static string FormatCompletion(float? seconds)
             => seconds.HasValue ? FormattableString.Invariant($"{seconds.Value:F2}s") : "未完了";
@@ -249,6 +266,9 @@ namespace Sealingwax.Prototype
             float? stopped = null;
             float? landingComplete = null;
             float? centerDrift = null;
+            float? halfPoured = null;
+            float? ninetyPoured = null;
+            int pourEndResidue = 0;
             int stillSamples = 0;
             int driftStartStep = -1;
             int driftPouredCount = 0;
@@ -261,6 +281,14 @@ namespace Sealingwax.Prototype
                 if (step <= Mathf.CeilToInt(75f / (80f * Step)) || step == PourSteps + 1)
                     fluid.SetSpoonPose(angle, 0f);
                 Advance();
+                if (step % SampleSteps == 0 && step <= PourSteps
+                    && (step == PourSteps || !halfPoured.HasValue || !ninetyPoured.HasValue))
+                {
+                    int poured = fluid.ReadPouredCount();
+                    if (!halfPoured.HasValue && poured * 2 >= fluid.Count) halfPoured = step * Step;
+                    if (!ninetyPoured.HasValue && poured * 10 >= fluid.Count * 9) ninetyPoured = step * Step;
+                    if (step == PourSteps) pourEndResidue = fluid.Count - poured;
+                }
                 if (step % SampleSteps == 0 && step > PourSteps && step <= TrialSteps)
                 {
                     fluid.Positions.GetData(positions, 0, 0, positions.Length);
@@ -309,7 +337,7 @@ namespace Sealingwax.Prototype
                 if (step % 60 == 0) yield return null;
             }
             completed(Summarize(finalPositions, finalVelocities, initialColors, finalColors,
-                stopped, landingComplete, centerDrift, initialOppositeNeighbors));
+                stopped, landingComplete, centerDrift, initialOppositeNeighbors, halfPoured, ninetyPoured, pourEndResidue));
         }
 
         private static Vector2 CohortCenter(Vector4[] positions, bool[] cohort)
@@ -326,7 +354,8 @@ namespace Sealingwax.Prototype
         }
 
         private static Result Summarize(Vector4[] positions, Vector4[] velocities, Vector3Int[] initial, Vector3Int[] final,
-            float? stopped, float? landingComplete, float? centerDrift, float initialOppositeNeighbors)
+            float? stopped, float? landingComplete, float? centerDrift, float initialOppositeNeighbors,
+            float? halfPoured, float? ninetyPoured, int pourEndResidue)
         {
             int poured = 0, landed = 0;
             Vector2 center = Vector2.zero;
@@ -357,7 +386,8 @@ namespace Sealingwax.Prototype
             }
             return new Result(poured, landed, positions.Length - poured, spoonMaxSpeed,
                 radius, stopped, landingComplete, centerDrift, (float)(colorDrift / poured),
-                initialOppositeNeighbors, initial != null ? OppositeNeighborRate(positions, initial, true) : 0f);
+                initialOppositeNeighbors, initial != null ? OppositeNeighborRate(positions, initial, true) : 0f,
+                halfPoured, ninetyPoured, pourEndResidue);
         }
 
         private static float OppositeNeighborRate(Vector4[] positions, Vector3Int[] initial, bool landedOnly)
