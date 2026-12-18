@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
         private void CompleteSpoonFilm()
         {
             if (spoonFilm != null || spoonFilmCreatedForBatch) return;
-            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.PouredCount,
+            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.Kind, fluid.PouredCount,
                 spoonHeatingStoppedAt, firstPourAt, spoonTemperatureAtFirstPour,
                 unchecked(++spoonFilmSeed), System.DateTime.UtcNow, FluorineSpoonSelected);
             if (spoonFilm != null)
