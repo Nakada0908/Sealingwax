@@ -132,6 +132,9 @@ namespace Sealingwax.Prototype
             if (meltingMode)
                 DrawLabel(spoonTemperatureText.Get((beadMelting.SpoonTemperature, beadMelting.Temperature, fluid.MeltingTemperature),
                     static v => $"スプーンの温度 {v.spoon:F1}℃／ビーズの温度 {v.beads:F1}℃（融点 {v.melt:F0}℃）"), wrappedLabelStyle);
+            if (firstPourAt is float pourAt && spoonHeatingStoppedAt is float heatStoppedAt
+                && spoonTemperatureAtFirstPour is float pourTemperature)
+                DrawLabel($"加熱停止から初流出の観測まで {pourAt - heatStoppedAt:F2}秒／観測時のスプーン {pourTemperature:F1}℃");
             DrawLabel(fluid.Count > 0
                 ? viscosityText.Get(fluid.AverageViscosity, static v => $"蝋の平均粘度 {v:F3}")
                 : "蝋の温度・粘度：まだ粒子がありません。");
@@ -224,12 +227,17 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 int pouredCount = fluid.ReadPouredCount();
+                RecordFirstPour();
                 decimal liquid = fluid.Count * fluid.ParticleGrams;
                 decimal poured = pouredCount * fluid.ParticleGrams;
+                string pourTiming = firstPourAt is float pourAt && spoonHeatingStoppedAt is float heatStoppedAt
+                    && spoonTemperatureAtFirstPour is float pourTemperature
+                    ? FormattableString.Invariant($"加熱停止から初流出観測={pourAt - heatStoppedAt:F3}秒 初流出観測時スプーン温度={pourTemperature:F2}℃")
+                    : "加熱停止から初流出観測=n/a 初流出観測時スプーン温度=n/a";
                 Debug.Log($"[WaxFluid 03-2] {reason}\n"
                     + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={beadMelting.SolidGrams + liquid:F3}g 差={beadMelting.SolidGrams + liquid - beadMelting.InputGrams:F3}g\n")
                     + FormattableString.Invariant($"スプーン内液体={liquid - poured:F3}g 注いだ量={poured:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F2}rad/s\n")
-                    + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒"), this);
+                    + FormattableString.Invariant($"有効粒子={fluid.Count}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ スプーン={beadMelting.SpoonTemperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒 {pourTiming}"), this);
             }
             else if (!fluid.UsesPatternStamp)
             {

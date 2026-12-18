@@ -118,6 +118,9 @@ namespace Sealingwax.Prototype
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;
         private float spoonOffsetZ;
+        private float? spoonHeatingStoppedAt;
+        private float? firstPourAt;
+        private float? spoonTemperatureAtFirstPour;
         private int lastSpoonMoveFrame = -1;
         private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();
@@ -276,6 +279,7 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 fluid.UpdatePouredCount();
+                RecordFirstPour();
             }
             fluid.UpdateColorTotals();
             if (rimLiftAt >= 0f && simulatedTime - rimLiftAt >= 2f)
@@ -338,10 +342,12 @@ namespace Sealingwax.Prototype
 
         private void Advance()
         {
+            // The resting, level pose is over the furnace. Moving or tilting the spoon removes its heat input.
+            if (!SpoonOverFurnace) StopSpoonHeating();
+            beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
+            fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
             if (meltingMode)
             {
-                beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
-                fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
                 if (manualStirring)
                 {
                     meltingStage.StepManualStirrer(manualStirTarget, manualStirVelocity);
