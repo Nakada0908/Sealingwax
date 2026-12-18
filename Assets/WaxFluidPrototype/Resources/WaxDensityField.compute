@@ -24,7 +24,6 @@
 #pragma kernel MeasureFormingColumns
 #pragma kernel AllocateFormingShoulder
 #pragma kernel ApplyFormedStamp
-#pragma kernel RoundOuterProfile
 #pragma kernel CarveBubblePits
 
 #include "WaxFormedStamp.hlsl"
@@ -1714,44 +1713,6 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
         _WaxDensityVolume[voxel] = field;
         _WaxColorVolume[voxel] = colorField;
     }
-}
-
-// Forming is the last stage that can rescale the shoulder columns. Soften the
-// radial/Y transition and lightly average adjacent wall sections. The narrow
-// tangential footprint keeps the broad outline inherited from the press.
-[numthreads(4, 4, 4)]
-void RoundOuterProfile(uint3 voxel : SV_DispatchThreadID)
-{
-    float3 size = _WaxGrid[1].xyz;
-    if (any(voxel >= (uint3)size)) return;
-
-    float4 field = _BlurInput.Load(int4(voxel, 0));
-    float4 grid = _WaxGrid[0];
-    float3 center = (float3)voxel + 0.5;
-    float3 world = grid.xyz + center * grid.w;
-    float2 radial = world.xz - float2(_OutlineCenterX, 0.0);
-    float radius = length(radial);
-    float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * ColumnIndex(voxel.xz))) * grid.w;
-    float edgeWeight = 1.0 - smoothstep(0.5, 1.5, edgeDistance);
-    float densityWeight = smoothstep(0.25 * _DensityThreshold, 0.7 * _DensityThreshold, field.r)
-        * (1.0 - smoothstep(1.3 * _DensityThreshold, 1.75 * _DensityThreshold, field.r));
-    [branch]
-    if (radius > _StampRadius + 2.0 && world.y > grid.w && edgeWeight * densityWeight > 0.0)
-    {
-        float2 radialStep = radial * (0.75 / (radius * grid.w));
-        float3 x = float3(radialStep.x, 0.0, radialStep.y);
-        float3 y = float3(0.0, 0.75 / grid.w, 0.0);
-        float3 radialPair = ReadBlurInput(center - x, size) + ReadBlurInput(center + x, size);
-        float3 verticalPair = ReadBlurInput(center - y, size) + ReadBlurInput(center + y, size);
-        float3 corners = ReadBlurInput(center - x - y, size) + ReadBlurInput(center - x + y, size)
-            + ReadBlurInput(center + x - y, size) + ReadBlurInput(center + x + y, size);
-        float3 tangentStep = float3(-radial.y, 0.0, radial.x) * (1.5 / (radius * grid.w));
-        float3 tangentPair = ReadBlurInput(center - tangentStep, size) + ReadBlurInput(center + tangentStep, size);
-        float section = (4.0 * field.r + 2.0 * (radialPair.r + verticalPair.r) + corners.r) / 16.0;
-        float rounded = lerp(section, 0.5 * tangentPair.r, 0.25);
-        field.r = lerp(field.r, rounded, edgeWeight * densityWeight);
-    }
-    _WaxDensityVolume[voxel] = field;
 }
 
 // 暫定: 気泡の幾何学的削り（CarveBubblePits）用定数。最大削り半径は単一正本 _BubbleCarveMaxRadius (3.00mm) を使用。
