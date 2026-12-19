@@ -29,7 +29,7 @@ namespace Sealingwax.Prototype
         {
             bool stampVisible = !meltingMode && showHead;
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
-            meltingStage.Update(meltingMode, beadMelting, dropPointXZ);
+            meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
