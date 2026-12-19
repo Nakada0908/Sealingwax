@@ -105,7 +105,7 @@ namespace Sealingwax.Prototype
                 : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
             if (pressed)
             {
-                if (!fluid.CanLiftHead) DrawLabel("固化待ち（上昇不可）", wrappedLabelStyle);
+                if (!fluid.CanLiftHead) DrawLabel("固化待ち", wrappedLabelStyle);
                 DrawLabel(ReleaseReadiness, wrappedLabelStyle);
                 DrawLabel(ReleaseSolidification, wrappedLabelStyle);
             }
