@@ -160,6 +160,7 @@ namespace Sealingwax.Prototype
                 captureAtFullPress = !DoublePressActive;
             }
             blockedBySolid = false;
+            headStopBreakdownLogged = false;
             paused = false;
             accumulator = 0f;
             showHead = true;
@@ -483,6 +484,7 @@ namespace Sealingwax.Prototype
             stampHeight = RaisedStampHeight;
             pressed = false;
             blockedBySolid = false;
+            headStopBreakdownLogged = false;
             releasing = false;
             patternFormingSummaryPending = false;
             patternFormingHeights = null;
