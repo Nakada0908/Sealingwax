@@ -558,8 +558,8 @@ namespace Sealingwax.Prototype
                 // 4) 製品柄（FormedTop 有効・r<10mm の陸）でも気泡ピットが上面に現れ、非削り領域やフェード中も破綻しない。
                 var head = WaxStampHead.LoadSnowflake(out generatedHead);
                 fluid.SetStampMode(WaxStampMode.Product, head);
-                fluid.Step(true, WaxFluidSimulation.RimPressGap, 0f);
-                fluid.EvaluateProductForming(WaxFluidSimulation.RimPressGap);
+                float stoppedHeight = fluid.Step(true, WaxFluidSimulation.RimPressGap, 0f);
+                fluid.EvaluateProductForming(stoppedHeight);
                 Require(fluid.FormedStamp != null, "製品柄ピット検証用の FormedStamp を生成できません。");
                 density.FormedStampBlendOverride = 1f;
 
