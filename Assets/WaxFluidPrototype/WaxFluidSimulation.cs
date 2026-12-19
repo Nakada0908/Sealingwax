@@ -282,6 +282,11 @@ namespace Sealingwax.Prototype
         private Vector3Int[] pouredInitialColors;
         private bool colorIsUniform = true;
         private Vector3Int? uniformColor;
+        private bool colorUnitsDirty;
+        private bool stirrerActive;
+        private float stirrerSpeedSq;
+        // S-4（項目49）前後比較用。通常プレイでは false（最適化有効）。
+        internal bool DisableS4Optimizations { get; set; }
         private AsyncGPUReadbackRequest pourReadback;
         private bool pourReadbackPending;
         private int stateVersion;
@@ -607,17 +612,23 @@ namespace Sealingwax.Prototype
                 // 固化部も含め、スプーン内の蝋だけを剛体移動。注いだ蝋は世界座標に残す。
                 solver.SetMatrix(ShaderId.SpoonMotion, SpoonToWorld * previous.inverse);
                 solver.Dispatch(moveSpoon, particleGroups, 1, 1);
-                solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
+                if (MayHaveBubbles || DisableS4Optimizations)
+                    solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
                 surfaceGridCurrent = surfaceAnisotropyCurrent = false;
             }
+            stirrerActive = false;
+            stirrerSpeedSq = 0f;
             solver.SetInt(ShaderId.StirrerActive, 0); // Refreshed with the rod's new pose before the next step.
         }
 
         internal void SetStirrer(bool active, Vector3 localPosition, Vector3 localVelocity)
         {
-            solver.SetInt(ShaderId.StirrerActive, active && spoonActive ? 1 : 0);
+            stirrerActive = active && spoonActive;
+            Vector3 worldVelocity = SpoonToWorld.MultiplyVector(localVelocity);
+            stirrerSpeedSq = stirrerActive ? worldVelocity.sqrMagnitude : 0f;
+            solver.SetInt(ShaderId.StirrerActive, stirrerActive ? 1 : 0);
             solver.SetVector(ShaderId.StirrerPosition, SpoonToWorld.MultiplyPoint3x4(localPosition));
-            solver.SetVector(ShaderId.StirrerVelocity, SpoonToWorld.MultiplyVector(localVelocity));
+            solver.SetVector(ShaderId.StirrerVelocity, worldVelocity);
             solver.SetVector(ShaderId.StirrerAxis, SpoonRotation * Vector3.up);
         }
 
@@ -746,9 +757,12 @@ namespace Sealingwax.Prototype
             }
 
             using var finishScope = FinishMarker.Auto();
-            // Skip color exchange when all particles in the batch share the exact same color.
-            bool colorExchangeEnabled = (ColorDiffusion > 0f || ColorStirringExchange > 0f) && !colorIsUniform;
-            bool glitterExchangeEnabled = HasGlitter && (glitterDiffusion > 0f || glitterStirringExchange > 0f);
+            // Skip color/glitter exchange when uniform or when both diffusion and stirring are inactive.
+            bool stirringExchangeActive = DisableS4Optimizations || (spoonActive && stirrerActive && stirrerSpeedSq > 0f);
+            bool colorExchangeEnabled = (ColorDiffusion > 0f || (ColorStirringExchange > 0f && stirringExchangeActive))
+                && !colorIsUniform;
+            bool glitterExchangeEnabled = HasGlitter
+                && (glitterDiffusion > 0f || (glitterStirringExchange > 0f && stirringExchangeActive));
             bool exchangeEnabled = colorExchangeEnabled || glitterExchangeEnabled;
             solver.SetInt(ShaderId.ExchangeEnabled, exchangeEnabled ? 1 : 0);
             solver.SetInt(ShaderId.ColorExchangeEnabled, colorExchangeEnabled ? 1 : 0);
@@ -757,7 +771,11 @@ namespace Sealingwax.Prototype
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
-            if (exchangeEnabled) solver.Dispatch(exchangeColors, particleGroups, 1, 1);
+            if (exchangeEnabled)
+            {
+                solver.Dispatch(exchangeColors, particleGroups, 1, 1);
+                if (colorExchangeEnabled) colorUnitsDirty = true;
+            }
             solver.Dispatch(commitParticles, particleGroups, 1, 1);
             surfaceGridCurrent = true; // Commit copied the positions already indexed by the final grid.
             supportGridValid = true;

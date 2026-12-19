@@ -70,6 +70,8 @@ namespace Sealingwax.Prototype
         private float pressedRimFade;
         private (float gloss, float rim, float relief)? finish;
 
+        // S-4（項目49）前後比較用。通常プレイでは false（最適化有効）。
+        internal bool DisableS4Optimizations { get; set; }
         internal bool Enabled { get; set; }
         internal bool CaptureRimDiagnostics { get; set; }
         internal WaxSurfaceDetails Details { get; set; }
@@ -282,8 +284,11 @@ namespace Sealingwax.Prototype
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (count == 0) return;
 
-            bool carveBubbles = !showingCutParticles && fluid.Bubbles != null;
-            pass.SetBubbles(carveBubbles ? fluid.Bubbles : null, WaxFluidSimulation.BubbleCapacity);
+            bool carveBubbles = !showingCutParticles && fluid.ReadOnlyBubbles != null
+                && (fluid.MayHaveBubbles || DisableS4Optimizations);
+            pass.DisableS4Optimizations = DisableS4Optimizations;
+            pass.SetBubbles(carveBubbles ? fluid.ReadOnlyBubbles : null,
+                carveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
             WaxFormedStamp formedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
             pass.FormedStamp = formedStamp;
             float formedBlend = FormedStampBlendOverride.HasValue

@@ -23,7 +23,7 @@ namespace Sealingwax.Prototype
             }
             bubbleMaterial = new Material(shader) { enableInstancing = true };
             bubbleProperties = new MaterialPropertyBlock();
-            bubbleProperties.SetBuffer("_Bubbles", fluid.Bubbles);
+            bubbleProperties.SetBuffer("_Bubbles", fluid.ReadOnlyBubbles);
         }
 
         private void ObserveEscapePit()

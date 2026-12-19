@@ -274,12 +274,13 @@ namespace Sealingwax.Prototype
                 }
                 colorReadbackPending = false;
             }
-            if (Count == 0 || Time.unscaledTime < nextColorReadbackTime)
+            if (Count == 0 || (!colorUnitsDirty && !DisableS4Optimizations) || Time.unscaledTime < nextColorReadbackTime)
             {
                 return;
             }
             // 仮: 色の総量の計測間隔 (秒)。非同期の結果と同時点の投入量を比較する。
             nextColorReadbackTime = Time.unscaledTime + SummaryReadbackInterval;
+            colorUnitsDirty = false;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 colorReadbackCount = Count;
