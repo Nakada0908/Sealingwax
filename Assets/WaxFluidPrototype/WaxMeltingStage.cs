@@ -75,7 +75,7 @@ namespace Sealingwax.Prototype
             beadMaterial.SetColor("_BaseColor", Color.white);
             beadMaterial.SetFloat("_Smoothness", 0.3f);
             dropMarkerMaterial = new Material(litShader);
-            dropMarkerMaterial.SetColor("_BaseColor", new Color(0.25f, 0.85f, 0.95f));
+            dropMarkerMaterial.SetColor("_BaseColor", new Color(0.55f, 0.78f, 0.82f));
             dropMarkerMaterial.SetFloat("_Smoothness", 0.4f);
 
             spoonMesh = CreateSpoonMesh();
@@ -91,7 +91,7 @@ namespace Sealingwax.Prototype
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
             dropMarker = CreateProp("投入位置マーカー", PrimitiveType.Cylinder, dropMarkerMaterial);
-            dropMarker.transform.localScale = new Vector3(2.4f, 0.25f, 2.4f);
+            dropMarker.transform.localScale = new Vector3(1.2f, 0.15f, 1.2f);
             dropMarker.transform.localPosition = new Vector3(0f, Floor(0f, 0f) + DropMarkerHeightOffset, 0f);
             stirrer = new GameObject("混ぜ道具").transform;
             stirrer.SetParent(root.transform, false);
@@ -249,14 +249,15 @@ namespace Sealingwax.Prototype
             return ClampDropPoint(dropPointXZ + jitter);
         }
 
-        internal void Update(bool visible, WaxBeadMelting melting, Vector2? dropPointXZ = null)
+        internal void Update(bool visible, WaxBeadMelting melting, Vector2? dropPointXZ = null,
+            bool dropPositionSelecting = false)
         {
             if (root.activeSelf != visible) root.SetActive(visible);
             if (!visible)
             {
                 return;
             }
-            bool showDropMarker = !melting.HasBatch;
+            bool showDropMarker = !melting.HasBatch && dropPositionSelecting;
             if (dropMarker.activeSelf != showDropMarker) dropMarker.SetActive(showDropMarker);
             if (showDropMarker)
             {
