@@ -129,7 +129,7 @@ namespace Sealingwax.Prototype
             float cos = Mathf.Cos(tilt * Mathf.Deg2Rad);
             float lowX = -Mathf.Min(Radius, sin / (2f * Curvature * cos));
             float bottom = sin * lowX + cos * Curvature * lowX * lowX;
-            float height = tilt == 0f ? WaxMeltingStage.PoolSurfaceY(WaxBeadMelting.MaximumParticles) - BaseHeight : 5.5f;
+            float height = tilt == 0f ? WaxMeltingStage.PoolSurfaceY(WaxBeadMelting.DefaultBatchParticles) - BaseHeight : 5.5f;
             var worldToSpoon = fluid.SpoonToWorld.inverse;
             var particles = new List<Vector4>();
             int reach = Mathf.CeilToInt(2f * Radius / Spacing);

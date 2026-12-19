@@ -34,7 +34,7 @@ namespace Sealingwax.Prototype
             beads.Heating = true;
             Func<int, int, int, bool> emit = (bead, first, count) => stage.Emit(bead, first, count, beads.Temperature, beads);
 
-            int input = WaxBeadMelting.MaximumParticles;
+            int input = WaxBeadMelting.DefaultBatchParticles;
             int largestPortionError = 0;
             int steps = 0;
             bool passed = true;

@@ -191,7 +191,7 @@ namespace Sealingwax.Prototype
             var beads = new WaxBeadMelting { Heating = true };
             Require(beads.AddBatch(), "ビーズを投入できません。");
             Func<int, int, int, bool> emit = (bead, first, count) => stage.Emit(bead, first, count, beads.Temperature, beads);
-            var thermal = new Vector4[WaxBeadMelting.MaximumParticles];
+            var thermal = new Vector4[WaxBeadMelting.DefaultBatchParticles];
 
             // 水平・撹拌なし。融解後も加熱を続け、底から離れた粒子が冷えていかないか調べる。
             const float dt = WaxFluidSimulation.StepSeconds;
@@ -206,7 +206,7 @@ namespace Sealingwax.Prototype
                     fluid.SetSpoonTemperature(beads.SpoonTemperature);
                     fluid.Step(false, 28f, 0f);
                 }
-                Require(beads.SolidGrams == 0m && fluid.Count == WaxBeadMelting.MaximumParticles
+                Require(beads.SolidGrams == 0m && fluid.Count == WaxBeadMelting.DefaultBatchParticles
                     && fluid.ReadPouredCount() == 0, "水平なスプーンに全量の蝋が残っていません。");
                 passed &= CheckSpoonPool(fluid, thermal, seconds);
             }
@@ -958,7 +958,7 @@ namespace Sealingwax.Prototype
             const double dt = WaxFluidSimulation.StepSeconds;
             const double room = WaxThermalModel.AmbientTemperature;
             double contact = fluid.BaseKind == WaxBaseKind.Marble ? fluid.MarbleExchange : fluid.SiliconeMatExchange;
-            double capacity = fluid.BaseCapacityRatio * WaxBeadMelting.MaximumParticles;
+            double capacity = fluid.BaseCapacityRatio * WaxBeadMelting.DefaultBatchParticles;
             double tray = fluid.BaseInitialTemperature;
             double wax = start;
             for (int step = 1; step <= WaxHeadReleaseChecks.MaximumWaitSteps; step++)
@@ -1020,7 +1020,7 @@ namespace Sealingwax.Prototype
         private static void CheckBatchConservation(WaxFluidSimulation fluid)
         {
             fluid.Reset(false, true);
-            var positions = new Vector4[WaxBeadMelting.MaximumParticles];
+            var positions = new Vector4[WaxBeadMelting.DefaultBatchParticles];
             fluid.Positions.GetData(positions, 0, 0, positions.Length);
             var colors = new Vector3Int[positions.Length];
             for (int i = 0; i < positions.Length; i++)

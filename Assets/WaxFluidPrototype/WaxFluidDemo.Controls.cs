@@ -30,8 +30,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterTransmissionDepthText = new();
         private readonly PanelText<float> glitterAuroraShiftText = new();
         private readonly PanelText<string> thinSheetStockText = new();
-        private readonly PanelText<(int bead, int paletteIndex)>[] beadColorButtonText =
-            new PanelText<(int bead, int paletteIndex)>[WaxBeadMelting.BeadsPerBatch];
+        private readonly int[] selectedBeadCounts = DefaultBeadCounts();
         private readonly PanelText<(decimal residue, decimal mixed)> mixedStockText = new();
         private readonly PanelText<decimal> sealMeltActionText = new();
         private readonly PanelText<decimal> sealMeltResultText = new();
@@ -40,10 +39,22 @@ namespace Sealingwax.Prototype
         private readonly PanelText<double> rimHeaterElapsedText = new();
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
-        private int openBeadColorDropdown = -1;
-        private Rect beadColorToggleRowRect;
-        private Rect beadColorDropdownListRect;
-        private bool beadColorDropdownRectsValid;
+        private int SelectedBeadTotal
+        {
+            get
+            {
+                int total = 0;
+                foreach (int count in selectedBeadCounts) total += count;
+                return total;
+            }
+        }
+
+        private static int[] DefaultBeadCounts()
+        {
+            var counts = new int[WaxParticleColor.PaletteCount];
+            foreach (int palette in WaxParticleColor.DefaultBeadPaletteIndices) counts[palette]++;
+            return counts;
+        }
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
 
@@ -158,16 +169,16 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
-            DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）");
-            if (beadMelting.MixedColorUnits.HasValue)
+            DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）。投入は最大8粒。");
+            if (beadMelting.HasBatch && beadMelting.MixedColorUnits.HasValue)
             {
                 DrawLabel("初期色：混合ストックの均一色");
             }
-            else
+            else if (beadMelting.HasBatch)
             {
                 paletteTextBuilder.Clear();
                 paletteTextBuilder.Append("ビーズの初期色：");
-                for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                for (int bead = 0; bead < beadMelting.ActiveBeadCount; bead++)
                 {
                     if (bead > 0) paletteTextBuilder.Append('・');
                     paletteTextBuilder.Append(WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead)));
@@ -176,7 +187,7 @@ namespace Sealingwax.Prototype
                 DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
             }
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
-            DrawBeadColorControls();
+            DrawBeadCountControls();
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
             DrawAddedGlitterChoice(WaxGlitterKind.None, "なし", "なし（選択中）");
@@ -184,7 +195,8 @@ namespace Sealingwax.Prototype
             DrawAddedGlitterChoice(WaxGlitterKind.Silver, "銀", "銀（選択中）");
             DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
             GUILayout.EndHorizontal();
-            if (DrawButton("ビーズを入れる（5粒）") && PrepareBeadBatch())
+            GUI.enabled = previousEnabled && !beadMelting.HasBatch && SelectedBeadTotal > 0;
+            if (DrawButton($"ビーズを入れる（{SelectedBeadTotal}粒）") && PrepareBeadBatch())
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
@@ -250,86 +262,21 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
         }
 
-        private void CloseBeadColorDropdown()
+        private void DrawBeadCountControls()
         {
-            openBeadColorDropdown = -1;
-            beadColorDropdownRectsValid = false;
-        }
-
-        private void DrawBeadColorControls()
-        {
-            if (beadMelting.HasBatch)
+            DrawLabel($"色ごとの粒数　合計 {SelectedBeadTotal}/{WaxBeadMelting.MaximumBeads}粒");
+            bool enabled = GUI.enabled;
+            for (int palette = 0; palette < WaxParticleColor.PaletteCount; palette++)
             {
-                CloseBeadColorDropdown();
-            }
-
-            // 同一イベント内（MouseUp 等）でレイアウトの増減が起きないよう、描画対象を先頭で固定する。
-            int activeBead = openBeadColorDropdown;
-
-            GUILayout.BeginHorizontal();
-            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
-            {
-                int paletteIndex = beadMelting.BeadPaletteIndex(bead);
-                beadColorButtonText[bead] ??= new();
-                if (DrawButton(beadColorButtonText[bead].Get((bead, paletteIndex),
-                    static v => $"{v.bead + 1}:{WaxParticleColor.PaletteName(v.paletteIndex)}▾")))
-                {
-                    if (openBeadColorDropdown == bead)
-                    {
-                        CloseBeadColorDropdown();
-                    }
-                    else
-                    {
-                        openBeadColorDropdown = bead;
-                        beadColorDropdownRectsValid = false;
-                    }
-                }
-            }
-            GUILayout.EndHorizontal();
-
-            Event currentEvent = Event.current;
-            if (currentEvent.type == EventType.Repaint)
-            {
-                beadColorToggleRowRect = GUILayoutUtility.GetLastRect();
-            }
-
-            if (activeBead >= 0)
-            {
-                int selectedPaletteIndex = beadMelting.BeadPaletteIndex(activeBead);
-                GUILayout.BeginVertical(GUI.skin.box);
-                for (int paletteIndex = 0; paletteIndex < WaxParticleColor.PaletteCount; paletteIndex++)
-                {
-                    string paletteName = WaxParticleColor.PaletteName(paletteIndex);
-                    string itemLabel = selectedPaletteIndex == paletteIndex
-                        ? $"{paletteName}（選択中）"
-                        : paletteName;
-                    if (DrawButton(itemLabel))
-                    {
-                        beadMelting.SetBeadPaletteIndex(activeBead, paletteIndex);
-                        CloseBeadColorDropdown();
-                    }
-                }
-                GUILayout.EndVertical();
-
-                if (currentEvent.type == EventType.Repaint)
-                {
-                    beadColorDropdownListRect = GUILayoutUtility.GetLastRect();
-                    beadColorDropdownRectsValid = true;
-                }
-
-                // トグル行と選択リストの外側をクリックしたら選択を変えずに閉じる（イベントは消費しない）。
-                // 上方のボタンが MouseDown を消費済みでも閉じられるよう rawType も見る。
-                if (openBeadColorDropdown >= 0
-                    && beadColorDropdownRectsValid
-                    && (currentEvent.type == EventType.MouseDown || currentEvent.rawType == EventType.MouseDown))
-                {
-                    Vector2 mousePosition = currentEvent.mousePosition;
-                    if (!beadColorToggleRowRect.Contains(mousePosition)
-                        && !beadColorDropdownListRect.Contains(mousePosition))
-                    {
-                        CloseBeadColorDropdown();
-                    }
-                }
+                GUILayout.BeginHorizontal();
+                DrawLabel($"{WaxParticleColor.PaletteName(palette)}　{selectedBeadCounts[palette]}粒",
+                    useValueWidth: true, index: palette);
+                GUI.enabled = enabled && selectedBeadCounts[palette] > 0;
+                if (DrawButton("－")) selectedBeadCounts[palette]--;
+                GUI.enabled = enabled && SelectedBeadTotal < WaxBeadMelting.MaximumBeads;
+                if (DrawButton("＋")) selectedBeadCounts[palette]++;
+                GUI.enabled = enabled;
+                GUILayout.EndHorizontal();
             }
         }
 
@@ -515,8 +462,10 @@ namespace Sealingwax.Prototype
             };
             bool prepared = useMixedStock
                 ? thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams)
-                : beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams);
+                : beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams,
+                    paletteIndices: ExpandSelectedBeads());
             if (!prepared) return false;
+            meltingStage.BeginBeadDrop(beadMelting);
             escapePit = WaxEscapePit.Prepare(unchecked(++pitBatchSeed), escapePitChance);
             pouredPit = default;
             if (densityRenderer.Error == null && (blend.UnitsPerBead != Vector3Int.zero
@@ -526,6 +475,16 @@ namespace Sealingwax.Prototype
                 surfaceMode = true;
             }
             return true;
+        }
+
+        private int[] ExpandSelectedBeads()
+        {
+            var paletteIndices = new int[SelectedBeadTotal];
+            int bead = 0;
+            for (int palette = 0; palette < selectedBeadCounts.Length; palette++)
+                for (int count = 0; count < selectedBeadCounts[palette]; count++)
+                    paletteIndices[bead++] = palette;
+            return paletteIndices;
         }
 
         private void DrawWaxKindButton(WaxKind kind, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)

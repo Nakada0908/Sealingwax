@@ -8,8 +8,8 @@ namespace Sealingwax.Prototype
         internal void Initialize(ComputeShader source)
         {
             solver = UnityEngine.Object.Instantiate(source);
-            // 仮: 従来の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
-            Capacity = BatchParticleCount + ScaleParticleCount(BackgroundParticles);
+            // 最大8粒の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
+            Capacity = WaxBeadMelting.MaximumBeads * PortionsPerBead + ScaleParticleCount(BackgroundParticles);
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new Vector3Int[Capacity];
             zeroGlitter = new Vector3Int[Capacity];

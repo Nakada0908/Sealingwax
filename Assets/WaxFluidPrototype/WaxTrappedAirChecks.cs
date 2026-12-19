@@ -167,7 +167,7 @@ namespace Sealingwax.Prototype
         private static void CheckTotals(WaxFluidSimulation fluid, float? stampHeight = null)
         {
             WaxColorTotals totals = fluid.ReadColorTotals();
-            Require(fluid.Count == WaxBeadMelting.MaximumParticles && fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
+            Require(fluid.Count == WaxBeadMelting.DefaultBatchParticles && fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m,
                 "空気の試験で投入量1.5gが変わりました。");
             Require(totals == WaxParticleColor.BatchColorUnits && fluid.ColorErrorUnits.IsZero,
                 "空気の試験でRGB各成分の総量が変わりました。");

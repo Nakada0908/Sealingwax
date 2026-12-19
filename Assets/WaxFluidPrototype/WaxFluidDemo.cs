@@ -351,6 +351,7 @@ namespace Sealingwax.Prototype
             // The resting, level pose is over the furnace. Moving or tilting the spoon removes its heat input.
             if (!SpoonOverFurnace) StopSpoonHeating();
             beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
+            if (meltingMode) meltingStage.StepBeadDrop(beadMelting, WaxFluidSimulation.StepSeconds);
             if (meltingMode && beadMelting.Heating && spoonFilm != null) ClearSpoonFilm();
             fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
             if (meltingMode)
