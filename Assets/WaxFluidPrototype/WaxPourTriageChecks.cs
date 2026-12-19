@@ -247,7 +247,7 @@ namespace Sealingwax.Prototype
                 Advance();
                 if (++meltStep % 60 == 0) yield return null;
             }
-            Require(beads.SolidGrams == 0m && fluid.Count == WaxBeadMelting.MaximumParticles,
+            Require(beads.SolidGrams == 0m && fluid.Count == WaxBeadMelting.DefaultBatchParticles,
                 "29 ビーズが溶け切りません。");
             Vector3Int[] initialColors = null;
             var positions = new Vector4[fluid.Count];

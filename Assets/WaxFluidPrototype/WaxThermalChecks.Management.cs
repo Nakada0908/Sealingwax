@@ -143,7 +143,7 @@ namespace Sealingwax.Prototype
                 double waxChange = 0;
                 foreach (Vector4 state in states) waxChange += state.x - 60.0;
                 float after = fluid.ReadBaseTemperature();
-                double trayChange = (after - start) * fluid.BaseCapacityRatio * WaxBeadMelting.MaximumParticles;
+                double trayChange = (after - start) * fluid.BaseCapacityRatio * WaxBeadMelting.DefaultBatchParticles;
                 double error = waxChange + trayChange + airLoss;
                 // Includes single-precision readback of 70°C times the full tray capacity.
                 Require(Math.Abs(error) < 0.05 && (after - start) * (60f - start) > 0f,

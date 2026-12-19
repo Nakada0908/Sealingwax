@@ -126,7 +126,7 @@ namespace Sealingwax.Prototype
                         sawPartial |= fluid.Count > 0 && model.SolidGrams > 0m;
                     }
                 }
-                Require(sawPartial && model.SolidGrams == 0m && fluid.Count == WaxBeadMelting.MaximumParticles,
+                Require(sawPartial && model.SolidGrams == 0m && fluid.Count == WaxBeadMelting.DefaultBatchParticles,
                     "固液共存を経て全量1.5gが溶けませんでした。");
                 CheckBatchTotals(fluid, model, "未撹拌の融解後");
                 double unmixedVariance = Variance(ReadColors(fluid));

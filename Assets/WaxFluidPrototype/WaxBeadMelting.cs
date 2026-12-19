@@ -7,10 +7,12 @@ namespace Sealingwax.Prototype
     internal sealed class WaxBeadMelting
     {
         internal const int BeadsPerBatch = 5;
-        // 0.75 mm 格子で1粒子 = 0.0003 g、1シール = 5,000粒子。
+        internal const int MaximumBeads = 8;
+        // 0.75 mm 格子で1粒子 = 0.0003 g、既定の1シール = 5,000粒子。
         internal const int ParticlesPerBead = 1000;
         internal const int FineParticlesPerBead = 3375;
-        internal const int MaximumParticles = BeadsPerBatch * ParticlesPerBead;
+        internal const int DefaultBatchParticles = BeadsPerBatch * ParticlesPerBead;
+        internal const int MaximumParticles = MaximumBeads * ParticlesPerBead;
         // 実測は六角形0.3g、ヒマワリ0.25g。試作は全種類とも1封1.5gを5等分する。
         internal const decimal GramsPerBead = 0.3m;
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
@@ -23,17 +25,19 @@ namespace Sealingwax.Prototype
         // each bead picks up its share as wax melts.
         private int PortionsPickingUpAddedGlitter => PortionsPerBead / 5;
         internal int PortionsPerBead { get; }
-        internal int BatchParticleCount => PortionsPerBead * BeadsPerBatch;
+        internal int BatchParticleCount => PortionsPerBead * ActiveBeadCount;
 
         internal WaxBeadMelting(int portionsPerBead = ParticlesPerBead)
         {
             PortionsPerBead = portionsPerBead;
+            Array.Copy(WaxParticleColor.DefaultBeadPaletteIndices, beadPaletteIndices, BeadsPerBatch);
         }
 
-        private readonly int[] remaining = new int[BeadsPerBatch];
-        private readonly float[] meltCredit = new float[BeadsPerBatch];
-        private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[BeadsPerBatch];
-        private readonly int[] beadPaletteIndices = (int[])WaxParticleColor.DefaultBeadPaletteIndices.Clone();
+        private readonly int[] remaining = new int[MaximumBeads];
+        private readonly float[] meltCredit = new float[MaximumBeads];
+        private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[MaximumBeads];
+        private readonly int[] beadPaletteIndices = new int[MaximumBeads];
+        internal int ActiveBeadCount { get; private set; } = BeadsPerBatch;
         private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }
@@ -51,12 +55,12 @@ namespace Sealingwax.Prototype
                 if (MixedColorUnits is Vector3Int mixed)
                     return WaxColorTotals.FromUnits(mixed, BatchParticleCount);
                 WaxColorTotals total = WaxColorTotals.Zero;
-                for (int bead = 0; bead < BeadsPerBatch; bead++)
+                for (int bead = 0; bead < ActiveBeadCount; bead++)
                     total += WaxColorTotals.FromUnits(WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]), PortionsPerBead);
                 return total;
             }
         }
-        internal decimal InputGrams => HasBatch ? BatchGrams : 0m;
+        internal decimal InputGrams => HasBatch ? ActiveBeadCount * GramsPerBead : 0m;
         internal decimal SolidGrams
         {
             get
@@ -86,18 +90,23 @@ namespace Sealingwax.Prototype
             }
             if (paletteIndices != null)
             {
-                int count = Math.Min(paletteIndices.Length, BeadsPerBatch);
-                for (int i = 0; i < count; i++)
+                if (paletteIndices.Length < 1 || paletteIndices.Length > MaximumBeads) return false;
+                ActiveBeadCount = paletteIndices.Length;
+                for (int i = 0; i < ActiveBeadCount; i++)
                     beadPaletteIndices[i] = WaxParticleColor.ClampPaletteIndex(paletteIndices[i]);
+            }
+            else
+            {
+                ActiveBeadCount = BeadsPerBatch;
             }
             HasBatch = true;
             MixedColorUnits = mixedColorUnits;
             builtInGlitterPerBead = blend.UnitsPerBead;
             Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
-            for (int bead = 0; bead < BeadsPerBatch; bead++)
+            for (int bead = 0; bead < ActiveBeadCount; bead++)
             {
                 remaining[bead] = PortionsPerBead;
-                addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, BeadsPerBatch);
+                addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, ActiveBeadCount);
             }
             return true;
         }
@@ -113,6 +122,7 @@ namespace Sealingwax.Prototype
         internal void Reset()
         {
             HasBatch = false;
+            ActiveBeadCount = BeadsPerBatch;
             MixedColorUnits = null;
             Heating = false;
             Temperature = AmbientTemperature;
@@ -143,7 +153,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            for (int bead = 0; bead < BeadsPerBatch; bead++)
+            for (int bead = 0; bead < ActiveBeadCount; bead++)
             {
                 if (remaining[bead] == 0)
                 {

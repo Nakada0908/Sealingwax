@@ -292,7 +292,7 @@ namespace Sealingwax.Prototype
                 && (fluid.SolidCount * WaxBeadMelting.GramsPerParticle
                     + (fluid.Count - fluid.SolidCount) * WaxBeadMelting.GramsPerParticle) == 1.5m,
                 "固化分＋流動分が投入量1.5gと一致しません。");
-            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
+            CheckTotals(fluid, WaxBeadMelting.DefaultBatchParticles, WaxParticleColor.BatchColorUnits);
         }
 
         private static void Prepare(WaxFluidSimulation fluid, Vector4[] positions, float temperature,

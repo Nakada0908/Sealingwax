@@ -87,8 +87,8 @@ namespace Sealingwax.Prototype
         private static bool CheckCap()
         {
             var stock = new WaxThinSheetStock();
-            WaxColorTotals goldBatch = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, WaxBeadMelting.MaximumParticles);
-            WaxColorTotals redBatch = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, WaxBeadMelting.MaximumParticles);
+            WaxColorTotals goldBatch = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, WaxBeadMelting.DefaultBatchParticles);
+            WaxColorTotals redBatch = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, WaxBeadMelting.DefaultBatchParticles);
             for (int seal = 0; seal < 9; seal++) stock.MeltUnsoldSeal(goldBatch, true);
             stock.MeltUnsoldSeal(WaxParticleColor.BatchColorUnits, false);
             decimal before = stock.MixedGrams;
@@ -122,7 +122,7 @@ namespace Sealingwax.Prototype
                 "スプーンの固化蝋を準備できません。");
 
             var fullStock = new WaxThinSheetStock();
-            WaxColorTotals goldBatch = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, WaxBeadMelting.MaximumParticles);
+            WaxColorTotals goldBatch = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, WaxBeadMelting.DefaultBatchParticles);
             for (int seal = 0; seal < 10; seal++) fullStock.MeltUnsoldSeal(goldBatch, true);
             bool fullRejected = !fullStock.TryCollectSpoonPeel(fluid, out _) && !fluid.HasPouredInitialState
                 && fullStock.MixedGrams == 15m;
@@ -178,7 +178,7 @@ namespace Sealingwax.Prototype
                 int coolNormal = MeasureResidue(false, coolSpoonTemperature);
                 int hotAdhesionOff = MeasureResidue(false, fluid.TemperatureLimit, false);
                 int maxHotNormal = Mathf.RoundToInt(WaxBeadMelting.ParticlesPerBead * 1.3f); // 0.3g (=1000粒子) を大きく超えない上限
-                int maxHotFluorine = WaxBeadMelting.MaximumParticles / 50; // フッ素は残存 ≈ 0（2%以下）
+                int maxHotFluorine = WaxBeadMelting.DefaultBatchParticles / 50; // フッ素は残存 ≈ 0（2%以下）
                 bool passed = hotNormal > 0 && hotNormal <= maxHotNormal
                     && hotFluorine <= maxHotFluorine && hotFluorine < hotNormal
                     && coolNormal > hotNormal;

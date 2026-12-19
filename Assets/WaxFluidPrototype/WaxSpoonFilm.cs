@@ -55,7 +55,7 @@ namespace Sealingwax.Prototype
                 || float.IsInfinity(spoonTemperatureAtFirstPour.Value)) return null;
 
             var counts = new Dictionary<Vector3Int, int>();
-            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+            for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
             {
                 Vector3Int units = batch.ColorUnitsForBead(bead);
                 counts.TryGetValue(units, out int count);
@@ -65,7 +65,7 @@ namespace Sealingwax.Prototype
             int index = 0;
             foreach (var color in counts)
                 colors[index++] = new WaxSpoonFilmColor(color.Key,
-                    color.Value / (float)WaxBeadMelting.BeadsPerBatch);
+                    color.Value / (float)batch.ActiveBeadCount);
 
             float delay = firstPourAt.Value - heatingStoppedAt.Value;
             float normalGradeTemperature = WaxThermalModel.SolidificationTemperature(kind)

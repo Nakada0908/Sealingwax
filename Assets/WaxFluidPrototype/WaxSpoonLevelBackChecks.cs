@@ -131,7 +131,7 @@ namespace Sealingwax.Prototype
                     candidates.Add(new Vector4(world.x, world.y, world.z, 0f));
             }
 
-            const int count = WaxBeadMelting.MaximumParticles;
+            const int count = WaxBeadMelting.DefaultBatchParticles;
             Require(candidates.Count >= count, "[28] FAIL 1.5g のプールを種まきできません。");
             var particles = new Vector4[count];
             // 余分な格子点は全体から均等に間引く。

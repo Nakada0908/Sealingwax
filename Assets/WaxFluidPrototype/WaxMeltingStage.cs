@@ -7,17 +7,29 @@ namespace Sealingwax.Prototype
     // All melting props are created at runtime; no scene or prefab edits are required.
     internal sealed class WaxMeltingStage : IDisposable
     {
-        // 仮置きのビーズの接地点と見た目の半径 (mm)。
+        // ビーズの見た目用物理。単位は mm、秒。摩擦と反発は手触りに合わせて調整できる。
         private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
+        private const float BeadGravity = 140f;
+        private const float BeadFloorFriction = 0.65f;
+        private const float BeadRestitution = 0.12f;
+        private const float BeadPairRestitution = 0.08f;
+        private const float BeadRestSpeed = 0.4f;
+        private const float BeadFloorSlopeSample = 0.25f;
+        private const float BeadDropDuration = 3f;
         private readonly GameObject root;
-        private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.BeadsPerBatch];
-        private readonly int[] displayedRemaining = new int[WaxBeadMelting.BeadsPerBatch];
+        private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.MaximumBeads];
+        private readonly int[] displayedRemaining = new int[WaxBeadMelting.MaximumBeads];
         private int displayedContained;
         private Matrix4x4? displayedSpoonPose;
         private Vector3? displayedStirrerTip;
-        private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.BeadsPerBatch];
-        private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.BeadsPerBatch];
+        private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3[] beadCenters = new Vector3[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3[] beadVelocities = new Vector3[WaxBeadMelting.MaximumBeads];
+        private bool beadDropActive;
+        private float beadDropElapsed;
+        private bool beadPositionsDirty;
         private readonly Vector3[] particleOffsets;
         private readonly Vector4[] emission;
         private readonly Vector3Int[] emissionColors;
@@ -25,9 +37,9 @@ namespace Sealingwax.Prototype
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
-        private readonly MaterialPropertyBlock[] beadProperties = new MaterialPropertyBlock[WaxBeadMelting.BeadsPerBatch];
-        private readonly Vector3Int[] displayedBeadColors = new Vector3Int[WaxBeadMelting.BeadsPerBatch];
-        private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.BeadsPerBatch];
+        private readonly MaterialPropertyBlock[] beadProperties = new MaterialPropertyBlock[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3Int[] displayedBeadColors = new Vector3Int[WaxBeadMelting.MaximumBeads];
+        private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.MaximumBeads];
         private readonly Mesh spoonMesh;
         private readonly MeshRenderer filmRenderer;
         private Mesh filmMesh;
@@ -80,6 +92,7 @@ namespace Sealingwax.Prototype
                 beadContacts[bead] = new Vector3(x, Floor(BeadContactRingRadius), z);
                 beadNormals[bead] = new Vector3(-2f * WaxFluidSimulation.SpoonCurvature * x, 1f,
                     -2f * WaxFluidSimulation.SpoonCurvature * z).normalized;
+                beadCenters[bead] = beadContacts[bead] + BeadRadius * beadNormals[bead];
                 beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere, beadMaterial).GetComponent<MeshRenderer>();
                 beadProperties[bead] = new MaterialPropertyBlock();
                 beads[bead].gameObject.SetActive(false);
@@ -233,7 +246,7 @@ namespace Sealingwax.Prototype
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
-                if (remaining == displayedRemaining[bead] && contained == displayedContained) continue;
+                if (remaining == displayedRemaining[bead] && contained == displayedContained && !beadPositionsDirty) continue;
                 if ((remaining > 0) != (displayedRemaining[bead] > 0))
                     beads[bead].gameObject.SetActive(remaining > 0);
                 displayedRemaining[bead] = remaining;
@@ -244,13 +257,134 @@ namespace Sealingwax.Prototype
                 float depth = Mathf.Max(0f, level - beadContacts[bead].y);
                 float halfHeight = Mathf.Lerp(0.5f * Mathf.Min(depth, radius), radius, fraction);
                 Vector3 radii = new(radius, halfHeight, radius);
-                // 楕円体の接点での法線を斜面に合わせる。扁平になるほど中心も下がる。
-                Vector3 direction = Vector3.Scale(radii, beadNormals[bead]).normalized;
                 Transform prop = beads[bead].transform;
                 prop.localScale = 2f * radii;
-                prop.localPosition = beadContacts[bead] + Vector3.Scale(radii, direction);
+                if (beadDropActive)
+                    prop.localPosition = beadCenters[bead];
+                else
+                {
+                    float floor = Floor(beadCenters[bead].x, beadCenters[bead].z);
+                    float stackHeight = Mathf.Max(0f, beadCenters[bead].y - floor - BeadRadius);
+                    prop.localPosition = new Vector3(beadCenters[bead].x,
+                        floor + halfHeight + stackHeight * fraction, beadCenters[bead].z);
+                }
             }
             displayedContained = contained;
+            beadPositionsDirty = false;
+        }
+
+        internal void BeginBeadDrop(WaxBeadMelting melting)
+        {
+            beadDropActive = true;
+            beadDropElapsed = 0f;
+            beadPositionsDirty = true;
+            for (int bead = 0; bead < melting.ActiveBeadCount; bead++)
+            {
+                float angle = 2f * Mathf.PI * bead / melting.ActiveBeadCount;
+                float x = Mathf.Cos(angle) * BeadContactRingRadius;
+                float z = Mathf.Sin(angle) * BeadContactRingRadius;
+                beadCenters[bead] = new Vector3(x, Floor(x, z) + BeadRadius + 8f + bead * 1.7f, z);
+                beadVelocities[bead] = Vector3.zero;
+                UpdateBeadContact(bead);
+            }
+        }
+
+        internal void StepBeadDrop(WaxBeadMelting melting, float seconds)
+        {
+            if (!melting.HasBatch)
+            {
+                beadDropActive = false;
+                return;
+            }
+            if (!beadDropActive) return;
+            beadDropElapsed += seconds;
+            int count = melting.ActiveBeadCount;
+            bool moving = false;
+            float limit = WaxFluidSimulation.SpoonRadius - BeadRadius;
+            for (int bead = 0; bead < count; bead++)
+            {
+                Vector3 velocity = beadVelocities[bead] + Vector3.down * (BeadGravity * seconds);
+                Vector3 center = beadCenters[bead] + velocity * seconds;
+                Vector2 radial = new(center.x, center.z);
+                if (radial.magnitude > limit)
+                {
+                    radial = radial.normalized * limit;
+                    center.x = radial.x;
+                    center.z = radial.y;
+                    velocity.x *= BeadRestitution;
+                    velocity.z *= BeadRestitution;
+                }
+                Vector3 normal = FloorNormal(center.x, center.z);
+                float floorCenterY = Floor(center.x, center.z) + BeadRadius / normal.y;
+                if (center.y < floorCenterY)
+                {
+                    center.y = floorCenterY;
+                    float inward = Vector3.Dot(velocity, normal);
+                    if (inward < 0f) velocity -= (1f + BeadRestitution) * inward * normal;
+                    float rebound = Mathf.Max(0f, Vector3.Dot(velocity, normal));
+                    Vector3 tangent = velocity - Vector3.Dot(velocity, normal) * normal;
+                    float speed = tangent.magnitude;
+                    velocity = normal * rebound + (speed > 0f
+                        ? tangent * (Mathf.Max(0f, speed - BeadFloorFriction * BeadGravity * seconds) / speed)
+                        : Vector3.zero);
+                    if (velocity.sqrMagnitude < BeadRestSpeed * BeadRestSpeed) velocity = Vector3.zero;
+                }
+                beadCenters[bead] = center;
+                beadVelocities[bead] = velocity;
+            }
+            // Eight spheres at most: a short pair pass is enough for visible stacking.
+            for (int a = 0; a < count; a++)
+            for (int b = a + 1; b < count; b++)
+            {
+                Vector3 delta = beadCenters[b] - beadCenters[a];
+                float distance = delta.magnitude;
+                if (distance >= 2f * BeadRadius) continue;
+                Vector3 normal = distance > 1e-4f ? delta / distance : Vector3.right;
+                Vector3 correction = normal * ((2f * BeadRadius - distance) * 0.5f);
+                beadCenters[a] -= correction;
+                beadCenters[b] += correction;
+                float approach = Vector3.Dot(beadVelocities[b] - beadVelocities[a], normal);
+                if (approach < 0f)
+                {
+                    Vector3 impulse = normal * ((1f + BeadPairRestitution) * approach * 0.5f);
+                    beadVelocities[a] += impulse;
+                    beadVelocities[b] -= impulse;
+                }
+            }
+            for (int bead = 0; bead < count; bead++)
+            {
+                Vector3 center = beadCenters[bead];
+                Vector2 radial = new(center.x, center.z);
+                if (radial.magnitude > limit)
+                {
+                    radial = radial.normalized * limit;
+                    center.x = radial.x;
+                    center.z = radial.y;
+                }
+                Vector3 normal = FloorNormal(center.x, center.z);
+                center.y = Mathf.Max(center.y, Floor(center.x, center.z) + BeadRadius / normal.y);
+                beadCenters[bead] = center;
+                UpdateBeadContact(bead);
+                moving |= beadVelocities[bead].sqrMagnitude >= BeadRestSpeed * BeadRestSpeed
+                    || center.y > Floor(center.x, center.z) + BeadRadius / normal.y + 0.1f;
+            }
+            beadDropActive = moving && beadDropElapsed < BeadDropDuration;
+            beadPositionsDirty = true;
+        }
+
+        private void UpdateBeadContact(int bead)
+        {
+            Vector3 center = beadCenters[bead];
+            beadNormals[bead] = FloorNormal(center.x, center.z);
+            beadContacts[bead] = center - BeadRadius * beadNormals[bead];
+        }
+
+        private static Vector3 FloorNormal(float x, float z)
+        {
+            float step = BeadFloorSlopeSample;
+            float dx = (Floor(x + step, z) - Floor(x - step, z)) / (2f * step);
+            float dz = (Floor(x, z + step) - Floor(x, z - step)) / (2f * step);
+            return new Vector3(-dx, 1f, -dz).normalized;
         }
 
         internal void ResetTools()

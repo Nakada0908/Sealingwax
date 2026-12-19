@@ -917,10 +917,10 @@ namespace Sealingwax.Prototype
             stage.ResetTools();
             fluid.SetBubbleSeed(seed);
             PrepareFullBatchForPour(fluid, stage, stirringSteps);
-            int born = Born(CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits));
+            int born = Born(CheckTotals(fluid, WaxBeadMelting.DefaultBatchParticles, WaxParticleColor.BatchColorUnits));
             fluid.SetSpoonPose(75f, 0f);
             Steps(fluid, 900);
-            WaxBubble[] before = CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
+            WaxBubble[] before = CheckTotals(fluid, WaxBeadMelting.DefaultBatchParticles, WaxParticleColor.BatchColorUnits);
             int poured = fluid.PouredBubbleCount;
             Require(fluid.BornBubbleCount < WaxFluidSimulation.BubbleCapacity, "注ぎ後の気泡が記録上限に達しました。");
             Vector4[] points = Positions(fluid);

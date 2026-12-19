@@ -93,7 +93,7 @@ namespace Sealingwax.Prototype
                     "固形分と液体分の合計が投入量と一致しません。");
             }
             Require(beads.SolidGrams == 0m, "20秒以内にビーズが溶け切りません。");
-            int batchCount = WaxBeadMelting.MaximumParticles;
+            int batchCount = WaxBeadMelting.DefaultBatchParticles;
             WaxColorTotals batchColor = WaxParticleColor.BatchColorUnits;
             CheckTotals(fluid, batchCount, batchColor, "溶かした後");
 

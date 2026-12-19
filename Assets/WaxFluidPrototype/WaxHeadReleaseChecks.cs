@@ -474,7 +474,7 @@ namespace Sealingwax.Prototype
         private static void CheckBatchTotals(WaxFluidSimulation fluid)
         {
             Require(fluid.Count * WaxBeadMelting.GramsPerParticle == 1.5m, "離型で投入量1.5gが変わりました。");
-            CheckTotals(fluid, WaxBeadMelting.MaximumParticles, WaxParticleColor.BatchColorUnits);
+            CheckTotals(fluid, WaxBeadMelting.DefaultBatchParticles, WaxParticleColor.BatchColorUnits);
         }
 
         private static void CheckTotals(WaxFluidSimulation fluid, int count, WaxColorTotals expectedColor)

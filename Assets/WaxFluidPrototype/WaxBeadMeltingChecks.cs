@@ -27,7 +27,7 @@ namespace Sealingwax.Prototype
                 }
                 emittedPerBead[bead] += count;
                 liquidParticles += count;
-                Require(liquidParticles <= WaxBeadMelting.MaximumParticles, "液体の容量を超えています。");
+                Require(liquidParticles <= WaxBeadMelting.DefaultBatchParticles, "液体の容量を超えています。");
                 return true;
             };
             Action checkMass = () =>
@@ -77,9 +77,9 @@ namespace Sealingwax.Prototype
             Require(liquidParticles == beforeStop && model.SolidGrams == solidBeforeStop, "生成失敗時に固形分が消えました。");
             accept = true;
             steps(1800);
-            Require(liquidParticles == WaxBeadMelting.MaximumParticles && model.SolidGrams == 0m, "全量が液体になりませんでした。");
+            Require(liquidParticles == WaxBeadMelting.DefaultBatchParticles && model.SolidGrams == 0m, "全量が液体になりませんでした。");
             steps(600);
-            Require(liquidParticles == WaxBeadMelting.MaximumParticles, "完了後に液体が増えました。");
+            Require(liquidParticles == WaxBeadMelting.DefaultBatchParticles, "完了後に液体が増えました。");
 
             // Reset from a completed batch and then from a partially melted batch.
             for (int trial = 0; trial < 2; trial++)
@@ -94,7 +94,39 @@ namespace Sealingwax.Prototype
                 steps(600);
                 Require(model.SolidGrams > 0m && liquidParticles > 0, "再投入後の融解を確認できませんでした。");
             }
+            CheckEightBeadSelection();
             Debug.Log("03-1 質量保存の検証に合格しました。未投入・加熱前・途中・停止再開・生成失敗・完了・再投入を確認済み。GPU境界と描画は試験シーンで確認してください。");
+        }
+
+        private static void CheckEightBeadSelection()
+        {
+            var model = new WaxBeadMelting();
+            var tooMany = new int[WaxBeadMelting.MaximumBeads + 1];
+            Require(!model.AddBatch(paletteIndices: tooMany) && !model.HasBatch,
+                "8粒を超える投入を拒否できません。");
+            int[] palette = { 0, 0, 1, 1, 1, 2, 3, 4 };
+            Require(model.AddBatch(paletteIndices: palette) && model.ActiveBeadCount == 8
+                && model.BatchParticleCount == WaxBeadMelting.MaximumParticles
+                && model.InputGrams == 2.4m, "8粒の投入量が正しくありません。");
+            WaxColorTotals colors = WaxColorTotals.Zero;
+            for (int bead = 0; bead < palette.Length; bead++)
+                colors += WaxColorTotals.FromUnits(WaxParticleColor.PaletteUnits(palette[bead]),
+                    WaxBeadMelting.ParticlesPerBead);
+            Require(model.InputColorUnits == colors, "8粒の色内訳が一致しません。");
+            int emitted = 0;
+            model.Heating = true;
+            for (int step = 0; step < 3600 && model.SolidGrams > 0m; step++)
+            {
+                model.Step(WaxFluidSimulation.StepSeconds, WaxKind.Runny, (bead, first, count) =>
+                {
+                    emitted += count;
+                    return true;
+                });
+                Require(model.SolidGrams + emitted * WaxBeadMelting.GramsPerParticle == model.InputGrams,
+                    "8粒の固液質量が一致しません。");
+            }
+            Require(emitted == WaxBeadMelting.MaximumParticles && model.SolidGrams == 0m,
+                "8粒の融解が完了しません。");
         }
 
         // Exercise the actual compute kernels rather than a second implementation of the boundary.
