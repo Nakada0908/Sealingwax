@@ -524,12 +524,12 @@ namespace Sealingwax.Prototype
 
             foreach (TimeSeriesRow row in rows)
             {
-                sb.AppendLine(FormattableString.Invariant(
+                sb.AppendLine(
                     $"{row.TimeSec:F2},{row.Phase},{F(row.StampGapMm, "F3")},{row.Pool.PouredCount},{row.Pool.PoolCount},"
                     + $"{F(row.Pool.RadiusP95)},{F(row.Pool.RadiusMax)},"
                     + $"{F(row.Pool.CenterThickP50)},{F(row.Pool.CenterThickP95)},"
                     + $"{F(row.Pool.OverGapParticleRatio, "F4")},{F(row.Pool.OverGapColumnRatio, "F4")},"
-                    + $"{F(row.MeanTempC, "F2")},{F(row.SolidFraction, "F4")}"));
+                    + $"{F(row.MeanTempC, "F2")},{F(row.SolidFraction, "F4")}");
             }
             Debug.Log(sb.ToString());
         }
@@ -542,12 +542,12 @@ namespace Sealingwax.Prototype
 
             void AppendRow(string label, TimeSeriesRow row)
             {
-                sb.AppendLine(FormattableString.Invariant(
+                sb.AppendLine(
                     $"{label,-10} | {row.TimeSec,4:F2} | {row.Phase,-5} | {row.Pool.PoolCount,6} | "
                     + $"{F(row.Pool.RadiusP95),14} | {F(row.Pool.RadiusMax),14} | "
                     + $"{F(row.Pool.CenterThickP50),14} | {F(row.Pool.CenterThickP95),14} | "
                     + $"{F(row.Pool.OverGapParticleRatio, "F4"),12} | {F(row.Pool.OverGapColumnRatio, "F4"),11} | "
-                    + $"{F(row.MeanTempC, "F2"),7} | {F(row.SolidFraction, "F4")}"));
+                    + $"{F(row.MeanTempC, "F2"),7} | {F(row.SolidFraction, "F4")}");
             }
 
             foreach (float checkpoint in new[] { 1.0f, 2.0f, 3.0f, 4.0f })
@@ -559,8 +559,8 @@ namespace Sealingwax.Prototype
             {
                 AppendRow("press_end", rows[rows.Count - 1]);
             }
-            sb.AppendLine(FormattableString.Invariant(
-                $"[{Tag} 作業1 補足] 押し切り完了 t={pressEndTime:F2}s 実ギャップ={pressFinalHeight:F3}mm（目標={TargetGap:F3}mm）"));
+            sb.AppendLine(
+                $"[{Tag} 作業1 補足] 押し切り完了 t={pressEndTime:F2}s 実ギャップ={pressFinalHeight:F3}mm（目標={TargetGap:F3}mm）");
             Debug.Log(sb.ToString());
         }
 
@@ -598,19 +598,19 @@ namespace Sealingwax.Prototype
 
             foreach (PressStageMetrics m in new[] { preContact, fullPress, preRelease, postRelease })
             {
-                sb.AppendLine(FormattableString.Invariant(
+                sb.AppendLine(
                     $"{m.Stage},{m.TimeSec:F2},{F(m.ActualGapMm)},{F(m.ReferenceGapMm)},"
                     + $"{m.HeadContactCount},{m.HeadContactSolidCount},{m.FootprintParticleCount},"
                     + $"{m.RecessReachCount},{m.FormingOutcome},"
                     + $"{F(m.TopP5)},{F(m.TopP50)},{F(m.TopP95)},{F(m.TopSpread)},"
-                    + $"{F(m.MeanTempC, "F2")},{F(m.SolidFraction, "F4")}"));
+                    + $"{F(m.MeanTempC, "F2")},{F(m.SolidFraction, "F4")}");
             }
 
             sb.AppendLine($"[{Tag} 作業2 成形判定詳細] full_press={fullPress.FormingOutcome} ({fullPress.FormingDetail})");
-            sb.AppendLine(FormattableString.Invariant(
+            sb.AppendLine(
                 $"[{Tag} 作業2 凹凸代理指標(p95-p5)] 押し切り={F(fullPress.TopSpread)}mm (p5={F(fullPress.TopP5)}, p95={F(fullPress.TopP95)}) "
                 + $"→ 離型直前={F(preRelease.TopSpread)}mm → 離型直後={F(postRelease.TopSpread)}mm (p5={F(postRelease.TopP5)}, p95={F(postRelease.TopP95)}) "
-                + $"凹部到達粒子: 押し切り={fullPress.RecessReachCount} → 離型直前={preRelease.RecessReachCount} → 離型直後={postRelease.RecessReachCount}"));
+                + $"凹部到達粒子: 押し切り={fullPress.RecessReachCount} → 離型直前={preRelease.RecessReachCount} → 離型直後={postRelease.RecessReachCount}");
             Debug.Log(sb.ToString());
         }
     }
