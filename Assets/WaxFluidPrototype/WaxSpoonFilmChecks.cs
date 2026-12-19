@@ -39,24 +39,38 @@ namespace Sealingwax.Prototype
             WaxSpoonFilm hotAfterLongDelay = WaxSpoonFilm.TryCreate(batch, WaxKind.Runny, 1,
                 0f, 100f, runnyThreshold + 0.01f, 48, created, true);
             WaxSpoonFilm ordinary = Create(WaxKind.Runny, runnyThreshold - 0.01f, 45, false);
-            Require(thin != null && normal != null && atThreshold != null
-                && runnyAtSharedTemperature != null && tenaciousAtSharedTemperature != null
-                && hotAfterLongDelay != null && ordinary != null
-                && thin.Grade == WaxSpoonFilmGrade.Thin
-                && normal.Grade == WaxSpoonFilmGrade.Normal
-                && atThreshold.Grade == WaxSpoonFilmGrade.Thin
-                && runnyAtSharedTemperature.Grade == WaxSpoonFilmGrade.Thin
-                && tenaciousAtSharedTemperature.Grade == WaxSpoonFilmGrade.Normal
-                && hotAfterLongDelay.Grade == WaxSpoonFilmGrade.Thin
-                && normal.CreatedAtUtc == created && normal.MarbleSeed == 43
-                && normal.SpoonTemperatureAtFirstPour == runnyThreshold - 0.01f
-                && normal.HeatingStopToFirstPourSeconds == 1f
-                && normal.Colors.Length == 2
-                && normal.Colors[0].Units == WaxParticleColor.RedUnits
-                && Mathf.Approximately(normal.Colors[0].Fraction, 0.4f)
-                && normal.Colors[1].Units == WaxParticleColor.GoldUnits
-                && Mathf.Approximately(normal.Colors[1].Fraction, 0.6f),
-                "膜の等級・色割合・シード・生成時刻が一致しません。");
+            // 項目115切り分け: 束ね検証を条件ごとに分割し、外れた条件がそのまま分かるようにする。
+            Require(thin != null, "膜が生成されませんでした：thin");
+            Require(normal != null, "膜が生成されませんでした：normal");
+            Require(atThreshold != null, "膜が生成されませんでした：atThreshold");
+            Require(runnyAtSharedTemperature != null, "膜が生成されませんでした：runnyAtShared");
+            Require(tenaciousAtSharedTemperature != null, "膜が生成されませんでした：tenaciousAtShared");
+            Require(hotAfterLongDelay != null, "膜が生成されませんでした：hotAfterLongDelay");
+            Require(ordinary != null, "膜が生成されませんでした：ordinary");
+            Require(thin.Grade == WaxSpoonFilmGrade.Thin, "膜の等級が一致しません：thin");
+            Require(normal.Grade == WaxSpoonFilmGrade.Normal, "膜の等級が一致しません：normal");
+            Require(atThreshold.Grade == WaxSpoonFilmGrade.Thin, "膜の等級が一致しません：atThreshold");
+            Require(runnyAtSharedTemperature.Grade == WaxSpoonFilmGrade.Thin,
+                "膜の等級が一致しません：runnyAtShared");
+            Require(tenaciousAtSharedTemperature.Grade == WaxSpoonFilmGrade.Normal,
+                "膜の等級が一致しません：tenaciousAtShared");
+            Require(hotAfterLongDelay.Grade == WaxSpoonFilmGrade.Thin,
+                "膜の等級が一致しません：hotAfterLongDelay");
+            Require(normal.CreatedAtUtc == created, "膜の生成時刻が一致しません。");
+            Require(normal.MarbleSeed == 43, "膜のシードが一致しません。");
+            Require(normal.SpoonTemperatureAtFirstPour == runnyThreshold - 0.01f,
+                "膜の初回注ぎ時スプーン温度が一致しません。");
+            Require(normal.HeatingStopToFirstPourSeconds == 1f,
+                "膜の加熱停止から初回注ぎまでの秒数が一致しません。");
+            Require(normal.Colors.Length == 2, "膜の色数が一致しません。");
+            Require(normal.Colors[0].Units == WaxParticleColor.RedUnits,
+                "膜の色[0]が赤ではありません。");
+            Require(Mathf.Approximately(normal.Colors[0].Fraction, 0.4f),
+                "膜の色[0]の割合が0.4ではありません。");
+            Require(normal.Colors[1].Units == WaxParticleColor.GoldUnits,
+                "膜の色[1]が金ではありません。");
+            Require(Mathf.Approximately(normal.Colors[1].Fraction, 0.6f),
+                "膜の色[1]の割合が0.6ではありません。");
 
             var stock = new WaxSpoonFilmStock();
             Require(!stock.TryCollect(normal, false) && stock.Count == 0,
