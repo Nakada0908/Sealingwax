@@ -19,6 +19,9 @@ namespace Sealingwax.Prototype
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const float SampleInterval = 0.1f;
         private const float PourDuration = 4.0f;
+        private const float FullPourMaxDuration = 20.0f;
+        private const float FullPourStagnantSeconds = 1.0f;
+        private const int FullPourTargetCount = 4950;
         private const float PourMargin = 10f; // 実プレイ相当：融点 + 10℃（Tenacious = 80℃）
         private const float TargetGap = WaxFluidSimulation.RimPressGap; // 1.8 mm
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight; // 28.0 mm
@@ -125,6 +128,47 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private readonly struct ScenarioSpec
+        {
+            public readonly string Name;
+            public readonly string LogTag;
+            public readonly bool FullPour;
+            public readonly float WaitSeconds;
+
+            public ScenarioSpec(string name, string logTag, bool fullPour, float waitSeconds)
+            {
+                Name = name;
+                LogTag = logTag;
+                FullPour = fullPour;
+                WaitSeconds = waitSeconds;
+            }
+        }
+
+        private readonly struct ScenarioSummary
+        {
+            public readonly ScenarioSpec Spec;
+            public readonly float PourEndTime;
+            public readonly TimeSeriesRow PressStart;
+            public readonly PressStageMetrics FullPress;
+
+            public ScenarioSummary(ScenarioSpec spec, float pourEndTime, TimeSeriesRow pressStart, PressStageMetrics fullPress)
+            {
+                Spec = spec;
+                PourEndTime = pourEndTime;
+                PressStart = pressStart;
+                FullPress = fullPress;
+            }
+        }
+
+        private static readonly ScenarioSpec[] Scenarios =
+        {
+            new ScenarioSpec("standard", Tag, fullPour: false, waitSeconds: 0f),
+            new ScenarioSpec("full", "132c full", fullPour: true, waitSeconds: 0f),
+            new ScenarioSpec("wait5", "132c wait5", fullPour: false, waitSeconds: 5f),
+            new ScenarioSpec("wait10", "132c wait10", fullPour: false, waitSeconds: 10f),
+            new ScenarioSpec("fullwait", "132c fullwait", fullPour: true, waitSeconds: 5f),
+        };
+
         [MenuItem(Menu)]
         public static void Run()
         {
@@ -142,7 +186,15 @@ namespace Sealingwax.Prototype
                 fluid.SetStampMode(WaxStampMode.Product, head);
                 using var stage = new WaxMeltingStage(null, lit, fluid);
 
-                RunDiagnosis(fluid, stage, head);
+                var summaries = new List<ScenarioSummary>(Scenarios.Length);
+                for (int i = 0; i < Scenarios.Length; i++)
+                {
+                    ScenarioSummary? summary = RunDiagnosis(fluid, stage, head, Scenarios[i], i, Scenarios.Length);
+                    if (!summary.HasValue) return;
+                    summaries.Add(summary.Value);
+                }
+
+                LogComparisonSummary(summaries);
             }
             finally
             {
@@ -151,11 +203,16 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void RunDiagnosis(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxStampHead head)
+        private static ScenarioSummary? RunDiagnosis(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, WaxStampHead head,
+            ScenarioSpec spec, int scenarioIndex, int scenarioCount)
         {
             const WaxKind kind = WaxKind.Tenacious;
             const WaxBaseKind baseKind = WaxBaseKind.Marble;
+            string logTag = spec.LogTag;
             int totalParticles = WaxBeadMelting.BeadsPerBatch * WaxBeadMelting.ParticlesPerBead;
+            float progressBase = scenarioIndex / (float)scenarioCount;
+            float progressSpan = 1f / scenarioCount;
 
             // 各版の既定パラメータを一切変更せず、同一条件（5ビーズ=5000粒・Tenacious・Marble・融点+10℃）で準備する。
             fluid.SetBaseKind(baseKind);
@@ -173,7 +230,7 @@ namespace Sealingwax.Prototype
 
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
                 Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, pourTemperature),
-                    $"[{Tag}] 計測用のビーズを準備できません。");
+                    $"[{logTag}] 計測用のビーズを準備できません。");
 
             // スプーン内で 1.0 秒静置してから傾け開始（129 / 15 の標準手順と一致）。
             int settleSteps = Mathf.RoundToInt(1f / Dt);
@@ -182,9 +239,10 @@ namespace Sealingwax.Prototype
             float collisionRadius = fluid.CollisionRadius;
             float spacing = fluid.ParticleSpacing;
             int sampleSteps = Mathf.RoundToInt(SampleInterval / Dt);
-            int pourSteps = Mathf.RoundToInt(PourDuration / Dt);
+            float maxPourDuration = spec.FullPour ? FullPourMaxDuration : PourDuration;
+            int maxPourSteps = Mathf.RoundToInt(maxPourDuration / Dt);
 
-            var rows = new List<TimeSeriesRow>(64);
+            var rows = new List<TimeSeriesRow>(128);
             Vector4[] previous = Positions(fluid);
             fluid.ReadThermalSummary();
             rows.Add(new TimeSeriesRow(
@@ -192,9 +250,12 @@ namespace Sealingwax.Prototype
                 MeasurePool(previous, previous, true, collisionRadius, spacing, TargetGap),
                 fluid.Temperature, fluid.SolidFraction));
 
-            // --- 作業1（前半）：注ぎフェーズ（0.0s ～ 4.0s、0.1s間隔） ---
+            // --- 作業1（前半）：注ぎフェーズ（0.0s ～ 終了条件、0.1s間隔） ---
             float angle = 0f;
-            for (int step = 1; step <= pourSteps; step++)
+            int pourStepCount = 0;
+            int bestPouredCount = rows[0].Pool.PouredCount;
+            float lastIncreaseTime = 0f;
+            for (int step = 1; step <= maxPourSteps; step++)
             {
                 float elapsed = step * Dt;
                 if (angle < 75f)
@@ -203,14 +264,16 @@ namespace Sealingwax.Prototype
                     fluid.SetSpoonPose(angle, 0f);
                 }
                 fluid.Step(false, RaisedHeight, 0f);
+                pourStepCount = step;
 
-                if (step % sampleSteps != 0) continue;
+                if (step % sampleSteps != 0 && step != maxPourSteps) continue;
                 if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
-                    "132 注ぎと押印の段階計測", $"注ぎ計測中 t={elapsed:F1}s / {PourDuration:F1}s",
-                    0.45f * (step / (float)pourSteps)))
+                    $"132 注ぎと押印の段階計測 ({spec.Name} {scenarioIndex + 1}/{scenarioCount})",
+                    $"注ぎ計測中 t={elapsed:F1}s / {maxPourDuration:F1}s",
+                    progressBase + progressSpan * 0.35f * (step / (float)maxPourSteps)))
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（注ぎ t={elapsed:F2}s）。");
-                    return;
+                    Debug.Log($"[{logTag}] 計測を中断しました（注ぎ t={elapsed:F2}s）。");
+                    return null;
                 }
 
                 Vector4[] positions = Positions(fluid);
@@ -218,22 +281,62 @@ namespace Sealingwax.Prototype
                 var metrics = MeasurePool(positions, previous, true, collisionRadius, spacing, TargetGap);
                 rows.Add(new TimeSeriesRow(elapsed, "pour", RaisedHeight, metrics, fluid.Temperature, fluid.SolidFraction));
                 previous = positions;
+
+                if (spec.FullPour)
+                {
+                    if (metrics.PouredCount > bestPouredCount)
+                    {
+                        bestPouredCount = metrics.PouredCount;
+                        lastIncreaseTime = elapsed;
+                    }
+                    bool reachedTarget = metrics.PouredCount >= FullPourTargetCount;
+                    bool stagnant = bestPouredCount > 0 && elapsed - lastIncreaseTime >= FullPourStagnantSeconds - 1e-4f;
+                    if (reachedTarget || stagnant) break;
+                }
             }
 
+            float pourEndTime = pourStepCount * Dt;
             TimeSeriesRow pourEndRow = rows[rows.Count - 1];
 
             // --- 押印フェーズへ移行 ---
-            Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しません。");
+            Require(fluid.CapturePouredWax(), $"[{logTag}] 注ぎ後の蝋が流出しません。");
             fluid.Reset();
             previous = Positions(fluid);
             fluid.ReadThermalSummary();
+
+            // --- プレス前待ちフェーズ（wait5 / wait10 / fullwait のみ） ---
+            int waitSteps = Mathf.RoundToInt(spec.WaitSeconds / Dt);
+            for (int step = 1; step <= waitSteps; step++)
+            {
+                fluid.Step(false, RaisedHeight, 0f, 0f, false);
+                float elapsed = pourEndTime + step * Dt;
+
+                if (step % sampleSteps != 0 && step != waitSteps) continue;
+                if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
+                    $"132 注ぎと押印の段階計測 ({spec.Name} {scenarioIndex + 1}/{scenarioCount})",
+                    $"プレス前待ち計測中 {step * Dt:F1}s / {spec.WaitSeconds:F1}s",
+                    progressBase + progressSpan * (0.35f + 0.15f * (step / (float)waitSteps))))
+                {
+                    Debug.Log($"[{logTag}] 計測を中断しました（待ち t={elapsed:F2}s）。");
+                    return null;
+                }
+
+                Vector4[] positions = Positions(fluid);
+                fluid.ReadThermalSummary();
+                var metrics = MeasurePool(positions, previous, false, collisionRadius, spacing, TargetGap);
+                rows.Add(new TimeSeriesRow(elapsed, "wait", RaisedHeight, metrics, fluid.Temperature, fluid.SolidFraction));
+                previous = positions;
+            }
+
+            float pressStartTime = pourEndTime + waitSteps * Dt;
+            TimeSeriesRow pressStartRow = rows[rows.Count - 1];
 
             // --- 作業1（後半）＋作業2：押印降下（接触直前 → 押し切り） ---
             float height = RaisedHeight;
             int pressStep = 0;
             bool contacted = false;
             Vector4[] preContactPositions = (Vector4[])previous.Clone();
-            float preContactTime = PourDuration;
+            float preContactTime = pressStartTime;
             float preContactHeight = RaisedHeight;
             float preContactTemp = fluid.Temperature;
             float preContactSolid = fluid.SolidFraction;
@@ -246,7 +349,7 @@ namespace Sealingwax.Prototype
                 float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
                 float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
                 pressStep++;
-                float elapsed = PourDuration + pressStep * Dt;
+                float elapsed = pressStartTime + pressStep * Dt;
 
                 // ヘッドが蝋に近づいたら接触直前を1ステップ精度で捕捉する。
                 if (!contacted && nextHeight <= 10f)
@@ -278,11 +381,12 @@ namespace Sealingwax.Prototype
                 if (pressStep % sampleSteps == 0 || pressEnded)
                 {
                     if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
-                        "132 注ぎと押印の段階計測", $"押印降下中 t={elapsed:F1}s gap={height:F2}mm",
-                        0.45f + 0.25f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap))))
+                        $"132 注ぎと押印の段階計測 ({spec.Name} {scenarioIndex + 1}/{scenarioCount})",
+                        $"押印降下中 t={elapsed:F1}s gap={height:F2}mm",
+                        progressBase + progressSpan * (0.50f + 0.25f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)))))
                     {
-                        Debug.Log($"[{Tag}] 計測を中断しました（押印 t={elapsed:F2}s）。");
-                        return;
+                        Debug.Log($"[{logTag}] 計測を中断しました（押印 t={elapsed:F2}s）。");
+                        return null;
                     }
 
                     Vector4[] positions = Positions(fluid);
@@ -295,7 +399,7 @@ namespace Sealingwax.Prototype
                 if (pressEnded) break;
             }
 
-            float pressEndTime = PourDuration + pressStep * Dt;
+            float pressEndTime = pressStartTime + pressStep * Dt;
             float pressFinalHeight = height;
 
             // 押し切り時点の成形判定と計測
@@ -326,12 +430,12 @@ namespace Sealingwax.Prototype
 
                 if (holdSteps % (sampleSteps * 5) == 0 && !Application.isBatchMode
                     && EditorUtility.DisplayCancelableProgressBar(
-                        "132 注ぎと押印の段階計測",
+                        $"132 注ぎと押印の段階計測 ({spec.Name} {scenarioIndex + 1}/{scenarioCount})",
                         $"冷却保持中 {holdSteps * Dt:F1}s 固化={fluid.SolidFraction:P1}",
-                        0.70f + 0.20f * Mathf.Clamp01(fluid.SolidFraction)))
+                        progressBase + progressSpan * (0.75f + 0.20f * Mathf.Clamp01(fluid.SolidFraction))))
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（冷却保持 {holdSteps * Dt:F2}s）。");
-                    return;
+                    Debug.Log($"[{logTag}] 計測を中断しました（冷却保持 {holdSteps * Dt:F2}s）。");
+                    return null;
                 }
             }
 
@@ -366,10 +470,12 @@ namespace Sealingwax.Prototype
                 fluid.Temperature, fluid.SolidFraction);
 
             // --- 結果出力（CSV ＋ 要約表 ＋ 作業2ログ） ---
-            LogHeaderAndCsv(fluid, totalParticles, pourTemperature, pourEndRow, rows);
-            LogWork1Summary(rows, pressFinalHeight, pressEndTime);
-            LogWork2Stages(hasPreContact, preContactMetrics, fullPressMetrics, preReleaseMetrics, postReleaseMetrics,
+            LogHeaderAndCsv(logTag, spec, fluid, totalParticles, pourTemperature, pourEndTime, pourEndRow, rows);
+            LogWork1Summary(logTag, spec, rows, pourEndRow, pressStartRow, pressFinalHeight, pressEndTime);
+            LogWork2Stages(logTag, hasPreContact, preContactMetrics, fullPressMetrics, preReleaseMetrics, postReleaseMetrics,
                 holdSteps * Dt, fluid.CanReleaseHead);
+
+            return new ScenarioSummary(spec, pourEndTime, pressStartRow, fullPressMetrics);
         }
 
         private static PoolMetrics MeasurePool(
@@ -511,11 +617,13 @@ namespace Sealingwax.Prototype
             => float.IsNaN(value) ? "NaN" : value.ToString(format, CultureInfo.InvariantCulture);
 
         private static void LogHeaderAndCsv(
+            string logTag, ScenarioSpec spec,
             WaxFluidSimulation fluid, int totalParticles, float pourTemperature,
-            TimeSeriesRow pourEndRow, List<TimeSeriesRow> rows)
+            float pourEndTime, TimeSeriesRow pourEndRow, List<TimeSeriesRow> rows)
         {
             var sb = new StringBuilder(8192);
-            sb.AppendLine($"[{Tag} CSV] 条件: {fluid.Kind}/{fluid.BaseKind} 投入={totalParticles}粒({WaxBeadMelting.BeadsPerBatch}ビーズ) "
+            sb.AppendLine($"[{logTag} CSV] 条件: variant={spec.Name} {fluid.Kind}/{fluid.BaseKind} 投入={totalParticles}粒({WaxBeadMelting.BeadsPerBatch}ビーズ) "
+                + $"注ぎ={F(pourEndTime, "F2")}s(全量={spec.FullPour}) 待ち={F(spec.WaitSeconds, "F1")}s "
                 + $"注ぎ初温={pourTemperature:F1}℃ 目標ギャップ={TargetGap:F2}mm "
                 + $"台放熱={fluid.BaseCooling:F5}/s 冷却緩和={fluid.FreshPourCooling} λ={fluid.HeatConduction:F2} "
                 + $"注ぎ終わり重心=({F(pourEndRow.Pool.Centroid.x, "F2")},{F(pourEndRow.Pool.Centroid.y, "F2")})mm");
@@ -525,7 +633,7 @@ namespace Sealingwax.Prototype
             foreach (TimeSeriesRow row in rows)
             {
                 sb.AppendLine(
-                    $"{row.TimeSec:F2},{row.Phase},{F(row.StampGapMm, "F3")},{row.Pool.PouredCount},{row.Pool.PoolCount},"
+                    $"{F(row.TimeSec, "F2")},{row.Phase},{F(row.StampGapMm, "F3")},{row.Pool.PouredCount},{row.Pool.PoolCount},"
                     + $"{F(row.Pool.RadiusP95)},{F(row.Pool.RadiusMax)},"
                     + $"{F(row.Pool.CenterThickP50)},{F(row.Pool.CenterThickP95)},"
                     + $"{F(row.Pool.OverGapParticleRatio, "F4")},{F(row.Pool.OverGapColumnRatio, "F4")},"
@@ -534,16 +642,19 @@ namespace Sealingwax.Prototype
             Debug.Log(sb.ToString());
         }
 
-        private static void LogWork1Summary(List<TimeSeriesRow> rows, float pressFinalHeight, float pressEndTime)
+        private static void LogWork1Summary(
+            string logTag, ScenarioSpec spec, List<TimeSeriesRow> rows,
+            TimeSeriesRow pourEndRow, TimeSeriesRow pressStartRow,
+            float pressFinalHeight, float pressEndTime)
         {
             var sb = new StringBuilder(2048);
-            sb.AppendLine($"[{Tag} 作業1 要約] 時点別の見かけ半径(p95/max)・中心厚さ(p50/p95)・1.8mm超割合(粒子/カラム):");
-            sb.AppendLine("checkpoint | t_s | phase | pool_n | radius_p95(mm) | radius_max(mm) | center_p50(mm) | center_p95(mm) | over1.8_part | over1.8_col | temp(C) | solid");
+            sb.AppendLine($"[{logTag} 作業1 要約] 時点別の見かけ半径(p95/max)・中心厚さ(p50/p95)・1.8mm超割合(粒子/カラム):");
+            sb.AppendLine("checkpoint | t_s   | phase | pool_n | radius_p95(mm) | radius_max(mm) | center_p50(mm) | center_p95(mm) | over1.8_part | over1.8_col | temp(C) | solid");
 
             void AppendRow(string label, TimeSeriesRow row)
             {
                 sb.AppendLine(
-                    $"{label,-10} | {row.TimeSec,4:F2} | {row.Phase,-5} | {row.Pool.PoolCount,6} | "
+                    $"{label,-10} | {F(row.TimeSec, "F2"),5} | {row.Phase,-5} | {row.Pool.PoolCount,6} | "
                     + $"{F(row.Pool.RadiusP95),14} | {F(row.Pool.RadiusMax),14} | "
                     + $"{F(row.Pool.CenterThickP50),14} | {F(row.Pool.CenterThickP95),14} | "
                     + $"{F(row.Pool.OverGapParticleRatio, "F4"),12} | {F(row.Pool.OverGapColumnRatio, "F4"),11} | "
@@ -552,15 +663,24 @@ namespace Sealingwax.Prototype
 
             foreach (float checkpoint in new[] { 1.0f, 2.0f, 3.0f, 4.0f })
             {
+                if (checkpoint > pourEndRow.TimeSec + 0.05f) break;
                 TimeSeriesRow? match = FindNearest(rows, "pour", checkpoint);
                 if (match.HasValue) AppendRow($"pour_{checkpoint:F0}s", match.Value);
+            }
+            if (spec.FullPour && pourEndRow.TimeSec > 4.05f)
+            {
+                AppendRow("pour_end", pourEndRow);
+            }
+            if (spec.WaitSeconds > 0f)
+            {
+                AppendRow("wait_end", pressStartRow);
             }
             if (rows.Count > 0)
             {
                 AppendRow("press_end", rows[rows.Count - 1]);
             }
             sb.AppendLine(
-                $"[{Tag} 作業1 補足] 押し切り完了 t={pressEndTime:F2}s 実ギャップ={pressFinalHeight:F3}mm（目標={TargetGap:F3}mm）");
+                $"[{logTag} 作業1 補足] 押し切り完了 t={F(pressEndTime, "F2")}s 実ギャップ={F(pressFinalHeight, "F3")}mm（目標={F(TargetGap, "F3")}mm）");
             Debug.Log(sb.ToString());
         }
 
@@ -582,6 +702,7 @@ namespace Sealingwax.Prototype
         }
 
         private static void LogWork2Stages(
+            string logTag,
             bool hasPreContact,
             PressStageMetrics preContact,
             PressStageMetrics fullPress,
@@ -591,26 +712,48 @@ namespace Sealingwax.Prototype
             bool reachedReleaseReady)
         {
             var sb = new StringBuilder(2048);
-            sb.AppendLine($"[{Tag} 作業2 押印ギャップ・接触ログ] 冷却保持={holdSeconds:F2}s 離型可到達={reachedReleaseReady} "
-                + $"接触直前捕捉={hasPreContact}（凹部閾値>{RecessDepthThreshold:F2}mm）");
+            sb.AppendLine($"[{logTag} 作業2 押印ギャップ・接触ログ] 冷却保持={F(holdSeconds, "F2")}s 離型可到達={reachedReleaseReady} "
+                + $"接触直前捕捉={hasPreContact}（凹部閾値>{F(RecessDepthThreshold, "F2")}mm）");
             sb.AppendLine("stage,t_s,actual_gap_mm,ref_gap_mm,head_contact_n,head_contact_solid_n,footprint_n,"
                 + "recess_reach_n,forming_outcome,top_p5_mm,top_p50_mm,top_p95_mm,top_spread_p95_p5_mm,mean_temp_c,solid_frac");
 
             foreach (PressStageMetrics m in new[] { preContact, fullPress, preRelease, postRelease })
             {
                 sb.AppendLine(
-                    $"{m.Stage},{m.TimeSec:F2},{F(m.ActualGapMm)},{F(m.ReferenceGapMm)},"
+                    $"{m.Stage},{F(m.TimeSec, "F2")},{F(m.ActualGapMm)},{F(m.ReferenceGapMm)},"
                     + $"{m.HeadContactCount},{m.HeadContactSolidCount},{m.FootprintParticleCount},"
                     + $"{m.RecessReachCount},{m.FormingOutcome},"
                     + $"{F(m.TopP5)},{F(m.TopP50)},{F(m.TopP95)},{F(m.TopSpread)},"
                     + $"{F(m.MeanTempC, "F2")},{F(m.SolidFraction, "F4")}");
             }
 
-            sb.AppendLine($"[{Tag} 作業2 成形判定詳細] full_press={fullPress.FormingOutcome} ({fullPress.FormingDetail})");
+            sb.AppendLine($"[{logTag} 作業2 成形判定詳細] full_press={fullPress.FormingOutcome} ({fullPress.FormingDetail})");
             sb.AppendLine(
-                $"[{Tag} 作業2 凹凸代理指標(p95-p5)] 押し切り={F(fullPress.TopSpread)}mm (p5={F(fullPress.TopP5)}, p95={F(fullPress.TopP95)}) "
+                $"[{logTag} 作業2 凹凸代理指標(p95-p5)] 押し切り={F(fullPress.TopSpread)}mm (p5={F(fullPress.TopP5)}, p95={F(fullPress.TopP95)}) "
                 + $"→ 離型直前={F(preRelease.TopSpread)}mm → 離型直後={F(postRelease.TopSpread)}mm (p5={F(postRelease.TopP5)}, p95={F(postRelease.TopP95)}) "
                 + $"凹部到達粒子: 押し切り={fullPress.RecessReachCount} → 離型直前={preRelease.RecessReachCount} → 離型直後={postRelease.RecessReachCount}");
+            Debug.Log(sb.ToString());
+        }
+
+        private static void LogComparisonSummary(List<ScenarioSummary> summaries)
+        {
+            var sb = new StringBuilder(2048);
+            sb.AppendLine("[132c 比較要約] バリアント別（プレス開始時点のプール形状 ／ 押し切り時の凹部到達・凹凸代理・成形判定）:");
+            sb.AppendLine(
+                "variant  | pour_s | wait_s | pool_n | radius_p95(mm) | center_p50(mm) | center_p95(mm) | "
+                + "over1.8_part | over1.8_col | temp(C) | recess_n | spread_p95_p5(mm) | outcome");
+
+            foreach (ScenarioSummary s in summaries)
+            {
+                PoolMetrics pool = s.PressStart.Pool;
+                PressStageMetrics fp = s.FullPress;
+                sb.AppendLine(
+                    $"{s.Spec.Name,-8} | {F(s.PourEndTime, "F2"),6} | {F(s.Spec.WaitSeconds, "F1"),6} | {pool.PoolCount,6} | "
+                    + $"{F(pool.RadiusP95),14} | {F(pool.CenterThickP50),14} | {F(pool.CenterThickP95),14} | "
+                    + $"{F(pool.OverGapParticleRatio, "F4"),12} | {F(pool.OverGapColumnRatio, "F4"),11} | "
+                    + $"{F(s.PressStart.MeanTempC, "F2"),7} | {fp.RecessReachCount,8} | {F(fp.TopSpread),17} | {fp.FormingOutcome}");
+            }
+
             Debug.Log(sb.ToString());
         }
     }
