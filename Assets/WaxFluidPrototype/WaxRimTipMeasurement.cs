@@ -308,8 +308,10 @@ namespace Sealingwax.Prototype
             return result;
         }
 
-        private readonly struct CrossingSampler
+        internal readonly struct CrossingSampler
         {
+            internal const float DefaultInnerReach = InnerReach;
+            internal const float DefaultOuterReach = OuterReach;
             private readonly NativeArray<Vector4> volume;
             private readonly int width, height, slices, radiusCount;
             private readonly Vector4[] grid;
@@ -345,6 +347,27 @@ namespace Sealingwax.Prototype
                         return Mathf.Lerp(inner, prevR, (inside - threshold) / (inside - outside));
                     outside = inside;
                     prevR = inner;
+                }
+                return float.NaN;
+            }
+
+            internal float TopCrossing(Vector2 direction, float radius, float topY, float bottomY, float heightStep)
+            {
+                if (radius <= 0f || topY <= bottomY || heightStep <= 0f) return float.NaN;
+                Vector2 xz = direction * radius;
+                float above = SampleDensity(xz, topY);
+                if (!float.IsFinite(above) || above >= threshold) return float.NaN;
+                int steps = Mathf.CeilToInt((topY - bottomY) / heightStep) + 1;
+                float prevY = topY;
+                for (int i = 1; i < steps; i++)
+                {
+                    float y = Mathf.Max(bottomY, topY - i * heightStep);
+                    float below = SampleDensity(xz, y);
+                    if (!float.IsFinite(below)) return float.NaN;
+                    if (below >= threshold)
+                        return Mathf.Lerp(y, prevY, (below - threshold) / (below - above));
+                    above = below;
+                    prevY = y;
                 }
                 return float.NaN;
             }
@@ -467,6 +490,284 @@ namespace Sealingwax.Prototype
             return FormattableString.Invariant(
                 $"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。離型後の最終描画密度場、y={SampleY:F3}mm、しきい値={threshold:F3}、512方位。平均半径={metric(mean)}mm 隣接差RMS={metric(adjacentRms)}mm 高周波RMS(4mm移動平均差)={metric(highRms)}mm 主波長({metric(minimumWavelength)}〜4mm)={metric(peakWavelength)}mm 帯域RMS(下限〜1/1〜2/2〜4mm)={bandText(0)}/{bandText(1)}/{bandText(2)}mm 方位刻み={metric(pitch)}mm ボクセル幅={grid[0].w:F3}mm 有効={valid}/{Sections} 隣接={adjacent}/{Sections}。波長は欠測なしの場合のみ算出、下限は方位・格子の各2標本幅以上。");
         }
+    }
+
+    // Item 127 Part A: multi-height R(theta, y), crest Hcrest/Rcrest, and wall slope dR/dy
+    // reusing CrossingSampler without altering item 120's existing diagnostic line.
+    internal static class WaxRimMultiHeightMeasurement
+    {
+        private const int Sections = 512;
+        private const float AnchorY = WaxFluidSimulation.RimPressGap * 0.5f; // 0.900 mm
+        private const float SliceStep = 0.1875f; // Includes 0.525 / 0.900 / 1.275 mm exactly.
+        private const double MinimumEvaluatedWavelength = 0.75d; // < 0.75 mm is out of evaluation range.
+
+        private readonly struct AzimuthStats
+        {
+            internal readonly int Valid;
+            internal readonly double Mean, StdDev, AdjacentRms;
+            internal readonly double HighRms, HighP95, HighMax;
+            internal readonly double MinimumWavelength;
+            internal readonly double Band0, Band1, Band2;
+
+            internal AzimuthStats(int valid, double mean, double stdDev, double adjacentRms,
+                double highRms, double highP95, double highMax,
+                double minimumWavelength, double band0, double band1, double band2)
+            {
+                Valid = valid;
+                Mean = mean;
+                StdDev = stdDev;
+                AdjacentRms = adjacentRms;
+                HighRms = highRms;
+                HighP95 = highP95;
+                HighMax = highMax;
+                MinimumWavelength = minimumWavelength;
+                Band0 = band0;
+                Band1 = band1;
+                Band2 = band2;
+            }
+        }
+
+        internal static string Missing(string trial, int count, string reason) =>
+            FormattableString.Invariant(
+                $"[127 多高さ・稜線計測] {trial} 粒子数={count} 診断のみ（合否なし）。{reason} 有効=0/{Sections}");
+
+        internal static string Measure(string trial, int count, NativeArray<Vector2> depth, int size,
+            float halfSize, NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || size <= 0 || depth.Length != size * size || width <= 0 || height <= 0 || slices <= 0
+                || volume.Length != width * height * slices || !float.IsFinite(threshold) || threshold <= 0f)
+                return Missing(trial, count, "格子・深度・密度の入力が不正です。");
+
+            float voxel = grid[0].w;
+            float radialStep = voxel * 0.5f;
+            float heightStep = voxel * 0.5f;
+            float innerReach = WaxRimCrossSectionMeasurement.CrossingSampler.DefaultInnerReach;
+            float outerReach = WaxRimCrossSectionMeasurement.CrossingSampler.DefaultOuterReach;
+            int radiusCount = Mathf.CeilToInt((innerReach + outerReach) / radialStep) + 1;
+            float bottomY = Mathf.Max(WaxFluidSimulation.DomainMin.y + voxel, grid[0].y + 2f * voxel);
+            float topY = grid[0].y + (Mathf.Min(height, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+
+            var directions = new Vector2[Sections];
+            var viewLimits = new float[Sections];
+            for (int i = 0; i < Sections; i++)
+            {
+                float angle = 2f * Mathf.PI * i / Sections;
+                Vector2 dir = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                directions[i] = dir;
+                viewLimits[i] = (halfSize - 2f * halfSize / size)
+                    / Mathf.Max(Mathf.Abs(dir.x), Mathf.Abs(dir.y));
+            }
+            var edges = WaxImprintChecks.ReadOutlineRadii(depth.ToArray(), size, halfSize, directions, 2.5f);
+            var crossing = new WaxRimCrossSectionMeasurement.CrossingSampler(
+                volume, width, height, slices, grid, threshold, radialStep, radiusCount);
+
+            int minK = Mathf.Min(-2, Mathf.CeilToInt((bottomY - AnchorY) / SliceStep));
+            int maxK = Mathf.Max(2, Mathf.FloorToInt((topY - AnchorY) / SliceStep));
+            var sliceHeights = new List<float>();
+            var sliceRadii = new List<float[]>();
+            var sliceStats = new List<AzimuthStats>();
+            double midMeanRadius = double.NaN;
+
+            for (int k = minK; k <= maxK; k++)
+            {
+                float y = AnchorY + k * SliceStep;
+                bool mandatory = k == -2 || k == 0 || k == 2; // 0.525 / 0.900 / 1.275 mm
+                var radii = new float[Sections];
+                for (int s = 0; s < Sections; s++)
+                {
+                    float edge = edges[s];
+                    radii[s] = edge > innerReach && edge < viewLimits[s] - voxel
+                        ? crossing.OuterCrossing(directions[s], edge, y) : float.NaN;
+                }
+                AzimuthStats stats = Analyze(radii, double.NaN, voxel);
+                if (k == 0) midMeanRadius = stats.Mean;
+                if (!mandatory && stats.Valid == 0) continue;
+                sliceHeights.Add(y);
+                sliceRadii.Add(radii);
+                sliceStats.Add(stats);
+            }
+
+            // Crest Hcrest(theta) and Rcrest(theta) via CrossingSampler.TopCrossing.
+            var crestHeight = new float[Sections];
+            var crestRadius = new float[Sections];
+            var topHeights = new float[radiusCount];
+            for (int s = 0; s < Sections; s++)
+            {
+                crestHeight[s] = float.NaN;
+                crestRadius[s] = float.NaN;
+                float edge = edges[s];
+                if (edge <= innerReach || edge >= viewLimits[s] - voxel) continue;
+                float startR = edge - innerReach;
+                int peak = -1;
+                for (int r = 0; r < radiusCount; r++)
+                {
+                    float h = crossing.TopCrossing(directions[s], startR + r * radialStep, topY, bottomY, heightStep);
+                    topHeights[r] = h;
+                    if (float.IsFinite(h) && (peak < 0 || h > topHeights[peak])) peak = r;
+                }
+                if (peak > 0 && peak < radiusCount - 1
+                    && float.IsFinite(topHeights[peak - 1]) && float.IsFinite(topHeights[peak + 1]))
+                {
+                    float hPrev = topHeights[peak - 1], hMid = topHeights[peak], hNext = topHeights[peak + 1];
+                    float denom = hPrev - 2f * hMid + hNext;
+                    float delta = denom < -1e-6f ? Mathf.Clamp(0.5f * (hPrev - hNext) / denom, -0.5f, 0.5f) : 0f;
+                    crestRadius[s] = startR + (peak + delta) * radialStep;
+                    crestHeight[s] = hMid - 0.25f * (hPrev - hNext) * delta;
+                }
+            }
+
+            AzimuthStats rCrestStats = Analyze(crestRadius, double.NaN, voxel);
+            double crestRefRadius = double.IsFinite(rCrestStats.Mean) ? rCrestStats.Mean : midMeanRadius;
+            AzimuthStats hCrestStats = Analyze(crestHeight, crestRefRadius, voxel);
+
+            var log = new StringBuilder();
+            log.Append(FormattableString.Invariant(
+                $"[127 多高さ・稜線計測] {trial} 粒子数={count} 診断のみ（合否なし）。離型後の最終描画密度場、しきい値={threshold:F3}、512方位、ボクセル幅={voxel:F3}mm、高さ刻み={SliceStep:F4}mm。帯域RMSの波長下限はmax(0.75mm, 2×方位刻み, 2×ボクセル幅)とし、0.75mm未満は評価外。高周波統計は4mm移動平均差のRMS・絶対値p95・最大振幅。"));
+
+            for (int i = 0; i < sliceHeights.Count; i++)
+            {
+                AzimuthStats st = sliceStats[i];
+                log.AppendLine().Append(FormattableString.Invariant(
+                    $"[127 R(θ,y)] y={sliceHeights[i]:F4}mm 平均={Metric(st.Mean)}mm 隣接差RMS={Metric(st.AdjacentRms)}mm 高周波RMS={Metric(st.HighRms)}mm 高周波p95={Metric(st.HighP95)}mm 高周波最大振幅={Metric(st.HighMax)}mm 波長下限={Metric(st.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(st.Band0)}/{Metric(st.Band1)}/{Metric(st.Band2)}mm 有効={st.Valid}/{Sections}"));
+            }
+
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[127 稜線 Hcrest] 平均={Metric(hCrestStats.Mean)}mm 隣接差RMS={Metric(hCrestStats.AdjacentRms)}mm 高周波RMS={Metric(hCrestStats.HighRms)}mm 高周波p95={Metric(hCrestStats.HighP95)}mm 高周波最大振幅={Metric(hCrestStats.HighMax)}mm 波長下限={Metric(hCrestStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(hCrestStats.Band0)}/{Metric(hCrestStats.Band1)}/{Metric(hCrestStats.Band2)}mm 有効={hCrestStats.Valid}/{Sections}"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[127 稜線 Rcrest] 平均={Metric(rCrestStats.Mean)}mm 隣接差RMS={Metric(rCrestStats.AdjacentRms)}mm 高周波RMS={Metric(rCrestStats.HighRms)}mm 高周波p95={Metric(rCrestStats.HighP95)}mm 高周波最大振幅={Metric(rCrestStats.HighMax)}mm 波長下限={Metric(rCrestStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(rCrestStats.Band0)}/{Metric(rCrestStats.Band1)}/{Metric(rCrestStats.Band2)}mm 有効={rCrestStats.Valid}/{Sections}"));
+
+            // Wall slope dR/dy between adjacent reported heights.
+            var slopes = new float[Sections];
+            for (int i = 0; i + 1 < sliceHeights.Count; i++)
+            {
+                if (sliceStats[i].Valid == 0 || sliceStats[i + 1].Valid == 0) continue;
+                float dy = sliceHeights[i + 1] - sliceHeights[i];
+                if (dy <= 0f) continue;
+                float[] rA = sliceRadii[i], rB = sliceRadii[i + 1];
+                for (int s = 0; s < Sections; s++)
+                    slopes[s] = float.IsFinite(rA[s]) && float.IsFinite(rB[s]) ? (rB[s] - rA[s]) / dy : float.NaN;
+                double refRadius = 0.5d * (sliceStats[i].Mean + sliceStats[i + 1].Mean);
+                AzimuthStats st = Analyze(slopes, refRadius, voxel);
+                if (st.Valid == 0) continue;
+                log.AppendLine().Append(FormattableString.Invariant(
+                    $"[127 壁傾斜 dR/dy] y={sliceHeights[i]:F4}→{sliceHeights[i + 1]:F4}mm 平均={Metric(st.Mean)} 標準偏差={Metric(st.StdDev)} 隣接差RMS={Metric(st.AdjacentRms)} 高周波RMS={Metric(st.HighRms)} 高周波p95={Metric(st.HighP95)} 高周波最大振幅={Metric(st.HighMax)} 波長下限={Metric(st.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(st.Band0)}/{Metric(st.Band1)}/{Metric(st.Band2)} 有効={st.Valid}/{Sections}"));
+            }
+
+            return log.ToString();
+        }
+
+        private static AzimuthStats Analyze(float[] values, double referenceRadius, double voxel)
+        {
+            int valid = 0, adjacent = 0;
+            double sum = 0d, differenceSquares = 0d;
+            for (int i = 0; i < Sections; i++)
+            {
+                if (!float.IsFinite(values[i])) continue;
+                valid++;
+                sum += values[i];
+                float next = values[(i + 1) % Sections];
+                if (!float.IsFinite(next)) continue;
+                adjacent++;
+                double diff = next - values[i];
+                differenceSquares += diff * diff;
+            }
+            double mean = valid > 0 ? sum / valid : double.NaN;
+            double varianceSum = 0d;
+            if (valid > 0)
+            {
+                for (int i = 0; i < Sections; i++)
+                {
+                    if (!float.IsFinite(values[i])) continue;
+                    double delta = values[i] - mean;
+                    varianceSum += delta * delta;
+                }
+            }
+            double stdDev = valid > 0 ? Math.Sqrt(varianceSum / valid) : double.NaN;
+            double adjacentRms = adjacent > 0 ? Math.Sqrt(differenceSquares / adjacent) : double.NaN;
+            double radiusForPitch = double.IsFinite(referenceRadius) && referenceRadius > 0d ? referenceRadius : mean;
+            double pitch = double.IsFinite(radiusForPitch) && radiusForPitch > 0d
+                ? 2d * Math.PI * radiusForPitch / Sections : double.NaN;
+            double minimumWavelength = double.IsFinite(pitch)
+                ? Math.Max(MinimumEvaluatedWavelength, 2d * Math.Max(pitch, voxel))
+                : Math.Max(MinimumEvaluatedWavelength, 2d * voxel);
+
+            double highRms = double.NaN, highP95 = double.NaN, highMax = double.NaN;
+            double band0 = double.NaN, band1 = double.NaN, band2 = double.NaN;
+
+            if (valid > 0 && double.IsFinite(pitch) && pitch > 0d)
+            {
+                int window = Math.Max(3, (int)Math.Round(4d / pitch) | 1);
+                int halfWindow = window / 2;
+                var high = new double[Sections];
+                var absHigh = new List<double>(valid);
+                double highSquares = 0d;
+                for (int i = 0; i < Sections; i++)
+                {
+                    if (!float.IsFinite(values[i])) { high[i] = double.NaN; continue; }
+                    double localSum = 0d;
+                    int localCount = 0;
+                    for (int j = -halfWindow; j <= halfWindow; j++)
+                    {
+                        float sample = values[(i + j + Sections) % Sections];
+                        if (!float.IsFinite(sample)) continue;
+                        localSum += sample;
+                        localCount++;
+                    }
+                    if (localCount < 3) { high[i] = double.NaN; continue; }
+                    double residual = values[i] - localSum / localCount;
+                    high[i] = residual;
+                    highSquares += residual * residual;
+                    absHigh.Add(Math.Abs(residual));
+                }
+                if (absHigh.Count > 0)
+                {
+                    highRms = Math.Sqrt(highSquares / absHigh.Count);
+                    absHigh.Sort();
+                    highP95 = Percentile(absHigh, 0.95d);
+                    highMax = absHigh[absHigh.Count - 1];
+                }
+
+                if (valid == Sections)
+                {
+                    var bandSquares = new double[3];
+                    var bandHasFreq = new bool[3];
+                    for (int frequency = 1; frequency <= Sections / 2; frequency++)
+                    {
+                        double wavelength = Sections * pitch / frequency;
+                        if (wavelength < minimumWavelength || wavelength >= 4d) continue;
+                        double real = 0d, imaginary = 0d;
+                        for (int i = 0; i < Sections; i++)
+                        {
+                            double phase = 2d * Math.PI * frequency * i / Sections;
+                            real += high[i] * Math.Cos(phase);
+                            imaginary += high[i] * Math.Sin(phase);
+                        }
+                        double power = (real * real + imaginary * imaginary) * 2d / (Sections * Sections);
+                        int band = wavelength < 1d ? 0 : wavelength < 2d ? 1 : 2;
+                        bandSquares[band] += power;
+                        bandHasFreq[band] = true;
+                    }
+                    band0 = bandHasFreq[0] ? Math.Sqrt(bandSquares[0]) : double.NaN;
+                    band1 = bandHasFreq[1] ? Math.Sqrt(bandSquares[1]) : double.NaN;
+                    band2 = bandHasFreq[2] ? Math.Sqrt(bandSquares[2]) : double.NaN;
+                }
+            }
+
+            return new AzimuthStats(valid, mean, stdDev, adjacentRms, highRms, highP95, highMax,
+                minimumWavelength, band0, band1, band2);
+        }
+
+        private static double Percentile(List<double> sorted, double fraction)
+        {
+            double index = (sorted.Count - 1) * fraction;
+            int lower = (int)Math.Floor(index), upper = (int)Math.Ceiling(index);
+            return sorted[lower] + (sorted[upper] - sorted[lower]) * (index - lower);
+        }
+
+        private static string Metric(double value) =>
+            double.IsFinite(value) ? value.ToString("F3", CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

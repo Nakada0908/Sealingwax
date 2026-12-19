@@ -14,6 +14,8 @@ namespace Sealingwax.Prototype
             { new("押す・離す"), new("蝋と温度"), new("表示"), new("検証"), new("道具・装飾") };
         private static readonly GUIContent[] MeltingTabs =
             { new("溶かす・注ぐ"), new("蝋と温度"), new("表示"), new("検証") };
+        private static readonly GUIContent[] RaymarchDebugModeLabels =
+            { new("通常色"), new("無照明マスク"), new("実ヒット深度"), new("形状法線"), new("照明法線") };
         private ControlTab controlTab;
         private bool showingMeltingTabs;
 
@@ -35,6 +37,8 @@ namespace Sealingwax.Prototype
         private float debugWaxTemperature = WaxThermalModel.DefaultTemperatureLimit;
         private readonly PanelText<float> raymarchColorSmoothingText = new();
         private readonly PanelText<float> raymarchColorCutoffText = new();
+        private readonly PanelText<float> debugLightAzimuthText = new();
+        private readonly PanelText<float> debugLightElevationText = new();
         private string ParticleSpacingText => $"粒子間隔 {fluid.ParticleSpacing:F2}mm | 衝突半径 {fluid.CollisionRadius:F2}mm"
             + (fluid.FineParticles ? "（実験用・暫定）" : "");
 
@@ -466,6 +470,57 @@ namespace Sealingwax.Prototype
                 ToggleHead();
             }
             GUILayout.EndHorizontal();
+            GUILayout.Space(8f);
+            DrawRaymarchDebugDisplayControls();
+        }
+
+        private void DrawRaymarchDebugDisplayControls()
+        {
+            DrawLabel("分解表示（デバッグ・レイマーチ）", statusStyle);
+            if (densityRenderer == null || !surfaceMode || !useDensityRaymarch || SurfaceDisplayError != null)
+            {
+                DrawLabel("表面表示（レイマーチ）選択時に同フレーム切替が使えます。", wrappedLabelStyle);
+                return;
+            }
+
+            var currentMode = densityRenderer.DebugDisplayMode;
+            var nextMode = (WaxRaymarchDebugDisplayMode)GUILayout.SelectionGrid(
+                (int)currentMode, RaymarchDebugModeLabels, 3);
+            bool lightOverride = densityRenderer.DebugLightOverride;
+            float azimuth = densityRenderer.DebugLightAzimuthDegrees;
+            float elevation = densityRenderer.DebugLightElevationDegrees;
+
+            if (DrawButton(lightOverride ? "光方向の上書き（デバッグ）：オン" : "光方向の上書き（デバッグ）：オフ（既定光）"))
+                lightOverride = !lightOverride;
+
+            if (lightOverride)
+            {
+                azimuth = DrawTuningSlider(debugLightAzimuthText.Get(azimuth,
+                    static v => $"光の方位角 {v:F0}°"), azimuth, 0f, 360f);
+                elevation = DrawTuningSlider(debugLightElevationText.Get(elevation,
+                    static v => $"光の仰角 {v:F0}°"), elevation, 5f, 85f);
+                if (DrawButton("光方向を既定に戻す"))
+                {
+                    azimuth = WaxDensityFieldRenderer.DefaultDebugLightAzimuthDegrees;
+                    elevation = WaxDensityFieldRenderer.DefaultDebugLightElevationDegrees;
+                }
+            }
+
+            if ((nextMode != WaxRaymarchDebugDisplayMode.Normal || lightOverride)
+                && DrawButton("分解表示を通常に戻す"))
+            {
+                nextMode = WaxRaymarchDebugDisplayMode.Normal;
+                lightOverride = false;
+            }
+
+            if (nextMode == currentMode && lightOverride == densityRenderer.DebugLightOverride
+                && azimuth == densityRenderer.DebugLightAzimuthDegrees
+                && elevation == densityRenderer.DebugLightElevationDegrees) return;
+
+            densityRenderer.DebugDisplayMode = nextMode;
+            densityRenderer.DebugLightOverride = lightOverride;
+            densityRenderer.DebugLightAzimuthDegrees = azimuth;
+            densityRenderer.DebugLightElevationDegrees = elevation;
         }
 
         private void DrawPlaybackControls()

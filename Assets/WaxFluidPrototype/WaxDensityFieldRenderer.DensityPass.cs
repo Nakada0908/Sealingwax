@@ -113,6 +113,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int WaxRimHeights = Shader.PropertyToID("_WaxRimHeights");
                 internal static readonly int WaxShoulders = Shader.PropertyToID("_WaxShoulders");
                 internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
+                internal static readonly int DebugDisplayMode = Shader.PropertyToID("_DebugDisplayMode");
+                internal static readonly int DebugLightDir = Shader.PropertyToID("_DebugLightDir");
             }
 
             private readonly ComputeShader compute;
@@ -308,6 +310,12 @@ namespace Sealingwax.Prototype
                 if (formedEdgeSmoothing == strength) return;
                 formedEdgeSmoothing = strength;
                 properties.SetFloat("_FormedEdgeSmoothing", strength);
+            }
+
+            internal void SetDebugDisplay(int mode, Vector4 lightDir)
+            {
+                properties.SetFloat(Id.DebugDisplayMode, mode);
+                properties.SetVector(Id.DebugLightDir, lightDir);
             }
 
             internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen)
