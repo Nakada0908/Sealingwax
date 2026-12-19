@@ -104,7 +104,10 @@ namespace Sealingwax.Prototype
             const float particle = WaxFluidSimulation.ParticleRadius;
             const float curvature = WaxFluidSimulation.SpoonCurvature;
             const float a = radius - particle;
-            float h = curvature * a * a + particle * Mathf.Sqrt(1f + 4f * curvature * curvature * a * a);
+            // 注ぎ口付きスプーンのローカル (-a, 0) での粒子中心高さ（WaxFluidSimulation.SetSpoonPose／WaxMeltingStage.Floor と同一式）。
+            // WaxMeltingStage.Floor(-a, 0) = SpoonBaseHeight + curvature * a² - SpoonSpoutDepth * smoothstep(SpoonSpoutStartRadius, SpoonRadius, a)
+            float h = WaxMeltingStage.Floor(-a, 0f) - WaxFluidSimulation.SpoonBaseHeight
+                + particle * Mathf.Sqrt(1f + 4f * curvature * curvature * a * a);
             Vector3 rim = new(-a, WaxFluidSimulation.SpoonBaseHeight + h, 0f);
             float oldStart = 0f, newStart = 0f;
             foreach (float angle in new[] { 0f, 9f, 30f, 45f, 60f, 64f, 70f, 74f, 75f })
@@ -114,7 +117,8 @@ namespace Sealingwax.Prototype
                 fluid.SetSpoonPose(angle, 0f);
                 Vector3 point = fluid.SpoonToWorld.MultiplyPoint3x4(rim);
                 float after = point.x;
-                float expectedHeight = WaxFluidSimulation.SpoonBaseHeight
+                // WaxFluidSimulation.SetSpoonPose の pivot.y = SpoonBaseHeight + SpoonRestHeight + radius * sin(radians) より導出。
+                float expectedHeight = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonRestHeight
                     + (radius - a) * Mathf.Sin(radians) + h * Mathf.Cos(radians);
                 Require(Mathf.Abs(point.y - expectedHeight) <= PoseTolerance, $"傾斜 {angle}° で注ぎ口の高さが変わりました。");
                 fluid.SetSpoonPose(angle, 2f);
@@ -152,7 +156,9 @@ namespace Sealingwax.Prototype
                 Vector3 local = worldToSpoon.MultiplyPoint3x4(particle);
                 float r2 = local.x * local.x + local.z * local.z;
                 const float curvature = WaxFluidSimulation.SpoonCurvature;
-                float bowlY = WaxFluidSimulation.SpoonBaseHeight + curvature * r2;
+                // 注ぎ口の切り欠きを含む内面高さ（WaxFluid.compute の SpoonFloor / WaxMeltingStage.Floor(x, z) と一致）。
+                // local.y == SpoonFloor(local.xz) のとき gap == 0 となる。
+                float bowlY = WaxMeltingStage.Floor(local.x, local.z);
                 float gap = (local.y - bowlY) / Mathf.Sqrt(1f + 4f * curvature * curvature * r2)
                     - WaxFluidSimulation.ParticleRadius;
                 minGap = Mathf.Min(minGap, gap);
