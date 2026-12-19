@@ -278,6 +278,41 @@ namespace Sealingwax.Prototype
         [MenuItem("シーリングワックス/検証/15 注ぎから離型までの比較（シリコン）")]
         public static void RunSiliconeBalance() => CompareBalance(WaxBaseKind.SiliconeMat);
 
+        [MenuItem("シーリングワックス/検証/129 実プレイ条件の冷却作業時間")]
+        public static void RunCoolingWorkTime()
+        {
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(HeatSolver());
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "スプーンのシェーダーが見つかりません。");
+            using var stage = new WaxMeltingStage(null, lit, fluid);
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetBaseThermal(WaxThermalModel.DefaultBaseTemperature,
+                WaxThermalModel.DefaultBaseCapacityRatio, WaxThermalModel.DefaultBaseCooling);
+            fluid.SetHeatTransfer(true, 0f);
+            Array kinds = Enum.GetValues(typeof(WaxKind));
+            Debug.Log($"[129 冷却作業時間] 条件：標準トレイ={fluid.BaseKind}（初温{WaxThermalModel.DefaultBaseTemperature:F0}℃）、"
+                + $"標準注ぎ量={WaxBeadMelting.BeadsPerBatch}ビーズ（{WaxBeadMelting.DefaultBatchParticles}粒子）、"
+                + "注ぎ温度=各種類の融点+10℃、4秒注ぎ終わりをt=0として押印せず自然冷却を0.10秒刻みで計測（診断のみ）。");
+            int completed = 0;
+            try
+            {
+                foreach (WaxKind kind in kinds)
+                {
+                    if (!Application.isBatchMode && EditorUtility.DisplayCancelableProgressBar(
+                        "129 実プレイ条件の冷却作業時間", $"{kind}/{fluid.BaseKind}", completed / (float)kinds.Length))
+                    {
+                        Debug.Log($"[129 冷却作業時間] 計測を中断しました。完了 {completed}/{kinds.Length} 種類。");
+                        return;
+                    }
+                    ObserveCoolingWorkTime(fluid, stage, kind);
+                    completed++;
+                }
+            }
+            finally { if (!Application.isBatchMode) EditorUtility.ClearProgressBar(); }
+            Debug.Log($"[129 冷却作業時間] 完了（{completed}種類、計測のみ・合否判定なし）。");
+        }
+
         private static void CompareBalance(WaxBaseKind tray)
         {
             using var fluid = new WaxFluidSimulation();
@@ -314,17 +349,87 @@ namespace Sealingwax.Prototype
         }
 
         internal static float PrepareSpoonPour(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
+            => PrepareSpoonPour(fluid, stage, kind, WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit),
+                fluid.TemperatureLimit);
+
+        private static float PrepareSpoonPour(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind,
+            float startTemperature, float spoonTemperature)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(kind);
             stage.ResetTools();
             fluid.SetBubbleSeed(6202);
-            float hot = WaxThermalModel.SpoonEquilibrium(fluid.TemperatureLimit);
-            fluid.SetSpoonTemperature(fluid.TemperatureLimit);
+            fluid.SetSpoonTemperature(spoonTemperature);
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
-                Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, hot), "比較用の1.5gを準備できません。");
+                Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, startTemperature), "比較用の1.5gを準備できません。");
             for (int i = 0; i < Mathf.RoundToInt(1f / Dt); i++) fluid.Step(false, Raised, 0f);
-            return hot;
+            return startTemperature;
+        }
+
+        private static void ObserveCoolingWorkTime(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
+        {
+            // 実プレイに近い注ぎ温度：各種類の融点+10℃（Tenacious=80℃、FreshSlow/HotOffset=+5～+15℃の中点）。
+            const float pourMargin = 10f;
+            float melt = WaxThermalModel.MeltingTemperature(kind);
+            float pourTemperature = melt + pourMargin;
+            // スプーン内での静置・注ぎ中に97℃付近まで過熱しないよう、平衡温度が pourTemperature に一致するスプーン温度を使う。
+            float spoonTemperature = Mathf.Min(fluid.TemperatureLimit, pourTemperature
+                + (pourTemperature - WaxThermalModel.AmbientTemperature)
+                * (WaxThermalModel.LegacyAirExchange / WaxThermalModel.SpoonExchange));
+            PrepareSpoonPour(fluid, stage, kind, pourTemperature, spoonTemperature);
+
+            int pourSteps = Mathf.RoundToInt(4f / Dt);
+            float angle = 0f;
+            for (int step = 1; step <= pourSteps; step++)
+            {
+                float elapsed = step * Dt;
+                if (angle < 75f)
+                {
+                    angle = Mathf.Min(75f, 80f * elapsed);
+                    fluid.SetSpoonPose(angle, 0f);
+                }
+                fluid.Step(false, Raised, 0f);
+            }
+            Require(fluid.CapturePouredWax(), $"[129] {kind} の蝋が流出しません。");
+            fluid.Reset();
+
+            float solidTemp = fluid.SolidificationTemperature;
+            float baseAtStart = fluid.ReadBaseTemperature();
+            fluid.ReadThermalSummary();
+            int pouredCount = fluid.Count;
+            float startMean = fluid.Temperature;
+            int startSolid = fluid.SolidCount;
+
+            float firstSolid = float.NaN;
+            float halfSolid = float.NaN;
+            float fullSolid = float.NaN;
+            float meanPlus5 = float.NaN;
+            float meanSolid = float.NaN;
+
+            void RecordMilestones(float seconds)
+            {
+                if (float.IsNaN(firstSolid) && fluid.SolidCount > 0) firstSolid = seconds;
+                if (float.IsNaN(halfSolid) && fluid.SolidCount * 2 >= fluid.Count) halfSolid = seconds;
+                if (float.IsNaN(fullSolid) && fluid.SolidCount == fluid.Count) fullSolid = seconds;
+                if (float.IsNaN(meanPlus5) && fluid.Temperature <= solidTemp + 5f) meanPlus5 = seconds;
+                if (float.IsNaN(meanSolid) && fluid.Temperature <= solidTemp) meanSolid = seconds;
+            }
+
+            RecordMilestones(0f);
+            int sampleSteps = Mathf.RoundToInt(0.1f / Dt);
+            for (int step = sampleSteps; step <= WaxHeadReleaseChecks.MaximumWaitSteps && float.IsNaN(fullSolid); step += sampleSteps)
+            {
+                for (int i = 0; i < sampleSteps; i++) fluid.Step(false, Raised, 0f);
+                fluid.ReadThermalSummary();
+                RecordMilestones(step * Dt);
+            }
+            float baseAtEnd = fluid.BaseTemperature;
+            static string FormatTime(float seconds) => float.IsNaN(seconds) ? ">60.0s" : $"{seconds:F2}s";
+            Debug.Log($"[129 冷却作業時間] {kind}/{fluid.BaseKind} 注ぎ温度={pourTemperature:F0}℃（融点{melt:F0}℃+{pourMargin:F0}℃、固化点{solidTemp:F0}℃） "
+                + $"流出={pouredCount}/{WaxBeadMelting.DefaultBatchParticles}粒子 t=0平均={startMean:F2}℃(固化{startSolid}粒子) "
+                + $"初固化={FormatTime(firstSolid)} 50%固化={FormatTime(halfSolid)} 全固化={FormatTime(fullSolid)} "
+                + $"参考平均(固化+5℃/固化点)={FormatTime(meanPlus5)}/{FormatTime(meanSolid)} "
+                + $"台={baseAtStart:F2}→{baseAtEnd:F2}℃");
         }
 
         private static void ObservePress(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
