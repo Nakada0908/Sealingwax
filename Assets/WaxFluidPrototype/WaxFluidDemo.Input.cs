@@ -143,7 +143,12 @@ namespace Sealingwax.Prototype
             {
                 manualStirring = false;
                 manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
                 return;
+            }
+            if (beadMelting.HasBatch)
+            {
+                selectingDropPosition = false;
             }
 
             Mouse mouse = Mouse.current;
@@ -158,6 +163,18 @@ namespace Sealingwax.Prototype
             bool hasHit = meltingStage.TryProjectToStirrerPlane(ray, out Vector2 hit);
             if (mouse.leftButton.wasPressedThisFrame)
             {
+                if (selectingDropPosition)
+                {
+                    if (hasHit && hit.magnitude <= WaxFluidSimulation.SpoonRadius)
+                    {
+                        dropPointXZ = WaxMeltingStage.ClampDropPoint(hit);
+                        selectingDropPosition = false;
+                        UpdateTrialPresentation();
+                    }
+                    manualStirring = false;
+                    manualStirVelocity = Vector3.zero;
+                    return;
+                }
                 if (hasHit && hit.magnitude <= WaxFluidSimulation.SpoonRadius)
                 {
                     manualStirring = true;

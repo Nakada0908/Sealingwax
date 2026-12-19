@@ -478,6 +478,7 @@ namespace Sealingwax.Prototype
             stirringSpeed = DefaultStirringSpeed;
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
+            selectingDropPosition = false;
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
             spoonOffsetZ = 0f;

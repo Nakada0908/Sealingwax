@@ -10,6 +10,9 @@ namespace Sealingwax.Prototype
         // ビーズの見た目用物理。単位は mm、秒。摩擦と反発は手触りに合わせて調整できる。
         private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
+        internal const float MaxDropRadius = WaxFluidSimulation.SpoonRadius - BeadRadius;
+        private const float DropJitterRadius = 1.5f;
+        private const float DropMarkerHeightOffset = 0.35f;
         private const float BeadGravity = 140f;
         private const float BeadFloorFriction = 0.65f;
         private const float BeadRestitution = 0.12f;
@@ -38,6 +41,8 @@ namespace Sealingwax.Prototype
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material beadMaterial;
+        private readonly Material dropMarkerMaterial;
+        private readonly GameObject dropMarker;
         private readonly MaterialPropertyBlock[] beadProperties = new MaterialPropertyBlock[WaxBeadMelting.MaximumBeads];
         private readonly Vector3Int[] displayedBeadColors = new Vector3Int[WaxBeadMelting.MaximumBeads];
         private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.MaximumBeads];
@@ -69,6 +74,9 @@ namespace Sealingwax.Prototype
             beadMaterial = new Material(litShader);
             beadMaterial.SetColor("_BaseColor", Color.white);
             beadMaterial.SetFloat("_Smoothness", 0.3f);
+            dropMarkerMaterial = new Material(litShader);
+            dropMarkerMaterial.SetColor("_BaseColor", new Color(0.25f, 0.85f, 0.95f));
+            dropMarkerMaterial.SetFloat("_Smoothness", 0.4f);
 
             spoonMesh = CreateSpoonMesh();
             var bowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
@@ -82,6 +90,9 @@ namespace Sealingwax.Prototype
             GameObject handle = CreateProp("スプーンの柄", PrimitiveType.Cube, spoonMaterial);
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
+            dropMarker = CreateProp("投入位置マーカー", PrimitiveType.Cylinder, dropMarkerMaterial);
+            dropMarker.transform.localScale = new Vector3(2.4f, 0.25f, 2.4f);
+            dropMarker.transform.localPosition = new Vector3(0f, Floor(0f, 0f) + DropMarkerHeightOffset, 0f);
             stirrer = new GameObject("混ぜ道具").transform;
             stirrer.SetParent(root.transform, false);
             stirrerRod = CreateProp("かき混ぜ棒", PrimitiveType.Cylinder, spoonMaterial);
@@ -226,12 +237,32 @@ namespace Sealingwax.Prototype
             return color;
         }
 
-        internal void Update(bool visible, WaxBeadMelting melting)
+        internal static Vector2 ClampDropPoint(Vector2 localXZ)
+            => Vector2.ClampMagnitude(localXZ, MaxDropRadius);
+
+        internal static Vector2 ApplyDropJitter(Vector2 dropPointXZ, int sequence)
+        {
+            const float goldenAngle = 2.3999632f;
+            float angle = sequence * goldenAngle;
+            float radius = DropJitterRadius * (0.4f + 0.6f * ((sequence % 3) / 2f));
+            Vector2 jitter = new(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+            return ClampDropPoint(dropPointXZ + jitter);
+        }
+
+        internal void Update(bool visible, WaxBeadMelting melting, Vector2? dropPointXZ = null)
         {
             if (root.activeSelf != visible) root.SetActive(visible);
             if (!visible)
             {
                 return;
+            }
+            bool showDropMarker = !melting.HasBatch;
+            if (dropMarker.activeSelf != showDropMarker) dropMarker.SetActive(showDropMarker);
+            if (showDropMarker)
+            {
+                Vector2 markerXZ = dropPointXZ.HasValue ? ClampDropPoint(dropPointXZ.Value) : Vector2.zero;
+                dropMarker.transform.localPosition = new Vector3(
+                    markerXZ.x, Floor(markerXZ.x, markerXZ.y) + DropMarkerHeightOffset, markerXZ.y);
             }
             Matrix4x4 pose = fluid.SpoonToWorld;
             if (!displayedSpoonPose.HasValue || !displayedSpoonPose.Value.Equals(pose))
@@ -295,9 +326,19 @@ namespace Sealingwax.Prototype
             beadPositionsDirty = true;
             for (int bead = 0; bead < melting.ActiveBeadCount; bead++)
             {
-                float angle = 2f * Mathf.PI * bead / melting.ActiveBeadCount;
-                float x = Mathf.Cos(angle) * BeadContactRingRadius;
-                float z = Mathf.Sin(angle) * BeadContactRingRadius;
+                float x;
+                float z;
+                if (melting.BeadEmissionOrigin(bead) is Vector2 origin)
+                {
+                    x = origin.x;
+                    z = origin.y;
+                }
+                else
+                {
+                    float angle = 2f * Mathf.PI * bead / melting.ActiveBeadCount;
+                    x = Mathf.Cos(angle) * BeadContactRingRadius;
+                    z = Mathf.Sin(angle) * BeadContactRingRadius;
+                }
                 beadCenters[bead] = new Vector3(x, Floor(x, z) + BeadRadius + 8f + bead * 1.7f, z);
                 beadVelocities[bead] = Vector3.zero;
                 UpdateBeadContact(bead);
@@ -505,7 +546,17 @@ namespace Sealingwax.Prototype
 
         internal bool Emit(int bead, int first, int count, float temperature, WaxBeadMelting batch = null)
         {
-            Vector3 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
+            Vector3 beadCenter;
+            if (batch?.BeadEmissionOrigin(bead) is Vector2 origin)
+            {
+                Vector3 normal = FloorNormal(origin.x, origin.y);
+                Vector3 contact = new(origin.x, Floor(origin.x, origin.y), origin.y);
+                beadCenter = contact + BeadRadius * normal;
+            }
+            else
+            {
+                beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
+            }
             int contained = fluid.Count - fluid.PouredCount;
             bool levelSpoon = fluid.SpoonRotation == Quaternion.identity;
             for (int i = 0; i < count; i++)
@@ -541,6 +592,7 @@ namespace Sealingwax.Prototype
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(beadMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(dropMarkerMaterial);
         }
 
         private GameObject CreateProp(string name, PrimitiveType primitive, Material material)
