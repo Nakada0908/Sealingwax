@@ -95,7 +95,7 @@ namespace Sealingwax.Prototype
         {
             pouredInitialBubbles = null;
             pouredInitialGlitter = null;
-            int layers = FineParticles ? 9 : 6;
+            int layers = Mathf.Max(1, Mathf.RoundToInt(6f * Spacing / ParticleSpacing));
             int perLayer = (BatchParticleCount + layers - 1) / layers;
             var candidates = new System.Collections.Generic.List<Vector3>();
             int extent = Mathf.CeilToInt(Mathf.Sqrt(perLayer / Mathf.PI));
