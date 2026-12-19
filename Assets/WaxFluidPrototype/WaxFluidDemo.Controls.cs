@@ -166,6 +166,11 @@ namespace Sealingwax.Prototype
                 spoonWallAdhesionEnabled = !spoonWallAdhesionEnabled;
                 fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
             }
+            if (DrawButton(showSpoonFilm ? "スプーンの膜表示 ON（切り替え）" : "スプーンの膜表示 OFF（切り替え）"))
+            {
+                showSpoonFilm = !showSpoonFilm;
+                ApplySpoonFilmVisibility();
+            }
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
