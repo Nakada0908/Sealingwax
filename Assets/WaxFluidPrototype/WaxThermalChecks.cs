@@ -95,7 +95,10 @@ namespace Sealingwax.Prototype
                         $"{kind} の相が不正です（加熱 {thermal[0].x:F3}℃、冷却 {thermal[1].x:F3}℃、{step}ステップ）。");
                     if (step == 1) Require(thermal[0].z == 1f && thermal[1].z == 0f, $"{kind} が中間温度で相を保てません。");
                 }
-                Require(thermal[0].z == 0f && thermal[1].z == 1f, $"{kind} が再融解・固化しません。");
+                Require(thermal[0].z == 0f,
+                    $"{kind} が再融解しません（加熱側 {thermal[0].x:F3}℃、融点 {melt}℃、相 {thermal[0].z}）。");
+                Require(thermal[1].z == 1f,
+                    $"{kind} が再固化しません（冷却側 {thermal[1].x:F3}℃、固化 {solid}℃、相 {thermal[1].z}）。");
                 Debug.Log($"[05-1] {kind} 融点 {melt}℃、ビーズ初回放出 {beads.Temperature:F2}℃、固化 {solid}℃、再融解 {fluid.RemeltingTemperature}℃");
             }
         }
