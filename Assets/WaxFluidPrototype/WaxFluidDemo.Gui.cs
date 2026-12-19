@@ -42,6 +42,29 @@ namespace Sealingwax.Prototype
         private string ParticleSpacingText => $"粒子間隔 {fluid.ParticleSpacing:F2}mm | 衝突半径 {fluid.CollisionRadius:F2}mm"
             + (fluid.FineParticles ? "（実験用・暫定）" : "");
 
+        // Item 128: always-on frame-rate readout at the top of the right panel,
+        // for judging particle-count headroom during resolution experiments.
+        private float fpsSmoothed;
+        private float frameMsSmoothed;
+        private string FpsText => fpsSmoothed > 0f
+            ? $"FPS {fpsSmoothed:F0}（{frameMsSmoothed:F1}ms）粒子 {fluid.Count}"
+            : "FPS --";
+
+        private void UpdateFpsReadout()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            float delta = Time.unscaledDeltaTime;
+            if (delta <= 0f) return;
+            if (fpsSmoothed <= 0f)
+            {
+                fpsSmoothed = 1f / delta;
+                frameMsSmoothed = delta * 1000f;
+                return;
+            }
+            fpsSmoothed = Mathf.Lerp(fpsSmoothed, 1f / delta, 0.05f);
+            frameMsSmoothed = Mathf.Lerp(frameMsSmoothed, delta * 1000f, 0.05f);
+        }
+
         private GUISkin panelSkin;
         private GUIStyle wrappedLabelStyle;
         private GUIStyle summaryLabelStyle;
@@ -130,6 +153,7 @@ namespace Sealingwax.Prototype
         private void OnGUI()
         {
             PreparePanelStyles();
+            UpdateFpsReadout();
             if (closeView && startupError == null && fluid != null)
             {
                 DrawCloseViewControls();
@@ -168,6 +192,7 @@ namespace Sealingwax.Prototype
             {
                 float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
+                DrawLabel(FpsText, statusStyle);
                 DrawMeasurementSummary();
                 measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
                 DrawThermalStatus(wrappedLabelStyle);
@@ -459,6 +484,11 @@ namespace Sealingwax.Prototype
                 ToggleCloseView();
             }
             DrawLabel(ParticleSpacingText);
+            if (densityRenderer != null && DrawButton(densityRenderer.FormingOverlayEnabled
+                    ? "成形オーバーレイ（実験用）：オン" : "成形オーバーレイ（実験用）：オフ"))
+            {
+                densityRenderer.FormingOverlayEnabled = !densityRenderer.FormingOverlayEnabled;
+            }
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
             if (DrawButton(topView ? "V 斜め視点" : "V 真上視点"))
