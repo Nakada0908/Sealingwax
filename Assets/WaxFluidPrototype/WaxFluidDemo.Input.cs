@@ -7,6 +7,15 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private float MaxManualStirRadius => WaxFluidSimulation.SpoonRadius - fluid.ActiveStirrerMaxRadius;
+
+        internal static Vector2 ClampStirDisplacement(Vector2 displacement, float deltaTime, float maxSpeedMmPerSecond)
+        {
+            if (!(deltaTime > 0f) || !(maxSpeedMmPerSecond > 0f))
+            {
+                return Vector2.zero;
+            }
+            return Vector2.ClampMagnitude(displacement, maxSpeedMmPerSecond * deltaTime);
+        }
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
@@ -200,18 +209,14 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            Vector2 nextTarget = Vector2.ClampMagnitude(hit, MaxManualStirRadius);
+            Vector2 desiredTarget = Vector2.ClampMagnitude(hit, MaxManualStirRadius);
             float deltaTime = Time.unscaledDeltaTime;
-            if (deltaTime > 0f)
-            {
-                Vector2 displacement = nextTarget - manualStirTarget;
-                manualStirVelocity = new Vector3(displacement.x / deltaTime, 0f, displacement.y / deltaTime);
-            }
-            else
-            {
-                manualStirVelocity = Vector3.zero;
-            }
-            manualStirTarget = nextTarget;
+            Vector2 displacement = ClampStirDisplacement(
+                desiredTarget - manualStirTarget, deltaTime, MaxManualStirSpeedMmPerSecond);
+            manualStirTarget += displacement;
+            manualStirVelocity = deltaTime > 0f
+                ? new Vector3(displacement.x / deltaTime, 0f, displacement.y / deltaTime)
+                : Vector3.zero;
         }
     }
 }

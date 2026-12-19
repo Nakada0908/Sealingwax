@@ -29,6 +29,8 @@ namespace Sealingwax.Prototype
         private const float MinimumStirringSpeed = 1.5f;
         internal const float DefaultStirringSpeed = 2.25f;
         private const float MaximumStirringSpeed = 6f;
+        // 仮置き: 手動攪拌の上限速度 (mm/s)。実プレイの感触で後日調整する前提。
+        internal const float MaxManualStirSpeedMmPerSecond = 240f;
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         internal const float DefaultPressSpeed = 22f;
