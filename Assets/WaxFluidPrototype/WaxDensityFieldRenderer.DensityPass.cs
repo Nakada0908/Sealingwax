@@ -543,6 +543,8 @@ namespace Sealingwax.Prototype
                 internal int ShaderPass;
                 internal WaxFormedStamp FormedStamp;
                 internal float FormedBlend;
+                internal ComputeBuffer Bubbles;
+                internal int BubbleCapacity;
             }
 
             private sealed class OutlineData
@@ -886,6 +888,8 @@ namespace Sealingwax.Prototype
                     data.ShaderPass = 0;
                     data.FormedStamp = FormedStamp;
                     data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
+                    data.Bubbles = bubbles;
+                    data.BubbleCapacity = bubbleCapacity;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
@@ -906,6 +910,17 @@ namespace Sealingwax.Prototype
                         draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
                         draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
                         draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
+                        if (draw.Bubbles != null && draw.BubbleCapacity > 0)
+                        {
+                            draw.Properties.SetBuffer(Id.Bubbles, draw.Bubbles);
+                            draw.Properties.SetFloat(Id.BubbleCapacity, draw.BubbleCapacity);
+                        }
+                        else
+                        {
+                            draw.Properties.SetBuffer(Id.Bubbles, (GraphicsBuffer)draw.Grid);
+                            draw.Properties.SetFloat(Id.BubbleCapacity, 0f);
+                        }
+                        draw.Properties.SetFloat(Id.BubbleCarveMaxRadius, WaxFluidSimulation.BubbleCarveMaxRadius);
                         draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
                         draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
                         draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);
