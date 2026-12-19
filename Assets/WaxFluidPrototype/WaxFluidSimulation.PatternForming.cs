@@ -43,10 +43,25 @@ namespace Sealingwax.Prototype
 
     internal sealed partial class WaxFluidSimulation
     {
+        internal const float FormedStampBlendSeconds = 0.35f;
+        private double simulationClockSeconds;
+        private double? formedStampCreatedAtSeconds;
         private WaxFormedStamp formedStamp;
         internal WaxFormedStamp FormedStamp => formedStamp != null && formedStamp.Heightfield != null && ActiveStampHead != null
             && formedStamp.Heightfield == ActiveStampHead.Heightfield
             && formedStamp.HeightfieldRevision == formedStamp.Heightfield.updateCount ? formedStamp : null;
+        internal float FormedStampBlend
+        {
+            get
+            {
+                if (FormedStamp == null || !formedStampCreatedAtSeconds.HasValue) return 0f;
+                double elapsed = simulationClockSeconds - formedStampCreatedAtSeconds.Value;
+                if (elapsed <= 0d) return 0f;
+                if (FormedStampBlendSeconds <= 0f || elapsed >= FormedStampBlendSeconds) return 1f;
+                float u = Mathf.Clamp01((float)(elapsed / FormedStampBlendSeconds));
+                return u * u * (3f - 2f * u);
+            }
+        }
         internal WaxPatternFormingResult? PatternFormingResult { get; private set; }
         internal WaxPatternFormingOutcome PatternFormingOutcome { get; private set; }
         internal string FormingInvalidator { get; private set; }
@@ -56,6 +71,7 @@ namespace Sealingwax.Prototype
         {
             if (formedStamp?.LocalFill != null) CoreUtils.Destroy(formedStamp.LocalFill);
             formedStamp = null;
+            formedStampCreatedAtSeconds = null;
             if (PatternFormingResult.HasValue
                 && (PatternFormingOutcome == WaxPatternFormingOutcome.Formed || PatternFormingOutcome == WaxPatternFormingOutcome.InsufficientWax))
             {
@@ -68,6 +84,7 @@ namespace Sealingwax.Prototype
         {
             if (formedStamp?.LocalFill != null) CoreUtils.Destroy(formedStamp.LocalFill);
             formedStamp = null;
+            formedStampCreatedAtSeconds = null;
             PatternFormingResult = null;
             PatternFormingOutcome = WaxPatternFormingOutcome.None;
             FormingInvalidator = null;
@@ -192,6 +209,7 @@ namespace Sealingwax.Prototype
             {
                 formedStamp = new WaxFormedStamp(texture,
                     WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset);
+                formedStampCreatedAtSeconds = simulationClockSeconds;
             }
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");
         }

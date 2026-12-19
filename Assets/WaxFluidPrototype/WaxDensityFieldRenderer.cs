@@ -115,6 +115,8 @@ namespace Sealingwax.Prototype
         // Item 135+: A/B comparison toggle for physics-driven forming display.
         // When false, the formed stamp is not passed to display, showing only what particles hold.
         internal bool FormingOverlayEnabled { get; set; } = true;
+        // Validation override to evaluate forming at completed blend (1.0) immediately after press.
+        internal float? FormedStampBlendOverride { get; set; }
         internal bool DebugLightOverride { get; set; }
         internal float DebugLightAzimuthDegrees { get; set; } = DefaultDebugLightAzimuthDegrees;
         internal float DebugLightElevationDegrees { get; set; } = DefaultDebugLightElevationDegrees;
@@ -282,7 +284,12 @@ namespace Sealingwax.Prototype
 
             bool carveBubbles = !showingCutParticles && fluid.Bubbles != null;
             pass.SetBubbles(carveBubbles ? fluid.Bubbles : null, WaxFluidSimulation.BubbleCapacity);
-            pass.FormedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
+            WaxFormedStamp formedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
+            pass.FormedStamp = formedStamp;
+            float formedBlend = FormedStampBlendOverride.HasValue
+                ? FormedStampBlendOverride.Value
+                : fluid.FormedStampBlend;
+            pass.FormedStampBlend = formedStamp != null ? Mathf.Clamp01(formedBlend) : 0f;
             pass.ParticleCount = count;
             WaxSurfaceDetails details = showingCutParticles ? default : Details;
             if (carveBubbles && details.Pit.w > 0f && HasCarvedPitBubble(fluid.BubbleSamples, details.Pit))

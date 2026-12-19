@@ -542,6 +542,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle GlitterVolume;
                 internal int ShaderPass;
                 internal WaxFormedStamp FormedStamp;
+                internal float FormedBlend;
             }
 
             private sealed class OutlineData
@@ -884,6 +885,7 @@ namespace Sealingwax.Prototype
                     data.GlitterVolume = hasGlitter ? glitterVolume : volume;
                     data.ShaderPass = 0;
                     data.FormedStamp = FormedStamp;
+                    data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
@@ -901,6 +903,7 @@ namespace Sealingwax.Prototype
                     builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) =>
                     {
                         draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
+                        draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
                         draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
                         draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
                         draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);

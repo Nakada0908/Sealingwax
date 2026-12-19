@@ -650,6 +650,7 @@ namespace Sealingwax.Prototype
             bool active = stampActive && !spoonActive;
             float slope = Mathf.Tan(stampTiltRadians);
             InvalidateFormedPose(slope, stampOffset);
+            simulationClockSeconds += StepSeconds;
             LastStepUsedFixedPoolSurface = false;
             if (fixedPoolSurface is { } surface && active)
             {

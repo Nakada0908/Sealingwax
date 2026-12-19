@@ -93,7 +93,7 @@ namespace Sealingwax.Prototype
                 using var fluid = new WaxFluidSimulation(WaxParticleResolution.Standard);
                 fluid.Initialize(solver);
                 fluid.SetStampMode(WaxStampMode.Product, head);
-                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
                 Require(density.Error == null, density.Error);
                 density.EnableDepthCapture();
                 density.EnableGridCapture();

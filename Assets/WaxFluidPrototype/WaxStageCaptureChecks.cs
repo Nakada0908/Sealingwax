@@ -404,7 +404,7 @@ namespace Sealingwax.Prototype
                 fluid.ReadThermalSummary(measureHeadContact: true);
 
                 // --- 離型完了後の最終粒子状態に対して密度場レンダラを構築し、既存フック（DensityStageCaptures）で段別キャプチャ ---
-                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
                 Require(density.Error == null, density.Error);
                 density.EnableDepthCapture();
                 density.EnableGridCapture();
