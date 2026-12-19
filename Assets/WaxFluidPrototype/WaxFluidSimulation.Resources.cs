@@ -8,8 +8,9 @@ namespace Sealingwax.Prototype
         internal void Initialize(ComputeShader source)
         {
             solver = UnityEngine.Object.Instantiate(source);
-            // 最大8粒の仕込み全量と、二度押し用の注ぎ足しを同時に収容する。
-            Capacity = WaxBeadMelting.MaximumBeads * PortionsPerBead + ScaleParticleCount(BackgroundParticles);
+            // 最大8粒の仕込み全量と、二度押し用の注ぎ足しを同時に収容する（検証専用の容量指定がある場合はそれを使う）。
+            int defaultCapacity = WaxBeadMelting.MaximumBeads * PortionsPerBead + ScaleParticleCount(BackgroundParticles);
+            Capacity = capacityOverride ?? defaultCapacity;
             zeroVelocities = new Vector4[Capacity];
             colorReadback = new Vector3Int[Capacity];
             zeroGlitter = new Vector3Int[Capacity];
@@ -49,7 +50,8 @@ namespace Sealingwax.Prototype
             baseHeat = new ComputeBuffer(1, sizeof(int));
             solidStampHeight = new ComputeBuffer(1, sizeof(float));
             solidStampHeight.SetData(solidStampReadback);
-            backgroundPourXZ = new ComputeBuffer(ScaleParticleCount(BackgroundParticles), sizeof(float) * 2);
+            int backgroundCapacity = capacityOverride.HasValue ? 1 : ScaleParticleCount(BackgroundParticles);
+            backgroundPourXZ = new ComputeBuffer(backgroundCapacity, sizeof(float) * 2);
 
             solver.SetInt("_CellCount", cellCount);
             solver.SetInt("_ParticleCapacity", Capacity);

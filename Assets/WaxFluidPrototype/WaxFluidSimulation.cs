@@ -62,20 +62,45 @@ namespace Sealingwax.Prototype
         private const float SummaryReadbackInterval = 0.2f;
         private static readonly int[] ZeroInt = { 0 };
         private readonly float particleMassRatio;
+        private readonly int? capacityOverride;
         internal const float Support = Spacing * 2f;
-        internal bool FineParticles { get; }
-        internal float ParticleSpacing => FineParticles ? 0.50f : Spacing;
+        internal bool FineParticles => ParticleSpacing < Spacing;
+        internal float ParticleSpacing { get; }
         internal float CollisionRadius => ParticleSpacing * (0.53f / PreviousSpacing);
         internal float NeighborSupport => ParticleSpacing * 2f;
-        internal int PortionsPerBead => FineParticles ? WaxBeadMelting.FineParticlesPerBead : WaxBeadMelting.ParticlesPerBead;
+        internal int PortionsPerBead { get; }
         internal int BatchParticleCount => PortionsPerBead * WaxBeadMelting.BeadsPerBatch;
         internal decimal ParticleGrams => WaxBeadMelting.GramsPerBead / PortionsPerBead;
         private int ScaleParticleCount(int standardCount)
             => Mathf.RoundToInt(standardCount * (PortionsPerBead / (float)WaxBeadMelting.ParticlesPerBead));
 
-        internal WaxFluidSimulation(WaxParticleResolution resolution = WaxParticleResolution.Standard)
+        internal static int PortionsPerBeadForSpacing(float spacing)
         {
-            FineParticles = resolution == WaxParticleResolution.Fine;
+            if (!float.IsFinite(spacing) || spacing <= 0f)
+                throw new ArgumentOutOfRangeException(nameof(spacing), "粒子間隔は正の有限値である必要があります。");
+            double ratio = (double)Spacing / spacing;
+            return Mathf.Max(1, (int)Math.Round(
+                WaxBeadMelting.ParticlesPerBead * ratio * ratio * ratio, MidpointRounding.AwayFromZero));
+        }
+
+        internal WaxFluidSimulation(WaxParticleResolution resolution = WaxParticleResolution.Standard)
+            : this(resolution == WaxParticleResolution.Fine ? 0.50f : Spacing, null)
+        {
+        }
+
+        // 項目134 検証専用：デモの Inspector 選択肢・既定値を変えずに実験解像度（0.375mm／0.25mm 等）を構築する。
+        internal static WaxFluidSimulation CreateForExperimentalSpacing(float particleSpacing, int? capacityOverride = null)
+            => new(particleSpacing, capacityOverride);
+
+        private WaxFluidSimulation(float particleSpacing, int? capacityOverride)
+        {
+            if (!float.IsFinite(particleSpacing) || particleSpacing <= 0f)
+                throw new ArgumentOutOfRangeException(nameof(particleSpacing), "粒子間隔は正の有限値である必要があります。");
+            if (capacityOverride.HasValue && capacityOverride.Value <= 0)
+                throw new ArgumentOutOfRangeException(nameof(capacityOverride), "容量の上書きは1以上である必要があります。");
+            ParticleSpacing = particleSpacing;
+            PortionsPerBead = PortionsPerBeadForSpacing(particleSpacing);
+            this.capacityOverride = capacityOverride;
             particleMassRatio = (float)(ParticleGrams / WaxBeadMelting.GramsPerParticle);
             TrappedAir = new WaxTrappedAir(ParticleSpacing);
         }

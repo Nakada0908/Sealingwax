@@ -113,9 +113,10 @@ namespace Sealingwax.Prototype
             var points = new Vector4[BatchParticleCount];
             var colors = new Vector3Int[points.Length];
             int i = 0;
-            int layers = FineParticles ? 9 : 6;
-            int length = FineParticles ? 60 : 40;
-            int width = FineParticles ? 32 : 21;
+            float scale = Spacing / ParticleSpacing;
+            int layers = FineParticles ? Mathf.Max(1, Mathf.RoundToInt(6f * scale)) : 6;
+            int length = FineParticles ? Mathf.Max(1, Mathf.RoundToInt(40f * scale)) : 40;
+            int width = FineParticles ? Mathf.Max(1, Mathf.CeilToInt(BatchParticleCount / (float)(layers * length))) : 21;
             for (int y = 0; y < layers; y++)
             for (int z = 0; z < length; z++)
             for (int x = 0; x < width && i < points.Length; x++)
