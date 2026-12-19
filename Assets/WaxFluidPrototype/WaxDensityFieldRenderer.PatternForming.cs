@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
         private sealed partial class DensityPass
         {
             private static readonly int FormedPlaneId = Shader.PropertyToID("_FormedPlane");
+            private static readonly int FormedBlendId = Shader.PropertyToID("_FormedBlend");
             private static readonly int FormedHeightfieldId = Shader.PropertyToID("_FormedHeightfield");
             private static readonly int FormedLocalFillId = Shader.PropertyToID("_FormedLocalFill");
             private static readonly int FormingBalanceId = Shader.PropertyToID("_FormingBalance");
@@ -21,6 +22,7 @@ namespace Sealingwax.Prototype
             private RTHandle formingLocalFill;
             private WaxFormedStamp measuredStamp;
             internal WaxFormedStamp FormedStamp { get; set; }
+            internal float FormedStampBlend { get; set; }
 
             private sealed class FormingData
             {
@@ -30,6 +32,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Source, Destination, ColorSource, ColorDestination, Heightfield, LocalFill;
                 internal bool CaptureShoulder;
                 internal float Threshold;
+                internal float Blend;
             }
 
             private void AddFormedStampPass(RenderGraph graph, BufferHandle grid, TextureHandle source,
@@ -62,6 +65,7 @@ namespace Sealingwax.Prototype
                 data.ColorSource = colorSource;
                 data.ColorDestination = colorDestination;
                 data.Threshold = densityThreshold;
+                data.Blend = FormedStampBlend;
                 data.CaptureShoulder = !ReferenceEquals(measuredStamp, stamp);
                 builder.UseBuffer(grid, AccessFlags.Read);
                 builder.UseBuffer(data.Balance, data.CaptureShoulder ? AccessFlags.ReadWrite : AccessFlags.Read);
@@ -83,6 +87,9 @@ namespace Sealingwax.Prototype
 
                     if (forming.CaptureShoulder)
                     {
+                        // Measure and allocate the shoulder at full blend (1.0) once per stamp so
+                        // volume balance readouts and shoulder capacities are independent of fade-in.
+                        cmd.SetComputeFloatParam(shader, FormedBlendId, 1f);
                         int measure = pass.measureFormingKernel;
                         cmd.SetComputeBufferParam(shader, measure, Id.WaxGrid, gridBuffer);
                         cmd.SetComputeBufferParam(shader, measure, FormingBalanceOutputId, balance);
@@ -98,6 +105,7 @@ namespace Sealingwax.Prototype
                         pass.measuredStamp = forming.Stamp;
                     }
 
+                    cmd.SetComputeFloatParam(shader, FormedBlendId, forming.Blend);
                     int apply = pass.applyFormingKernel;
                     cmd.SetComputeBufferParam(shader, apply, Id.WaxGrid, gridBuffer);
                     cmd.SetComputeBufferParam(shader, apply, FormingBalanceId, balance);

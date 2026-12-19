@@ -1647,7 +1647,8 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     float4 topColor = 0.0;
     float target = 0.0;
     float originalTop = 0.0;
-    if (inside || totalShift != 0.0 || frozenConnection != 0.0)
+    bool applyShoulder = !inside && _FormedBlend > 0.0 && (totalShift != 0.0 || frozenConnection != 0.0);
+    if (inside || applyShoulder)
     {
         int topVoxelY;
         originalTop = FormingColumnTop(column, size.y, grid, topVoxelY);
@@ -1672,7 +1673,7 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             float connectionNow = clamp((1.0 - connectionW) * (plane - originalTop),
                 -capacityNow, FormingShoulderLimit);
             float redistributionPart = totalShift - frozenConnection;
-            target = max(FormedFloor, originalTop + connectionNow + redistributionPart);
+            target = max(FormedFloor, originalTop + _FormedBlend * (connectionNow + redistributionPart));
         }
     }
 
@@ -1693,7 +1694,7 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             field.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
             field.g = colorField.w;
         }
-        else if ((totalShift != 0.0 || frozenConnection != 0.0) && originalTop > FormedFloor)
+        else if (applyShoulder && originalTop > FormedFloor)
         {
             // Scale the existing shoulder column about the tray so the base stays put.
             float newThickness = target - FormedFloor;
