@@ -13,9 +13,10 @@ using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
-    // 項目133：ふちの段別密度キャプチャ（計測のみ・パラメータ変更なし）。
-    // 標準の押印シナリオ（項目132と同条件：5ビーズ・Tenacious・大理石・雪の結晶ヘッド・ギャップ1.8mm）の
-    // 押し切り時点で、現行 WaxDensityFieldRenderer の各段直後の密度場を float32 生データ＋JSON で保存し、
+    // 項目133 / 133b：ふちの段別密度キャプチャ（計測のみ・パラメータ変更なし）。
+    // 標準の押印シナリオ（項目132と同条件：5ビーズ・Tenacious・大理石・雪の結晶ヘッド・ギャップ1.8mm）を
+    // 注ぎ→押印→冷却保持（離型条件到達）→ヘッド離型完了まで進め、離型後の完成シール状態に対して
+    // 現行 WaxDensityFieldRenderer の各段直後の密度場を float32 生データ＋JSON で保存し、
     // 保存データから肩〜稜線帯域の方位方向うねり（[127]/[131] 準拠）の段別比較表（CSV）を出力する。
     public static class WaxStageCaptureChecks
     {
@@ -30,6 +31,8 @@ namespace Sealingwax.Prototype
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight; // 28.0 mm
         private const float PressSpeed = WaxFluidDemo.DefaultPressSpeed; // 22.0 mm/s
         private const int MaxPressSteps = 4 * 120;
+        private const int MaxHoldSteps = WaxHeadReleaseChecks.MaximumWaitSteps;
+        private const int HoldPollSteps = WaxHeadReleaseChecks.SweepSampleSteps;
 
         // 描画・計測設定
         private const float CameraY = 50f;
@@ -146,6 +149,16 @@ namespace Sealingwax.Prototype
         {
             public readonly string CapturedAtUtc;
             public readonly string CapturedAtLocal;
+            public readonly float PressSimTimeSec;
+            public readonly int PressParticleCount;
+            public readonly float PressMeanTempC;
+            public readonly float PressSolidFraction;
+            public readonly string PressFormingOutcome;
+            public readonly bool PressFormedStampActive;
+            public readonly float HoldDurationSec;
+            public readonly float ReleaseDurationSec;
+            public readonly bool ReleaseReady;
+            public readonly float ReleasedHeadHeightMm;
             public readonly float SimTimeSec;
             public readonly float PourEndTimeSec;
             public readonly float PourTemperatureC;
@@ -171,6 +184,9 @@ namespace Sealingwax.Prototype
 
             public CaptureContextInfo(
                 string capturedAtUtc, string capturedAtLocal,
+                float pressSimTimeSec, int pressParticleCount, float pressMeanTempC, float pressSolidFraction,
+                string pressFormingOutcome, bool pressFormedStampActive,
+                float holdDurationSec, float releaseDurationSec, bool releaseReady, float releasedHeadHeightMm,
                 float simTimeSec, float pourEndTimeSec, float pourTemperatureC, float actualGapMm,
                 int particleCount, float particleSpacingMm, float meanTempC, float solidFraction,
                 string formingOutcome, bool formedStampActive, Vector4[] grid,
@@ -178,6 +194,16 @@ namespace Sealingwax.Prototype
             {
                 CapturedAtUtc = capturedAtUtc;
                 CapturedAtLocal = capturedAtLocal;
+                PressSimTimeSec = pressSimTimeSec;
+                PressParticleCount = pressParticleCount;
+                PressMeanTempC = pressMeanTempC;
+                PressSolidFraction = pressSolidFraction;
+                PressFormingOutcome = pressFormingOutcome;
+                PressFormedStampActive = pressFormedStampActive;
+                HoldDurationSec = holdDurationSec;
+                ReleaseDurationSec = releaseDurationSec;
+                ReleaseReady = releaseReady;
+                ReleasedHeadHeightMm = releasedHeadHeightMm;
                 SimTimeSec = simTimeSec;
                 PourEndTimeSec = pourEndTimeSec;
                 PourTemperatureC = pourTemperatureC;
@@ -271,7 +297,7 @@ namespace Sealingwax.Prototype
                         && EditorUtility.DisplayCancelableProgressBar(
                             "133 ふちの段別密度キャプチャ",
                             "注ぎシミュレーション中 t=" + F(elapsed, "F1") + "s / " + F(PourDuration, "F1") + "s",
-                            0.35f * (step / (float)pourSteps)))
+                            0.25f * (step / (float)pourSteps)))
                     {
                         Debug.Log($"[{Tag}] キャプチャを中断しました（注ぎ中）。");
                         return;
@@ -282,6 +308,7 @@ namespace Sealingwax.Prototype
                 // 押印フェーズへ移行
                 Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しません。");
                 fluid.Reset();
+                fluid.ReadPressStart(0f, 0f);
 
                 float height = RaisedHeight;
                 int pressStep = 0;
@@ -303,7 +330,7 @@ namespace Sealingwax.Prototype
                         && EditorUtility.DisplayCancelableProgressBar(
                             "133 ふちの段別密度キャプチャ",
                             "押印降下中 gap=" + F(height, "F2") + "mm",
-                            0.35f + 0.30f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap))))
+                            0.25f + 0.20f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap))))
                     {
                         Debug.Log($"[{Tag}] キャプチャを中断しました（押印中）。");
                         return;
@@ -312,16 +339,76 @@ namespace Sealingwax.Prototype
                     if (reachedGap || stagnantSteps >= 6) break;
                 }
 
-                float simTimeSec = pourEndTime + pressStep * Dt;
+                float pressEndTime = pourEndTime + pressStep * Dt;
+                float pressFinalHeight = height;
                 fluid.EvaluateProductForming(TargetGap);
                 fluid.ReadThermalSummary(measureHeadContact: true);
 
-                // --- 押し切り時点の密度場を既存フック（DensityStageCaptures）で段別キャプチャ ---
+                int pressParticleCount = fluid.Count;
+                float pressMeanTempC = fluid.Temperature;
+                float pressSolidFraction = fluid.SolidFraction;
+                string pressFormingOutcome = fluid.PatternFormingOutcome.ToString();
+                bool pressFormedStampActive = fluid.FormedStamp != null;
+
+                // --- 冷却保持フェーズ（離型条件到達まで保持） ---
+                int holdSteps = 0;
+                while (!fluid.CanReleaseHead && holdSteps < MaxHoldSteps)
+                {
+                    for (int i = 0; i < HoldPollSteps && holdSteps < MaxHoldSteps; i++, holdSteps++)
+                        height = fluid.Step(true, TargetGap, 0f, 0f, false);
+                    fluid.ReadThermalSummary(measureHeadContact: true);
+
+                    if (holdSteps % 60 == 0 && !Application.isBatchMode
+                        && EditorUtility.DisplayCancelableProgressBar(
+                            "133 ふちの段別密度キャプチャ",
+                            "冷却保持中 " + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction * 100f, "F1") + "%",
+                            0.45f + 0.25f * Mathf.Clamp01(fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction))))
+                    {
+                        Debug.Log($"[{Tag}] キャプチャを中断しました（冷却保持中 t={F(holdSteps * Dt, "F2")}s）。");
+                        return;
+                    }
+                }
+                float holdDurationSec = holdSteps * Dt;
+                if (!fluid.CanReleaseHead)
+                {
+                    Debug.LogError(
+                        $"[{Tag}] 離型条件に未到達のためキャプチャを打ち切りました: "
+                        + "保持=" + F(holdDurationSec, "F2") + "s / 上限=" + F(MaxHoldSteps * Dt, "F1") + "s "
+                        + "固化率=" + F(fluid.SolidFraction, "F4")
+                        + " (目標=" + F(fluid.HeadReleaseSolidFraction, "F2") + ") "
+                        + "ヘッド接触固化率=" + F(fluid.HeadContactSolidFraction, "F4")
+                        + " 平均温度=" + F(fluid.Temperature, "F2") + "C");
+                    return;
+                }
+
+                // --- 離型フェーズ（ヘッド上昇完了） ---
+                int releaseSteps = 0;
+                while (height < RaisedHeight)
+                {
+                    height = Mathf.MoveTowards(height, RaisedHeight, PressSpeed * Dt);
+                    fluid.Step(height < RaisedHeight, height, 0f, 0f, releasing: true);
+                    releaseSteps++;
+
+                    if (releaseSteps % 12 == 0 && !Application.isBatchMode
+                        && EditorUtility.DisplayCancelableProgressBar(
+                            "133 ふちの段別密度キャプチャ",
+                            "ヘッド離型上昇中 height=" + F(height, "F1") + "mm",
+                            0.70f + 0.05f * Mathf.Clamp01((height - pressFinalHeight) / Mathf.Max(1e-4f, RaisedHeight - pressFinalHeight))))
+                    {
+                        Debug.Log($"[{Tag}] キャプチャを中断しました（離型上昇中）。");
+                        return;
+                    }
+                }
+                float releaseDurationSec = releaseSteps * Dt;
+                float simTimeSec = pressEndTime + holdDurationSec + releaseDurationSec;
+                fluid.ReadThermalSummary(measureHeadContact: true);
+
+                // --- 離型完了後の最終粒子状態に対して密度場レンダラを構築し、既存フック（DensityStageCaptures）で段別キャプチャ ---
                 using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
                 Require(density.Error == null, density.Error);
                 density.EnableDepthCapture();
                 density.EnableGridCapture();
-                density.SetPressedSurface(height, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+                density.SetPressedSurface(pressFinalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
 
                 stageCaptures = CreateStageCaptures();
                 density.SetDensityStageCaptures(stageCaptures);
@@ -337,7 +424,10 @@ namespace Sealingwax.Prototype
                 var info = new CaptureContextInfo(
                     DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                     nowLocal.ToString("o", CultureInfo.InvariantCulture),
-                    simTimeSec, pourEndTime, pourTemperature, height,
+                    pressEndTime, pressParticleCount, pressMeanTempC, pressSolidFraction,
+                    pressFormingOutcome, pressFormedStampActive,
+                    holdDurationSec, releaseDurationSec, true, height,
+                    simTimeSec, pourEndTime, pourTemperature, pressFinalHeight,
                     fluid.Count, fluid.ParticleSpacing, fluid.Temperature, fluid.SolidFraction,
                     fluid.PatternFormingOutcome.ToString(), fluid.FormedStamp != null, grid, density);
 
@@ -364,7 +454,7 @@ namespace Sealingwax.Prototype
                         EditorUtility.DisplayProgressBar(
                             "133 ふちの段別密度キャプチャ",
                             "段別保存・解析中 " + (i + 1) + "/" + Stages.Length + " (" + spec.AssumedName + ")",
-                            0.65f + 0.30f * ((i + 1) / (float)Stages.Length));
+                            0.75f + 0.23f * ((i + 1) / (float)Stages.Length));
                     }
 
                     string rawName = "stage_" + spec.Id + ".f32";
@@ -851,7 +941,13 @@ namespace Sealingwax.Prototype
             header.AppendLine($"[{Tag} ふちの段別密度キャプチャ] 計測のみ・パラメータ変更なし（5ビーズ・Tenacious・Marble・雪の結晶・目標ギャップ{F(TargetGap, "F1")}mm）");
             header.AppendLine($"[{Tag}] 保存先: {outputDir}");
             header.AppendLine(
-                $"[{Tag}] 押し切り状態: t={F(info.SimTimeSec, "F2")}s 実ギャップ={F(info.ActualGapMm)}mm "
+                $"[{Tag}] 押し切り状態: t={F(info.PressSimTimeSec, "F2")}s 実ギャップ={F(info.ActualGapMm)}mm "
+                + $"粒子数={info.PressParticleCount} 平均温度={F(info.PressMeanTempC, "F2")}C 固化率={F(info.PressSolidFraction, "F4")} "
+                + $"成形判定={info.PressFormingOutcome} FormedStamp={info.PressFormedStampActive}");
+            header.AppendLine(
+                $"[{Tag}] 離型後状態（キャプチャ時点）: t={F(info.SimTimeSec, "F2")}s "
+                + $"(保持={F(info.HoldDurationSec, "F2")}s 離型上昇={F(info.ReleaseDurationSec, "F2")}s) "
+                + $"離型条件到達={info.ReleaseReady} ヘッド高さ={F(info.ReleasedHeadHeightMm, "F1")}mm "
                 + $"粒子数={info.ParticleCount} 平均温度={F(info.MeanTempC, "F2")}C 固化率={F(info.SolidFraction, "F4")} "
                 + $"成形判定={info.FormingOutcome} FormedStamp={info.FormedStampActive} "
                 + $"ボクセル幅={F(info.Grid[0].w, "F4")}mm しきい値={F(info.DensityThreshold)}");
