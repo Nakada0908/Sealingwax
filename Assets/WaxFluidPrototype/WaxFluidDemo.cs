@@ -290,7 +290,7 @@ namespace Sealingwax.Prototype
             fluid.UpdateColorTotals();
             if (rimLiftAt >= 0f && simulatedTime - rimLiftAt >= 2f)
                 QueueRimObservation("冷却後", 16);
-            fluid.UpdateThermalSummary(pressed && fullPressAt >= 0f && !DoublePressActive);
+            fluid.UpdateThermalSummary(pressed && !meltingMode);
             fluid.UpdateBubbleSummary();
             ObserveEscapePit();
             UpdateTrappedAirMeasurements();

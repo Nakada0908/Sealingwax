@@ -42,10 +42,11 @@ namespace Sealingwax.Prototype
             if (DrawButton("背景色の蝋を注ぐ")) fluid.TryPourBackground(stampOffset);
             GUI.enabled = enabled && fluid.BackgroundCount > 0 && !pressed && !releasing;
             if (DrawButton("二度押しする")) TogglePress();
-            GUI.enabled = enabled && pressed && (blockedBySolid || (fullPressAt >= 0f && fluid.CanReleaseHead));
+            GUI.enabled = enabled && pressed && fluid.CanLiftHead
+                && (blockedBySolid || (fullPressAt >= 0f && fluid.CanReleaseHead));
             if (DrawButton(blockedBySolid ? "パーツを付けたままヘッドを上げる" : "固まった封蝋からヘッドを上げる")) TogglePress();
             GUI.enabled = enabled;
-            if (pressed && !blockedBySolid && !fluid.CanReleaseHead) DrawLabel("ヘッドを下げたまま背景の蝋を冷やしています。");
+            if (pressed && !fluid.CanLiftHead) DrawLabel("固化待ち（上昇不可）", wrappedLabelStyle);
         }
 
         private void MountCutPart()
