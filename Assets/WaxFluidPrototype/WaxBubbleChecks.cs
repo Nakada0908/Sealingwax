@@ -629,7 +629,7 @@ namespace Sealingwax.Prototype
             }
             finally
             {
-                fluid.SetStampMode(WaxStampMode.Simple, null);
+                fluid.SetStampMode(WaxStampMode.Groove, null);
                 WaxStampHead.DestroyGenerated(generatedHead);
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);

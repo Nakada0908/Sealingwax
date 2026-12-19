@@ -53,9 +53,10 @@ float BubbleCarveColumnTop(float2 worldXZ, float baseTop, float colBottomY, floa
     if (list.count == 0u) return baseTop;
     float minSurfaceY = min(baseTop, BubbleCarveMinSurfaceY(colBottomY, baseTop, voxelSize));
     float carvedTop = baseTop;
-    [loop]
-    for (uint j = 0u; j < list.count; j++)
+    [unroll]
+    for (uint j = 0u; j < BubbleCarveMaxPerColumn; j++)
     {
+        if (j >= list.count) break;
         float4 active = list.items[j];
         float2 deltaXZ = worldXZ - active.xz;
         float r2 = dot(deltaXZ, deltaXZ);
