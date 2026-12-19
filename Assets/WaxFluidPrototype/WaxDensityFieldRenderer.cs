@@ -112,6 +112,9 @@ namespace Sealingwax.Prototype
         internal float RimHeightSmoothingStrength { get; set; } = LoadRimHeightSmoothingStrength();
         internal float FormedEdgeSmoothingStrength { get; set; } = LoadFormedEdgeSmoothingStrength();
         internal WaxRaymarchDebugDisplayMode DebugDisplayMode { get; set; } = WaxRaymarchDebugDisplayMode.Normal;
+        // Item 128 experiment toggle: when false, the formed-stamp overlay is not
+        // applied to the display, so the pattern is only what the particles hold.
+        internal bool FormingOverlayEnabled { get; set; } = true;
         internal bool DebugLightOverride { get; set; }
         internal float DebugLightAzimuthDegrees { get; set; } = DefaultDebugLightAzimuthDegrees;
         internal float DebugLightElevationDegrees { get; set; } = DefaultDebugLightElevationDegrees;
@@ -279,7 +282,7 @@ namespace Sealingwax.Prototype
 
             bool carveBubbles = !showingCutParticles && fluid.Bubbles != null;
             pass.SetBubbles(carveBubbles ? fluid.Bubbles : null, WaxFluidSimulation.BubbleCapacity);
-            pass.FormedStamp = showingCutParticles ? null : fluid.FormedStamp;
+            pass.FormedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
             pass.ParticleCount = count;
             WaxSurfaceDetails details = showingCutParticles ? default : Details;
             if (carveBubbles && details.Pit.w > 0f && HasCarvedPitBubble(fluid.BubbleSamples, details.Pit))
