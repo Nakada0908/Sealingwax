@@ -86,7 +86,10 @@ namespace Sealingwax.Prototype
                     "固化用の粒子を準備できません。");
                 fluid.SetSpoonTemperature(fluid.TemperatureLimit);
                 var thermal = new Vector4[2];
-                for (int step = 0; step <= 4; step++)
+                // 窓は12ステップ：4ステップ（1/30秒）では冷却側が約0.038℃しか進まず、
+                // 固化温度+0.05℃から相転移に届かないための延長（2026-12-20 実測 50.012℃）。
+                // ステップごとの相の整合と1ステップ目のヒステリシス確認は従来どおり。
+                for (int step = 0; step <= 12; step++)
                 {
                     if (step > 0) fluid.Step(false, 28f, 0f);
                     fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
