@@ -17,7 +17,7 @@ namespace Sealingwax.Prototype
     {
         private const string Menu075 = "シーリングワックス/検証/134b 階段 0.75mm";
         private const string Menu050 = "シーリングワックス/検証/134b 階段 0.50mm";
-        private const string Menu0375 = "シーリングワックス/検証/134b 階段 0.375mm";
+        private const string Menu0375 = "シーリングワックス/検証/134b 階段 0.375mm（軸Bと表示のみ）";
         private const string Menu025 = "シーリングワックス/検証/134b 階段 0.25mm（軸Bと表示のみ）";
         private const string Tag = "134b";
 
@@ -329,9 +329,22 @@ namespace Sealingwax.Prototype
                 DisplayVoxelMetrics display = ComputeDisplayMetrics(spec.SpacingMm);
 
                 AxisAResult? axisA = null;
-                foreach (object _ in RunAxisA(spec, fiveBeadParticles, solver, lit, head, tickWatch, r => axisA = r))
-                    yield return null;
-                if (!axisA.HasValue) yield break;
+                if (fiveBeadParticles >= 40000)
+                {
+                    // 40,000 粒級の軸A は、項目134（同期実行）と項目134b（Tick 駆動）の両方で
+                    // ユーザーの Unity エディタを落とした（D3D12 デバイスロスト、2026-12-19）。
+                    // 実施せず、0.50mm の実測からの外挿で判断する。
+                    axisA = AxisAResult.Skipped("軸A は実施しない：40,000 粒級では Unity エディタが落ちるため（2026-12-19 に2回発生）。0.50mm の実測からの外挿で判断する。");
+                    Debug.Log($"[{Tag}] {spec.Label} 軸A スキップ: {axisA.Value.SkipReason}");
+                }
+                else
+                {
+                    foreach (object _ in RunAxisA(spec, fiveBeadParticles, solver, lit, head, tickWatch, r => axisA = r))
+                        yield return null;
+                    if (!axisA.HasValue) yield break;
+                    // 軸B 以降で例外やクラッシュがあっても軸A の結果が残るよう、先に1行出す。
+                    Debug.Log($"[{Tag}] {spec.Label} 軸A 先行結果: 到達gap={F(axisA.Value.PressFinalGapMm)}mm 離型後凹凸={F(axisA.Value.PostRelease.TopSpread)}mm");
+                }
 
                 // 軸A の解放・GPU キュー消化のため1フレーム譲る。
                 yield return null;
@@ -638,7 +651,11 @@ namespace Sealingwax.Prototype
             Stopwatch tickWatch, Action<AxisBResult> onComplete)
         {
             string barTitle = $"{Tag} 階段 {spec.Label}";
-            int? capOverride = spec.BuiltInResolution.HasValue ? (int?)null : AxisBParticleCount;
+            // 容量上書きはバッチ全量以上にする：Initialize 内の既定 Reset がバッチ全量の初期粒子を
+            // 作るため、上書きが小さいと Positions.SetData が容量超過で例外になる（項目134c で修正）。
+            // 実働粒子数は後段の Reset(requestedParticleCount) で AxisBParticleCount に絞る。
+            int batchParticles = WaxBeadMelting.BeadsPerBatch * WaxFluidSimulation.PortionsPerBeadForSpacing(spec.SpacingMm);
+            int? capOverride = spec.BuiltInResolution.HasValue ? (int?)null : Math.Max(AxisBParticleCount, batchParticles);
             using var fluid = CreateSimulation(spec, capOverride);
             fluid.Initialize(shader);
             fluid.SetStampMode(WaxStampMode.Product, head);
