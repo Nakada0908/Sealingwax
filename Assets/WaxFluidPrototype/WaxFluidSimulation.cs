@@ -287,6 +287,53 @@ namespace Sealingwax.Prototype
         private float stirrerSpeedSq;
         // S-4（項目49）前後比較用。通常プレイでは false（最適化有効）。
         internal bool DisableS4Optimizations { get; set; }
+#if UNITY_EDITOR
+        // 項目143 検証メニュー専用（既定 OFF・ビルド除外）。本番の計算・ディスパッチには影響しない。
+        internal readonly struct StepPassTiming
+        {
+            internal readonly double TemperatureMs;
+            internal readonly double PredictMs;
+            internal readonly double DensityPbfMs;
+            internal readonly double VelocityGridBubbleMs;
+            internal readonly double ViscosityMs;
+            internal readonly double ColorExchangeMs;
+            internal readonly double CommitMs;
+            internal readonly bool ColorExchangeExecuted;
+
+            internal double OtherPhysicsMs => PredictMs + VelocityGridBubbleMs + CommitMs;
+            internal double SumMs => TemperatureMs + PredictMs + DensityPbfMs + VelocityGridBubbleMs
+                + ViscosityMs + ColorExchangeMs + CommitMs;
+
+            internal StepPassTiming(
+                double temperatureMs,
+                double predictMs,
+                double densityPbfMs,
+                double velocityGridBubbleMs,
+                double viscosityMs,
+                double colorExchangeMs,
+                double commitMs,
+                bool colorExchangeExecuted)
+            {
+                TemperatureMs = temperatureMs;
+                PredictMs = predictMs;
+                DensityPbfMs = densityPbfMs;
+                VelocityGridBubbleMs = velocityGridBubbleMs;
+                ViscosityMs = viscosityMs;
+                ColorExchangeMs = colorExchangeMs;
+                CommitMs = commitMs;
+                ColorExchangeExecuted = colorExchangeExecuted;
+            }
+        }
+
+        internal bool ProfileStepPasses { get; set; }
+        internal StepPassTiming LastStepPassTiming { get; private set; }
+
+        private static void SyncPassBuffer(ComputeBuffer buffer)
+        {
+            AsyncGPUReadbackRequest req = AsyncGPUReadback.Request(buffer, 16, 0);
+            req.WaitForCompletion();
+        }
+#endif
         private AsyncGPUReadbackRequest pourReadback;
         private bool pourReadbackPending;
         private int stateVersion;
@@ -694,6 +741,17 @@ namespace Sealingwax.Prototype
             // at or below the stop zone. Newly frozen particles were below the face while liquid.
             bool checkHeight = active && !fixedPoolSurface.HasValue && (!previousStampActive || stampHeight < previousStampHeight
                 || slope != previousStampSlope || stampOffset != previousStampOffset || GrooveWidth != previousGrooveWidth);
+#if UNITY_EDITOR
+            bool profilePasses = ProfileStepPasses;
+            System.Diagnostics.Stopwatch passWatch = null;
+            double tempMs = 0.0, predictMs = 0.0, densityMs = 0.0, velGridBubbleMs = 0.0;
+            double viscosityMs = 0.0, colorMs = 0.0, commitMs = 0.0;
+            if (profilePasses && Count > 0)
+            {
+                SyncPassBuffer(Positions);
+                passWatch = System.Diagnostics.Stopwatch.StartNew();
+            }
+#endif
             if (Count > 0)
             {
                 solver.SetInt(ShaderId.StampActive, active ? 1 : 0);
@@ -712,6 +770,14 @@ namespace Sealingwax.Prototype
             }
             // A preheated empty base still loses heat between pours.
             solver.Dispatch(updateBaseTemperature, 1, 1, 1);
+#if UNITY_EDITOR
+            if (profilePasses && Count > 0)
+            {
+                SyncPassBuffer(ThermalState);
+                tempMs = passWatch.Elapsed.TotalMilliseconds;
+                passWatch.Restart();
+            }
+#endif
             if (checkHeight && Count > 0)
             {
                 // One current-step scalar, including newly frozen particles, before any motion.
@@ -732,7 +798,13 @@ namespace Sealingwax.Prototype
             previousGrooveWidth = GrooveWidth;
             previousStampActive = active;
             wasReleasing = releasing;
-            if (Count == 0) return stampHeight; // A zero-group dispatch is invalid on some graphics APIs.
+            if (Count == 0)
+            {
+#if UNITY_EDITOR
+                if (profilePasses) LastStepPassTiming = default;
+#endif
+                return stampHeight; // A zero-group dispatch is invalid on some graphics APIs.
+            }
             SetTrappedAirPressureForStep(active && !releasing);
             solver.SetFloat(ShaderId.HeadLift, lift);
             solver.SetInt(ShaderId.NearSolidWait, nearSolidWait ? 1 : 0);
@@ -741,7 +813,18 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.StampStickShift, stickShift);
             mountedHeight = stampHeight;
             solver.SetInt(ShaderId.SupportGridValid, supportGridValid ? 1 : 0);
+#if UNITY_EDITOR
+            if (profilePasses) passWatch.Restart();
+#endif
             solver.Dispatch(predict, particleGroups, 1, 1);
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                SyncPassBuffer(predicted);
+                predictMs = passWatch.Elapsed.TotalMilliseconds;
+                passWatch.Restart();
+            }
+#endif
 
             using (DensityMarker.Auto())
             {
@@ -755,6 +838,14 @@ namespace Sealingwax.Prototype
                     solver.Dispatch(applyCorrection, particleGroups, 1, 1);
                 }
             }
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                SyncPassBuffer(predicted);
+                densityMs = passWatch.Elapsed.TotalMilliseconds;
+                passWatch.Restart();
+            }
+#endif
 
             using var finishScope = FinishMarker.Auto();
             // Skip color/glitter exchange when uniform or when both diffusion and stirring are inactive.
@@ -770,13 +861,50 @@ namespace Sealingwax.Prototype
             RebuildGrid(alreadyCleared: true);
             solver.Dispatch(calculateVelocity, particleGroups, 1, 1);
             StepBubbles(); // 最終近傍と移動前後の位置を読み、蝋の確定前に独立した泡だけを進める。
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                SyncPassBuffer(MayHaveBubbles || DisableS4Optimizations ? bubblesBuffer : scratch);
+                velGridBubbleMs = passWatch.Elapsed.TotalMilliseconds;
+                passWatch.Restart();
+            }
+#endif
             solver.Dispatch(applyViscosity, particleGroups, 1, 1);
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                SyncPassBuffer(velocities);
+                viscosityMs = passWatch.Elapsed.TotalMilliseconds;
+                passWatch.Restart();
+            }
+#endif
             if (exchangeEnabled)
             {
                 solver.Dispatch(exchangeColors, particleGroups, 1, 1);
                 if (colorExchangeEnabled) colorUnitsDirty = true;
             }
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                if (exchangeEnabled)
+                {
+                    SyncPassBuffer(exchangeDeltas);
+                    colorMs = passWatch.Elapsed.TotalMilliseconds;
+                }
+                passWatch.Restart();
+            }
+#endif
             solver.Dispatch(commitParticles, particleGroups, 1, 1);
+#if UNITY_EDITOR
+            if (profilePasses)
+            {
+                SyncPassBuffer(Positions);
+                commitMs = passWatch.Elapsed.TotalMilliseconds;
+                LastStepPassTiming = new StepPassTiming(
+                    tempMs, predictMs, densityMs, velGridBubbleMs,
+                    viscosityMs, colorMs, commitMs, exchangeEnabled);
+            }
+#endif
             surfaceGridCurrent = true; // Commit copied the positions already indexed by the final grid.
             supportGridValid = true;
             surfaceAnisotropyCurrent = false;
