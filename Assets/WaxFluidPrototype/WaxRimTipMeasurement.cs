@@ -372,6 +372,23 @@ namespace Sealingwax.Prototype
                 return float.NaN;
             }
 
+            internal Vector3 OutwardNormal(Vector2 direction, float radius, float y)
+            {
+                if (!float.IsFinite(radius) || radius <= 0f || !float.IsFinite(y))
+                    return new Vector3(float.NaN, float.NaN, float.NaN);
+                Vector2 xz = direction * radius;
+                float dx = SampleDensity(xz - new Vector2(voxel, 0f), y) - SampleDensity(xz + new Vector2(voxel, 0f), y);
+                float dy = SampleDensity(xz, y - voxel) - SampleDensity(xz, y + voxel);
+                float dz = SampleDensity(xz - new Vector2(0f, voxel), y) - SampleDensity(xz + new Vector2(0f, voxel), y);
+                if (!float.IsFinite(dx) || !float.IsFinite(dy) || !float.IsFinite(dz))
+                    return new Vector3(float.NaN, float.NaN, float.NaN);
+                Vector3 outward = new(dx, dy, dz);
+                float sqrMag = outward.sqrMagnitude;
+                if (!float.IsFinite(sqrMag) || sqrMag <= 1e-8f)
+                    return new Vector3(float.NaN, float.NaN, float.NaN);
+                return outward / Mathf.Sqrt(sqrMag);
+            }
+
             private float SampleDensity(Vector2 xz, float y)
             {
                 float x = (xz.x - grid[0].x) / voxel - 0.5f;
@@ -529,7 +546,7 @@ namespace Sealingwax.Prototype
 
         internal static string Missing(string trial, int count, string reason) =>
             FormattableString.Invariant(
-                $"[127 多高さ・稜線計測] {trial} 粒子数={count} 診断のみ（合否なし）。{reason} 有効=0/{Sections}");
+                $"[127 多高さ・稜線計測] {trial} 粒子数={count} 診断のみ（合否なし）。{reason} 有効=0/{Sections}\n[131 肩点欠測] {trial} 粒子数={count} {reason} 有効=0/{Sections}");
 
         internal static string Measure(string trial, int count, NativeArray<Vector2> depth, int size,
             float halfSize, NativeArray<Vector4> volume, int width, int height, int slices,
@@ -590,15 +607,22 @@ namespace Sealingwax.Prototype
             }
 
             // Crest Hcrest(theta) and Rcrest(theta) via CrossingSampler.TopCrossing.
+            // Item 131: classify missing crest azimuths by exact failure branch without altering Hcrest/Rcrest values.
             var crestHeight = new float[Sections];
             var crestRadius = new float[Sections];
             var topHeights = new float[radiusCount];
+            int crestMissEdgeRange = 0, crestMissNoTopCrossing = 0;
+            int crestMissPeakInner = 0, crestMissPeakOuter = 0, crestMissPeakNeighbor = 0;
             for (int s = 0; s < Sections; s++)
             {
                 crestHeight[s] = float.NaN;
                 crestRadius[s] = float.NaN;
                 float edge = edges[s];
-                if (edge <= innerReach || edge >= viewLimits[s] - voxel) continue;
+                if (edge <= innerReach || edge >= viewLimits[s] - voxel)
+                {
+                    crestMissEdgeRange++;
+                    continue;
+                }
                 float startR = edge - innerReach;
                 int peak = -1;
                 for (int r = 0; r < radiusCount; r++)
@@ -616,11 +640,138 @@ namespace Sealingwax.Prototype
                     crestRadius[s] = startR + (peak + delta) * radialStep;
                     crestHeight[s] = hMid - 0.25f * (hPrev - hNext) * delta;
                 }
+                else if (peak < 0)
+                {
+                    crestMissNoTopCrossing++;
+                }
+                else if (peak == 0)
+                {
+                    crestMissPeakInner++;
+                }
+                else if (peak == radiusCount - 1)
+                {
+                    crestMissPeakOuter++;
+                }
+                else
+                {
+                    crestMissPeakNeighbor++;
+                }
             }
 
             AzimuthStats rCrestStats = Analyze(crestRadius, double.NaN, voxel);
             double crestRefRadius = double.IsFinite(rCrestStats.Mean) ? rCrestStats.Mean : midMeanRadius;
             AzimuthStats hCrestStats = Analyze(crestHeight, crestRefRadius, voxel);
+            int crestMissing = Sections - hCrestStats.Valid;
+
+            // Item 131: 45-degree shoulder point (Hshoulder, Rshoulder) traced upward along the outer contour from mid-height.
+            int heightCount = Mathf.Max(0, Mathf.FloorToInt((topY - bottomY) / heightStep) + 1);
+            var shoulderHeight = new float[Sections];
+            var shoulderRadius = new float[Sections];
+            var contourRadii = new float[heightCount];
+            var normalElevations = new float[heightCount];
+            int shoulderMissEdgeRange = 0, shoulderMissNoContour = 0, shoulderMissShortContour = 0;
+            int shoulderMissNormalInvalid = 0, shoulderMissAlreadyAbove45 = 0;
+            int shoulderMissNeverReached45 = 0, shoulderMissNoUpwardCrossing = 0;
+            for (int s = 0; s < Sections; s++)
+            {
+                shoulderHeight[s] = float.NaN;
+                shoulderRadius[s] = float.NaN;
+                float edge = edges[s];
+                if (edge <= innerReach || edge >= viewLimits[s] - voxel)
+                {
+                    shoulderMissEdgeRange++;
+                    continue;
+                }
+
+                Vector2 dir = directions[s];
+                int runStart = -1, runEnd = -1, bestStart = -1, bestEnd = -1;
+                for (int i = 0; i < heightCount; i++)
+                {
+                    contourRadii[i] = crossing.OuterCrossing(dir, edge, bottomY + i * heightStep);
+                    if (float.IsFinite(contourRadii[i]))
+                    {
+                        if (runStart < 0) runStart = i;
+                        runEnd = i;
+                    }
+                    else if (runStart >= 0)
+                    {
+                        if (bestStart < 0 || runEnd - runStart > bestEnd - bestStart)
+                        {
+                            bestStart = runStart;
+                            bestEnd = runEnd;
+                        }
+                        runStart = -1;
+                    }
+                }
+                if (runStart >= 0 && (bestStart < 0 || runEnd - runStart > bestEnd - bestStart))
+                {
+                    bestStart = runStart;
+                    bestEnd = runEnd;
+                }
+
+                if (bestStart < 0)
+                {
+                    shoulderMissNoContour++;
+                    continue;
+                }
+                if (bestEnd - bestStart < 2)
+                {
+                    shoulderMissShortContour++;
+                    continue;
+                }
+
+                int middle = (bestStart + bestEnd) / 2;
+                int validNormals = 0;
+                bool anyBelowOrEqual45 = false, anyAboveOrEqual45 = false;
+                for (int i = middle; i <= bestEnd; i++)
+                {
+                    Vector3 normal = crossing.OutwardNormal(dir, contourRadii[i], bottomY + i * heightStep);
+                    float radialDot = normal.x * dir.x + normal.z * dir.y;
+                    if (!float.IsFinite(normal.y) || !float.IsFinite(radialDot) || radialDot <= 0f)
+                    {
+                        normalElevations[i] = float.NaN;
+                        continue;
+                    }
+                    float elev = Mathf.Asin(Mathf.Clamp(normal.y, -1f, 1f)) * Mathf.Rad2Deg;
+                    normalElevations[i] = elev;
+                    validNormals++;
+                    if (elev <= 45f) anyBelowOrEqual45 = true;
+                    if (elev >= 45f) anyAboveOrEqual45 = true;
+                }
+
+                if (validNormals == 0)
+                {
+                    shoulderMissNormalInvalid++;
+                    continue;
+                }
+
+                bool found = false;
+                for (int i = middle; i < bestEnd; i++)
+                {
+                    float e0 = normalElevations[i], e1 = normalElevations[i + 1];
+                    if (!float.IsFinite(e0) || !float.IsFinite(e1)) continue;
+                    if (e0 <= 45f && e1 >= 45f)
+                    {
+                        float t = Mathf.Approximately(e0, e1) ? 0f : (45f - e0) / (e1 - e0);
+                        shoulderRadius[s] = Mathf.Lerp(contourRadii[i], contourRadii[i + 1], t);
+                        shoulderHeight[s] = bottomY + (i + t) * heightStep;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    if (!anyAboveOrEqual45) shoulderMissNeverReached45++;
+                    else if (!anyBelowOrEqual45) shoulderMissAlreadyAbove45++;
+                    else shoulderMissNoUpwardCrossing++;
+                }
+            }
+
+            AzimuthStats rShoulderStats = Analyze(shoulderRadius, double.NaN, voxel);
+            double shoulderRefRadius = double.IsFinite(rShoulderStats.Mean) ? rShoulderStats.Mean : midMeanRadius;
+            AzimuthStats hShoulderStats = Analyze(shoulderHeight, shoulderRefRadius, voxel);
+            int shoulderMissing = Sections - hShoulderStats.Valid;
 
             var log = new StringBuilder();
             log.Append(FormattableString.Invariant(
@@ -637,6 +788,14 @@ namespace Sealingwax.Prototype
                 $"[127 稜線 Hcrest] 平均={Metric(hCrestStats.Mean)}mm 隣接差RMS={Metric(hCrestStats.AdjacentRms)}mm 高周波RMS={Metric(hCrestStats.HighRms)}mm 高周波p95={Metric(hCrestStats.HighP95)}mm 高周波最大振幅={Metric(hCrestStats.HighMax)}mm 波長下限={Metric(hCrestStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(hCrestStats.Band0)}/{Metric(hCrestStats.Band1)}/{Metric(hCrestStats.Band2)}mm 有効={hCrestStats.Valid}/{Sections}"));
             log.AppendLine().Append(FormattableString.Invariant(
                 $"[127 稜線 Rcrest] 平均={Metric(rCrestStats.Mean)}mm 隣接差RMS={Metric(rCrestStats.AdjacentRms)}mm 高周波RMS={Metric(rCrestStats.HighRms)}mm 高周波p95={Metric(rCrestStats.HighP95)}mm 高周波最大振幅={Metric(rCrestStats.HighMax)}mm 波長下限={Metric(rCrestStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(rCrestStats.Band0)}/{Metric(rCrestStats.Band1)}/{Metric(rCrestStats.Band2)}mm 有効={rCrestStats.Valid}/{Sections}"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[127 稜線欠測] 有効={hCrestStats.Valid}/{Sections} 欠測={crestMissing}/{Sections} 内訳: 輪郭範囲外={crestMissEdgeRange} 上面交差なし={crestMissNoTopCrossing} 内端ピーク={crestMissPeakInner} 外端ピーク={crestMissPeakOuter} 隣接欠測={crestMissPeakNeighbor}"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[131 肩点 Hshoulder] 平均={Metric(hShoulderStats.Mean)}mm 隣接差RMS={Metric(hShoulderStats.AdjacentRms)}mm 高周波RMS={Metric(hShoulderStats.HighRms)}mm 高周波p95={Metric(hShoulderStats.HighP95)}mm 高周波最大振幅={Metric(hShoulderStats.HighMax)}mm 波長下限={Metric(hShoulderStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(hShoulderStats.Band0)}/{Metric(hShoulderStats.Band1)}/{Metric(hShoulderStats.Band2)}mm 支配波長帯={DominantBand(hShoulderStats)} 有効={hShoulderStats.Valid}/{Sections}"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[131 肩点 Rshoulder] 平均={Metric(rShoulderStats.Mean)}mm 隣接差RMS={Metric(rShoulderStats.AdjacentRms)}mm 高周波RMS={Metric(rShoulderStats.HighRms)}mm 高周波p95={Metric(rShoulderStats.HighP95)}mm 高周波最大振幅={Metric(rShoulderStats.HighMax)}mm 波長下限={Metric(rShoulderStats.MinimumWavelength)}mm(0.75mm未満評価外) 帯域RMS(下限〜1/1〜2/2〜4mm)={Metric(rShoulderStats.Band0)}/{Metric(rShoulderStats.Band1)}/{Metric(rShoulderStats.Band2)}mm 支配波長帯={DominantBand(rShoulderStats)} 有効={rShoulderStats.Valid}/{Sections}"));
+            log.AppendLine().Append(FormattableString.Invariant(
+                $"[131 肩点欠測] 有効={hShoulderStats.Valid}/{Sections} 欠測={shoulderMissing}/{Sections} 内訳: 輪郭範囲外={shoulderMissEdgeRange} 外形交差なし={shoulderMissNoContour} 輪郭点数不足={shoulderMissShortContour} 法線算出不可={shoulderMissNormalInvalid} 中腹で45度超={shoulderMissAlreadyAbove45} 45度未到達={shoulderMissNeverReached45} 上向き交差なし={shoulderMissNoUpwardCrossing}"));
 
             // Wall slope dR/dy between adjacent reported heights.
             var slopes = new float[Sections];
@@ -764,6 +923,16 @@ namespace Sealingwax.Prototype
             double index = (sorted.Count - 1) * fraction;
             int lower = (int)Math.Floor(index), upper = (int)Math.Ceiling(index);
             return sorted[lower] + (sorted[upper] - sorted[lower]) * (index - lower);
+        }
+
+        private static string DominantBand(AzimuthStats stats)
+        {
+            double best = 0d;
+            string label = "NA";
+            if (double.IsFinite(stats.Band0) && stats.Band0 > best) { best = stats.Band0; label = "下限〜1mm"; }
+            if (double.IsFinite(stats.Band1) && stats.Band1 > best) { best = stats.Band1; label = "1〜2mm"; }
+            if (double.IsFinite(stats.Band2) && stats.Band2 > best) { best = stats.Band2; label = "2〜4mm"; }
+            return label;
         }
 
         private static string Metric(double value) =>
