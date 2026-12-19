@@ -165,7 +165,8 @@ int _StirrerActive;
 float3 _StirrerPosition;
 float3 _StirrerVelocity;
 float3 _StirrerAxis;
-float _StirrerRadius;
+float _StirrerSideRadius;
+float _StirrerFlatRadius;
 float _StirrerLength;
 float _StirrerDrag;
 float _SpoonCorrectionDamping;
@@ -186,6 +187,22 @@ static const float NearSolidCorrectionFloor = 0.30;
 // -----------------------------------------------------------------------------
 // Shared helpers: neighbor grid, PBF weights and tool/container boundaries.
 // -----------------------------------------------------------------------------
+float StirrerInfluence(float3 position)
+{
+    float3 offset = position - _StirrerPosition;
+    float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
+    float3 radial = offset - along * _StirrerAxis;
+    // 幅方向は軸に垂直かつ水平な方向に固定する。軸が鉛直のときは +Z を幅方向とする。
+    float3 sideAxis = cross(_StirrerAxis, float3(0.0, 1.0, 0.0));
+    float sideLength = length(sideAxis);
+    sideAxis = sideLength > 1e-4 ? sideAxis / sideLength : float3(0.0, 0.0, 1.0);
+    float3 flatAxis = cross(_StirrerAxis, sideAxis);
+    float side = dot(radial, sideAxis) / _StirrerSideRadius;
+    float flat = dot(radial, flatAxis) / _StirrerFlatRadius;
+    float axial = dot(radial, _StirrerAxis) / _StirrerFlatRadius;
+    return saturate(1.0 - sqrt(side * side + flat * flat + axial * axial));
+}
+
 int3 CellOf(float3 position)
 {
     return clamp((int3)floor((position - _DomainMin) * _InverseSupport), 0, _GridSize - 1);
@@ -475,10 +492,7 @@ void Predict(uint id : SV_DispatchThreadID)
     float3 velocity = _Velocities[id].xyz;
     if (_SpoonActive && _StirrerActive && previous.w < 0.5)
     {
-        float3 offset = previous.xyz - _StirrerPosition;
-        float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
-        float distance = length(offset - along * _StirrerAxis);
-        float influence = saturate(1.0 - distance / _StirrerRadius);
+        float influence = StirrerInfluence(previous.xyz);
         velocity = lerp(velocity, _StirrerVelocity, saturate(_StirrerDrag * _Step * influence));
     }
     float3 gravityStep = float3(0.0, -_Gravity * _Step, 0.0);
@@ -1199,9 +1213,7 @@ float ColorStirringInfluence(uint id)
 {
     if (!_SpoonActive || !_StirrerActive || _Predicted[id].w >= 0.5)
         return 0.0;
-    float3 offset = _Predicted[id].xyz - _StirrerPosition;
-    float along = clamp(dot(offset, _StirrerAxis), 0.0, _StirrerLength);
-    return saturate(1.0 - length(offset - along * _StirrerAxis) / _StirrerRadius);
+    return StirrerInfluence(_Predicted[id].xyz);
 }
 
 [numthreads(64, 1, 1)]

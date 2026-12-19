@@ -23,6 +23,7 @@ namespace Sealingwax.Prototype
         private int displayedContained;
         private Matrix4x4? displayedSpoonPose;
         private Vector3? displayedStirrerTip;
+        private WaxStirrerShape? displayedStirrerShape;
         private readonly Vector3[] beadContacts = new Vector3[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[] beadCenters = new Vector3[WaxBeadMelting.MaximumBeads];
@@ -47,6 +48,8 @@ namespace Sealingwax.Prototype
         private WaxSpoonFilm displayedFilm;
         private readonly Shader litShader;
         private readonly Transform stirrer;
+        private readonly GameObject stirrerRod;
+        private readonly GameObject stirrerSpatula;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
         private const float StirringOrbitRadius = 8f;
         private float stirringPhase;
@@ -79,9 +82,20 @@ namespace Sealingwax.Prototype
             GameObject handle = CreateProp("スプーンの柄", PrimitiveType.Cube, spoonMaterial);
             handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
             handle.transform.localScale = new Vector3(13f, 1f, 4f);
-            stirrer = CreateProp("かき混ぜ棒", PrimitiveType.Cylinder, spoonMaterial).transform;
+            stirrer = new GameObject("混ぜ道具").transform;
+            stirrer.SetParent(root.transform, false);
+            stirrerRod = CreateProp("かき混ぜ棒", PrimitiveType.Cylinder, spoonMaterial);
+            stirrerRod.transform.SetParent(stirrer, false);
             // 仮: 棒の見た目の直径は 2.1 mm（1.4 mm の 1.5 倍）。影響範囲はソルバー側で設定する。
-            stirrer.localScale = new Vector3(2.1f, WaxFluidSimulation.StirrerLength * 0.5f, 2.1f);
+            stirrerRod.transform.localScale = new Vector3(2.1f, WaxFluidSimulation.StirrerLength * 0.5f, 2.1f);
+            // へら: 薄い箱（Cube）で厚み 1.6 mm（X）× 長さ 12 mm（Y）× 幅 11 mm（Z）。Z がカーネルの幅方向と一致。
+            stirrerSpatula = CreateProp("へら", PrimitiveType.Cube, spoonMaterial);
+            stirrerSpatula.transform.SetParent(stirrer, false);
+            stirrerSpatula.transform.localScale = new Vector3(
+                WaxFluidSimulation.SpatulaFlatRadius * 2f,
+                WaxFluidSimulation.StirrerLength,
+                WaxFluidSimulation.SpatulaSideRadius * 2f);
+            UpdateStirrerVisual();
             ResetTools();
 
             for (int bead = 0; bead < beads.Length; bead++)
@@ -230,6 +244,7 @@ namespace Sealingwax.Prototype
                 displayedStirrerTip = stirrerTip;
                 stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
             }
+            UpdateStirrerVisual();
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 Vector3Int beadColorUnits = melting.ColorUnitsForBead(bead);
@@ -385,6 +400,16 @@ namespace Sealingwax.Prototype
             float dx = (Floor(x + step, z) - Floor(x - step, z)) / (2f * step);
             float dz = (Floor(x, z + step) - Floor(x, z - step)) / (2f * step);
             return new Vector3(-dx, 1f, -dz).normalized;
+        }
+
+        private void UpdateStirrerVisual()
+        {
+            WaxStirrerShape shape = fluid.StirrerShape;
+            if (displayedStirrerShape.HasValue && displayedStirrerShape.Value == shape) return;
+            displayedStirrerShape = shape;
+            bool spatula = shape == WaxStirrerShape.Spatula;
+            stirrerRod.SetActive(!spatula);
+            stirrerSpatula.SetActive(spatula);
         }
 
         internal void ResetTools()

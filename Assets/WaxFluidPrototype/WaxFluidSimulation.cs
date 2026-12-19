@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
     }
 
     internal enum WaxStampMode { Groove, SnowflakeTest, Product }
+    internal enum WaxStirrerShape { Rod, Spatula }
 
     // Shared state and fixed-step dispatch. Resources, trial state and readbacks live in the matching partial files.
     internal sealed partial class WaxFluidSimulation : IDisposable
@@ -47,6 +48,9 @@ namespace Sealingwax.Prototype
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         // 暫定・調整可 (2026-12-15 ユーザー要望): 混ぜる道具を幅広くするため StirrerRadius を 3.5 mm から 1.5 倍 (5.25 mm) に拡大。
         internal const float StirrerRadius = 5.25f;
+        // へら（B-7）: 幅 11 mm（半幅 5.5 mm）× 厚み 1.6 mm（半厚 0.8 mm）の平たい刃。
+        internal const float SpatulaSideRadius = 5.5f;
+        internal const float SpatulaFlatRadius = 0.8f;
         internal const float StirrerLength = 12f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
@@ -143,6 +147,8 @@ namespace Sealingwax.Prototype
             internal static readonly int StirrerPosition = Shader.PropertyToID("_StirrerPosition");
             internal static readonly int StirrerVelocity = Shader.PropertyToID("_StirrerVelocity");
             internal static readonly int StirrerAxis = Shader.PropertyToID("_StirrerAxis");
+            internal static readonly int StirrerSideRadius = Shader.PropertyToID("_StirrerSideRadius");
+            internal static readonly int StirrerFlatRadius = Shader.PropertyToID("_StirrerFlatRadius");
             internal static readonly int StampHeightfield = Shader.PropertyToID("_StampHeightfield");
             internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
             internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
@@ -345,6 +351,10 @@ namespace Sealingwax.Prototype
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         internal bool FluorineSpoon { get; private set; }
+        internal WaxStirrerShape StirrerShape { get; private set; } = WaxStirrerShape.Rod;
+        internal float StirrerSideRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaSideRadius : StirrerRadius;
+        internal float StirrerFlatRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaFlatRadius : StirrerRadius;
+        internal float ActiveStirrerMaxRadius => Mathf.Max(StirrerSideRadius, StirrerFlatRadius);
         internal bool SpoonWallAdhesionEnabled { get; private set; } = true;
         internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
@@ -514,6 +524,13 @@ namespace Sealingwax.Prototype
         {
             FluorineSpoon = fluorine;
             solver.SetFloat("_SpoonWallAdhesion", SpoonWallAdhesion);
+        }
+
+        internal void SetStirrerShape(WaxStirrerShape shape)
+        {
+            StirrerShape = shape;
+            solver.SetFloat(ShaderId.StirrerSideRadius, StirrerSideRadius);
+            solver.SetFloat(ShaderId.StirrerFlatRadius, StirrerFlatRadius);
         }
 
         internal void SetSpoonWallAdhesionEnabled(bool enabled)
