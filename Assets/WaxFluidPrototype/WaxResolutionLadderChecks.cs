@@ -11,11 +11,16 @@ using Debug = UnityEngine.Debug;
 
 namespace Sealingwax.Prototype
 {
-    // 項目134：解像度の実現性計測（階段表）。計測のみ・パラメータ変更なし。
+    // 項目134b：解像度の実現性計測（段別メニュー・EditorApplication.update Tick 駆動・軸B 同期間引き）。
+    // 計測内容・物差しは項目134と同一。パラメータ変更なし。
     public static class WaxResolutionLadderChecks
     {
-        private const string Menu = "シーリングワックス/検証/134 解像度フィージビリティ階段";
-        private const string Tag = "134";
+        private const string Menu075 = "シーリングワックス/検証/134b 階段 0.75mm";
+        private const string Menu050 = "シーリングワックス/検証/134b 階段 0.50mm";
+        private const string Menu0375 = "シーリングワックス/検証/134b 階段 0.375mm";
+        private const string Menu025 = "シーリングワックス/検証/134b 階段 0.25mm（軸Bと表示のみ）";
+        private const string Tag = "134b";
+
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const float PatternDepthMm = 0.60f; // 雪の結晶ヘッドの柄深さ (mm)
         private const float PourMargin = 10f; // 項目132と同一：融点 + 10℃（Tenacious = 80℃）
@@ -30,14 +35,18 @@ namespace Sealingwax.Prototype
         private const int HoldPollSteps = 6; // 0.05 s
         private const int BubbleSeed = 6202;
 
-        // 軸A（5ビーズ相当）の安全上限：0.375mm (40,000粒) まで実測し、0.25mm (135,000粒) は無理に実行しない。
+        // Tick 駆動の1フレームあたり CPU 時間予算（目安 50ms）
+        private const double TickBudgetMs = 50.0;
+
+        // 軸A（5ビーズ相当）の安全上限：0.375mm (40,000粒) まで実測し、0.25mm (135,000粒) は実行不可として記録。
         private const int AxisAParticleLimit = 50000;
 
-        // 軸B（同一粒子数）の設定：約5,000粒に揃え、暖機後の固定ステップで1ステップ実時間を測る。
+        // 軸B（同一粒子数）の設定：約5,000粒に揃え、暖機後の固定ステップで10ステップごとに同期してバッチ実時間を測る。
         private const int AxisBParticleCount = WaxBeadMelting.DefaultBatchParticles; // 5,000粒
         private const int AxisBWarmupSteps = 24; // 0.2 s
         private const int AxisBTimedSteps = 240; // 2.0 s（落下〜押し切り相当）
         private const int AxisBPressStartStep = 120; // 後半120ステップで降下押印
+        private const int AxisBBatchSteps = 10; // 10ステップごとに1回 GetData 同期
 
         // 表示側ボリューム定数（WaxDensityFieldRenderer.DensityPass と同一）
         private const int VolumeWidth = 128;
@@ -54,6 +63,9 @@ namespace Sealingwax.Prototype
         private const float HalfFrameBudgetMs = 1000f / 30f; // 33.333 ms
         private const float CurrentHeavySceneP95Ms = 21.0f;
         private const int PhysicsStepsPerFrame = 2; // 60fps 時（1/120s 固定ステップ）
+
+        private static IEnumerator<object> activeRun;
+        private static float? cachedStandardAxisBP95Ms;
 
         private readonly struct RungSpec
         {
@@ -138,17 +150,21 @@ namespace Sealingwax.Prototype
             public readonly bool Executed;
             public readonly int ParticleCount;
             public readonly int StepCount;
+            public readonly int BatchSize;
+            public readonly int BatchCount;
             public readonly float MeanStepMs;
             public readonly float P50StepMs;
             public readonly float P95StepMs;
             public readonly float MaxStepMs;
 
-            public AxisBResult(bool executed, int particleCount, int stepCount,
+            public AxisBResult(bool executed, int particleCount, int stepCount, int batchSize, int batchCount,
                 float meanStepMs, float p50StepMs, float p95StepMs, float maxStepMs)
             {
                 Executed = executed;
                 ParticleCount = particleCount;
                 StepCount = stepCount;
+                BatchSize = batchSize;
+                BatchCount = batchCount;
                 MeanStepMs = meanStepMs;
                 P50StepMs = p50StepMs;
                 P95StepMs = p95StepMs;
@@ -214,9 +230,35 @@ namespace Sealingwax.Prototype
             }
         }
 
-        [MenuItem(Menu)]
-        public static void Run()
+        [MenuItem(Menu075)]
+        public static void Run075() => StartRung(Rungs[0]);
+
+        [MenuItem(Menu075, true)]
+        private static bool CanRun075() => CanRun();
+
+        [MenuItem(Menu050)]
+        public static void Run050() => StartRung(Rungs[1]);
+
+        [MenuItem(Menu050, true)]
+        private static bool CanRun050() => CanRun();
+
+        [MenuItem(Menu0375)]
+        public static void Run0375() => StartRung(Rungs[2]);
+
+        [MenuItem(Menu0375, true)]
+        private static bool CanRun0375() => CanRun();
+
+        [MenuItem(Menu025)]
+        public static void Run025() => StartRung(Rungs[3]);
+
+        [MenuItem(Menu025, true)]
+        private static bool CanRun025() => CanRun();
+
+        private static bool CanRun() => activeRun == null && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        private static void StartRung(RungSpec spec)
         {
+            if (!CanRun()) return;
             Require(SystemInfo.supportsComputeShaders, $"[{Tag}] Compute Shader が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
@@ -224,46 +266,98 @@ namespace Sealingwax.Prototype
 
             VerifyStandardAndFineInvariants();
 
-            WaxStampHead generatedHead = null;
+            Debug.Log($"[{Tag}] 計測開始: {spec.Label}（Tick駆動・予算{F((float)TickBudgetMs, "F0")}ms/update・軸B {AxisBBatchSteps}step同期）");
+            activeRun = RunRung(spec, shader, lit).GetEnumerator();
+            EditorApplication.update += Tick;
+            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        private static void Tick()
+        {
             try
             {
+                if (activeRun == null || !activeRun.MoveNext()) Stop();
+            }
+            catch (Exception error)
+            {
+                Stop();
+                Debug.LogException(error);
+            }
+        }
+
+        private static void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode)
+            {
+                Debug.Log($"[{Tag}] PlayMode 切替のため計測を安全に中断しました。");
+                Stop();
+            }
+        }
+
+        private static void Stop()
+        {
+            EditorApplication.update -= Tick;
+            AssemblyReloadEvents.beforeAssemblyReload -= Stop;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            var current = activeRun;
+            activeRun = null;
+            try
+            {
+                current?.Dispose();
+            }
+            finally
+            {
+                if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private static IEnumerable<object> RunRung(RungSpec spec, ComputeShader shader, Shader lit)
+        {
+            WaxStampHead generatedHead = null;
+            ComputeShader solver = null;
+            var tickWatch = Stopwatch.StartNew();
+            try
+            {
+                // エディタの複数フレームにまたがるため、シェーダーは専用インスタンスを使う。
+                solver = UnityEngine.Object.Instantiate(shader);
                 WaxStampHead head = WaxStampHead.LoadSnowflake(out generatedHead);
-                var reports = new List<RungReport>(Rungs.Length);
 
-                for (int i = 0; i < Rungs.Length; i++)
-                {
-                    RungSpec spec = Rungs[i];
-                    float progressBase = i / (float)Rungs.Length;
-                    float progressSpan = 1f / Rungs.Length;
+                int portionsPerBead = WaxFluidSimulation.PortionsPerBeadForSpacing(spec.SpacingMm);
+                int fiveBeadParticles = portionsPerBead * WaxBeadMelting.BeadsPerBatch;
+                float layersForPattern = PatternDepthMm / spec.SpacingMm;
+                DisplayVoxelMetrics display = ComputeDisplayMetrics(spec.SpacingMm);
 
-                    int portionsPerBead = WaxFluidSimulation.PortionsPerBeadForSpacing(spec.SpacingMm);
-                    int fiveBeadParticles = portionsPerBead * WaxBeadMelting.BeadsPerBatch;
-                    float layersForPattern = PatternDepthMm / spec.SpacingMm;
-                    DisplayVoxelMetrics display = ComputeDisplayMetrics(spec.SpacingMm);
+                AxisAResult? axisA = null;
+                foreach (object _ in RunAxisA(spec, fiveBeadParticles, solver, lit, head, tickWatch, r => axisA = r))
+                    yield return null;
+                if (!axisA.HasValue) yield break;
 
-                    AxisAResult? axisA = RunAxisA(
-                        spec, fiveBeadParticles, shader, lit, head,
-                        progressBase, progressSpan * 0.65f, i, Rungs.Length);
-                    if (!axisA.HasValue) return;
+                // 軸A の解放・GPU キュー消化のため1フレーム譲る。
+                yield return null;
+                tickWatch.Restart();
 
-                    AxisBResult? axisB = RunAxisB(
-                        spec, shader, head,
-                        progressBase + progressSpan * 0.65f, progressSpan * 0.35f, i, Rungs.Length);
-                    if (!axisB.HasValue) return;
+                AxisBResult? axisB = null;
+                foreach (object _ in RunAxisB(spec, solver, head, tickWatch, r => axisB = r))
+                    yield return null;
+                if (!axisB.HasValue) yield break;
 
-                    var report = new RungReport(
-                        spec, layersForPattern, portionsPerBead, fiveBeadParticles,
-                        axisA.Value, axisB.Value, display);
-                    reports.Add(report);
-                    LogRungDetail(report);
-                }
+                var report = new RungReport(
+                    spec, layersForPattern, portionsPerBead, fiveBeadParticles,
+                    axisA.Value, axisB.Value, display);
 
-                LogLadderTable(reports);
+                if (spec.BuiltInResolution == WaxParticleResolution.Standard && report.AxisB.Executed)
+                    cachedStandardAxisBP95Ms = report.AxisB.P95StepMs;
+
+                string verdict = EvaluateVerdict(report, cachedStandardAxisBP95Ms);
+                LogRungDetail(report, verdict);
+                LogRungResultLine(report, verdict);
             }
             finally
             {
                 if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
                 WaxStampHead.DestroyGenerated(generatedHead);
+                if (solver != null) UnityEngine.Object.DestroyImmediate(solver);
             }
         }
 
@@ -295,17 +389,35 @@ namespace Sealingwax.Prototype
             return WaxFluidSimulation.CreateForExperimentalSpacing(spec.SpacingMm, capacityOverride);
         }
 
-        private static AxisAResult? RunAxisA(
+        // 非同期 GPU ディスパッチが1フレームに溜まりすぎないよう、粒子数に応じて1Tickあたりのステップ上限を設ける。
+        private static int MaxAsyncStepsPerTick(int particleCount)
+        {
+            if (particleCount >= 30000) return 4;
+            if (particleCount >= 12000) return 8;
+            return 16;
+        }
+
+        private static bool UpdateProgress(string title, string info, float progress)
+        {
+            if (Application.isBatchMode) return false;
+            return EditorUtility.DisplayCancelableProgressBar(title, info, Mathf.Clamp01(progress));
+        }
+
+        private static IEnumerable<object> RunAxisA(
             RungSpec spec, int fiveBeadParticles,
             ComputeShader shader, Shader lit, WaxStampHead head,
-            float progressBase, float progressSpan, int rungIndex, int rungCount)
+            Stopwatch tickWatch, Action<AxisAResult> onComplete)
         {
             if (fiveBeadParticles > AxisAParticleLimit)
             {
                 string reason = $"実行不可（必要 {fiveBeadParticles.ToString("N0", CultureInfo.InvariantCulture)} 粒 > 上限 {AxisAParticleLimit.ToString("N0", CultureInfo.InvariantCulture)} 粒）";
-                return AxisAResult.Skipped(reason);
+                Debug.Log($"[{Tag}] {spec.Label} 軸A スキップ: {reason}");
+                onComplete(AxisAResult.Skipped(reason));
+                yield break;
             }
 
+            string barTitle = $"{Tag} 階段 {spec.Label}";
+            int maxAsyncSteps = MaxAsyncStepsPerTick(fiveBeadParticles);
             int? capOverride = spec.BuiltInResolution.HasValue ? (int?)null : fiveBeadParticles;
             using var fluid = CreateSimulation(spec, capOverride);
             fluid.Initialize(shader);
@@ -331,11 +443,34 @@ namespace Sealingwax.Prototype
                 Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature),
                     $"[{Tag}] {spec.Label} 軸A のビーズ投入に失敗しました（bead={bead}）。");
 
-            int settleSteps = Mathf.RoundToInt(SettleDuration / Dt);
-            for (int i = 0; i < settleSteps; i++) fluid.Step(false, RaisedHeight, 0f);
+            Debug.Log($"[{Tag}] {spec.Label} 軸A 開始（{fiveBeadParticles}粒）");
 
+            // 1. 安定待ち（Settle）
+            int settleSteps = Mathf.RoundToInt(SettleDuration / Dt);
+            int stepsThisTick = 0;
+            for (int i = 0; i < settleSteps; i++)
+            {
+                fluid.Step(false, RaisedHeight, 0f);
+                stepsThisTick++;
+                if (stepsThisTick >= maxAsyncSteps || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
+                {
+                    if (UpdateProgress(barTitle,
+                        $"軸A 安定待ち中 {i + 1}/{settleSteps} ({fiveBeadParticles}粒)",
+                        0.05f * ((i + 1) / (float)settleSteps)))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 安定待ち）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
+                    stepsThisTick = 0;
+                }
+            }
+
+            // 2. 注ぎ（Pour）
             int pourSteps = Mathf.RoundToInt(PourDuration / Dt);
             float angle = 0f;
+            stepsThisTick = 0;
             for (int step = 1; step <= pourSteps; step++)
             {
                 float elapsed = step * Dt;
@@ -345,32 +480,46 @@ namespace Sealingwax.Prototype
                     fluid.SetSpoonPose(angle, 0f);
                 }
                 fluid.Step(false, RaisedHeight, 0f);
+                stepsThisTick++;
 
-                if (step % 24 == 0 && !Application.isBatchMode
-                    && EditorUtility.DisplayCancelableProgressBar(
-                        $"134 解像度フィージビリティ階段 ({spec.Label} {rungIndex + 1}/{rungCount})",
-                        $"軸A 注ぎ中 t={F(elapsed, "F1")}s / {F(PourDuration, "F1")}s ({fiveBeadParticles}粒)",
-                        progressBase + progressSpan * 0.30f * (step / (float)pourSteps)))
+                if (stepsThisTick >= maxAsyncSteps || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 注ぎ）。");
-                    return null;
+                    if (UpdateProgress(barTitle,
+                        $"軸A 注ぎ中 t={F(elapsed, "F1")}s / {F(PourDuration, "F1")}s ({fiveBeadParticles}粒)",
+                        0.05f + 0.20f * (step / (float)pourSteps)))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 注ぎ）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
+                    stepsThisTick = 0;
                 }
             }
+
+            yield return null;
+            tickWatch.Restart();
 
             Require(fluid.CapturePouredWax(), $"[{Tag}] {spec.Label} 軸A 注ぎ後の蝋が流出しません。");
             fluid.Reset();
 
+            yield return null;
+            tickWatch.Restart();
+
+            // 3. 押印降下（Press）
             float collisionRadius = fluid.CollisionRadius;
             float spacing = fluid.ParticleSpacing;
             float height = RaisedHeight;
             int pressStep = 0;
             int stagnantSteps = 0;
+            stepsThisTick = 0;
             while (pressStep < MaxPressSteps)
             {
                 float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
                 float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
                 float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
                 pressStep++;
+                stepsThisTick++;
 
                 bool reachedGap = nextHeight <= TargetGap;
                 bool blockedBySolid = nextHeight > candidate + 1e-4f && Mathf.Abs(nextHeight - height) < 1e-4f;
@@ -378,18 +527,25 @@ namespace Sealingwax.Prototype
                 else stagnantSteps = 0;
                 height = nextHeight;
 
-                if (pressStep % 24 == 0 && !Application.isBatchMode
-                    && EditorUtility.DisplayCancelableProgressBar(
-                        $"134 解像度フィージビリティ階段 ({spec.Label} {rungIndex + 1}/{rungCount})",
-                        $"軸A 押印降下中 gap={F(height, "F2")}mm",
-                        progressBase + progressSpan * (0.30f + 0.20f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)))))
-                {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 押印）。");
-                    return null;
-                }
-
                 if (reachedGap || stagnantSteps >= 6) break;
+
+                if (stepsThisTick >= maxAsyncSteps || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
+                {
+                    if (UpdateProgress(barTitle,
+                        $"軸A 押印降下中 gap={F(height, "F2")}mm",
+                        0.25f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap))))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 押印）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
+                    stepsThisTick = 0;
+                }
             }
+
+            yield return null;
+            tickWatch.Restart();
 
             float pressFinalHeight = height;
             fluid.ReadThermalSummary(measureHeadContact: true);
@@ -397,38 +553,75 @@ namespace Sealingwax.Prototype
             ReliefSample fullPress = MeasurePhysicalRelief(
                 Positions(fluid), head.Heightfield, pressFinalHeight, collisionRadius, spacing);
 
+            Debug.Log($"[{Tag}] {spec.Label} 軸A 押印完了 gap={F(pressFinalHeight, "F3")}mm 凹凸p95-p5={F(fullPress.TopSpread)}mm");
+            yield return null;
+            tickWatch.Restart();
+
+            // 4. 冷却保持（Hold）
             int holdSteps = 0;
             while (!fluid.CanReleaseHead && holdSteps < MaxHoldSteps)
             {
-                for (int i = 0; i < HoldPollSteps; i++) height = fluid.Step(true, TargetGap, 0f, 0f, false);
+                for (int i = 0; i < HoldPollSteps; i++)
+                    height = fluid.Step(true, TargetGap, 0f, 0f, false);
                 holdSteps += HoldPollSteps;
                 fluid.ReadThermalSummary(measureHeadContact: true);
 
-                if (holdSteps % 60 == 0 && !Application.isBatchMode
-                    && EditorUtility.DisplayCancelableProgressBar(
-                        $"134 解像度フィージビリティ階段 ({spec.Label} {rungIndex + 1}/{rungCount})",
-                        $"軸A 冷却保持中 {F(holdSteps * Dt, "F1")}s 固化={F(fluid.SolidFraction * 100f, "F1")}%",
-                        progressBase + progressSpan * (0.50f + 0.40f * Mathf.Clamp01(fluid.SolidFraction))))
+                if (tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs || fiveBeadParticles >= 20000)
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 冷却保持）。");
-                    return null;
+                    if (UpdateProgress(barTitle,
+                        $"軸A 冷却保持中 {F(holdSteps * Dt, "F1")}s 固化={F(fluid.SolidFraction * 100f, "F1")}%",
+                        0.40f + 0.25f * Mathf.Clamp01(fluid.SolidFraction)))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 冷却保持）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
                 }
             }
 
             bool reachedReleaseReady = fluid.CanReleaseHead;
+            yield return null;
+            tickWatch.Restart();
+
             ReliefSample preRelease = MeasurePhysicalRelief(
                 Positions(fluid), head.Heightfield, height, collisionRadius, spacing);
 
+            yield return null;
+            tickWatch.Restart();
+
+            // 5. 離型（Release）
+            stepsThisTick = 0;
             while (height < RaisedHeight)
             {
                 height = Mathf.MoveTowards(height, RaisedHeight, PressSpeed * Dt);
                 fluid.Step(height < RaisedHeight, height, 0f, 0f, releasing: true);
+                stepsThisTick++;
+
+                if (stepsThisTick >= maxAsyncSteps || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
+                {
+                    if (UpdateProgress(barTitle,
+                        $"軸A 離型中 height={F(height, "F1")}mm",
+                        0.65f + 0.05f * Mathf.Clamp01((height - TargetGap) / (RaisedHeight - TargetGap))))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸A 離型）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
+                    stepsThisTick = 0;
+                }
             }
+
+            yield return null;
+            tickWatch.Restart();
 
             ReliefSample postRelease = MeasurePhysicalRelief(
                 Positions(fluid), head.Heightfield, pressFinalHeight, collisionRadius, spacing);
 
-            return new AxisAResult(
+            Debug.Log($"[{Tag}] {spec.Label} 軸A 完了（保持={F(holdSteps * Dt, "F2")}s 離型後凹凸={F(postRelease.TopSpread)}mm）");
+
+            onComplete(new AxisAResult(
                 executed: true,
                 skipReason: null,
                 pressFinalGapMm: pressFinalHeight,
@@ -437,13 +630,14 @@ namespace Sealingwax.Prototype
                 fullPressHeadContactSolidFraction: fullPressHeadContactSolidFrac,
                 fullPress: fullPress,
                 preRelease: preRelease,
-                postRelease: postRelease);
+                postRelease: postRelease));
         }
 
-        private static AxisBResult? RunAxisB(
+        private static IEnumerable<object> RunAxisB(
             RungSpec spec, ComputeShader shader, WaxStampHead head,
-            float progressBase, float progressSpan, int rungIndex, int rungCount)
+            Stopwatch tickWatch, Action<AxisBResult> onComplete)
         {
+            string barTitle = $"{Tag} 階段 {spec.Label}";
             int? capOverride = spec.BuiltInResolution.HasValue ? (int?)null : AxisBParticleCount;
             using var fluid = CreateSimulation(spec, capOverride);
             fluid.Initialize(shader);
@@ -461,55 +655,95 @@ namespace Sealingwax.Prototype
             Require(fluid.Count == AxisBParticleCount,
                 $"[{Tag}] {spec.Label} 軸B の粒子数が一致しません（期待={AxisBParticleCount}, 実測={fluid.Count}）。");
 
+            Debug.Log($"[{Tag}] {spec.Label} 軸B 開始（{AxisBParticleCount}粒・{AxisBBatchSteps}step同期×{AxisBTimedSteps / AxisBBatchSteps}バッチ）");
+
             var syncBuffer = new Vector4[1];
             float height = RaisedHeight;
+            int maxWarmupPerTick = MaxAsyncStepsPerTick(AxisBParticleCount);
+            int warmupThisTick = 0;
             for (int i = 0; i < AxisBWarmupSteps; i++)
-                fluid.Step(false, RaisedHeight, 0f, 0f, false);
-            fluid.Positions.GetData(syncBuffer, 0, 0, 1);
-
-            var stepTimesMs = new List<float>(AxisBTimedSteps);
-            var stopwatch = new Stopwatch();
-            double sumMs = 0.0;
-            float maxMs = 0f;
-
-            for (int step = 0; step < AxisBTimedSteps; step++)
             {
-                bool pressing = step >= AxisBPressStartStep;
-                float target = RaisedHeight;
-                if (pressing)
+                fluid.Step(false, RaisedHeight, 0f, 0f, false);
+                warmupThisTick++;
+                if (warmupThisTick >= maxWarmupPerTick || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
                 {
-                    float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
-                    target = Mathf.MoveTowards(height, TargetGap, speed * Dt);
-                }
-
-                stopwatch.Restart();
-                height = fluid.Step(pressing, target, 0f, 0f, false);
-                // CommitParticles が最後に書き込む Positions を1要素だけ同期読み取りし、GPU 完了まで含めた1ステップ実時間を測る。
-                fluid.Positions.GetData(syncBuffer, 0, 0, 1);
-                stopwatch.Stop();
-
-                float ms = (float)stopwatch.Elapsed.TotalMilliseconds;
-                stepTimesMs.Add(ms);
-                sumMs += ms;
-                if (ms > maxMs) maxMs = ms;
-
-                if (step % 40 == 0 && !Application.isBatchMode
-                    && EditorUtility.DisplayCancelableProgressBar(
-                        $"134 解像度フィージビリティ階段 ({spec.Label} {rungIndex + 1}/{rungCount})",
-                        $"軸B ステップ時間計測中 {step}/{AxisBTimedSteps} ({AxisBParticleCount}粒)",
-                        progressBase + progressSpan * (step / (float)AxisBTimedSteps)))
-                {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸B）。");
-                    return null;
+                    if (UpdateProgress(barTitle,
+                        $"軸B 暖機中 {i + 1}/{AxisBWarmupSteps} ({AxisBParticleCount}粒)",
+                        0.72f))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸B 暖機）。");
+                        yield break;
+                    }
+                    yield return null;
+                    tickWatch.Restart();
+                    warmupThisTick = 0;
                 }
             }
 
-            stepTimesMs.Sort();
-            float meanMs = (float)(sumMs / stepTimesMs.Count);
-            float p50Ms = PercentileSorted(stepTimesMs, 0.50f);
-            float p95Ms = PercentileSorted(stepTimesMs, 0.95f);
+            fluid.Positions.GetData(syncBuffer, 0, 0, 1);
+            yield return null;
+            tickWatch.Restart();
 
-            return new AxisBResult(true, fluid.Count, stepTimesMs.Count, meanMs, p50Ms, p95Ms, maxMs);
+            int batchCount = AxisBTimedSteps / AxisBBatchSteps;
+            var batchAvgStepTimesMs = new List<float>(batchCount);
+            var batchWatch = new Stopwatch();
+            double sumBatchAvgMs = 0.0;
+            float maxBatchAvgMs = 0f;
+
+            for (int batch = 0; batch < batchCount; batch++)
+            {
+                batchWatch.Restart();
+                for (int k = 0; k < AxisBBatchSteps; k++)
+                {
+                    int step = batch * AxisBBatchSteps + k;
+                    bool pressing = step >= AxisBPressStartStep;
+                    float target = RaisedHeight;
+                    if (pressing)
+                    {
+                        float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
+                        target = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                    }
+                    height = fluid.Step(pressing, target, 0f, 0f, false);
+                }
+                // 10ステップごとに1回だけ Positions の先頭1要素を同期読み取りし、GPU 完了まで含めたバッチ実時間を取る。
+                fluid.Positions.GetData(syncBuffer, 0, 0, 1);
+                batchWatch.Stop();
+
+                float stepAvgMs = (float)(batchWatch.Elapsed.TotalMilliseconds / AxisBBatchSteps);
+                batchAvgStepTimesMs.Add(stepAvgMs);
+                sumBatchAvgMs += stepAvgMs;
+                if (stepAvgMs > maxBatchAvgMs) maxBatchAvgMs = stepAvgMs;
+
+                if (UpdateProgress(barTitle,
+                    $"軸B バッチ計測中 {batch + 1}/{batchCount} ({AxisBParticleCount}粒・{AxisBBatchSteps}step同期)",
+                    0.75f + 0.25f * ((batch + 1) / (float)batchCount)))
+                {
+                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label} 軸B）。");
+                    yield break;
+                }
+
+                if (tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
+                {
+                    yield return null;
+                    tickWatch.Restart();
+                }
+            }
+
+            batchAvgStepTimesMs.Sort();
+            float meanMs = (float)(sumBatchAvgMs / batchAvgStepTimesMs.Count);
+            float p50Ms = PercentileSorted(batchAvgStepTimesMs, 0.50f);
+            float p95Ms = PercentileSorted(batchAvgStepTimesMs, 0.95f);
+
+            onComplete(new AxisBResult(
+                executed: true,
+                particleCount: fluid.Count,
+                stepCount: batchCount * AxisBBatchSteps,
+                batchSize: AxisBBatchSteps,
+                batchCount: batchCount,
+                meanStepMs: meanMs,
+                p50StepMs: p50Ms,
+                p95StepMs: p95Ms,
+                maxStepMs: maxBatchAvgMs));
         }
 
         private static ReliefSample MeasurePhysicalRelief(
@@ -567,7 +801,7 @@ namespace Sealingwax.Prototype
                 preservedW, preservedH, preservedD, preservedTotal, memoryMultiplier);
         }
 
-        private static string EvaluateVerdict(RungReport report, float standardAxisBP95Ms)
+        private static string EvaluateVerdict(RungReport report, float? standardAxisBP95Ms)
         {
             if (!report.AxisB.Executed)
                 return "NA（軸B未実行）";
@@ -575,35 +809,52 @@ namespace Sealingwax.Prototype
             float particleScale = report.FiveBeadParticles / (float)AxisBParticleCount;
             float estStepP95Ms = report.AxisB.P95StepMs * particleScale;
             float estFramePhysP95Ms = estStepP95Ms * PhysicsStepsPerFrame;
-            float stdFramePhysP95Ms = standardAxisBP95Ms * PhysicsStepsPerFrame;
-            float estTotalP95Ms = CurrentHeavySceneP95Ms + (estFramePhysP95Ms - stdFramePhysP95Ms);
+            float? estTotalP95Ms = standardAxisBP95Ms.HasValue
+                ? CurrentHeavySceneP95Ms + (estFramePhysP95Ms - standardAxisBP95Ms.Value * PhysicsStepsPerFrame)
+                : (float?)null;
+
+            string totalText = estTotalP95Ms.HasValue
+                ? $"総p95≈{F(estTotalP95Ms.Value, "F1")}ms"
+                : "総p95=NA(0.75mm未計測)";
             string coverNote = report.Display.LinkedCoverWidthMm < PoolReferenceDiameterMm
                 ? $", 連動幅{F(report.Display.LinkedCoverWidthMm, "F1")}mm<32mm(48mm維持{F(report.Display.MemoryMultiplier, "F1")}倍)"
                 : "";
 
             if (!report.AxisA.Executed)
             {
-                return $"回らない（{report.AxisA.SkipReason}, 5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms/総p95≈{F(estTotalP95Ms, "F1")}ms{coverNote}）";
+                return $"回らない（{report.AxisA.SkipReason}, 5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms/{totalText}{coverNote}）";
             }
 
-            if (estFramePhysP95Ms > FrameBudgetMs || estTotalP95Ms > HalfFrameBudgetMs)
+            if (estFramePhysP95Ms > FrameBudgetMs)
             {
-                return $"回らない（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms>16.7ms予算, 総p95≈{F(estTotalP95Ms, "F1")}ms{coverNote}）";
+                return $"回らない（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms>16.7ms予算, {totalText}{coverNote}）";
             }
 
-            if (estTotalP95Ms <= FrameBudgetMs)
+            if (estTotalP95Ms.HasValue && estTotalP95Ms.Value > HalfFrameBudgetMs)
             {
-                return $"今のPCで回る（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms, 総p95≈{F(estTotalP95Ms, "F1")}ms<=16.7ms{coverNote}）";
+                return $"回らない（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms, {totalText}>33.3ms上限{coverNote}）";
             }
 
-            return $"重いが回る（現行p95=21ms基準で総p95≈{F(estTotalP95Ms, "F1")}ms, 物理2step={F(estFramePhysP95Ms, "F1")}ms{coverNote}）";
+            if (estTotalP95Ms.HasValue && estTotalP95Ms.Value <= FrameBudgetMs)
+            {
+                return $"今のPCで回る（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms, {totalText}<=16.7ms{coverNote}）";
+            }
+
+            if (!estTotalP95Ms.HasValue)
+            {
+                return $"要0.75mm比較（5ビーズ推定2step={F(estFramePhysP95Ms, "F1")}ms, {totalText}{coverNote}）";
+            }
+
+            return $"重いが回る（現行p95=21ms基準で{totalText}, 物理2step={F(estFramePhysP95Ms, "F1")}ms{coverNote}）";
         }
 
-        private static void LogRungDetail(RungReport r)
+        private static void LogRungDetail(RungReport r, string verdict)
         {
             var sb = new StringBuilder(1024);
             sb.AppendLine($"[{Tag} 詳細] {r.Spec.Label} 間隔={F(r.Spec.SpacingMm, "F3")}mm 層数={F(r.LayersForPattern, "F2")} "
                 + $"1ビーズ={r.PortionsPerBead}粒 5ビーズ={r.FiveBeadParticles}粒");
+            sb.AppendLine($"  条件: Tenacious/Marble/融点+10℃(80℃)/雪の結晶ヘッド/目標ギャップ{F(TargetGap, "F2")}mm/物理のみ(オーバーレイOFF) "
+                + $"GPU={SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}) 予算={F(FrameBudgetMs, "F1")}ms 現行重シーンp95={F(CurrentHeavySceneP95Ms, "F1")}ms");
 
             if (r.AxisA.Executed)
             {
@@ -621,7 +872,7 @@ namespace Sealingwax.Prototype
             }
 
             sb.AppendLine(
-                $"  軸B({r.AxisB.ParticleCount}粒×{r.AxisB.StepCount}step): "
+                $"  軸B({r.AxisB.ParticleCount}粒×{r.AxisB.StepCount}step, {r.AxisB.BatchSize}step同期×{r.AxisB.BatchCount}バッチ平均からの推定): "
                 + $"平均={F(r.AxisB.MeanStepMs, "F3")}ms p50={F(r.AxisB.P50StepMs, "F3")}ms "
                 + $"p95={F(r.AxisB.P95StepMs, "F3")}ms max={F(r.AxisB.MaxStepMs, "F3")}ms");
 
@@ -631,40 +882,29 @@ namespace Sealingwax.Prototype
                 + $"固定[voxel={F(r.Display.FixedVoxelMm, "F3")}mm, 幅={F(r.Display.FixedCoverWidthMm, "F1")}mm, 0.60mm={F(r.Display.FixedDepthVoxels, "F2")}vox] "
                 + $"48mm維持={r.Display.PreservedWidth}x{r.Display.PreservedHeight}x{r.Display.PreservedDepth} ({r.Display.PreservedTotalVoxels.ToString("N0", CultureInfo.InvariantCulture)}vox, メモリ{F(r.Display.MemoryMultiplier, "F3")}倍)");
 
+            sb.AppendLine($"  判定: {verdict}");
+            sb.AppendLine("  列定義: 間隔(mm) | 層数(0.60/s) | 1ビーズ粒数 | 5ビーズ総粒数 | 軸A 離型後p95-p5(mm) / 凹部到達(粒) | 軸B 1step平均/p95(ms) | ボクセル(連動幅mm / 固定深さvox / 48mm維持倍率) | 判定 | 備考");
+
             Debug.Log(sb.ToString());
         }
 
-        private static void LogLadderTable(List<RungReport> reports)
+        private static void LogRungResultLine(RungReport r, string verdict)
         {
-            float standardAxisBP95Ms = reports.Count > 0 && reports[0].AxisB.Executed
-                ? reports[0].AxisB.P95StepMs : float.NaN;
+            string axisACell = r.AxisA.Executed
+                ? $"{F(r.AxisA.PostRelease.TopSpread, "F3")}mm / {r.AxisA.PostRelease.RecessReachCount}粒"
+                : r.AxisA.SkipReason;
+            string axisBCell = r.AxisB.Executed
+                ? $"{F(r.AxisB.MeanStepMs, "F3")} / {F(r.AxisB.P95StepMs, "F3")}"
+                : "NA / NA";
+            string voxelCell =
+                $"{F(r.Display.LinkedCoverWidthMm, "F1")}mm({F(r.Display.LinkedDepthVoxels, "F2")}vox) / "
+                + $"{F(r.Display.FixedDepthVoxels, "F2")}vox / "
+                + $"{F(r.Display.MemoryMultiplier, "F2")}x({r.Display.PreservedWidth}x{r.Display.PreservedHeight}x{r.Display.PreservedDepth})";
+            string note = $"軸Bは{r.AxisB.BatchSize}step同期×{r.AxisB.BatchCount}バッチ平均からの推定";
 
-            var sb = new StringBuilder(4096);
-            sb.AppendLine($"[{Tag} 階段表] 条件: Tenacious/Marble/融点+10℃(80℃)/雪の結晶ヘッド/目標ギャップ{F(TargetGap, "F2")}mm/物理のみ(オーバーレイOFF) "
-                + $"GPU={SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}) 予算={F(FrameBudgetMs, "F1")}ms 現行重シーンp95={F(CurrentHeavySceneP95Ms, "F1")}ms");
-            sb.AppendLine(
-                "間隔(mm) | 層数(0.60/s) | 1ビーズ粒数 | 5ビーズ総粒数 | 軸A 離型後p95-p5(mm) / 凹部到達(粒) | 軸B 1step平均/p95(ms) | ボクセル(連動幅mm / 固定深さvox / 48mm維持倍率) | 判定");
-
-            foreach (RungReport r in reports)
-            {
-                string axisACell = r.AxisA.Executed
-                    ? $"{F(r.AxisA.PostRelease.TopSpread, "F3")}mm / {r.AxisA.PostRelease.RecessReachCount}粒"
-                    : r.AxisA.SkipReason;
-                string axisBCell = r.AxisB.Executed
-                    ? $"{F(r.AxisB.MeanStepMs, "F3")} / {F(r.AxisB.P95StepMs, "F3")}"
-                    : "NA / NA";
-                string voxelCell =
-                    $"{F(r.Display.LinkedCoverWidthMm, "F1")}mm({F(r.Display.LinkedDepthVoxels, "F2")}vox) / "
-                    + $"{F(r.Display.FixedDepthVoxels, "F2")}vox / "
-                    + $"{F(r.Display.MemoryMultiplier, "F2")}x({r.Display.PreservedWidth}x{r.Display.PreservedHeight}x{r.Display.PreservedDepth})";
-                string verdict = EvaluateVerdict(r, standardAxisBP95Ms);
-
-                sb.AppendLine(
-                    $"{F(r.Spec.SpacingMm, "F3"),8} | {F(r.LayersForPattern, "F2"),12} | {r.PortionsPerBead,11} | {r.FiveBeadParticles,13} | "
-                    + $"{axisACell,-35} | {axisBCell,21} | {voxelCell,-47} | {verdict}");
-            }
-
-            Debug.Log(sb.ToString());
+            Debug.Log(
+                $"[{Tag} 段結果] {F(r.Spec.SpacingMm, "F3")} | {F(r.LayersForPattern, "F2")} | {r.PortionsPerBead} | {r.FiveBeadParticles} | "
+                + $"{axisACell} | {axisBCell} | {voxelCell} | {verdict} | 備考: {note}");
         }
 
         private static float PercentileSorted(List<float> sorted, float q)
