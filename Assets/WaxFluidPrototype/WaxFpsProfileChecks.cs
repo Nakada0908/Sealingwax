@@ -202,9 +202,16 @@ namespace Sealingwax.Prototype
                     * (WaxThermalModel.LegacyAirExchange / WaxThermalModel.SpoonExchange));
                 fluid.SetSpoonTemperature(spoonTemperature);
 
+                var batch = new WaxBeadMelting(fluid.PortionsPerBead);
+                var paletteIndices = new int[BeadCount];
+                for (int i = 0; i < BeadCount; i++)
+                    paletteIndices[i] = WaxParticleColor.DefaultBeadPaletteIndex(i % WaxBeadMelting.BeadsPerBatch);
+                Require(batch.AddBatch(paletteIndices: paletteIndices),
+                    $"[{Tag}] ビーズバッチを準備できません。");
+
                 for (int bead = 0; bead < BeadCount; bead++)
                 {
-                    Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature),
+                    Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature, batch),
                         $"[{Tag}] 計測用のビーズ（{bead + 1}/{BeadCount}）を準備できません。");
                 }
 
