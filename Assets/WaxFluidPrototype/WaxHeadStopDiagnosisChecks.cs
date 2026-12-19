@@ -17,6 +17,12 @@ namespace Sealingwax.Prototype
     {
         private const string Menu = "シーリングワックス/検証/136 ヘッド停止の再現計測";
         private const string Tag = "136";
+        private const string SupportMenu = "シーリングワックス/検証/137 面の支持ベース停止の検証";
+        private const string SupportTag = "137";
+        private const float SupportCaseALiquidTemperature = 95f;
+        private const int SupportCaseAStraySolidCount = 8;
+        private const float SupportCaseAStraySolidY = 8.0f;
+        private const float SupportCaseBToleranceMm = 0.2f;
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const float SampleInterval = 0.1f;
         private const float PourDuration = 4.0f;
@@ -148,6 +154,215 @@ namespace Sealingwax.Prototype
                 if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
                 WaxStampHead.DestroyGenerated(generatedHead);
             }
+        }
+
+        [MenuItem(SupportMenu)]
+        public static void RunSupportChecks()
+        {
+            Require(SystemInfo.supportsComputeShaders, $"[{SupportTag}] Compute Shader が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, $"[{SupportTag}] 流体ソルバーが見つかりません。");
+
+            WaxStampHead generatedHead = null;
+            try
+            {
+                var head = WaxStampHead.LoadSnowflake(out generatedHead);
+                var cases = new[]
+                {
+                    (Resolution: WaxParticleResolution.Standard, Label: "Standard(0.75mm)", ExpectedK: 36),
+                    (Resolution: WaxParticleResolution.Fine, Label: "Fine(0.50mm)", ExpectedK: 80),
+                };
+
+                foreach (var entry in cases)
+                {
+                    using var fluid = new WaxFluidSimulation(entry.Resolution);
+                    fluid.Initialize(shader);
+                    fluid.SetStampMode(WaxStampMode.Product, head);
+                    Require(fluid.SolidStampMinSupport == entry.ExpectedK,
+                        $"[{SupportTag}] {entry.Label} の支持数 K が想定と異なります: {fluid.SolidStampMinSupport} != {entry.ExpectedK}");
+
+                    RunSupportCaseA(fluid, head, entry.Label);
+                    RunSupportCaseB(fluid, head, entry.Label);
+                }
+
+                Debug.Log($"[{SupportTag}] 合格：Standard(K=36)・Fine(K=80) の両解像度で CaseA（浮遊固化粒を無視し 1.8mm 到達）と CaseB（固化面付近で停止・従来方式差 0.2mm 以内）を確認。");
+            }
+            finally
+            {
+                WaxStampHead.DestroyGenerated(generatedHead);
+            }
+        }
+
+        private static void RunSupportCaseA(WaxFluidSimulation fluid, WaxStampHead head, string resolutionLabel)
+        {
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            fluid.Reset(usePresetAmount: true);
+            fluid.SetAllParticleTemperaturesForDebug(SupportCaseALiquidTemperature);
+
+            Require(fluid.Count > SupportCaseAStraySolidCount,
+                $"[{SupportTag} CaseA/{resolutionLabel}] 粒子数が不足しています: {fluid.Count}");
+
+            // 液体プールの上（footprint 内）に固化粒を数個だけ配置する（従来方式なら高位置で止まる配置）。
+            var strayPositions = new Vector4[SupportCaseAStraySolidCount];
+            var strayThermal = new Vector4[SupportCaseAStraySolidCount];
+            for (int i = 0; i < SupportCaseAStraySolidCount; i++)
+            {
+                float angle = i * (2f * Mathf.PI / SupportCaseAStraySolidCount);
+                float radius = i == 0 ? 0f : 3.0f;
+                strayPositions[i] = new Vector4(
+                    Mathf.Cos(angle) * radius,
+                    SupportCaseAStraySolidY,
+                    Mathf.Sin(angle) * radius,
+                    1f);
+                strayThermal[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
+            }
+            int strayStart = fluid.Count - SupportCaseAStraySolidCount;
+            fluid.Positions.SetData(strayPositions, 0, strayStart, SupportCaseAStraySolidCount);
+            fluid.ThermalState.SetData(strayThermal, 0, strayStart, SupportCaseAStraySolidCount);
+
+            float legacyMaxLimit = ComputeLegacyMaxLimit(fluid, head.Heightfield);
+            Require(legacyMaxLimit > TargetGap + 1.0f,
+                $"[{SupportTag} CaseA/{resolutionLabel}] 従来方式で止まる配置になっていません: legacyMaxLimit={F(legacyMaxLimit)}mm");
+
+            fluid.ReadPressStart(0f, 0f);
+            float pressStartPreviewLimit = fluid.PreviewStampHeight(TargetGap, 0f, 0f);
+            RunSupportPressLoop(fluid, out bool reachedTarget, out float finalHeight, out WaxFluidSimulation.HeadStopBreakdown breakdown);
+
+            Require(pressStartPreviewLimit <= TargetGap + 1e-4f,
+                $"[{SupportTag} CaseA/{resolutionLabel}] 浮遊固化粒で押印開始 PreviewLimit が制限されました: {F(pressStartPreviewLimit)}mm");
+            Require(reachedTarget && finalHeight <= TargetGap + 1e-4f,
+                $"[{SupportTag} CaseA/{resolutionLabel}] 目標 {F(TargetGap, "F2")}mm に到達しませんでした: finalHeight={F(finalHeight)}mm");
+
+            var sb = new StringBuilder(512);
+            sb.AppendLine(
+                $"[{SupportTag} CaseA/{resolutionLabel}] PASS K={fluid.SolidStampMinSupport} "
+                + $"straySolid={SupportCaseAStraySolidCount} legacyMaxLimit={F(legacyMaxLimit)}mm "
+                + $"pressStartPreviewLimit={F(pressStartPreviewLimit)}mm finalHeight={F(finalHeight)}mm "
+                + $"target={F(TargetGap, "F2")}mm reachedTarget={reachedTarget}");
+            sb.AppendLine(breakdown.FormatLine($"[{Tag} ヘッド停止の内訳/{SupportTag}-CaseA-{resolutionLabel}]"));
+            Debug.Log(sb.ToString());
+        }
+
+        private static void RunSupportCaseB(WaxFluidSimulation fluid, WaxStampHead head, string resolutionLabel)
+        {
+            fluid.SetBaseKind(WaxBaseKind.Marble);
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            fluid.ResetSolidificationTrial();
+
+            Require(fluid.SolidCount == fluid.Count && fluid.Count >= fluid.SolidStampMinSupport,
+                $"[{SupportTag} CaseB/{resolutionLabel}] 固化層の初期状態が不正です: solid={fluid.SolidCount}/{fluid.Count} K={fluid.SolidStampMinSupport}");
+
+            float legacyMaxLimit = ComputeLegacyMaxLimit(fluid, head.Heightfield);
+            Require(legacyMaxLimit > TargetGap + 0.5f,
+                $"[{SupportTag} CaseB/{resolutionLabel}] 固化層が目標高さより低すぎます: legacyMaxLimit={F(legacyMaxLimit)}mm");
+
+            fluid.ReadPressStart(0f, 0f);
+            float pressStartPreviewLimit = fluid.PreviewStampHeight(TargetGap, 0f, 0f);
+            RunSupportPressLoop(fluid, out bool reachedTarget, out float finalHeight, out WaxFluidSimulation.HeadStopBreakdown breakdown);
+
+            float diffFromLegacy = finalHeight - legacyMaxLimit;
+            string diffText = (diffFromLegacy >= 0f ? "+" : "") + F(diffFromLegacy) + "mm";
+
+            Require(!reachedTarget && breakdown.BlockedBySolid,
+                $"[{SupportTag} CaseB/{resolutionLabel}] 固化層でヘッドが停止しませんでした: finalHeight={F(finalHeight)}mm");
+            Require(Mathf.Abs(diffFromLegacy) <= SupportCaseBToleranceMm,
+                $"[{SupportTag} CaseB/{resolutionLabel}] 停止高さが従来方式から {F(SupportCaseBToleranceMm, "F2")}mm 以上ずれました: "
+                + $"finalHeight={F(finalHeight)}mm legacyMaxLimit={F(legacyMaxLimit)}mm diff={diffText}");
+
+            var sb = new StringBuilder(512);
+            sb.AppendLine(
+                $"[{SupportTag} CaseB/{resolutionLabel}] PASS K={fluid.SolidStampMinSupport} "
+                + $"solidCount={fluid.SolidCount} legacyMaxLimit={F(legacyMaxLimit)}mm "
+                + $"pressStartPreviewLimit={F(pressStartPreviewLimit)}mm finalHeight={F(finalHeight)}mm "
+                + $"diffFromLegacy={diffText} blockedBySolid={breakdown.BlockedBySolid}");
+            sb.AppendLine(breakdown.FormatLine($"[{Tag} ヘッド停止の内訳/{SupportTag}-CaseB-{resolutionLabel}]"));
+            Debug.Log(sb.ToString());
+        }
+
+        private static void RunSupportPressLoop(
+            WaxFluidSimulation fluid,
+            out bool reachedTarget,
+            out float finalHeight,
+            out WaxFluidSimulation.HeadStopBreakdown breakdown)
+        {
+            float height = RaisedHeight;
+            bool blockedBySolid = false;
+            reachedTarget = false;
+            WaxFluidSimulation.HeadStopBreakdown? stopBreakdown = null;
+            int stagnantSteps = 0;
+            float lastCandidate = RaisedHeight;
+
+            for (int pressStep = 1; pressStep <= MaxPressSteps; pressStep++)
+            {
+                float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
+                float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                candidate = Mathf.Max(candidate, TargetGap);
+                lastCandidate = candidate;
+
+                float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
+                bool stopped = nextHeight > candidate;
+
+                if (stopped && !blockedBySolid && !stopBreakdown.HasValue)
+                {
+                    stopBreakdown = fluid.CaptureHeadStopBreakdown(
+                        candidate, nextHeight, TargetGap, 0f, 0f, blockedBySolid: true);
+                }
+                blockedBySolid = stopped;
+
+                if (!stopped && nextHeight <= TargetGap)
+                {
+                    height = nextHeight;
+                    reachedTarget = true;
+                    break;
+                }
+
+                if (stopped && Mathf.Abs(nextHeight - height) < 1e-4f)
+                    stagnantSteps++;
+                else
+                    stagnantSteps = 0;
+
+                height = nextHeight;
+                if (stagnantSteps >= StopStagnantSteps) break;
+            }
+
+            finalHeight = height;
+            if (!reachedTarget && stopBreakdown.HasValue && Mathf.Abs(stopBreakdown.Value.StampHeight - height) <= 1e-4f)
+            {
+                breakdown = stopBreakdown.Value;
+            }
+            else
+            {
+                breakdown = fluid.CaptureHeadStopBreakdown(
+                    lastCandidate, height, TargetGap, 0f, 0f, blockedBySolid);
+            }
+        }
+
+        private static float ComputeLegacyMaxLimit(WaxFluidSimulation fluid, Texture2D heightfield)
+        {
+            if (fluid.Count == 0) return 0f;
+            Vector4[] positions = Positions(fluid);
+            var thermal = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(thermal, 0, 0, fluid.Count);
+
+            float radius = fluid.CollisionRadius;
+            float limit = WaxFluidSimulation.StampRadius + radius;
+            float limitSq = limit * limit;
+            int startIndex = Mathf.Clamp(fluid.MountedPartCount, 0, fluid.Count);
+            float maxLimit = 0f;
+
+            for (int i = startIndex; i < fluid.Count; i++)
+            {
+                if (thermal[i].z <= 0.5f) continue;
+                Vector4 p = positions[i];
+                if (p.x * p.x + p.z * p.z >= limitSq) continue;
+                float recess = WaxStampHeightfield.Sample(heightfield, new Vector2(p.x, p.z));
+                float zoneOffset = Mathf.Min(recess + WaxFluidSimulation.SolidStampZoneDepth, WaxFluidSimulation.StampThickness);
+                float particleLimit = p.y + radius - zoneOffset;
+                if (particleLimit > maxLimit) maxLimit = particleLimit;
+            }
+
+            return maxLimit;
         }
 
         private static ScenarioResult? RunScenario(

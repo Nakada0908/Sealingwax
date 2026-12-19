@@ -27,6 +27,8 @@ namespace Sealingwax.Prototype
         internal const float GrooveDepth = 2f; // 仮置き: 計画書に深さの指定がないため 2.0 mm。
         // 固化した縁へのめり込みを抑えるため、押し面または溝天井からの停止ゾーンを 2 mm から 1 mm に浅くした。ヘッド上面が上限。
         internal const float SolidStampZoneDepth = 1f;
+        // 項目137: ヘッド停止の面支持しきい値（約 Ø5mm の固化面パッチ面積 20 mm² 相当の粒子数）。
+        internal const double SolidStampSupportPatchArea = 20.0;
         internal const float StampThickness = 3f; // 描画側の WaxFluidDemo.cs の StampThickness はこの定数を参照する（一元化済み）。
         // 仮: 離型時の液体の付着層は1粒子間隔、引きずる行程は溝の深さまで。
         internal const float HeadAdhesionRange = Spacing;
@@ -68,6 +70,7 @@ namespace Sealingwax.Prototype
         internal float ParticleSpacing { get; }
         internal float CollisionRadius => ParticleSpacing * (0.53f / PreviousSpacing);
         internal float NeighborSupport => ParticleSpacing * 2f;
+        internal int SolidStampMinSupport => SolidStampMinSupportForSpacing(ParticleSpacing);
         internal int PortionsPerBead { get; }
         internal int BatchParticleCount => PortionsPerBead * WaxBeadMelting.BeadsPerBatch;
         internal decimal ParticleGrams => WaxBeadMelting.GramsPerBead / PortionsPerBead;
@@ -81,6 +84,13 @@ namespace Sealingwax.Prototype
             double ratio = (double)Spacing / spacing;
             return Mathf.Max(1, (int)Math.Round(
                 WaxBeadMelting.ParticlesPerBead * ratio * ratio * ratio, MidpointRounding.AwayFromZero));
+        }
+
+        internal static int SolidStampMinSupportForSpacing(float spacing)
+        {
+            if (!float.IsFinite(spacing) || spacing <= 0f)
+                throw new ArgumentOutOfRangeException(nameof(spacing), "粒子間隔は正の有限値である必要があります。");
+            return Mathf.Max(1, (int)Math.Ceiling(SolidStampSupportPatchArea / ((double)spacing * spacing)));
         }
 
         internal WaxFluidSimulation(WaxParticleResolution resolution = WaxParticleResolution.Standard)

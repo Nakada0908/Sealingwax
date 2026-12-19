@@ -132,6 +132,7 @@ int _UseStampHeightfield;
 Texture2D<float> _StampHeightfield;
 SamplerState sampler_StampHeightfield;
 float _SolidStampZoneDepth;
+int _SolidStampMinSupport;
 float _StampThickness;
 float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
@@ -276,14 +277,20 @@ float StampRecess(float2 stampXZ)
 
 // One group covers the active prefix. Overwrite the result even for an empty
 // footprint, without a CPU clear or an inter-group synchronization point.
-groupshared float solidHeights[128];
+// 項目137: 最大値方式から面の支持ベースへ（0.1mm 刻み・0..25.6mm・256 ビン）。
+static const uint SolidStampHistogramBins = 256u;
+static const float SolidStampHistogramBinSize = 0.1;
+groupshared uint solidHeightHistogram[SolidStampHistogramBins];
 
 [numthreads(128, 1, 1)]
 void FindSolidStampHeight(uint lane : SV_GroupIndex)
 {
-    float height = 0.0; // All permitted floor gaps are positive.
+    solidHeightHistogram[lane] = 0u;
+    solidHeightHistogram[lane + 128u] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
     float limit = _StampRadius + _Radius;
-    for (uint id = (uint)_MountedPartCount + lane; id < (uint)_ParticleCount; id += 128)
+    for (uint id = (uint)_MountedPartCount + lane; id < (uint)_ParticleCount; id += 128u)
     {
         if (_ThermalState[id].z <= 0.5) continue;
         float3 position = _Positions[id].xyz;
@@ -291,17 +298,37 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
         if (dot(xz, xz) < limit * limit)
         {
             float zoneOffset = min(StampRecess(xz) + _SolidStampZoneDepth, _StampThickness);
-            height = max(height, position.y + _Radius - _StampSlope * xz.x - zoneOffset);
+            float particleLimit = position.y + _Radius - _StampSlope * xz.x - zoneOffset;
+            if (particleLimit > 0.0)
+            {
+                float scaled = clamp(
+                    floor(particleLimit / SolidStampHistogramBinSize),
+                    0.0,
+                    (float)(SolidStampHistogramBins - 1u));
+                uint bin = (uint)scaled;
+                InterlockedAdd(solidHeightHistogram[bin], 1u);
+            }
         }
     }
-    solidHeights[lane] = height;
-    [unroll]
-    for (uint stride = 64; stride > 0; stride >>= 1)
+    GroupMemoryBarrierWithGroupSync();
+
+    if (lane == 0u)
     {
-        GroupMemoryBarrierWithGroupSync();
-        if (lane < stride) solidHeights[lane] = max(solidHeights[lane], solidHeights[lane + stride]);
+        uint minSupport = (uint)max(1, _SolidStampMinSupport);
+        uint cumulative = 0u;
+        float result = 0.0;
+        [loop]
+        for (int b = (int)SolidStampHistogramBins - 1; b >= 0; b--)
+        {
+            cumulative += solidHeightHistogram[b];
+            if (cumulative >= minSupport)
+            {
+                result = (float)(b + 1) * SolidStampHistogramBinSize;
+                break;
+            }
+        }
+        _SolidStampHeight[0] = result;
     }
-    if (lane == 0) _SolidStampHeight[0] = solidHeights[0];
 }
 
 float StampCeiling(float3 position, float height)

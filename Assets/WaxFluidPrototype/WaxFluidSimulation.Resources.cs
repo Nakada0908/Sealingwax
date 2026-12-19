@@ -98,6 +98,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_GrooveWidth", GrooveWidth);
             solver.SetFloat("_GrooveDepth", GrooveDepth);
             solver.SetFloat("_SolidStampZoneDepth", SolidStampZoneDepth);
+            solver.SetInt("_SolidStampMinSupport", SolidStampMinSupport);
             solver.SetFloat("_StampThickness", StampThickness);
             solver.SetFloat("_HeadAdhesionRange", ParticleSpacing);
             solver.SetFloat("_SpoonRadius", SpoonRadius);
