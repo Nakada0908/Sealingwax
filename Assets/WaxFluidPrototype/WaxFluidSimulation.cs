@@ -360,7 +360,7 @@ namespace Sealingwax.Prototype
         internal float StirrerSideRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaSideRadius : StirrerRadius;
         internal float StirrerFlatRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaFlatRadius : StirrerRadius;
         internal float ActiveStirrerMaxRadius => Mathf.Max(StirrerSideRadius, StirrerFlatRadius);
-        internal bool SpoonWallAdhesionEnabled { get; private set; } = true;
+        internal bool SpoonWallAdhesionEnabled { get; private set; } = false;
         internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
