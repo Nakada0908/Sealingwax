@@ -64,7 +64,7 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && densityRenderer.PlacedSheetReadyToPress && (!pressed || fluid.CanLiftHead);
+            GUI.enabled = enabled && densityRenderer.PlacedSheetReadyToPress;
             if (DrawButton(pressed ? "Space ヘッドを上げる" : "Space ヘッドを押す")) TogglePress();
             GUI.enabled = enabled && pressed && fullPressAt >= 0f;
             if (DrawButton("下げたまま冷やす"))
@@ -76,7 +76,6 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
-            if (pressed && !fluid.CanLiftHead) DrawLabel("固化待ち（上昇不可）", wrappedLabelStyle);
             float threshold = DrawTuningSlider(releaseThresholdText.Get(fluid.HeadReleaseSolidFraction,
                 static v => $"離型に必要な全体固化率 {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
             fluid.SetHeadReleaseSolidFraction(Mathf.Round(threshold * 100f) / 100f);

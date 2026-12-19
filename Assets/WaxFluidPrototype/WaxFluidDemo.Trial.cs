@@ -93,7 +93,8 @@ namespace Sealingwax.Prototype
         private void TogglePress()
         {
             if (!pressed && !densityRenderer.PlacedSheetReadyToPress) return;
-            if (pressed && !CanAcceptLiftInput(fluid)) return;
+            // Item 130 (user decision 2026-12-19): lifting is never gated on
+            // solidification. Lifting early smears the seal, which is valid play.
             bool keepEmbossTiming = !pressed && densityRenderer.HasPlacedSheet && pressBeganAt < 0f;
             if (DoublePressActive)
             {
@@ -163,13 +164,6 @@ namespace Sealingwax.Prototype
             accumulator = 0f;
             showHead = true;
             if (!keepEmbossTiming) ResetMeasurements();
-        }
-
-        internal static bool CanAcceptLiftInput(WaxFluidSimulation fluid)
-        {
-            // Check the current GPU phase at the input event; the panel sample can lag behind.
-            fluid.ReadThermalSummary(measureHeadContact: true);
-            return fluid.CanLiftHead;
         }
 
         private void TogglePause()

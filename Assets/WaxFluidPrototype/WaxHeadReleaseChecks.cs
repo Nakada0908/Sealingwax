@@ -48,7 +48,7 @@ namespace Sealingwax.Prototype
                 + "固化部の位置と色、冷却時間、質量と色の保存、リセット、既存の回帰検証。");
         }
 
-        [MenuItem("シーリングワックス/検証/123 固化待ちの上昇ゲートと成形")]
+        [MenuItem("シーリングワックス/検証/123 固化前の上昇解禁と成形")]
         public static void RunLiftGate()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -66,16 +66,20 @@ namespace Sealingwax.Prototype
                 Prepare(fluid, points, new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits,
                     WaxParticleColor.RedUnits }, 80f);
                 fluid.Step(true, SweepHeight, 0f);
-                Require(!WaxFluidDemo.CanAcceptLiftInput(fluid), "[123] 未固化の粒子がヘッド下にあるのに上昇操作を受け付けました。");
+                // Item 130: CanLiftHead is informational only; lifting is not gated.
+                // The information itself must still be correct in both states.
+                fluid.ReadThermalSummary(measureHeadContact: true);
+                Require(!fluid.CanLiftHead, "[123] 未固化なのに固化表示（情報）が有効になっています。");
 
                 fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
-                // An unrelated warm particle outside the circular footprint must not delay lifting.
+                // An unrelated warm particle outside the circular footprint must not change the display.
                 fluid.ThermalState.SetData(new[] { new Vector4(80f, 1f, 0f, 0f) }, 0, 2, 1);
-                Require(WaxFluidDemo.CanAcceptLiftInput(fluid), "[123] ヘッド下が完全固化しても上昇操作を受け付けません。");
+                fluid.ReadThermalSummary(measureHeadContact: true);
+                Require(fluid.CanLiftHead, "[123] ヘッド下が完全固化しても固化表示（情報）が有効になりません。");
                 Require(fluid.HeadFootprintCount == 2 && fluid.HeadFootprintSolidCount == 2,
                     "[123] ヘッドの円形範囲と固化粒子数が一致しません。");
             }
-            Debug.Log("[123] 上昇ゲート PASS：未固化中は無効、ヘッド下の全粒子固化後は有効。既存 [95] 成形検証を開始します。");
+            Debug.Log("[123] 上昇解禁 PASS：上昇操作に固化ゲートは無く、固化表示（情報）は未固化で無効・完全固化で有効。既存 [95] 成形検証を開始します。");
             WaxPatternFormingChecks.Run();
         }
 

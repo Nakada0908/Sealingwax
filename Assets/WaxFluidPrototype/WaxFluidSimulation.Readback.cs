@@ -27,7 +27,8 @@ namespace Sealingwax.Prototype
         internal int HeadContactSolidCount { get; private set; }
         internal int HeadFootprintCount { get; private set; }
         internal int HeadFootprintSolidCount { get; private set; }
-        // The release guide may accept 98%; lifting requires every particle under the head to be solid.
+        // Informational only since item 130: every particle under the head is solid.
+        // Lifting itself is never gated on this (the release guide may accept 98%).
         internal bool CanLiftHead => Count > 0 && HasHeadContactSample
             && HeadFootprintSolidCount == HeadFootprintCount;
         internal float? HeadContactSolidFraction => HasHeadContactSample && HeadContactCount > 0
