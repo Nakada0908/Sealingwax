@@ -54,8 +54,8 @@ namespace Sealingwax.Prototype
         [SerializeField] private Shader particleShader = null;
         [SerializeField] private Shader litShader = null;
 
-        [Header("粒子間隔（実験用・暫定、起動時に適用）")]
-        [SerializeField] private WaxParticleResolution particleResolution = WaxParticleResolution.Standard;
+        [Header("粒子間隔（起動時に適用）")]
+        [SerializeField] private WaxParticleResolution particleResolution = WaxParticleResolution.Fine;
 
         [Header("09-1 ラメ")]
         [SerializeField] private WaxGlitterBlend runnyGlitter;

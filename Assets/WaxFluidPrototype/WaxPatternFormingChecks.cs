@@ -100,7 +100,7 @@ namespace Sealingwax.Prototype
 
                 int? reducedCount = null;
                 (bool displayed, float continuity, float p95) enough = default;
-                (bool rejected, float continuity) shortage = default;
+                (bool partial, float continuity, int filled, int full, int total) shortage = default;
                 var summaries = new List<string>();
                 foreach (bool sufficient in new[] { true, false })
                 {
@@ -255,7 +255,10 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        shortage = (!result.Value.Formed && result.Value.Shortfall > 0f && fluid.FormedStamp == null, continuity);
+                        var fill = MeasureLocalFill(fluid.FormedStamp?.LocalFill, head.Heightfield);
+                        shortage = (!result.Value.Formed && result.Value.Shortfall > 0f
+                            && fluid.FormedStamp != null && fill.filled > 0 && fill.full < fill.total,
+                            continuity, fill.filled, fill.full, fill.total);
                     }
                 }
                 var localFill = new List<string>();
@@ -314,10 +317,30 @@ namespace Sealingwax.Prototype
                 Require(float.IsFinite(centralNegativeXDepth) && float.IsFinite(shiftedNegativeXDepth)
                     && centralNegativeXDepth - shiftedNegativeXDepth >= 0.10f,
                     $"[{Tag}] 局所充填の成形深さ差が 0.10 mm 未満です（欠測は深さ0換算）。中央={centralNegativeXDepth:F3} mm ずらし={shiftedNegativeXDepth:F3} mm");
+                // No-contact check: when no wax contacts the forming disk, local fill is all zero
+                // and no formed stamp is created.
+                fluid.Reset(lowAmount: true, usePresetAmount: true, presetParticleLimit: 1);
+                fluid.SetAllParticleTemperaturesForDebug(InitialTemperature);
+                var far = new Vector4[fluid.Count];
+                fluid.Positions.GetData(far, 0, 0, far.Length);
+                for (int i = 0; i < far.Length; i++)
+                {
+                    far[i].x = WaxFluidSimulation.StampRadius + 5f;
+                    far[i].z = 0f;
+                }
+                fluid.Positions.SetData(far, 0, 0, far.Length);
+                fluid.Step(true, Gap, 0f);
+                fluid.EvaluateProductForming(Gap);
+                bool noContactEmpty = fluid.PatternFormingResult.HasValue
+                    && fluid.PatternFormingResult.Value.Supply == 0f
+                    && fluid.FormedStamp == null;
+
                 Require(enough.displayed, $"[{Tag}] 十分な蝋で形成した形状が離型後に表示されません。");
                 Require(enough.continuity >= 0.95f && enough.p95 <= 0.10f, $"[{Tag}] 十分試行の転写が目安を下回りました。");
-                Require(shortage.rejected, $"[{Tag}] 蝋が不足した場合は成形しません。");
+                Require(shortage.partial, FormattableString.Invariant(
+                    $"[{Tag}] 不足試行で部分充填のスタンプが形成されません（充填={shortage.filled}/{shortage.total}, 満充填={shortage.full}/{shortage.total}）。"));
                 Require(shortage.continuity < enough.continuity, $"[{Tag}] 不足試行で転写の差を検出できません。");
+                Require(noContactEmpty, $"[{Tag}] 無接触試行で充填 0（スタンプなし）になりません。");
                 Debug.Log($"[{Tag}] PASS 雪の結晶（製品）の確実な転写と蝋不足");
                 Debug.Log($"[{Tag} まとめ] PASS\n{string.Join("\n", summaries)}");
             }
@@ -475,6 +498,28 @@ namespace Sealingwax.Prototype
                     $"  セクター{sector} ({sector * 45}°±22.5°): 蝋量={particleCounts[sector] * particleVolume:F2} mm³ 粒子={particleCounts[sector]} 成形深さ平均={average} mm 欠測0換算平均={coverageAverage} mm 最大={maximum} mm 深さ標本={samples[sector]} 欠測={missing[sector]}"));
             }
             return (report.ToString(), meanDepthCoverage, waxVolume);
+        }
+
+        private static (int filled, int full, int total) MeasureLocalFill(Texture2D localFill, Texture2D heightfield)
+        {
+            if (localFill == null || heightfield == null) return (0, 0, 0);
+            var fillPixels = localFill.GetPixelData<ushort>(0);
+            var targetPixels = heightfield.GetPixelData<ushort>(0);
+            float radiusSquared = WaxStampHeightfield.FormingRadius * WaxStampHeightfield.FormingRadius;
+            int filled = 0, full = 0, total = 0;
+            for (int z = 0; z < WaxStampHeightfield.Size; z++)
+            for (int x = 0; x < WaxStampHeightfield.Size; x++)
+            {
+                if (WaxStampHeightfield.TexelCenter(x, z).sqrMagnitude >= radiusSquared) continue;
+                int index = z * WaxStampHeightfield.Size + x;
+                ushort target = targetPixels[index];
+                if (target * WaxStampHeightfield.DepthUnit < 0.05f) continue;
+                total++;
+                ushort fill = fillPixels[index];
+                if (fill > 0) filled++;
+                if (fill >= target) full++;
+            }
+            return (filled, full, total);
         }
 
         private static int LocalSector(Vector2 point)

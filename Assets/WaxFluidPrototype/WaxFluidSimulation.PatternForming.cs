@@ -180,11 +180,16 @@ namespace Sealingwax.Prototype
             var result = new WaxPatternFormingResult(volume - credit, liquid * ParticleVolume, credit);
             PatternFormingResult = result;
             PatternFormingOutcome = result.Formed ? WaxPatternFormingOutcome.Formed : WaxPatternFormingOutcome.InsufficientWax;
-            if (result.Formed)
+            var fillPixels = new ushort[size * size];
+            bool hasFill = false;
+            for (int i = 0; i < fillPixels.Length; i++)
             {
-                var fillPixels = new ushort[size * size];
-                for (int i = 0; i < fillPixels.Length; i++)
-                    fillPixels[i] = (ushort)Mathf.RoundToInt(Mathf.Clamp01(localHeight[i] / WaxStampHeightfield.DepthRange) * ushort.MaxValue);
+                ushort fill = (ushort)Mathf.RoundToInt(Mathf.Clamp01(localHeight[i] / WaxStampHeightfield.DepthRange) * ushort.MaxValue);
+                fillPixels[i] = fill;
+                if (fill != 0) hasFill = true;
+            }
+            if (hasFill)
+            {
                 formedStamp = new WaxFormedStamp(texture,
                     WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset);
             }

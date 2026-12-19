@@ -112,8 +112,8 @@ namespace Sealingwax.Prototype
         internal float RimHeightSmoothingStrength { get; set; } = LoadRimHeightSmoothingStrength();
         internal float FormedEdgeSmoothingStrength { get; set; } = LoadFormedEdgeSmoothingStrength();
         internal WaxRaymarchDebugDisplayMode DebugDisplayMode { get; set; } = WaxRaymarchDebugDisplayMode.Normal;
-        // Item 128 experiment toggle: when false, the formed-stamp overlay is not
-        // applied to the display, so the pattern is only what the particles hold.
+        // Item 135+: A/B comparison toggle for physics-driven forming display.
+        // When false, the formed stamp is not passed to display, showing only what particles hold.
         internal bool FormingOverlayEnabled { get; set; } = true;
         internal bool DebugLightOverride { get; set; }
         internal float DebugLightAzimuthDegrees { get; set; } = DefaultDebugLightAzimuthDegrees;
