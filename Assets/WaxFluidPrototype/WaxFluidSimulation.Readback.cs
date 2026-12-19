@@ -25,6 +25,11 @@ namespace Sealingwax.Prototype
             && headContactPose.HasValue && headContactPose == CurrentHeadContactPose;
         internal int HeadContactCount { get; private set; }
         internal int HeadContactSolidCount { get; private set; }
+        internal int HeadFootprintCount { get; private set; }
+        internal int HeadFootprintSolidCount { get; private set; }
+        // The release guide may accept 98%; lifting requires every particle under the head to be solid.
+        internal bool CanLiftHead => Count > 0 && HasHeadContactSample
+            && HeadFootprintSolidCount == HeadFootprintCount;
         internal float? HeadContactSolidFraction => HasHeadContactSample && HeadContactCount > 0
             ? HeadContactSolidCount / (float)HeadContactCount : null;
 
@@ -137,8 +142,17 @@ namespace Sealingwax.Prototype
             headContactPose = pose;
             headContactVersion = stateVersion;
             HeadContactCount = HeadContactSolidCount = 0;
+            HeadFootprintCount = HeadFootprintSolidCount = 0;
             for (int i = 0; i < count; i++)
             {
+                float x = headContactPositions[i].x - pose.offset;
+                if (x * x + headContactPositions[i].z * headContactPositions[i].z
+                    < StampRadius * StampRadius)
+                {
+                    HeadFootprintCount++;
+                    if (thermalReadback[i].z > 0.5f
+                        && thermalReadback[i].x <= SolidificationTemperature) HeadFootprintSolidCount++;
+                }
                 if (!IsInHeadContactLayer(headContactPositions[i], pose.height, pose.slope, pose.offset, pose.width))
                     continue;
                 HeadContactCount++;

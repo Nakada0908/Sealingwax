@@ -48,6 +48,37 @@ namespace Sealingwax.Prototype
                 + "固化部の位置と色、冷却時間、質量と色の保存、リセット、既存の回帰検証。");
         }
 
+        [MenuItem("シーリングワックス/検証/123 固化待ちの上昇ゲートと成形")]
+        public static void RunLiftGate()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using (var fluid = new WaxFluidSimulation())
+            {
+                fluid.Initialize(shader);
+                var points = new[]
+                {
+                    new Vector4(0f, WaxFluidSimulation.ParticleRadius, 0f, 1f),
+                    new Vector4(3f, WaxFluidSimulation.ParticleRadius, 0f, 1f),
+                    new Vector4(20f, WaxFluidSimulation.ParticleRadius, 0f, 1f)
+                };
+                Prepare(fluid, points, new[] { WaxParticleColor.RedUnits, WaxParticleColor.GoldUnits,
+                    WaxParticleColor.RedUnits }, 80f);
+                fluid.Step(true, SweepHeight, 0f);
+                Require(!WaxFluidDemo.CanAcceptLiftInput(fluid), "[123] 未固化の粒子がヘッド下にあるのに上昇操作を受け付けました。");
+
+                fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
+                // An unrelated warm particle outside the circular footprint must not delay lifting.
+                fluid.ThermalState.SetData(new[] { new Vector4(80f, 1f, 0f, 0f) }, 0, 2, 1);
+                Require(WaxFluidDemo.CanAcceptLiftInput(fluid), "[123] ヘッド下が完全固化しても上昇操作を受け付けません。");
+                Require(fluid.HeadFootprintCount == 2 && fluid.HeadFootprintSolidCount == 2,
+                    "[123] ヘッドの円形範囲と固化粒子数が一致しません。");
+            }
+            Debug.Log("[123] 上昇ゲート PASS：未固化中は無効、ヘッド下の全粒子固化後は有効。既存 [95] 成形検証を開始します。");
+            WaxPatternFormingChecks.Run();
+        }
+
         private static void CheckLiquidContact(WaxFluidSimulation fluid, float speed, float degrees, float offset)
         {
             float tilt = degrees * Mathf.Deg2Rad;
