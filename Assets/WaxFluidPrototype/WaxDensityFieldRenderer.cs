@@ -7,6 +7,15 @@ using UnityEngine.Rendering.Universal;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxRaymarchDebugDisplayMode
+    {
+        Normal = 0,
+        HitMask = 1,
+        HitDepth = 2,
+        GeometryNormal = 3,
+        LightingNormal = 4,
+    }
+
     internal sealed partial class WaxDensityFieldRenderer : IDisposable
     {
         internal const float MinThreshold = 0.2f;
@@ -39,6 +48,9 @@ namespace Sealingwax.Prototype
         internal const float MaxRimHeightSmoothingStrength = 1.5f;
         internal const float DefaultFormedEdgeSmoothingStrength = 1.00f;
         internal const float MaxFormedEdgeSmoothingStrength = 1.5f;
+        // Matches WaxDensityRaymarch.shader's default key light (-0.84, 0.44, -0.31).
+        internal const float DefaultDebugLightAzimuthDegrees = 200.3f;
+        internal const float DefaultDebugLightElevationDegrees = 26.2f;
 
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private const string OutlineSmoothingStrengthKey = "WaxOutlineSmoothingStrength";
@@ -99,6 +111,10 @@ namespace Sealingwax.Prototype
         internal float? RimHeightSmoothingOverride { get; set; }
         internal float RimHeightSmoothingStrength { get; set; } = LoadRimHeightSmoothingStrength();
         internal float FormedEdgeSmoothingStrength { get; set; } = LoadFormedEdgeSmoothingStrength();
+        internal WaxRaymarchDebugDisplayMode DebugDisplayMode { get; set; } = WaxRaymarchDebugDisplayMode.Normal;
+        internal bool DebugLightOverride { get; set; }
+        internal float DebugLightAzimuthDegrees { get; set; } = DefaultDebugLightAzimuthDegrees;
+        internal float DebugLightElevationDegrees { get; set; } = DefaultDebugLightElevationDegrees;
         internal bool PressedRimPolishActive => PressedRimPolishWeight > 0f;
         internal float PressedRimPolishWeight => UsePressedRimPolish && pressedSurfaceActive && cutParticleCount == 0
             && UseRimRounding && RimStrength > 0f && UseEdgePreservingBlur && EdgePreservationStrength > 0f
@@ -315,6 +331,15 @@ namespace Sealingwax.Prototype
             pass.RimHeightSmoothing = showingCutParticles ? 0f : Mathf.Clamp01(RimHeightSmoothingOverride ?? pass.PressedRimPolish)
                 * Mathf.Clamp(RimHeightSmoothingStrength, 0f, MaxRimHeightSmoothingStrength);
             pass.SetFormedEdgeSmoothing(FormedEdgeSmoothingStrength);
+            Vector4 debugLightDir = Vector4.zero;
+            if (DebugLightOverride)
+            {
+                float azim = DebugLightAzimuthDegrees * Mathf.Deg2Rad;
+                float elev = Mathf.Clamp(DebugLightElevationDegrees, 1f, 89f) * Mathf.Deg2Rad;
+                float cosElev = Mathf.Cos(elev);
+                debugLightDir = new Vector4(cosElev * Mathf.Cos(azim), Mathf.Sin(elev), cosElev * Mathf.Sin(azim), 1f);
+            }
+            pass.SetDebugDisplay((int)DebugDisplayMode, debugLightDir);
             // The 09-9 override runs without a pressed plane, but still has the fixture's groove.
             pass.RimHeightGrooveHalfWidth = pressedSurfaceActive ? pressedSurface.w
                 : fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * fluid.GrooveWidth;

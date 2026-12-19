@@ -50,6 +50,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _PenRimWidth; // mm inside the footprint edge.
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), unused, bonded flag.
         float4 _ThinSheetColor; // Linear RGB of the thin sheet palette color.
+        float _DebugDisplayMode; // 0=normal, 1=hit mask, 2=hit depth, 3=geometry normal, 4=lighting normal.
+        float4 _DebugLightDir; // xyz=normalized override light direction, w>0.5 enables override.
 
         struct RayVaryings
         {
@@ -316,7 +318,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 min(farLimit, min(leave.x, min(leave.y, leave.z))));
         }
 
-        half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth)
+        half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth, bool allowDebug)
         {
             float4 grid = _WaxGrid[0];
             float4 composition = _WaxGrid[2]; // meanRGB, contrast.
@@ -460,7 +462,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 lightingNormal = sheetDepth > 0.0 ? shadingNormal : WaxLightingNormal(worldHit, shadingNormal, grid.w);
 
             // Match the existing composite's raking light and studio reflections.
-            const float3 light = normalize(float3(-0.84, 0.44, -0.31));
+            const float3 defaultLight = normalize(float3(-0.84, 0.44, -0.31));
+            float3 light = allowDebug && _DebugLightDir.w > 0.5 ? normalize(_DebugLightDir.xyz) : defaultLight;
             const float3 fill = normalize(float3(0.44, 0.82, 0.36));
             float diffuse = saturate(dot(lightingNormal, light));
             float3 reflected = reflect(-view, lightingNormal);
@@ -522,6 +525,25 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #if UNITY_REVERSED_Z
                 deviceDepth = 1.0 - deviceDepth;
             #endif
+            [branch]
+            if (allowDebug && _DebugDisplayMode > 0.5)
+            {
+                if (_DebugDisplayMode < 1.5)
+                    return half4(1.0, 1.0, 1.0, 1.0);
+                if (_DebugDisplayMode < 2.5)
+                {
+                    float3 boxExtent = 0.5 * size * grid.w;
+                    float3 boxCenter = grid.xyz + boxExtent;
+                    float centerDist = dot(boxCenter - input.originWS, direction);
+                    float halfSpan = dot(abs(direction), boxExtent);
+                    float depthNorm = saturate((surfaceDistance - (centerDist - halfSpan)) / max(1e-4, 2.0 * halfSpan));
+                    float depthGray = 1.0 - depthNorm;
+                    return half4(depthGray, depthGray, depthGray, 1.0);
+                }
+                if (_DebugDisplayMode < 3.5)
+                    return half4(saturate(normal * 0.5 + 0.5), 1.0);
+                return half4(saturate(lightingNormal * 0.5 + 0.5), 1.0);
+            }
             float3 glitter = 0.0;
             [branch]
             if (_GlitterBrightness > 0.0 && sheetDepth <= 0.0)
@@ -635,7 +657,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             half4 RayFragment(RayVaryings input, out float depth : SV_Depth) : SV_Target
             {
                 float eyeDepth;
-                return Raymarch(input, eyeDepth, depth);
+                return Raymarch(input, eyeDepth, depth, true);
             }
             ENDHLSL
         }
@@ -653,7 +675,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 out float2 captured : SV_Target1) : SV_Target0
             {
                 float eyeDepth;
-                half4 color = Raymarch(input, eyeDepth, depth);
+                half4 color = Raymarch(input, eyeDepth, depth, false);
                 captured = float2(eyeDepth, _WaxGrid[3].y);
                 return color;
             }

@@ -150,6 +150,8 @@ namespace Sealingwax.Prototype
                     static v => $"柄の縁の滑らかさ（仮） {v:F2}"), formedEdgeSmoothingStrength, 0f,
                     WaxDensityFieldRenderer.MaxFormedEdgeSmoothingStrength);
             }
+            GUILayout.Space(4f);
+            DrawRaymarchDebugDisplayControls();
 
             if (threshold == densityRenderer.DensityThreshold && steps == densityRenderer.RaymarchSteps
                 && radius == densityRenderer.BlurRadius && strength == densityRenderer.BlurStrength

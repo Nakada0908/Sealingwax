@@ -172,6 +172,7 @@ namespace Sealingwax.Prototype
                         if (sufficient)
                             Debug.Log(WaxRimCrossSectionMeasurement.Missing("断面計測用の密度ボリュームが見つかりません。"));
                         Debug.Log(WaxRimGrainMeasurement.Missing(trial, fluid.Count, "密度ボリュームが見つかりません。"));
+                        Debug.Log(WaxRimMultiHeightMeasurement.Missing(trial, fluid.Count, "密度ボリュームが見つかりません。"));
                     }
                     else
                     {
@@ -196,6 +197,11 @@ namespace Sealingwax.Prototype
                         Debug.Log(readbackError
                             ? WaxRimGrainMeasurement.Missing(trial, fluid.Count, "密度ボリュームを読み取れません。")
                             : WaxRimGrainMeasurement.Measure(trial, fluid.Count, depth, size, ViewHalfHeight,
+                                volumeData, volume.width, volume.height, volume.volumeDepth,
+                                density.CapturedGridData, density.DensityThreshold));
+                        Debug.Log(readbackError
+                            ? WaxRimMultiHeightMeasurement.Missing(trial, fluid.Count, "密度ボリュームを読み取れません。")
+                            : WaxRimMultiHeightMeasurement.Measure(trial, fluid.Count, depth, size, ViewHalfHeight,
                                 volumeData, volume.width, volume.height, volume.volumeDepth,
                                 density.CapturedGridData, density.DensityThreshold));
                     }
