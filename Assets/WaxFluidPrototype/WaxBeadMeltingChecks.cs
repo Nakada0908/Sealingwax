@@ -214,6 +214,202 @@ namespace Sealingwax.Prototype
                     * WaxFluidSimulation.SpoonCurvature * x * x);
             return new Vector4(x, y, 0f, 0f);
         }
+
+        [MenuItem("シーリングワックス/検証/B-8 投入位置の確認")]
+        public static void RunDropPositionCheck()
+        {
+            Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応の実行環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(lit != null, "スプーンのシェーダーが見つかりません。");
+
+            CheckDropOriginModel();
+
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            using var stage = new WaxMeltingStage(null, lit, fluid);
+            var beads = new WaxBeadMelting(fluid.PortionsPerBead);
+            Func<int, int, int, bool> emit = (bead, first, count) =>
+                stage.Emit(bead, first, count, beads.Temperature, beads);
+
+            int[] recipe =
+            {
+                WaxParticleColor.RedIndex,
+                WaxParticleColor.RedIndex,
+                WaxParticleColor.GoldIndex,
+                WaxParticleColor.GoldIndex,
+                WaxParticleColor.GoldIndex
+            };
+            Vector2?[] originsA =
+            {
+                WaxMeltingStage.ApplyDropJitter(new Vector2(-10f, 0f), 0),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(-10f, 0f), 1),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(10f, 0f), 2),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(10f, 0f), 3),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(10f, 0f), 4)
+            };
+            Vector2?[] originsB =
+            {
+                WaxMeltingStage.ApplyDropJitter(new Vector2(10f, 0f), 0),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(10f, 0f), 1),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(-10f, 0f), 2),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(-10f, 0f), 3),
+                WaxMeltingStage.ApplyDropJitter(new Vector2(-10f, 0f), 4)
+            };
+
+            (Vector2 red, Vector2 gold) batchA = MeasurePoolColorCentroids(fluid, stage, beads, emit, recipe, originsA);
+            (Vector2 red, Vector2 gold) batchB = MeasurePoolColorCentroids(fluid, stage, beads, emit, recipe, originsB);
+
+            float redShift = Vector2.Distance(batchA.red, batchB.red);
+            float goldShift = Vector2.Distance(batchA.gold, batchB.gold);
+            float diffAX = batchA.gold.x - batchA.red.x;
+            float diffBX = batchB.gold.x - batchB.red.x;
+
+            Debug.Log(FormattableString.Invariant(
+                $"[B-8 確認] batch=A(赤左/金右) red=({batchA.red.x:F2},{batchA.red.y:F2})mm gold=({batchA.gold.x:F2},{batchA.gold.y:F2})mm goldMinusRedX={diffAX:F2}mm"));
+            Debug.Log(FormattableString.Invariant(
+                $"[B-8 確認] batch=B(赤右/金左) red=({batchB.red.x:F2},{batchB.red.y:F2})mm gold=({batchB.gold.x:F2},{batchB.gold.y:F2})mm goldMinusRedX={diffBX:F2}mm"));
+            Debug.Log(FormattableString.Invariant(
+                $"[B-8 確認] centroidShift red={redShift:F2}mm gold={goldShift:F2}mm"));
+
+            Require(redShift > 1f && goldShift > 1f, "ドロップ点を変えても溶解後の色別重心が十分に変化しません。");
+            Require(batchA.red.x < batchA.gold.x && batchB.red.x > batchB.gold.x,
+                "ドロップ点の左右反転に対して溶解後の色別重心の左右関係が反転していません。");
+
+            RunDropFlowCheck(fluid, stage, beads, emit, 1);
+            RunDropFlowCheck(fluid, stage, beads, emit, WaxBeadMelting.MaximumBeads);
+
+            Debug.Log("[B-8 確認] 投入位置の重心差と 1個／8個の投入→溶解→注ぎ→押印に合格しました。");
+        }
+
+        private static void CheckDropOriginModel()
+        {
+            var model = new WaxBeadMelting();
+            Require(model.AddBatch(), "既定バッチの投入に失敗しました。");
+            for (int i = 0; i < model.ActiveBeadCount; i++)
+                Require(!model.BeadEmissionOrigin(i).HasValue, "既定投入で放出原点の上書きが残っています。");
+            model.Reset();
+
+            int[] recipe = { WaxParticleColor.RedIndex, WaxParticleColor.GoldIndex };
+            Vector2?[] origins = { new Vector2(-10f, 2f), null };
+            Require(model.AddBatch(paletteIndices: recipe, emissionOrigins: origins), "上書き付きバッチの投入に失敗しました。");
+            Require(model.BeadEmissionOrigin(0).HasValue && !model.BeadEmissionOrigin(1).HasValue,
+                "ビーズごとの放出原点の上書き状態が一致しません。");
+            model.Reset();
+            Require(!model.BeadEmissionOrigin(0).HasValue, "リセット後に放出原点の上書きが残っています。");
+        }
+
+        private static (Vector2 red, Vector2 gold) MeasurePoolColorCentroids(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, WaxBeadMelting beads,
+            Func<int, int, int, bool> emit, int[] recipe, Vector2?[] origins)
+        {
+            fluid.ResetMelting();
+            stage.ResetTools();
+            beads.Reset();
+            Require(beads.AddBatch(paletteIndices: recipe, emissionOrigins: origins), "B-8 確認用のビーズを投入できません。");
+            beads.Heating = true;
+            for (int step = 0; step < 2400 && beads.SolidGrams > 0m; step++)
+            {
+                beads.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emit);
+                fluid.SetSpoonTemperature(beads.SpoonTemperature);
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            }
+            Require(beads.SolidGrams == 0m && fluid.Count == beads.BatchParticleCount,
+                "B-8 確認用のビーズが溶け切りませんでした。");
+            Require(fluid.ReadPouredCount() == 0, "水平なスプーンから流出しました。");
+            RequireTotals(fluid, beads.BatchParticleCount, beads.InputColorUnits, "B-8 溶解後の色保存");
+
+            Vector4[] positions = Positions(fluid);
+            var colors = new Vector3Int[fluid.Count];
+            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+
+            double redWeight = 0.0, redX = 0.0, redZ = 0.0;
+            double goldWeight = 0.0, goldX = 0.0, goldZ = 0.0;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                if (positions[i].w >= 0.5f) continue;
+                float rFrac = WaxParticleColor.ProjectRedGoldFraction(WaxParticleColor.ToColor(colors[i]));
+                float gFrac = 1f - rFrac;
+                redWeight += rFrac;
+                redX += positions[i].x * rFrac;
+                redZ += positions[i].z * rFrac;
+                goldWeight += gFrac;
+                goldX += positions[i].x * gFrac;
+                goldZ += positions[i].z * gFrac;
+            }
+            Require(redWeight > 0.0 && goldWeight > 0.0, "スプーン内プールに赤または金の粒子がありません。");
+            return (
+                new Vector2((float)(redX / redWeight), (float)(redZ / redWeight)),
+                new Vector2((float)(goldX / goldWeight), (float)(goldZ / goldWeight)));
+        }
+
+        private static void RunDropFlowCheck(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, WaxBeadMelting beads,
+            Func<int, int, int, bool> emit, int beadCount)
+        {
+            var recipe = new int[beadCount];
+            var origins = new Vector2?[beadCount];
+            for (int i = 0; i < beadCount; i++)
+            {
+                bool isRed = i % 2 == 0;
+                recipe[i] = isRed ? WaxParticleColor.RedIndex : WaxParticleColor.GoldIndex;
+                Vector2 target = beadCount == 1
+                    ? new Vector2(-6f, 4f)
+                    : isRed ? new Vector2(-8f, 0f) : new Vector2(8f, 0f);
+                origins[i] = WaxMeltingStage.ApplyDropJitter(target, i);
+            }
+
+            fluid.ResetMelting();
+            stage.ResetTools();
+            beads.Reset();
+            Require(beads.AddBatch(paletteIndices: recipe, emissionOrigins: origins),
+                FormattableString.Invariant($"{beadCount}個のビーズを投入できません。"));
+            beads.Heating = true;
+            for (int step = 0; step < 3600 && beads.SolidGrams > 0m; step++)
+            {
+                beads.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emit);
+                fluid.SetSpoonTemperature(beads.SpoonTemperature);
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            }
+            Require(beads.SolidGrams == 0m && fluid.Count == beads.BatchParticleCount,
+                FormattableString.Invariant($"{beadCount}個のビーズが溶け切りませんでした。"));
+
+            fluid.SetSpoonPose(75f, 0f);
+            int pouredCount = 0;
+            for (int step = 0; step < 240; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step >= 120 && step % 30 == 0)
+                {
+                    pouredCount = fluid.ReadPouredCount();
+                    if (pouredCount > 0 && step >= 180) break;
+                }
+            }
+            pouredCount = fluid.ReadPouredCount();
+            Require(pouredCount > 0 && pouredCount <= beads.BatchParticleCount,
+                FormattableString.Invariant($"{beadCount}個の注ぎで粒子が流出しませんでした。"));
+            Require(fluid.CapturePouredWax(),
+                FormattableString.Invariant($"{beadCount}個の注いだ蝋を保存できません。"));
+
+            fluid.Reset();
+            Require(fluid.HasPouredInitialState && fluid.Count == pouredCount,
+                FormattableString.Invariant($"{beadCount}個の押印引き継ぎで粒子数が一致しません。"));
+
+            float height = WaxFluidDemo.RaisedStampHeight;
+            const float targetGap = WaxFluidSimulation.RimPressGap;
+            for (int step = 0; step < 480 && height > targetGap; step++)
+            {
+                float speed = WaxFluidDemo.PressApproachSpeed(height, targetGap, WaxFluidDemo.DefaultPressSpeed);
+                float candidate = Mathf.MoveTowards(height, targetGap, speed * WaxFluidSimulation.StepSeconds);
+                height = fluid.Step(true, candidate, 0f);
+            }
+            Require(fluid.Count == pouredCount,
+                FormattableString.Invariant($"{beadCount}個の押印後に粒子数が変化しました。"));
+
+            Debug.Log(FormattableString.Invariant(
+                $"[B-8 確認] flow beads={beadCount} emitted={beads.BatchParticleCount} poured={pouredCount} pressedHeight={height:F2}mm status=PASS"));
+        }
     }
 }
 #endif

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 
@@ -31,7 +32,9 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> glitterTransmissionDepthText = new();
         private readonly PanelText<float> glitterAuroraShiftText = new();
         private readonly PanelText<string> thinSheetStockText = new();
+        private readonly PanelText<(bool custom, float x, float z, bool selecting)> dropPositionText = new();
         private readonly int[] selectedBeadCounts = DefaultBeadCounts();
+        private readonly List<(int palette, Vector2? origin)> selectedBeads = DefaultSelectedBeads();
         private readonly PanelText<(decimal residue, decimal mixed)> mixedStockText = new();
         private readonly PanelText<decimal> sealMeltActionText = new();
         private readonly PanelText<decimal> sealMeltResultText = new();
@@ -55,6 +58,36 @@ namespace Sealingwax.Prototype
             var counts = new int[WaxParticleColor.PaletteCount];
             foreach (int palette in WaxParticleColor.DefaultBeadPaletteIndices) counts[palette]++;
             return counts;
+        }
+
+        private static List<(int palette, Vector2? origin)> DefaultSelectedBeads()
+        {
+            var list = new List<(int palette, Vector2? origin)>(WaxBeadMelting.MaximumBeads);
+            foreach (int palette in WaxParticleColor.DefaultBeadPaletteIndices)
+                list.Add((palette, null));
+            return list;
+        }
+
+        private void AddSelectedBead(int palette)
+        {
+            if (SelectedBeadTotal >= WaxBeadMelting.MaximumBeads) return;
+            selectedBeadCounts[palette]++;
+            Vector2? origin = dropPointXZ is Vector2 target
+                ? WaxMeltingStage.ApplyDropJitter(target, dropJitterSequence++)
+                : (Vector2?)null;
+            selectedBeads.Add((palette, origin));
+        }
+
+        private void RemoveSelectedBead(int palette)
+        {
+            if (selectedBeadCounts[palette] <= 0) return;
+            selectedBeadCounts[palette]--;
+            for (int i = selectedBeads.Count - 1; i >= 0; i--)
+            {
+                if (selectedBeads[i].palette != palette) continue;
+                selectedBeads.RemoveAt(i);
+                return;
+            }
         }
 
         private static double RoundDisplayTime(float time) => System.Math.Round(time, 1);
@@ -187,6 +220,7 @@ namespace Sealingwax.Prototype
                 DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
             }
             GUI.enabled = previousEnabled && !beadMelting.HasBatch;
+            DrawDropPositionControls();
             DrawBeadCountControls();
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
             GUILayout.BeginHorizontal();
@@ -270,6 +304,26 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
         }
 
+        private void DrawDropPositionControls()
+        {
+            bool custom = dropPointXZ.HasValue;
+            float x = dropPointXZ.HasValue ? dropPointXZ.Value.x : 0f;
+            float z = dropPointXZ.HasValue ? dropPointXZ.Value.y : 0f;
+            DrawLabel(dropPositionText.Get((custom, x, z, selectingDropPosition), static v =>
+                (v.custom ? $"投入位置：X {v.x:F1}mm / Z {v.z:F1}mm" : "投入位置：中央（既定）")
+                + (v.selecting ? "［スプーン上をクリック］" : "")), wrappedLabelStyle);
+            GUILayout.BeginHorizontal();
+            if (DrawButton(selectingDropPosition ? "スプーン上をクリック（解除）" : "投入位置を指定"))
+                selectingDropPosition = !selectingDropPosition;
+            if (DrawButton("投入位置を中央に戻す"))
+            {
+                dropPointXZ = null;
+                selectingDropPosition = false;
+                UpdateTrialPresentation();
+            }
+            GUILayout.EndHorizontal();
+        }
+
         private void DrawBeadCountControls()
         {
             DrawLabel($"色ごとの粒数　合計 {SelectedBeadTotal}/{WaxBeadMelting.MaximumBeads}粒");
@@ -280,9 +334,9 @@ namespace Sealingwax.Prototype
                 DrawLabel($"{WaxParticleColor.PaletteName(palette)}　{selectedBeadCounts[palette]}粒",
                     useValueWidth: true, index: palette);
                 GUI.enabled = enabled && selectedBeadCounts[palette] > 0;
-                if (DrawButton("－")) selectedBeadCounts[palette]--;
+                if (DrawButton("－")) RemoveSelectedBead(palette);
                 GUI.enabled = enabled && SelectedBeadTotal < WaxBeadMelting.MaximumBeads;
-                if (DrawButton("＋")) selectedBeadCounts[palette]++;
+                if (DrawButton("＋")) AddSelectedBead(palette);
                 GUI.enabled = enabled;
                 GUILayout.EndHorizontal();
             }
@@ -468,11 +522,19 @@ namespace Sealingwax.Prototype
                 WaxKind.Sunflower or WaxKind.GlueGun or WaxKind.Transparent => default,
                 _ => throw new System.ArgumentOutOfRangeException(nameof(fluid.Kind))
             };
-            bool prepared = useMixedStock
-                ? thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams)
-                : beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams,
-                    paletteIndices: ExpandSelectedBeads());
+            bool prepared;
+            if (useMixedStock)
+            {
+                prepared = thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams);
+            }
+            else
+            {
+                ExpandSelectedBeads(out int[] paletteIndices, out Vector2?[] emissionOrigins);
+                prepared = beadMelting.AddBatch(blend, addedGlitterKind, addedGlitterGrams,
+                    paletteIndices: paletteIndices, emissionOrigins: emissionOrigins);
+            }
             if (!prepared) return false;
+            selectingDropPosition = false;
             meltingStage.BeginBeadDrop(beadMelting);
             escapePit = WaxEscapePit.Prepare(unchecked(++pitBatchSeed), escapePitChance);
             pouredPit = default;
@@ -485,14 +547,24 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        private int[] ExpandSelectedBeads()
+        private void ExpandSelectedBeads(out int[] paletteIndices, out Vector2?[] emissionOrigins)
         {
-            var paletteIndices = new int[SelectedBeadTotal];
-            int bead = 0;
-            for (int palette = 0; palette < selectedBeadCounts.Length; palette++)
-                for (int count = 0; count < selectedBeadCounts[palette]; count++)
-                    paletteIndices[bead++] = palette;
-            return paletteIndices;
+            int count = selectedBeads.Count;
+            paletteIndices = new int[count];
+            bool hasCustomOrigin = false;
+            for (int i = 0; i < count; i++)
+            {
+                paletteIndices[i] = selectedBeads[i].palette;
+                if (selectedBeads[i].origin.HasValue) hasCustomOrigin = true;
+            }
+            if (!hasCustomOrigin)
+            {
+                emissionOrigins = null;
+                return;
+            }
+            emissionOrigins = new Vector2?[count];
+            for (int i = 0; i < count; i++)
+                emissionOrigins[i] = selectedBeads[i].origin;
         }
 
         private void DrawWaxKindButton(WaxKind kind, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)

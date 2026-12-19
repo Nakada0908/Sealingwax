@@ -37,6 +37,7 @@ namespace Sealingwax.Prototype
         private readonly float[] meltCredit = new float[MaximumBeads];
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[MaximumBeads];
         private readonly int[] beadPaletteIndices = new int[MaximumBeads];
+        private readonly Vector2?[] beadEmissionOrigins = new Vector2?[MaximumBeads];
         internal int ActiveBeadCount { get; private set; } = BeadsPerBatch;
         private Vector3Int builtInGlitterPerBead;
 
@@ -76,13 +77,15 @@ namespace Sealingwax.Prototype
 
         internal int RemainingParticles(int bead) => remaining[bead];
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
+        internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
         internal void SetBeadPaletteIndex(int bead, int paletteIndex)
             => beadPaletteIndices[bead] = WaxParticleColor.ClampPaletteIndex(paletteIndex);
         internal Vector3Int ColorUnitsForBead(int bead)
             => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
-            float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null)
+            float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null,
+            Vector2?[] emissionOrigins = null)
         {
             if (HasBatch)
             {
@@ -98,6 +101,16 @@ namespace Sealingwax.Prototype
             else
             {
                 ActiveBeadCount = BeadsPerBatch;
+            }
+            Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
+            if (emissionOrigins != null)
+            {
+                int count = Math.Min(ActiveBeadCount, emissionOrigins.Length);
+                for (int i = 0; i < count; i++)
+                {
+                    if (emissionOrigins[i] is Vector2 origin)
+                        beadEmissionOrigins[i] = WaxMeltingStage.ClampDropPoint(origin);
+                }
             }
             HasBatch = true;
             MixedColorUnits = mixedColorUnits;
@@ -130,6 +143,7 @@ namespace Sealingwax.Prototype
             Array.Clear(remaining, 0, remaining.Length);
             Array.Clear(meltCredit, 0, meltCredit.Length);
             Array.Clear(addedGlitterByBead, 0, addedGlitterByBead.Length);
+            Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             builtInGlitterPerBead = Vector3Int.zero;
         }
 

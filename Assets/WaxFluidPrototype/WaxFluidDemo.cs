@@ -119,6 +119,9 @@ namespace Sealingwax.Prototype
         private bool manualStirring;
         private Vector2 manualStirTarget;
         private Vector3 manualStirVelocity;
+        private bool selectingDropPosition;
+        private Vector2? dropPointXZ;
+        private int dropJitterSequence;
         private float spoonTiltDegrees;
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;
