@@ -251,6 +251,7 @@ namespace Sealingwax.Prototype
         private ComputeBuffer solidStampHeight;
         private readonly float[] solidStampReadback = new float[1];
         private (float slope, float offset, float width, float height)? fixedPoolSurface;
+        internal bool LastStepUsedFixedPoolSurface { get; private set; }
         private Vector3Int[] colorReadback;
         private AsyncGPUReadbackRequest colorReadbackRequest;
         private bool colorReadbackPending;
@@ -639,10 +640,14 @@ namespace Sealingwax.Prototype
             bool active = stampActive && !spoonActive;
             float slope = Mathf.Tan(stampTiltRadians);
             InvalidateFormedPose(slope, stampOffset);
+            LastStepUsedFixedPoolSurface = false;
             if (fixedPoolSurface is { } surface && active)
             {
                 if (surface.slope == slope && surface.offset == stampOffset && surface.width == GrooveWidth)
+                {
                     stampHeight = Mathf.Max(stampHeight, surface.height);
+                    LastStepUsedFixedPoolSurface = true;
+                }
                 else
                     fixedPoolSurface = null;
             }

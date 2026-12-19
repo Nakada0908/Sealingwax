@@ -161,6 +161,7 @@ namespace Sealingwax.Prototype
         private float simulatedTime;
         private bool pressed;
         private bool blockedBySolid;
+        private bool headStopBreakdownLogged;
         private bool releasing;
         private bool patternFormingSummaryPending;
         private (float target, float reached)? patternFormingHeights;
@@ -381,10 +382,18 @@ namespace Sealingwax.Prototype
             if (pressed && patternFormingHeights is { } heights)
                 patternFormingHeights = (minimumStampHeight, Mathf.Min(heights.reached, stampHeight));
             bool stopped = pressed && stampHeight > candidate;
-            if (stopped && !blockedBySolid && frameWindow.Count > 0)
+            bool logStop = stopped && !blockedBySolid && frameWindow.Count > 0;
+            if (logStop)
                 Debug.Log($"[23 固化蝋でのヘッド停止] 高さ {stampHeight:F4}mm／停止前 {frameWindow.Count}フレーム "
                     + $"p95 {frameWindow.Summarize().p95:F3}ms", this);
             blockedBySolid = stopped;
+            if (logStop && !headStopBreakdownLogged)
+            {
+                headStopBreakdownLogged = true;
+                WaxFluidSimulation.HeadStopBreakdown breakdown = fluid.CaptureHeadStopBreakdown(
+                    candidate, stampHeight, minimumStampHeight, stampTiltRadians, stampOffset, blockedBySolid);
+                Debug.Log(breakdown.FormatLine(), this);
+            }
             densityRenderer.ThinSheet?.AdvanceHeating(fluid);
             densityRenderer.SpoonFilmSheet?.AdvanceHeating(fluid);
             simulatedTime += WaxFluidSimulation.StepSeconds;

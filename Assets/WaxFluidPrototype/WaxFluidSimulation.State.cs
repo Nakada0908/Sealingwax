@@ -297,6 +297,7 @@ namespace Sealingwax.Prototype
         private void ResetPourCount()
         {
             fixedPoolSurface = null;
+            LastStepUsedFixedPoolSurface = false;
             ResetPatternForming();
             stateVersion++;
             solver.SetInt("_DebugHotParticleCount", 0);

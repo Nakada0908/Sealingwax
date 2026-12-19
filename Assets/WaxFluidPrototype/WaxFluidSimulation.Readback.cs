@@ -1,3 +1,4 @@
+using System.Globalization;
 using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
@@ -310,6 +311,156 @@ namespace Sealingwax.Prototype
             var sum = new WaxColorTotals(sumR, sumG, sumB);
             ColorErrorUnits = sum - ExpectedColorUnits;
             return sum;
+        }
+
+        // 項目136：ヘッド停止時の内訳スナップショット（計測専用・物理挙動やシェーダーは不変）。
+        internal readonly struct HeadStopBreakdown
+        {
+            internal readonly float CandidateHeight;
+            internal readonly float StampHeight;
+            internal readonly float PreviewLimit;
+            internal readonly bool BlockedBySolid;
+            internal readonly bool UsedFixedPoolSurface;
+            internal readonly float? MaxSolidTop;
+            internal readonly float? MaxSolidRadius;
+            internal readonly float? MaxAnyTop;
+            internal readonly int FootprintSolidCount;
+            internal readonly int FootprintLiquidCount;
+            internal readonly float? FootprintMeanTemperature;
+            internal readonly float? HeadContactSolidFraction;
+
+            internal HeadStopBreakdown(
+                float candidateHeight,
+                float stampHeight,
+                float previewLimit,
+                bool blockedBySolid,
+                bool usedFixedPoolSurface,
+                float? maxSolidTop,
+                float? maxSolidRadius,
+                float? maxAnyTop,
+                int footprintSolidCount,
+                int footprintLiquidCount,
+                float? footprintMeanTemperature,
+                float? headContactSolidFraction)
+            {
+                CandidateHeight = candidateHeight;
+                StampHeight = stampHeight;
+                PreviewLimit = previewLimit;
+                BlockedBySolid = blockedBySolid;
+                UsedFixedPoolSurface = usedFixedPoolSurface;
+                MaxSolidTop = maxSolidTop;
+                MaxSolidRadius = maxSolidRadius;
+                MaxAnyTop = maxAnyTop;
+                FootprintSolidCount = footprintSolidCount;
+                FootprintLiquidCount = footprintLiquidCount;
+                FootprintMeanTemperature = footprintMeanTemperature;
+                HeadContactSolidFraction = headContactSolidFraction;
+            }
+
+            internal string FormatLine(string prefix = "[136 ヘッド停止の内訳]")
+            {
+                string candidateText = CandidateHeight.ToString("F4", CultureInfo.InvariantCulture);
+                string stampHeightText = StampHeight.ToString("F4", CultureInfo.InvariantCulture);
+                string previewLimitText = PreviewLimit.ToString("F4", CultureInfo.InvariantCulture);
+                string maxSolidTopText = MaxSolidTop.HasValue
+                    ? MaxSolidTop.Value.ToString("F4", CultureInfo.InvariantCulture) + "mm"
+                    : "NA";
+                string maxSolidRadiusText = MaxSolidRadius.HasValue
+                    ? MaxSolidRadius.Value.ToString("F3", CultureInfo.InvariantCulture) + "mm"
+                    : "NA";
+                string maxAnyTopText = MaxAnyTop.HasValue
+                    ? MaxAnyTop.Value.ToString("F4", CultureInfo.InvariantCulture) + "mm"
+                    : "NA";
+                string meanTempText = FootprintMeanTemperature.HasValue
+                    ? FootprintMeanTemperature.Value.ToString("F2", CultureInfo.InvariantCulture) + "℃"
+                    : "NA";
+                string headContactSolidText = HeadContactSolidFraction.HasValue
+                    ? HeadContactSolidFraction.Value.ToString("F4", CultureInfo.InvariantCulture)
+                    : "NA";
+                return $"{prefix} candidate={candidateText}mm stampHeight={stampHeightText}mm "
+                    + $"previewLimit={previewLimitText}mm blockedBySolid={BlockedBySolid} "
+                    + $"fixedPoolSurface={UsedFixedPoolSurface} "
+                    + $"maxSolidTop={maxSolidTopText}(r={maxSolidRadiusText}) "
+                    + $"maxAnyTop={maxAnyTopText} "
+                    + $"footprintSolid={FootprintSolidCount} footprintLiquid={FootprintLiquidCount} "
+                    + $"footprintMeanTemp={meanTempText} "
+                    + $"headContactSolidFraction={headContactSolidText}";
+            }
+        }
+
+        internal HeadStopBreakdown CaptureHeadStopBreakdown(
+            float candidateHeight, float actualStampHeight, float minimumStampHeight,
+            float tiltRadians, float offset, bool blockedBySolid)
+        {
+            bool usedFixedPoolSurface = LastStepUsedFixedPoolSurface;
+            float previewLimit = PreviewStampHeight(minimumStampHeight, tiltRadians, offset);
+            ReadThermalSummary(measureHeadContact: true);
+
+            float? maxSolidTop = null;
+            float? maxSolidRadius = null;
+            float? maxAnyTop = null;
+            int footprintSolidCount = 0;
+            int footprintLiquidCount = 0;
+            double footprintTempSum = 0.0;
+
+            if (Count > 0)
+            {
+                if (!headContactPose.HasValue)
+                {
+                    headContactPositions ??= new Vector4[Capacity];
+                    using (ThermalReadbackWait.Auto()) Positions.GetData(headContactPositions, 0, 0, Count);
+                }
+
+                float radius = CollisionRadius;
+                float footprintLimit = StampRadius + radius;
+                float footprintLimitSq = footprintLimit * footprintLimit;
+                int startIndex = Mathf.Clamp(MountedPartCount, 0, Count);
+
+                for (int i = startIndex; i < Count; i++)
+                {
+                    Vector4 p = headContactPositions[i];
+                    float dx = p.x - offset;
+                    float dz = p.z;
+                    float rSq = dx * dx + dz * dz;
+                    if (rSq >= footprintLimitSq) continue;
+
+                    float top = p.y + radius;
+                    if (!maxAnyTop.HasValue || top > maxAnyTop.Value) maxAnyTop = top;
+
+                    Vector4 thermal = thermalReadback[i];
+                    footprintTempSum += thermal.x;
+                    if (thermal.z > 0.5f)
+                    {
+                        footprintSolidCount++;
+                        if (!maxSolidTop.HasValue || top > maxSolidTop.Value)
+                        {
+                            maxSolidTop = top;
+                            maxSolidRadius = Mathf.Sqrt(rSq);
+                        }
+                    }
+                    else
+                    {
+                        footprintLiquidCount++;
+                    }
+                }
+            }
+
+            int footprintTotal = footprintSolidCount + footprintLiquidCount;
+            float? footprintMeanTemp = footprintTotal > 0 ? (float)(footprintTempSum / footprintTotal) : (float?)null;
+
+            return new HeadStopBreakdown(
+                candidateHeight,
+                actualStampHeight,
+                previewLimit,
+                blockedBySolid,
+                usedFixedPoolSurface,
+                maxSolidTop,
+                maxSolidRadius,
+                maxAnyTop,
+                footprintSolidCount,
+                footprintLiquidCount,
+                footprintMeanTemp,
+                HeadContactSolidFraction);
         }
     }
 }
