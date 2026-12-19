@@ -228,7 +228,19 @@ namespace Sealingwax.Prototype
         internal float RimHeaterElapsedSeconds { get; private set; }
         internal float EffectiveBubbleStirringRate { get; private set; }
         internal float EffectiveBubblePouringRate { get; private set; }
-        internal ComputeBuffer Bubbles { get; private set; }
+        private ComputeBuffer bubblesBuffer;
+        private bool bubblesMayExist;
+        internal ComputeBuffer ReadOnlyBubbles => bubblesBuffer;
+        internal bool MayHaveBubbles => bubblesMayExist;
+        // 検証コードが Bubbles.SetData 等で直接書き込む可能性があるため、外部参照時に存在可能フラグを立てる。
+        internal ComputeBuffer Bubbles
+        {
+            get
+            {
+                bubblesMayExist = true;
+                return bubblesBuffer;
+            }
+        }
         internal readonly WaxBubble[] BubbleSamples = new WaxBubble[BubbleCapacity];
         internal int MobileBubbleCount { get; private set; }
         internal int FrozenBubbleCount { get; private set; }
@@ -250,7 +262,7 @@ namespace Sealingwax.Prototype
 
         private void InitializeBubbles()
         {
-            Bubbles = new ComputeBuffer(BubbleCapacity, Marshal.SizeOf<WaxBubble>());
+            bubblesBuffer = new ComputeBuffer(BubbleCapacity, Marshal.SizeOf<WaxBubble>());
             solver.SetInt("_BubbleCapacity", BubbleCapacity);
             solver.SetFloat("_BubbleMegaMinimumRadius", BubbleMegaMinimumRadius);
             solver.SetFloat("_BubbleMegaMaximumRadius", BubbleMegaMaximumRadius);
@@ -263,10 +275,10 @@ namespace Sealingwax.Prototype
             SetBubbleSeed(BubbleSeed);
             SetFurnace(WaxFurnace.Candle);
             // UAVは7個。読み取りだけで、蝋の位置・温度・色へ書き込まない。
-            updateBubbles = Bind("UpdateBubbles", ("_Bubbles", Bubbles), ("_Positions", Positions),
+            updateBubbles = Bind("UpdateBubbles", ("_Bubbles", bubblesBuffer), ("_Positions", Positions),
                 ("_Predicted", predicted), ("_ThermalState", ThermalState), ("_Viscosity", viscosity),
                 ("_CellHeads", cellHeads), ("_Next", next));
-            moveSpoonBubbles = Bind("MoveSpoonBubbles", ("_Bubbles", Bubbles));
+            moveSpoonBubbles = Bind("MoveSpoonBubbles", ("_Bubbles", bubblesBuffer));
         }
 
         internal void SetFurnace(WaxFurnace furnace)
@@ -293,6 +305,8 @@ namespace Sealingwax.Prototype
         private void RefreshBubbleGate()
         {
             BubbleGate = WaxBubbleGate.Evaluate(BubbleSeed, Furnace, EmbossHeaterUsed);
+            if (spoonActive && (BubbleGateBypassed || BubbleGate.Passed))
+                bubblesMayExist = true;
             if (solver == null) return;
             if (BubbleGateBypassed)
             {
@@ -321,6 +335,7 @@ namespace Sealingwax.Prototype
         {
             if (active)
             {
+                bubblesMayExist = true;
                 fixedPoolSurface = null;
                 InvalidateFormedStamp("エンボスヒーター");
                 RimHeaterCenterX = centerX;
@@ -359,6 +374,14 @@ namespace Sealingwax.Prototype
                 EmbossHeaterBoilBubbleRate * particleMassRatio, RimHeaterElapsedSeconds));
         }
 
+        private static bool HasNonEmptyBubble(WaxBubble[] data)
+        {
+            if (data == null) return false;
+            for (int i = 0; i < data.Length; i++)
+                if (data[i].Phase != 0) return true;
+            return false;
+        }
+
         private void StepBubbles()
         {
             if (RimEmbossHeaterActive)
@@ -366,7 +389,9 @@ namespace Sealingwax.Prototype
                 RimHeaterElapsedSeconds += StepSeconds;
                 UploadRimHeaterParams();
             }
-            solver.SetInt(ShaderId.BubbleStep, bubbleStep++);
+            int step = bubbleStep++;
+            if (!MayHaveBubbles && !DisableS4Optimizations) return;
+            solver.SetInt(ShaderId.BubbleStep, step);
             solver.Dispatch(updateBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
         }
 
@@ -377,7 +402,10 @@ namespace Sealingwax.Prototype
             EmbossHeaterUsed = false;
             SetRimEmbossHeater(false);
             RefreshBubbleGate();
-            Bubbles.SetData(initial ?? emptyBubbles);
+            bubblesMayExist = HasNonEmptyBubble(initial)
+                || (spoonActive && (BubbleGateBypassed || BubbleGate.Passed))
+                || RimEmbossHeaterActive;
+            bubblesBuffer.SetData(initial ?? emptyBubbles);
             Array.Copy(initial ?? emptyBubbles, BubbleSamples, BubbleCapacity);
             SummarizeBubbles();
             nextBubbleReadbackTime = 0f;
@@ -402,7 +430,7 @@ namespace Sealingwax.Prototype
 
         internal void ReadBubbles()
         {
-            using (BubbleReadbackWait.Auto()) Bubbles.GetData(BubbleSamples);
+            using (BubbleReadbackWait.Auto()) bubblesBuffer.GetData(BubbleSamples);
             SummarizeBubbles();
         }
 
@@ -422,13 +450,14 @@ namespace Sealingwax.Prototype
                 }
                 bubbleReadbackPending = false;
             }
+            if (!MayHaveBubbles && !DisableS4Optimizations) return;
             // 仮: 表示だけ0.2秒間隔の非同期読み戻し。運搬・脱出判定は固定ステップのGPUで行う。
             if (Count == 0 || Time.unscaledTime < nextBubbleReadbackTime) return;
             nextBubbleReadbackTime = Time.unscaledTime + SummaryReadbackInterval;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 bubbleReadbackVersion = stateVersion;
-                bubbleReadback = AsyncGPUReadback.Request(Bubbles);
+                bubbleReadback = AsyncGPUReadback.Request(bubblesBuffer);
                 bubbleReadbackPending = true;
             }
             else ReadBubbles();
@@ -459,7 +488,7 @@ namespace Sealingwax.Prototype
         {
             if (bubbleReadbackPending && !bubbleReadback.done) bubbleReadback.WaitForCompletion();
             bubbleReadbackPending = false;
-            Bubbles?.Release();
+            bubblesBuffer?.Release();
         }
     }
 }

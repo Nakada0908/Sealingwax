@@ -35,6 +35,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int BlurStrength = Shader.PropertyToID("_BlurStrength");
                 internal static readonly int Bubbles = Shader.PropertyToID("_Bubbles");
                 internal static readonly int BubbleCapacity = Shader.PropertyToID("_BubbleCapacity");
+                internal static readonly int BubbleActiveScan = Shader.PropertyToID("_BubbleActiveScan");
                 internal static readonly int BubbleCarveMaxRadius = Shader.PropertyToID("_BubbleCarveMaxRadius");
                 internal static readonly int ColorCutoff = Shader.PropertyToID("_ColorCutoff");
                 internal static readonly int ColorEmphasisStrength = Shader.PropertyToID("_ColorEmphasisStrength");
@@ -147,8 +148,10 @@ namespace Sealingwax.Prototype
             private ComputeBuffer positions;
             private ComputeBuffer colorUnits;
             private ComputeBuffer glitterUnits;
+            private readonly ComputeBuffer fallbackBubbles;
             private ComputeBuffer bubbles;
             private int bubbleCapacity;
+            internal bool DisableS4Optimizations { get; set; }
             private int activeBlurKernel;
             private float blurRadius;
             private float blurStrength;
@@ -266,7 +269,9 @@ namespace Sealingwax.Prototype
                 measureRimHeightKernel = compute.FindKernel("MeasureRimHeights");
                 applyRimHeightKernel = compute.FindKernel("ApplyRimHeightWarp");
                 carveBubblePitsKernel = compute.FindKernel("CarveBubblePits");
-                SetBubbles(fluid.Bubbles, WaxFluidSimulation.BubbleCapacity);
+                fallbackBubbles = fluid.ReadOnlyBubbles;
+                SetBubbles(fluid.MayHaveBubbles ? fallbackBubbles : null,
+                    fluid.MayHaveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
                 properties.SetFloat(Id.PenRimWidth, PenRimWidth);
@@ -437,6 +442,9 @@ namespace Sealingwax.Prototype
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer ColorUnits;
                 internal ComputeBuffer GlitterUnits;
+                internal ComputeBuffer Bubbles;
+                internal int BubbleCapacity;
+                internal bool BubbleActiveScan;
                 internal BufferHandle Grid;
                 internal BufferHandle DispatchArgs;
                 internal TextureHandle Density;
@@ -627,6 +635,9 @@ namespace Sealingwax.Prototype
                     data.SpoonShape = spoonShape;
                     data.Positions = positions;
                     data.ColorUnits = colorUnits;
+                    data.Bubbles = bubbles ?? fallbackBubbles;
+                    data.BubbleCapacity = bubbles != null ? bubbleCapacity : 0;
+                    data.BubbleActiveScan = !DisableS4Optimizations;
                     data.Grid = grid;
                     data.DispatchArgs = dispatch;
                     builder.UseBuffer(grid, AccessFlags.WriteAll);
@@ -635,6 +646,8 @@ namespace Sealingwax.Prototype
                     {
                         var cmd = context.cmd;
                         cmd.SetComputeIntParam(field.Compute, Id.ParticleCount, field.Count);
+                        cmd.SetComputeIntParam(field.Compute, Id.BubbleCapacity, field.BubbleCapacity);
+                        cmd.SetComputeIntParam(field.Compute, Id.BubbleActiveScan, field.BubbleActiveScan ? 1 : 0);
                         cmd.SetComputeVectorParam(field.Compute, FormedPlaneId, field.FormedPlane);
                         cmd.SetComputeVectorParam(field.Compute, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                         cmd.SetComputeFloatParam(field.Compute, Id.VoxelSize, field.BaseVoxelSize);
@@ -648,6 +661,7 @@ namespace Sealingwax.Prototype
                         // Solver buffers are written before camera rendering on the same GPU queue.
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, Id.WaxPositions, field.Positions);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, Id.WaxColorUnits, field.ColorUnits);
+                        cmd.SetComputeBufferParam(field.Compute, field.Kernel, Id.Bubbles, field.Bubbles);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, Id.GridOutput, (GraphicsBuffer)field.Grid);
                         cmd.SetComputeBufferParam(field.Compute, field.Kernel, Id.VolumeDispatch, (GraphicsBuffer)field.DispatchArgs);
                         cmd.DispatchCompute(field.Compute, field.Kernel, 1, 1, 1);
@@ -749,7 +763,7 @@ namespace Sealingwax.Prototype
                 bool roundRim = activeBlurKernel == rimBlurKernel;
                 bool polishSurface = PressedSurfacePolish > 0f;
                 bool polishRim = PressedRimPolish > 0f;
-                bool smoothOutline = OutlineSmoothing > 0f;
+                bool smoothOutline = OutlineSmoothing > 0f && (DisableS4Optimizations || OutlineSmoothingStrength > 0f);
                 bool smoothRimHeight = RimHeightSmoothing > 0f;
                 outlineDiagnosticReady = CaptureRimDiagnostics && smoothOutline;
                 heightDiagnosticReady = CaptureRimDiagnostics && smoothRimHeight;
@@ -804,8 +818,8 @@ namespace Sealingwax.Prototype
                 if (smoothRimHeight)
                 {
                     AddRimHeightPass(graph, grid, dispatch, volume, scratch, colorVolume, colorScratch);
-                    volume = scratch;
-                    colorVolume = colorScratch;
+                    (volume, scratch) = (scratch, volume);
+                    (colorVolume, colorScratch) = (colorScratch, colorVolume);
                 }
 #if UNITY_EDITOR
                 CaptureDensityStage(graph, volume, 3);
@@ -813,10 +827,16 @@ namespace Sealingwax.Prototype
 
                 if (FormedStamp != null)
                 {
-                    var destination = graph.CreateTexture(VolumeDesc("Wax product stamp density", VolumeFormat, FilterMode.Bilinear));
-                    var colorDestination = graph.CreateTexture(VolumeDesc("Wax product stamp color", VolumeFormat, FilterMode.Bilinear));
+                    TextureHandle destination = !DisableS4Optimizations && scratch.IsValid()
+                        ? scratch
+                        : graph.CreateTexture(VolumeDesc("Wax product stamp density", VolumeFormat, FilterMode.Bilinear));
+                    TextureHandle colorDestination = !DisableS4Optimizations && colorScratch.IsValid()
+                        ? colorScratch
+                        : graph.CreateTexture(VolumeDesc("Wax product stamp color", VolumeFormat, FilterMode.Bilinear));
                     AddFormedStampPass(graph, grid, volume, destination, colorVolume, colorDestination, FormedStamp);
+                    scratch = volume;
                     volume = destination;
+                    colorScratch = colorVolume;
                     colorVolume = colorDestination;
 #if UNITY_EDITOR
                     CaptureDensityStage(graph, volume, 4);
@@ -830,8 +850,11 @@ namespace Sealingwax.Prototype
 #endif
                 if (bubbles != null && bubbleCapacity > 0)
                 {
-                    var carved = graph.CreateTexture(VolumeDesc("Wax bubble carved density", VolumeFormat, FilterMode.Bilinear));
+                    TextureHandle carved = !DisableS4Optimizations && scratch.IsValid()
+                        ? scratch
+                        : graph.CreateTexture(VolumeDesc("Wax bubble carved density", VolumeFormat, FilterMode.Bilinear));
                     AddBubbleCarvePass(graph, grid, volume, carved);
+                    scratch = volume;
                     volume = carved;
                 }
 #if UNITY_EDITOR

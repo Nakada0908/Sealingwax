@@ -19,6 +19,8 @@ namespace Sealingwax.Prototype
                 ClearPouredInitialState();
             }
             spoonActive = false;
+            stirrerActive = false;
+            stirrerSpeedSq = 0f;
             solver.SetInt("_SpoonActive", 0);
             solver.SetInt("_StirrerActive", 0);
             ResetPourCount();
@@ -70,6 +72,8 @@ namespace Sealingwax.Prototype
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             spoonActive = true;
+            stirrerActive = false;
+            stirrerSpeedSq = 0f;
             solver.SetInt("_SpoonActive", 1);
             solver.SetInt("_StirrerActive", 0);
             ClearPouredInitialState();
@@ -81,6 +85,7 @@ namespace Sealingwax.Prototype
             ColorErrorUnits = WaxColorTotals.Zero;
             colorIsUniform = true;
             uniformColor = null;
+            colorUnitsDirty = false;
             nextColorReadbackTime = 0f;
             ResetPourCount();
             SetSpoonPose(0f, 0f);
@@ -185,6 +190,7 @@ namespace Sealingwax.Prototype
             ColorErrorUnits = WaxColorTotals.Zero;
             colorIsUniform = uniform;
             uniformColor = uniform ? first : null;
+            colorUnitsDirty = false;
             nextColorReadbackTime = 0f;
         }
 

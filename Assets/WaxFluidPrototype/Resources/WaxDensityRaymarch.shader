@@ -348,7 +348,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             if (_FormedPlane.w > 0.0)
             {
                 formedBubbles = GatherFormedRayBubbles(input.originWS, direction,
-                    interval.x * grid.w, interval.y * grid.w, grid.w);
+                    interval.x * grid.w, interval.y * grid.w, grid.w, (uint)spoonState.z);
                 formedHit = FirstFormedHit(input.originWS, direction,
                     interval.x * grid.w, interval.y * grid.w, grid.w, formedBubbles) / grid.w;
                 // Still march the foreground shoulder. The analytic crossing caps this ray's search.

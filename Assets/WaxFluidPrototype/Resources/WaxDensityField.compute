@@ -49,6 +49,7 @@ StructuredBuffer<int3> _WaxColorUnits;
 RWStructuredBuffer<int3> _GlitterUnits;
 StructuredBuffer<WaxBubble> _Bubbles;
 uint _BubbleCapacity;
+int _BubbleActiveScan;
 float _BubbleCarveMaxRadius; // 単一正本 WaxFluidSimulation.BubbleCarveMaxRadius (3.00mm) から渡す。
 uint _ParticleCount;
 float3 _VolumeSize;
@@ -89,7 +90,7 @@ float _RimHeightSmoothing;
 float _RimHeightGrooveHalfWidth;
 
 RWStructuredBuffer<float4> _GridOutput;
-StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean RGB / color contrast, [3] fill level / spoon blend / 0 / 0.
+StructuredBuffer<float4> _WaxGrid; // [0] origin / voxel size, [1] dimensions / poured reach Y, [2] mean RGB / color contrast, [3] fill level / spoon blend / active bubble end / 0.
 RWBuffer<uint> _VolumeDispatch;
 
 RWTexture3D<uint> _DensitySum;
@@ -123,6 +124,7 @@ groupshared float3 boundsMin[256];
 groupshared float3 boundsMax[256];
 groupshared float4 colorSumAndFill[256]; // RGB sum, contained count.
 groupshared float4 colorSqAndReach[256]; // RGB squared sum, highest poured Y.
+groupshared uint activeBubbleEnd[256];
 groupshared float2 shoulderSums[256];
 
 static const float ShoulderGuard = 1.0; // mm next to the groove and the pressed/unpressed boundary
@@ -191,10 +193,21 @@ void FindBounds(uint lane : SV_GroupIndex)
         sqAndReach.xyz += rgb * rgb;
         if (particle.w >= 0.5) sqAndReach.w = max(sqAndReach.w, particle.y);
     }
+    uint bubbleEnd = 0u;
+    if (_BubbleActiveScan != 0)
+    {
+        for (uint b = lane; b < _BubbleCapacity; b += 256)
+        {
+            WaxBubble bubble = _Bubbles[b];
+            if (bubble.state.y > 0.5 && bubble.state.x >= 1.5 && bubble.state.x <= 3.5 && bubble.positionRadius.w > 0.0)
+                bubbleEnd = max(bubbleEnd, b + 1u);
+        }
+    }
     boundsMin[lane] = lo;
     boundsMax[lane] = hi;
     colorSumAndFill[lane] = sumAndFill;
     colorSqAndReach[lane] = sqAndReach;
+    activeBubbleEnd[lane] = bubbleEnd;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128; stride > 0; stride >>= 1)
     {
@@ -206,6 +219,7 @@ void FindBounds(uint lane : SV_GroupIndex)
             float4 currentSq = colorSqAndReach[lane];
             float4 otherSq = colorSqAndReach[lane + stride];
             colorSqAndReach[lane] = float4(currentSq.xyz + otherSq.xyz, max(currentSq.w, otherSq.w));
+            activeBubbleEnd[lane] = max(activeBubbleEnd[lane], activeBubbleEnd[lane + stride]);
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -250,7 +264,8 @@ void FindBounds(uint lane : SV_GroupIndex)
         float pouredReachY = colorSqAndReach[0].w + _SplatRadius + _BlurRadius;
         _GridOutput[1] = float4(size, pouredReachY);
         _GridOutput[2] = float4(meanColor, contrast);
-        _GridOutput[3] = float4(level, spoonBlend, 0.0, 0.0);
+        uint resolvedBubbleEnd = _BubbleActiveScan != 0 ? activeBubbleEnd[0] : _BubbleCapacity;
+        _GridOutput[3] = float4(level, spoonBlend, (float)resolvedBubbleEnd, 0.0);
         // All volume passes use 4x4x4 groups.
         uint3 groups = (size + 3) / 4;
         _VolumeDispatch[0] = groups.x;
@@ -1803,8 +1818,9 @@ void CarveBubblePits(uint3 id : SV_DispatchThreadID)
     float colBottomY = grid.y;
     float colTopY = grid.y;
 
+    uint bubbleEnd = min(_BubbleCapacity, (uint)_WaxGrid[3].z);
     [loop]
-    for (uint i = 0u; i < _BubbleCapacity; i++)
+    for (uint i = 0u; i < bubbleEnd; i++)
     {
         WaxBubble bubble = _Bubbles[i];
         float rawRadius, effRadius;

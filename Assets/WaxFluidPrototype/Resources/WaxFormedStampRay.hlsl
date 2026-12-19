@@ -54,10 +54,11 @@ bool ClipFormedRay(float3 origin, float3 direction, inout float entry, inout flo
     return entry <= exit;
 }
 
-BubbleCarveList GatherFormedRayBubbles(float3 origin, float3 direction, float entry, float exit, float voxelSize)
+BubbleCarveList GatherFormedRayBubbles(float3 origin, float3 direction, float entry, float exit, float voxelSize,
+    uint activeBubbleEnd)
 {
     BubbleCarveList list = (BubbleCarveList)0;
-    uint capacity = (uint)_BubbleCapacity;
+    uint capacity = min((uint)_BubbleCapacity, activeBubbleEnd);
     if (capacity == 0u || _FormedPlane.w <= 0.0) return list;
 
     float clippedEntry = entry;
