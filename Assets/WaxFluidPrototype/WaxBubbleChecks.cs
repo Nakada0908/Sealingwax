@@ -383,6 +383,7 @@ namespace Sealingwax.Prototype
 
             var cameraObject = new GameObject("気泡削り 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
             var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            WaxStampHead generatedHead = null;
             try
             {
                 var camera = cameraObject.GetComponent<Camera>();
@@ -554,13 +555,82 @@ namespace Sealingwax.Prototype
                 Require(sunkenDrop >= sunkenMarginMm,
                     $"沈降気泡直上の表面凹みが不足しています（drop={sunkenDrop:F3}mm < {sunkenMarginMm:F3}mm, center={sunkenCenterY:F3}, annulus={sunkenAnnulusMeanY:F3}）。");
 
+                // 4) 製品柄（FormedTop 有効・r<10mm の陸）でも気泡ピットが上面に現れ、非削り領域やフェード中も破綻しない。
+                var head = WaxStampHead.LoadSnowflake(out generatedHead);
+                fluid.SetStampMode(WaxStampMode.Product, head);
+                fluid.Step(true, WaxFluidSimulation.RimPressGap, 0f);
+                fluid.EvaluateProductForming(WaxFluidSimulation.RimPressGap);
+                Require(fluid.FormedStamp != null, "製品柄ピット検証用の FormedStamp を生成できません。");
+                density.FormedStampBlendOverride = 1f;
+
+                Vector2 formedLandXZ = Vector2.zero;
+                bool foundLand = false;
+                for (float r = 2f; r <= 7.5f && !foundLand; r += 0.5f)
+                {
+                    for (int deg = 0; deg < 360; deg += 30)
+                    {
+                        float rad = deg * Mathf.Deg2Rad;
+                        var candidate = new Vector2(Mathf.Cos(rad) * r, Mathf.Sin(rad) * r);
+                        if (WaxStampHeightfield.Sample(head.Heightfield, candidate) <= 0.02f
+                            && WaxStampHeightfield.Sample(fluid.FormedStamp.LocalFill, candidate) > 0.05f)
+                        {
+                            formedLandXZ = candidate;
+                            foundLand = true;
+                            break;
+                        }
+                    }
+                }
+                Require(foundLand, "製品柄 r<10mm 内の陸テスト位置を特定できません。");
+                Vector2 formedFarXZ = -formedLandXZ;
+
+                fluid.Bubbles.SetData(empty);
+                Vector2[] formedBareDepth = CaptureDepth();
+                Require(SampleHeight(formedBareDepth, formedLandXZ, out float bareFormedY),
+                    "製品柄基準面の陸深度を取得できません。");
+                Require(SampleHeight(formedBareDepth, formedFarXZ, out float bareFarY),
+                    "製品柄基準面の遠方深度を取得できません。");
+
+                var formedBubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity];
+                formedBubbles[0] = new WaxBubble
+                {
+                    PositionRadius = new Vector4(formedLandXZ.x, bareFormedY - 0.15f, formedLandXZ.y, bubbleRadius),
+                    OffsetHost = new Vector4(0f, 0f, 0f, -1f),
+                    State = new Vector4(2f, 1f, 0f, 1f)
+                };
+                fluid.Bubbles.SetData(formedBubbles);
+                Vector2[] formedPitDepth = CaptureDepth();
+                Require(SampleHeight(formedPitDepth, formedLandXZ, out float formedPitY) && formedPitY > 0.35f,
+                    $"製品柄 r<10mm 陸の気泡削りで中央が底抜けまたは未描画です（formedPitY={formedPitY:F3}）。");
+                float formedPitDrop = bareFormedY - formedPitY;
+                Require(formedPitDrop >= marginMm,
+                    $"製品柄 r<10mm 陸の気泡直上で表面凹みが不足しています（drop={formedPitDrop:F3}mm < {marginMm:F3}mm, bare={bareFormedY:F3}, pit={formedPitY:F3}）。");
+                Require(SampleHeight(formedPitDepth, formedFarXZ, out float pitFarY) && Mathf.Abs(pitFarY - bareFarY) < 0.005f,
+                    $"製品柄の非削り領域が気泡削りで変化しました（bare={bareFarY:F4}, after={pitFarY:F4}）。");
+
+                density.FormedStampBlendOverride = 0.5f;
+                fluid.Bubbles.SetData(empty);
+                Vector2[] blendBareDepth = CaptureDepth();
+                Require(SampleHeight(blendBareDepth, formedLandXZ, out float blendBareY),
+                    "製品柄フェード中の陸深度を取得できません。");
+                fluid.Bubbles.SetData(formedBubbles);
+                Vector2[] blendPitDepth = CaptureDepth();
+                Require(SampleHeight(blendPitDepth, formedLandXZ, out float blendPitY) && blendPitY > 0.35f,
+                    $"製品柄フェード中の気泡削りで底抜けまたは未描画です（blendPitY={blendPitY:F3}）。");
+                float blendPitDrop = blendBareY - blendPitY;
+                Require(blendPitDrop >= marginMm,
+                    $"製品柄フェード中の気泡凹みが不足しています（drop={blendPitDrop:F3}mm < {marginMm:F3}mm, bare={blendBareY:F3}, pit={blendPitY:F3}）。");
+                density.FormedStampBlendOverride = null;
+
                 Debug.Log($"[06-2] 気泡削り PASS: 中央凹み={pitDrop:F3}mm（基準≥{marginMm:F2}mm）, "
                     + $"外周欠け={rimInwardNotch:F3}mm, 外周低下={rimHeightDrop:F3}mm, "
-                    + $"沈降凹み={sunkenDrop:F3}mm（基準≥{sunkenMarginMm:F2}mm）");
+                    + $"沈降凹み={sunkenDrop:F3}mm（基準≥{sunkenMarginMm:F2}mm）, "
+                    + $"製品柄陸凹み={formedPitDrop:F3}mm（フェード0.5={blendPitDrop:F3}mm, r={formedLandXZ.magnitude:F2}mm）");
                 fluid.Bubbles.SetData(empty);
             }
             finally
             {
+                fluid.SetStampMode(WaxStampMode.Simple, null);
+                WaxStampHead.DestroyGenerated(generatedHead);
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);
             }

@@ -27,6 +27,7 @@
 #pragma kernel CarveBubblePits
 
 #include "WaxFormedStamp.hlsl"
+#include "WaxBubbleCarve.hlsl"
 
 RWStructuredBuffer<float4> _FormingBalanceOutput;
 StructuredBuffer<float4> _FormingBalance;
@@ -46,13 +47,6 @@ float3 _WaxCellOrigin;
 float4 _MatteRim; // Width, solidification temperature, spoon active, particle radius.
 StructuredBuffer<int3> _WaxColorUnits;
 RWStructuredBuffer<int3> _GlitterUnits;
-// WaxBubbles.hlsl / WaxFluidSimulation.Bubbles.cs と同じ48バイト。読み取り専用SRV。
-struct WaxBubble
-{
-    float4 positionRadius;
-    float4 offsetHost;
-    float4 state; // 未発生0 / 移動1 / 固化残留2 / 脱出3、注いだ印、露出秒、混ぜ1 / 注ぎ2。
-};
 StructuredBuffer<WaxBubble> _Bubbles;
 uint _BubbleCapacity;
 float _BubbleCarveMaxRadius; // 単一正本 WaxFluidSimulation.BubbleCarveMaxRadius (3.00mm) から渡す。
@@ -1716,12 +1710,7 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     }
 }
 
-// 暫定: 気泡の幾何学的削り（CarveBubblePits）用定数。最大削り半径は単一正本 _BubbleCarveMaxRadius (3.00mm) を使用。
-static const float BubbleCarveSurfaceReach = 1.5; // 暫定: 表面から半径の1.5倍以内の気泡を削り対象にする。
-static const float BubbleCarveMaxDepth = 2.50; // 暫定: 列ごとの最大削り深さ (mm)。
-static const float BubbleCarveMinRadiusVoxels = 0.70; // 暫定: 有効削り半径の下限（ボクセル幅の倍率）。最小の既定気泡でもサブボクセル消散せずクレーターが開くようにする。
-static const float BubbleCarveMaxAboveSurfaceVoxels = 0.5; // 暫定: 気泡の底が表面よりこの値（ボクセル幅の倍率）より上にある場合は、浮遊して蝋に触れていない脱出気泡とみなして削らない。
-static const uint BubbleCarveMaxPerColumn = 16u; // 暫定: 1列で同時評価する重なり気泡の上限数。
+// 気泡の幾何学的削り（CarveBubblePits）用定数・共通判定は WaxBubbleCarve.hlsl を参照。
 
 bool BubbleColumnTopY(uint2 col, uint height, float4 grid, out float topY)
 {
@@ -1818,11 +1807,8 @@ void CarveBubblePits(uint3 id : SV_DispatchThreadID)
     for (uint i = 0u; i < _BubbleCapacity; i++)
     {
         WaxBubble bubble = _Bubbles[i];
-        // 注いだ蝋の固化残留(2)・脱出(3)のみ対象。未発生(0)・移動中(1)は削らない。
-        if (bubble.state.y <= 0.5 || bubble.state.x < 1.5 || bubble.state.x > 3.5) continue;
-        float rawRadius = bubble.positionRadius.w;
-        if (rawRadius <= 0.0) continue;
-        float effRadius = max(min(rawRadius, _BubbleCarveMaxRadius), BubbleCarveMinRadiusVoxels * grid.w);
+        float rawRadius, effRadius;
+        if (!BubbleCarveEligible(bubble, grid.w, _BubbleCarveMaxRadius, rawRadius, effRadius)) continue;
         float reach = effRadius + 0.5 * grid.w;
         float2 deltaXZ = worldXZ - bubble.positionRadius.xz;
         if (dot(deltaXZ, deltaXZ) > reach * reach) continue;
@@ -1840,8 +1826,7 @@ void CarveBubblePits(uint3 id : SV_DispatchThreadID)
             if (!colHasWax) continue;
             surfaceY = colTopY;
         }
-        if (bubble.positionRadius.y + rawRadius < surfaceY - BubbleCarveSurfaceReach * rawRadius) continue;
-        if (bubble.positionRadius.y - rawRadius > surfaceY + BubbleCarveMaxAboveSurfaceVoxels * grid.w) continue;
+        if (!BubbleCarveWithinSurfaceRange(bubble.positionRadius.y, rawRadius, surfaceY, grid.w)) continue;
 
         if (activeCount < BubbleCarveMaxPerColumn)
         {
@@ -1867,7 +1852,7 @@ void CarveBubblePits(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float minSurfaceY = max(colBottomY + grid.w, colTopY - BubbleCarveMaxDepth);
+    float minSurfaceY = BubbleCarveMinSurfaceY(colBottomY, colTopY, grid.w);
     [loop]
     for (uint y = 0u; y < size.y; y++)
     {

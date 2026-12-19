@@ -120,7 +120,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return _SpoonSpout.x * (angularRamp * dRadialRamp + radialRamp * dAngularRamp);
         }
 
-        float4 ReadSurfaceField(float3 position, float3 size, float4 grid, float particleContact)
+        float4 ReadSurfaceField(float3 position, float3 size, float4 grid, float particleContact,
+            BubbleCarveList formedBubbles)
         {
             float4 field = ReadField(position, size);
             [branch]
@@ -130,7 +131,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 float2 local = FormedLocal(world.xz);
                 if (dot(local, local) < _FormedPlane.w * _FormedPlane.w && FormedFill(local) > 0.0)
                 {
-                    float gap = min(FormedTop(local) - world.y, world.y - FormedFloor);
+                    float gap = min(FormedCarvedTop(local, grid.w, formedBubbles) - world.y, world.y - FormedFloor);
                     field.r = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);
                     return field;
                 }
@@ -341,17 +342,21 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // within the allotted steps so a deeper surface is still reachable.
             int steps = (int)_RaymarchSteps;
             float stride = max(0.5, (interval.y - interval.x) / steps);
+            BubbleCarveList formedBubbles = (BubbleCarveList)0;
             float formedHit = 1e20;
             [branch]
             if (_FormedPlane.w > 0.0)
             {
-                formedHit = FirstFormedHit(input.originWS, direction, interval.x * grid.w, interval.y * grid.w) / grid.w;
+                formedBubbles = GatherFormedRayBubbles(input.originWS, direction,
+                    interval.x * grid.w, interval.y * grid.w, grid.w);
+                formedHit = FirstFormedHit(input.originWS, direction,
+                    interval.x * grid.w, interval.y * grid.w, grid.w, formedBubbles) / grid.w;
                 // Still march the foreground shoulder. The analytic crossing caps this ray's search.
                 interval.y = min(interval.y, formedHit);
             }
             float lower = interval.x;
             float upper = lower;
-            float4 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
+            float4 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact, formedBubbles);
             float lowerDensity = upperField.r;
             [loop]
             for (int i = 0; i < steps && upperField.r < _DensityThreshold && upper < interval.y; i++)
@@ -359,7 +364,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 lower = upper;
                 lowerDensity = upperField.r;
                 upper = min(interval.x + (i + 1) * stride, interval.y);
-                upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact);
+                upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact, formedBubbles);
             }
             bool exactFormedHit = upper >= formedHit;
             if (!exactFormedHit) clip(upperField.r - _DensityThreshold);
@@ -370,7 +375,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 for (int refinement = 0; refinement < 4; refinement++)
                 {
                     float middle = (lower + upper) * 0.5;
-                    float4 middleField = ReadSurfaceField(origin + middle * direction, size, grid, particleContact);
+                    float4 middleField = ReadSurfaceField(origin + middle * direction, size, grid, particleContact, formedBubbles);
                     if (middleField.r >= _DensityThreshold)
                     {
                         upper = middle;
@@ -402,12 +407,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
             else
             {
                 outward = float3(
-                    ReadSurfaceField(hit - axis.xyy, size, grid, particleContact).r
-                        - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact).r,
-                    ReadSurfaceField(hit - axis.yxy, size, grid, particleContact).r
-                        - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact).r,
-                    ReadSurfaceField(hit - axis.yyx, size, grid, particleContact).r
-                        - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact).r);
+                    ReadSurfaceField(hit - axis.xyy, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact, formedBubbles).r,
+                    ReadSurfaceField(hit - axis.yxy, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact, formedBubbles).r,
+                    ReadSurfaceField(hit - axis.yyx, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact, formedBubbles).r);
             }
             bool smoothFormedEdge = exactFormedHit && _FormedEdgeSmoothing > 0.0;
             float3 smoothedOutward = outward;
@@ -419,8 +424,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 const float Tap = 0.5 * FormedPitch;
                 if (world.y > FormedFloor + Tap)
                 {
-                    float dx = FormedTop(local - float2(Tap, 0.0)) - FormedTop(local + float2(Tap, 0.0));
-                    float dz = FormedTop(local - float2(0.0, Tap)) - FormedTop(local + float2(0.0, Tap));
+                    float dx = FormedCarvedTop(local - float2(Tap, 0.0), grid.w, formedBubbles)
+                        - FormedCarvedTop(local + float2(Tap, 0.0), grid.w, formedBubbles);
+                    float dz = FormedCarvedTop(local - float2(0.0, Tap), grid.w, formedBubbles)
+                        - FormedCarvedTop(local + float2(0.0, Tap), grid.w, formedBubbles);
                     outward = float3(dx, FormedPitch, dz);
                 }
                 smoothedOutward = outward;
@@ -431,8 +438,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float smoothInterior = _FormedPlane.w - tap;
                     if (dot(local, local) < smoothInterior * smoothInterior && world.y > FormedFloor + tap)
                     {
-                        float dx = FormedTop(local - float2(tap, 0.0)) - FormedTop(local + float2(tap, 0.0));
-                        float dz = FormedTop(local - float2(0.0, tap)) - FormedTop(local + float2(0.0, tap));
+                        float dx = FormedCarvedTop(local - float2(tap, 0.0), grid.w, formedBubbles)
+                            - FormedCarvedTop(local + float2(tap, 0.0), grid.w, formedBubbles);
+                        float dz = FormedCarvedTop(local - float2(0.0, tap), grid.w, formedBubbles)
+                            - FormedCarvedTop(local + float2(0.0, tap), grid.w, formedBubbles);
                         smoothedOutward = float3(dx, 2.0 * tap, dz);
                     }
                 }
