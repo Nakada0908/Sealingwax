@@ -55,8 +55,13 @@ namespace Sealingwax.Prototype
             if (spoonFilm != null)
             {
                 spoonFilmCreatedForBatch = true;
-                meltingStage.SetFilm(spoonFilm);
+                ApplySpoonFilmVisibility();
             }
+        }
+
+        private void ApplySpoonFilmVisibility()
+        {
+            meltingStage.SetFilm(showSpoonFilm ? spoonFilm : null);
         }
 
         private void CollectSpoonFilm()
