@@ -764,20 +764,44 @@ def release_balance(setup, wax, hot, timed, conduction, substrate, base=BASE_INI
     raise ValueError("Release criterion not reached in 60 s")
 
 
-def seal_cooling(setup, wax, hot, substrate, ratio=BASE_RATIO):
+class SealCoolingProfile(NamedTuple):
+    first: float
+    half: float
+    full: float
+    mean_plus5: float
+    mean_solid: float
+    base: float
+
+
+def seal_cooling_profile(setup, wax, hot, substrate, ratio=BASE_RATIO, limit=40.):
     geometry, tray = setup[:2]
     exposure, _ = geometry(28.)
     t = np.full(len(tray), hot)
     base = BASE_INITIAL
-    first = None
-    for step in range(1, round(40 / STEP) + 1):
-        air, bed = cooling_rates(t, wax.melting, exposure, substrate, tray, t > wax.solid)
+    solid = t <= wax.solid
+    first = half = mean_plus5 = mean_solid = None
+    for step in range(1, round(limit / STEP) + 1):
+        air, bed = cooling_rates(t, wax.melting, exposure, substrate, tray, ~solid)
         t, base = thermal_exchange(t, base, air, bed, ratio=ratio)
-        if first is None and t.min() <= wax.solid:
-            first = step * STEP
-        if t.max() <= wax.solid:
-            return first, step * STEP, base
-    raise ValueError("Unpressed seal not solid within 40 s")
+        solid |= t <= wax.solid
+        time = step * STEP
+        if first is None and solid.any():
+            first = time
+        if half is None and int(solid.sum()) * 2 >= len(t):
+            half = time
+        mean = float(t.mean())
+        if mean_plus5 is None and mean <= wax.solid + 5.:
+            mean_plus5 = time
+        if mean_solid is None and mean <= wax.solid:
+            mean_solid = time
+        if solid.all():
+            return SealCoolingProfile(first, half, time, mean_plus5, mean_solid, base)
+    raise ValueError(f"Unpressed seal not solid within {limit:g} s")
+
+
+def seal_cooling(setup, wax, hot, substrate, ratio=BASE_RATIO):
+    profile = seal_cooling_profile(setup, wax, hot, substrate, ratio)
+    return profile.first, profile.full, profile.base
 
 
 def check_balance(waxes, hot):
@@ -836,6 +860,15 @@ def check_balance(waxes, hot):
             base = press.base_at_release
     passed &= 9 <= reference["Tenacious"] <= 11
     print(f"15/22 CPU heat transfer and work time: {'PASS' if passed else 'FAIL'}")
+    # 項目129: 実プレイに近い注ぎ温度（融点+10°C基準）での5,000粒子プールの冷却作業時間診断（計測のみ）。
+    cache = {}
+    for name, wax in waxes.items():
+        if wax not in cache:
+            cache[wax] = seal_cooling_profile(seal, wax, wax.melting + 10., MARBLE, BASE_RATIO, limit=60.)
+        r = cache[wax]
+        print(f"129 marble {name} pour={wax.melting + 10.:g}°C (melt+10, solid={wax.solid:g}°C) {BATCH} particles: "
+              f"first={r.first:.3f}s half={r.half:.3f}s full={r.full:.3f}s "
+              f"mean(solid+5/solid)={r.mean_plus5:.3f}/{r.mean_solid:.3f}s tray={BASE_INITIAL:g}→{r.base:.2f}°C")
     return passed
 
 
