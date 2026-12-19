@@ -15,8 +15,8 @@ namespace Sealingwax.Prototype
         private const float SweepHeight = WaxFluidSimulation.ReferencePressGap;
         private const float SweepSpeed = 22f;
         internal const int SweepSampleSteps = 6; // 0.05 seconds after reaching full pressure.
-        // 項目98: 冷却0.7倍に合わせた検証の観測上限。離型判定や実際の保持時間は変えない。
-        internal const int MaximumWaitSteps = 60 * 120;
+        // 項目129b: 冷却×0.5（項目98の×0.7と合わせ×0.35）に合わせた検証の観測上限。離型判定や実際の保持時間は変えない。
+        internal const int MaximumWaitSteps = 120 * 120;
         private const int DragObservationSteps = 12; // Observe another 0.10 s after adhesion cuts off.
         private const float MinimumReliefRetention = 0.90f;
         private const float MaximumReliefChange = 0.25f; // mm
@@ -271,13 +271,13 @@ namespace Sealingwax.Prototype
                 CheckBatchTotals(fluid);
                 // 自然冷却した実際の押印配置でも、離型前後の粒子ごとの位置・配合を照合する。
                 fluid.Reset();
-                for (int sample = 0; sample < 80; sample++)
+                for (int sample = 0; sample < MaximumWaitSteps / 60; sample++)
                 {
                     for (int step = 0; step < 60; step++) fluid.Step(true, 2.3f, 0f);
                     fluid.ReadThermalSummary();
                     if (fluid.CanReleaseHead) break;
                 }
-                Require(fluid.CanReleaseHead, "1.5gの押印が60秒以内に固まりません。");
+                Require(fluid.CanReleaseHead, "1.5gの押印が120秒以内に固まりません。");
                 Vector4[] cooled = Positions(fluid);
                 Vector3Int[] cooledColors = Colors(fluid);
                 Lift(fluid, 2.3f, 22f);
@@ -340,7 +340,7 @@ namespace Sealingwax.Prototype
             {
                 fluid.ReadThermalSummary(true);
                 if (useReleaseCriterion ? fluid.CanReleaseHead : fluid.SolidFraction >= target) break;
-                Require(waitSteps < MaximumWaitSteps, $"05-3 {wax}/{substrate} {label} FAIL：60秒以内に基準未到達。");
+                Require(waitSteps < MaximumWaitSteps, $"05-3 {wax}/{substrate} {label} FAIL：120秒以内に基準未到達。");
                 for (int step = 0; step < SweepSampleSteps; step++) fluid.Step(true, SweepHeight, 0f);
                 waitSteps += SweepSampleSteps;
             }

@@ -946,7 +946,7 @@ namespace Sealingwax.Prototype
                 height = Mathf.MoveTowards(height, 2.3f, 22f * WaxFluidSimulation.StepSeconds);
                 fluid.Step(true, height, 0f);
             }
-            // 項目98の検証上限60計算秒。既存の熱交換だけで自然に固まるまで待つ。
+            // 項目129bの検証上限120計算秒。既存の熱交換だけで自然に固まるまで待つ。
             for (int sample = 0; sample < WaxHeadReleaseChecks.MaximumWaitSteps / 60; sample++)
             {
                 Steps(fluid, 60, true);
@@ -954,7 +954,7 @@ namespace Sealingwax.Prototype
                 if (fluid.CanReleaseHead) break;
             }
             WaxBubble[] cold = Snapshot(fluid);
-            Require(fluid.CanReleaseHead, "注いだ蝋が押印後60秒以内に自然冷却で固まりません。");
+            Require(fluid.CanReleaseHead, "注いだ蝋が押印後120秒以内に自然冷却で固まりません。");
             int frozen = fluid.FrozenPouredBubbleCount;
             Vector4[] coldPositions = Positions(fluid);
             Vector3Int[] coldColors = Colors(fluid);

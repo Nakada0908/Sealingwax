@@ -182,7 +182,7 @@ namespace Sealingwax.Prototype
         private static void CoolUnderHead(WaxFluidSimulation fluid, float height, Action sample = null)
         {
             fluid.ReadThermalSummary();
-            // 項目98: 空気にしか接していない蝋も固まるよう、検証上限60秒まで待つ。
+            // 項目129b: 空気にしか接していない蝋も固まるよう、検証上限120秒まで待つ。
             for (int interval = 0; interval < WaxHeadReleaseChecks.MaximumWaitSteps / 60 && !fluid.CanReleaseHead; interval++)
             {
                 for (int i = 0; i < 60; i++)

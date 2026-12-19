@@ -445,7 +445,7 @@ namespace Sealingwax.Prototype
                             }
                         }
                         if (waitSteps >= WaxHeadReleaseChecks.MaximumWaitSteps)
-                            return log.AppendLine().Append("所見 未計測（60秒で離型条件に未到達）").ToString();
+                            return log.AppendLine().Append("所見 未計測（120秒で離型条件に未到達）").ToString();
                         fluid.Step(true, gap, 0f);
                         waitSteps++;
                     }
@@ -741,7 +741,7 @@ namespace Sealingwax.Prototype
                 for (int step = 0; step < 60; step++) fluid.Step(true, pressedHeight, 0f);
                 fluid.ReadThermalSummary();
             }
-            Require(fluid.CanReleaseHead, "押印した蝋が60秒以内に固まりません。");
+            Require(fluid.CanReleaseHead, "押印した蝋が120秒以内に固まりません。");
 
             const float raisedHeight = 28f;
             while (height < raisedHeight)

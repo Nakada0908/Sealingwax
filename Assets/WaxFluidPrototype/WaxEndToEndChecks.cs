@@ -135,14 +135,14 @@ namespace Sealingwax.Prototype
             const float pressedHeight = WaxFluidDemo.AirTrialEndHeight;
             MoveHead(fluid, RaisedHeight, pressedHeight, false);
             CheckTotals(fluid, pouredCount, pouredColor, "押した後");
-            // 05-3 と同じ離型判定、計測間隔、60秒の観測上限で自然に冷やす。
+            // 05-3 と同じ離型判定、計測間隔、120秒の観測上限で自然に冷やす。
             fluid.ReadThermalSummary();
             for (int interval = 0; interval < WaxHeadReleaseChecks.MaximumWaitSteps / 60 && !fluid.CanReleaseHead; interval++)
             {
                 for (int step = 0; step < 60; step++) fluid.Step(true, pressedHeight, 0f);
                 fluid.ReadThermalSummary();
             }
-            Require(fluid.CanReleaseHead, "押印した蝋が60秒以内に固まりません。");
+            Require(fluid.CanReleaseHead, "押印した蝋が120秒以内に固まりません。");
 
             Vector4[] cooled = Positions(fluid);
             foreach (Vector4 position in cooled)

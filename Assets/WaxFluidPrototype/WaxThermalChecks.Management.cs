@@ -55,7 +55,7 @@ namespace Sealingwax.Prototype
             float before = ReadTemperature(fluid);
             fluid.Step(true, Raised, 0f);
             float air = MeasuredCoolingRate(before, ReadTemperature(fluid));
-            Require(Mathf.Abs(air - 0.11f) <= 0.005f, $"流出直後・飛行中の冷却が不正です（{air:F3}/秒）。");
+            Require(Mathf.Abs(air - WaxThermalModel.FreshAirCooling) <= 0.005f, $"流出直後・飛行中の冷却が不正です（{air:F3}/秒）。");
 
             foreach (WaxBaseKind tray in Enum.GetValues(typeof(WaxBaseKind)))
             {
@@ -73,7 +73,7 @@ namespace Sealingwax.Prototype
                 fluid.ReleaseCheckVelocities.GetData(velocity, 0, 0, 1);
                 // Tenacious: fully exposed, cold tray, 5–15°C above melt.
                 float hot = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(75f, 85f, before));
-                float expected = 0.11f * Mathf.Lerp(0.30f, 1f, hot)
+                float expected = WaxThermalModel.FreshAirCooling * Mathf.Lerp(0.30f, 1f, hot)
                     + (tray == WaxBaseKind.Marble ? 0.15f : 0.09f) * Mathf.Lerp(0.09f, 1f, hot);
                 string report = $"[15] 飛行中 {air:F3}/秒、流出2秒後の{tray}密着時 {fresh:F3}/秒（期待 {expected:F3}）、w={velocity[0].w:F2}";
                 Require(velocity[0].w == -timer[0].w
@@ -516,7 +516,7 @@ namespace Sealingwax.Prototype
                     release = $"全体 {fluid.SolidFraction:P2}、接触層 {fluid.HeadContactSolidCount}/{fluid.HeadContactCount}";
                 }
                 if (fluid.SolidCount == fluid.Count) break;
-                Require(hold < WaxHeadReleaseChecks.MaximumWaitSteps, "05-3の観測上限60秒で全固化しません。");
+                Require(hold < WaxHeadReleaseChecks.MaximumWaitSteps, "05-3の観測上限120秒で全固化しません。");
                 for (int i = 0; i < WaxHeadReleaseChecks.SweepSampleSteps; i++) fluid.Step(true, gap, 0f);
                 hold += WaxHeadReleaseChecks.SweepSampleSteps;
                 fluid.ReadThermalSummary(true);

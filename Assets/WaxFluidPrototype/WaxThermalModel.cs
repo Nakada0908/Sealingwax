@@ -19,23 +19,23 @@ namespace Sealingwax.Prototype
         internal const float MaximumViscosity = 0.94f;
         // The original ambient loss is kept for spoon wax and for active reheating.
         internal const float LegacyAirExchange = 0.035f;
-        // 項目98: 粘度上昇で長くなった注ぎ工程に合わせ、蝋本体と台の放熱を従来の0.7倍にする暫定値。
-        // 接触のない表面と内部の速度差は0.056/秒。大理石に接する薄膜は80→50℃に約3.09秒、
-        // 接触のない内部は100→50℃に約22.42秒（いずれも室温25℃の単純冷却モデル）。
-        internal const float DefaultAirCooling = 0.105f;
-        internal const float DefaultBulkCooling = 0.049f;
+        // 項目129b: 項目98（×0.7）の冷却レートをさらに×0.5にし、注ぎ後の作業時間を確保する。
+        // 接触のない表面と内部の速度差は0.028/秒。大理石に接する薄膜は80→50℃に約3.89秒、
+        // 接触のない内部は100→50℃に約44.84秒（いずれも室温25℃の単純冷却モデル）。
+        internal const float DefaultAirCooling = 0.0525f;
+        internal const float DefaultBulkCooling = 0.0245f;
         internal const float DefaultMarbleExchange = 0.15f;
         // 22: 一様な台。熱容量は1仕込み (1.5g) の蝋に対する比。放熱は室温との差に比例。
         internal const float DefaultBaseTemperature = 25f;
         internal const float DefaultBaseCapacityRatio = 1f;
-        internal const float DefaultBaseCooling = 0.0175f;
+        internal const float DefaultBaseCooling = 0.00875f;
         internal const float BaseHeatScale = 65536f; // 1粒子を1℃冷やした熱量の固定小数点表現。
         internal const float ReheatMarbleExchange = 0.70f;
         internal const float DefaultSiliconeMatExchange = 0.09f;
         internal const float DefaultHeadExchange = 0.80f;
         // 実際に縁を越えた液体だけ、融点付近で冷却を緩める。高温時の接触係数は通常と同じ。
         // 融点+5～+15℃で通常の流出時の係数に滑らかに戻す。床摩擦の緩和は独立に1.5秒間。
-        internal const float FreshAirCooling = 0.11f;
+        internal const float FreshAirCooling = 0.055f;
         internal const float FreshSlowOffset = 5f;
         internal const float FreshHotOffset = 15f;
         internal const float FreshAirFactor = 0.30f;
