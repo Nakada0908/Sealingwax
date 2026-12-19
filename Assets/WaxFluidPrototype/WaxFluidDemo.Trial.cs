@@ -350,6 +350,17 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private void ToggleStirrerShape()
+        {
+            WaxStirrerShape next = fluid.StirrerShape == WaxStirrerShape.Spatula
+                ? WaxStirrerShape.Rod
+                : WaxStirrerShape.Spatula;
+            fluid.SetStirrerShape(next);
+            manualStirTarget = Vector2.ClampMagnitude(manualStirTarget, MaxManualStirRadius);
+            UpdateTrialPresentation();
+            ResetMeasurements();
+        }
+
         private void CycleStirringSpeed()
         {
             if (stirringSpeed < DefaultStirringSpeed)

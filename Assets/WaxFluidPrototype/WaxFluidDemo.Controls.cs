@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> releaseThresholdText = new();
         private readonly PanelText<(double time, bool paused)> meltingElapsedText = new();
         private readonly PanelText<float> stirringSpeedText = new();
+        private readonly PanelText<WaxStirrerShape> stirrerShapeText = new();
         private readonly PanelText<float> spoonTiltText = new();
         private readonly PanelText<float> pourOffsetText = new();
         private readonly PanelText<string> selectedWaxText = new();
@@ -224,6 +225,14 @@ namespace Sealingwax.Prototype
             DrawLabel(meltingElapsedText.Get((RoundDisplayTime(simulatedTime), paused),
                 static v => $"経過 {v.time:F1}秒{(v.paused ? "（一時停止中）" : "")}"));
             GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            DrawLabel(stirrerShapeText.Get(fluid.StirrerShape, static shape =>
+                shape == WaxStirrerShape.Spatula ? "道具：へら" : "道具：棒"), useValueWidth: true);
+            if (DrawButton(fluid.StirrerShape == WaxStirrerShape.Spatula ? "棒に切替" : "へらに切替"))
+            {
+                ToggleStirrerShape();
+            }
+            GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (DrawButton(stirring ? "C 混ぜるのを止める" : "C 混ぜる"))
             {

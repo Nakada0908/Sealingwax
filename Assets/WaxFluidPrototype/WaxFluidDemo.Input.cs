@@ -6,7 +6,7 @@ namespace Sealingwax.Prototype
     // Keyboard and pointer bindings for the demo.
     public sealed partial class WaxFluidDemo
     {
-        private const float MaxManualStirRadius = WaxFluidSimulation.SpoonRadius - WaxFluidSimulation.StirrerRadius;
+        private float MaxManualStirRadius => WaxFluidSimulation.SpoonRadius - fluid.ActiveStirrerMaxRadius;
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
