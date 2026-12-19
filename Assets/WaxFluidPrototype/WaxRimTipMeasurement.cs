@@ -427,6 +427,101 @@ namespace Sealingwax.Prototype
         private const int Sections = 512;
         private const float SampleY = WaxFluidSimulation.RimPressGap * 0.5f;
 
+        internal readonly struct GrainSummary
+        {
+            internal readonly int Valid;
+            internal readonly int TotalSections;
+            internal readonly double MeanRadius;
+            internal readonly double AdjacentRms;
+            internal readonly double HighRms;
+            internal readonly double PeakWavelength;
+
+            internal GrainSummary(int valid, int totalSections, double meanRadius,
+                double adjacentRms, double highRms, double peakWavelength)
+            {
+                Valid = valid;
+                TotalSections = totalSections;
+                MeanRadius = meanRadius;
+                AdjacentRms = adjacentRms;
+                HighRms = highRms;
+                PeakWavelength = peakWavelength;
+            }
+
+            internal static GrainSummary Empty =>
+                new(0, Sections, double.NaN, double.NaN, double.NaN, double.NaN);
+        }
+
+        internal static GrainSummary MeasureSummary(NativeArray<Vector2> depth, int size,
+            float halfSize, NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || size <= 0 || depth.Length != size * size || width <= 0 || height <= 0 || slices <= 0
+                || volume.Length != width * height * slices || !float.IsFinite(threshold) || threshold <= 0f)
+                return GrainSummary.Empty;
+
+            var directions = new Vector2[Sections];
+            for (int i = 0; i < Sections; i++)
+            {
+                float angle = 2f * Mathf.PI * i / Sections;
+                directions[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            }
+            var radii = WaxRimCrossSectionMeasurement.ReadOuterRadii(depth, size, halfSize,
+                volume, width, height, slices, grid, threshold, directions, SampleY);
+            int valid = 0, adjacent = 0;
+            double sum = 0d, differenceSquares = 0d;
+            for (int i = 0; i < Sections; i++)
+            {
+                if (!float.IsFinite(radii[i])) continue;
+                valid++;
+                sum += radii[i];
+                float next = radii[(i + 1) % Sections];
+                if (!float.IsFinite(next)) continue;
+                adjacent++;
+                differenceSquares += (next - radii[i]) * (double)(next - radii[i]);
+            }
+            double mean = valid > 0 ? sum / valid : double.NaN;
+            double pitch = 2d * Math.PI * mean / Sections;
+            double minimumWavelength = Math.Max(0.6d, 2d * Math.Max(pitch, grid[0].w));
+            double adjacentRms = adjacent > 0 ? Math.Sqrt(differenceSquares / adjacent) : double.NaN;
+            double highRms = double.NaN, peakWavelength = double.NaN;
+            if (valid == Sections && pitch > 0d)
+            {
+                int window = Math.Max(3, (int)Math.Round(4d / pitch) | 1);
+                var high = new double[Sections];
+                double highSquares = 0d;
+                for (int i = 0; i < Sections; i++)
+                {
+                    double local = 0d;
+                    for (int j = -window / 2; j <= window / 2; j++)
+                        local += radii[(i + j + Sections) % Sections];
+                    high[i] = radii[i] - local / window;
+                    highSquares += high[i] * high[i];
+                }
+                highRms = Math.Sqrt(highSquares / Sections);
+                double strongest = 0d;
+                for (int frequency = 1; frequency <= Sections / 2; frequency++)
+                {
+                    double wavelength = Sections * pitch / frequency;
+                    if (wavelength < minimumWavelength || wavelength >= 4d) continue;
+                    double real = 0d, imaginary = 0d;
+                    for (int i = 0; i < Sections; i++)
+                    {
+                        double phase = 2d * Math.PI * frequency * i / Sections;
+                        real += high[i] * Math.Cos(phase);
+                        imaginary += high[i] * Math.Sin(phase);
+                    }
+                    double power = (real * real + imaginary * imaginary) * 2d / (Sections * Sections);
+                    if (power > strongest)
+                    {
+                        strongest = power;
+                        peakWavelength = wavelength;
+                    }
+                }
+            }
+            return new GrainSummary(valid, Sections, mean, adjacentRms, highRms, peakWavelength);
+        }
+
         internal static string Missing(string trial, int count, string reason) =>
             FormattableString.Invariant($"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。{reason} 平均半径=NA 隣接差RMS=NA 高周波RMS=NA 主波長=NA 有効=0/{Sections}");
 
@@ -542,6 +637,191 @@ namespace Sealingwax.Prototype
                 Band1 = band1;
                 Band2 = band2;
             }
+        }
+
+        internal readonly struct ShoulderSummary
+        {
+            internal readonly int TotalSections;
+            internal readonly int HShoulderValid;
+            internal readonly double HShoulderMean;
+            internal readonly double HShoulderHighRms;
+            internal readonly double HShoulderHighP95;
+            internal readonly int RShoulderValid;
+            internal readonly double RShoulderMean;
+            internal readonly double RShoulderHighRms;
+            internal readonly int HCrestValid;
+            internal readonly double HCrestMean;
+            internal readonly double HCrestHighRms;
+
+            internal ShoulderSummary(int totalSections,
+                int hShoulderValid, double hShoulderMean, double hShoulderHighRms, double hShoulderHighP95,
+                int rShoulderValid, double rShoulderMean, double rShoulderHighRms,
+                int hCrestValid, double hCrestMean, double hCrestHighRms)
+            {
+                TotalSections = totalSections;
+                HShoulderValid = hShoulderValid;
+                HShoulderMean = hShoulderMean;
+                HShoulderHighRms = hShoulderHighRms;
+                HShoulderHighP95 = hShoulderHighP95;
+                RShoulderValid = rShoulderValid;
+                RShoulderMean = rShoulderMean;
+                RShoulderHighRms = rShoulderHighRms;
+                HCrestValid = hCrestValid;
+                HCrestMean = hCrestMean;
+                HCrestHighRms = hCrestHighRms;
+            }
+
+            internal static ShoulderSummary Empty =>
+                new(Sections, 0, double.NaN, double.NaN, double.NaN,
+                    0, double.NaN, double.NaN, 0, double.NaN, double.NaN);
+        }
+
+        internal static ShoulderSummary MeasureShoulderSummary(NativeArray<Vector2> depth, int size,
+            float halfSize, NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || size <= 0 || depth.Length != size * size || width <= 0 || height <= 0 || slices <= 0
+                || volume.Length != width * height * slices || !float.IsFinite(threshold) || threshold <= 0f)
+                return ShoulderSummary.Empty;
+
+            float voxel = grid[0].w;
+            float radialStep = voxel * 0.5f;
+            float heightStep = voxel * 0.5f;
+            float innerReach = WaxRimCrossSectionMeasurement.CrossingSampler.DefaultInnerReach;
+            float outerReach = WaxRimCrossSectionMeasurement.CrossingSampler.DefaultOuterReach;
+            int radiusCount = Mathf.CeilToInt((innerReach + outerReach) / radialStep) + 1;
+            float bottomY = Mathf.Max(WaxFluidSimulation.DomainMin.y + voxel, grid[0].y + 2f * voxel);
+            float topY = grid[0].y + (Mathf.Min(height, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+
+            var directions = new Vector2[Sections];
+            var viewLimits = new float[Sections];
+            for (int i = 0; i < Sections; i++)
+            {
+                float angle = 2f * Mathf.PI * i / Sections;
+                Vector2 dir = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                directions[i] = dir;
+                viewLimits[i] = (halfSize - 2f * halfSize / size)
+                    / Mathf.Max(Mathf.Abs(dir.x), Mathf.Abs(dir.y));
+            }
+            var edges = WaxImprintChecks.ReadOutlineRadii(depth.ToArray(), size, halfSize, directions, 2.5f);
+            var crossing = new WaxRimCrossSectionMeasurement.CrossingSampler(
+                volume, width, height, slices, grid, threshold, radialStep, radiusCount);
+
+            var midRadii = new float[Sections];
+            for (int s = 0; s < Sections; s++)
+            {
+                float edge = edges[s];
+                midRadii[s] = edge > innerReach && edge < viewLimits[s] - voxel
+                    ? crossing.OuterCrossing(directions[s], edge, AnchorY) : float.NaN;
+            }
+            double midMeanRadius = Analyze(midRadii, double.NaN, voxel).Mean;
+
+            var crestHeight = new float[Sections];
+            var crestRadius = new float[Sections];
+            var topHeights = new float[radiusCount];
+            for (int s = 0; s < Sections; s++)
+            {
+                crestHeight[s] = float.NaN;
+                crestRadius[s] = float.NaN;
+                float edge = edges[s];
+                if (edge <= innerReach || edge >= viewLimits[s] - voxel) continue;
+                float startR = edge - innerReach;
+                int peak = -1;
+                for (int r = 0; r < radiusCount; r++)
+                {
+                    float h = crossing.TopCrossing(directions[s], startR + r * radialStep, topY, bottomY, heightStep);
+                    topHeights[r] = h;
+                    if (float.IsFinite(h) && (peak < 0 || h > topHeights[peak])) peak = r;
+                }
+                if (peak > 0 && peak < radiusCount - 1
+                    && float.IsFinite(topHeights[peak - 1]) && float.IsFinite(topHeights[peak + 1]))
+                {
+                    float hPrev = topHeights[peak - 1], hMid = topHeights[peak], hNext = topHeights[peak + 1];
+                    float denom = hPrev - 2f * hMid + hNext;
+                    float delta = denom < -1e-6f ? Mathf.Clamp(0.5f * (hPrev - hNext) / denom, -0.5f, 0.5f) : 0f;
+                    crestRadius[s] = startR + (peak + delta) * radialStep;
+                    crestHeight[s] = hMid - 0.25f * (hPrev - hNext) * delta;
+                }
+            }
+            AzimuthStats rCrestStats = Analyze(crestRadius, double.NaN, voxel);
+            double crestRefRadius = double.IsFinite(rCrestStats.Mean) ? rCrestStats.Mean : midMeanRadius;
+            AzimuthStats hCrestStats = Analyze(crestHeight, crestRefRadius, voxel);
+
+            int heightCount = Mathf.Max(0, Mathf.FloorToInt((topY - bottomY) / heightStep) + 1);
+            var shoulderHeight = new float[Sections];
+            var shoulderRadius = new float[Sections];
+            var contourRadii = new float[heightCount];
+            var normalElevations = new float[heightCount];
+            for (int s = 0; s < Sections; s++)
+            {
+                shoulderHeight[s] = float.NaN;
+                shoulderRadius[s] = float.NaN;
+                float edge = edges[s];
+                if (edge <= innerReach || edge >= viewLimits[s] - voxel) continue;
+
+                Vector2 dir = directions[s];
+                int runStart = -1, runEnd = -1, bestStart = -1, bestEnd = -1;
+                for (int i = 0; i < heightCount; i++)
+                {
+                    contourRadii[i] = crossing.OuterCrossing(dir, edge, bottomY + i * heightStep);
+                    if (float.IsFinite(contourRadii[i]))
+                    {
+                        if (runStart < 0) runStart = i;
+                        runEnd = i;
+                    }
+                    else if (runStart >= 0)
+                    {
+                        if (bestStart < 0 || runEnd - runStart > bestEnd - bestStart)
+                        {
+                            bestStart = runStart;
+                            bestEnd = runEnd;
+                        }
+                        runStart = -1;
+                    }
+                }
+                if (runStart >= 0 && (bestStart < 0 || runEnd - runStart > bestEnd - bestStart))
+                {
+                    bestStart = runStart;
+                    bestEnd = runEnd;
+                }
+                if (bestStart < 0 || bestEnd - bestStart < 2) continue;
+
+                int middle = (bestStart + bestEnd) / 2;
+                for (int i = middle; i <= bestEnd; i++)
+                {
+                    Vector3 normal = crossing.OutwardNormal(dir, contourRadii[i], bottomY + i * heightStep);
+                    float radialDot = normal.x * dir.x + normal.z * dir.y;
+                    if (!float.IsFinite(normal.y) || !float.IsFinite(radialDot) || radialDot <= 0f)
+                    {
+                        normalElevations[i] = float.NaN;
+                        continue;
+                    }
+                    normalElevations[i] = Mathf.Asin(Mathf.Clamp(normal.y, -1f, 1f)) * Mathf.Rad2Deg;
+                }
+                for (int i = middle; i < bestEnd; i++)
+                {
+                    float e0 = normalElevations[i], e1 = normalElevations[i + 1];
+                    if (!float.IsFinite(e0) || !float.IsFinite(e1)) continue;
+                    if (e0 <= 45f && e1 >= 45f)
+                    {
+                        float t = Mathf.Approximately(e0, e1) ? 0f : (45f - e0) / (e1 - e0);
+                        shoulderRadius[s] = Mathf.Lerp(contourRadii[i], contourRadii[i + 1], t);
+                        shoulderHeight[s] = bottomY + (i + t) * heightStep;
+                        break;
+                    }
+                }
+            }
+
+            AzimuthStats rShoulderStats = Analyze(shoulderRadius, double.NaN, voxel);
+            double shoulderRefRadius = double.IsFinite(rShoulderStats.Mean) ? rShoulderStats.Mean : midMeanRadius;
+            AzimuthStats hShoulderStats = Analyze(shoulderHeight, shoulderRefRadius, voxel);
+
+            return new ShoulderSummary(
+                Sections,
+                hShoulderStats.Valid, hShoulderStats.Mean, hShoulderStats.HighRms, hShoulderStats.HighP95,
+                rShoulderStats.Valid, rShoulderStats.Mean, rShoulderStats.HighRms,
+                hCrestStats.Valid, hCrestStats.Mean, hCrestStats.HighRms);
         }
 
         internal static string Missing(string trial, int count, string reason) =>

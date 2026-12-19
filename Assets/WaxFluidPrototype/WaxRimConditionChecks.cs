@@ -1,0 +1,709 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using Unity.Collections;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    // B-5（計測編）：ふちの粗さ・膨らみの条件別計測（計測のみ・挙動変更なし）。
+    // Fine 0.50mm で 量 {2, 5, 8}個 × 注ぎ後待ち {0, 5}秒 の計6条件について、
+    // 通常の注ぎ→（待ち）→押印 1.8mm→冷却保持→離型の成形済みフィールドを取得し、
+    // 1) ふち帯（r 10〜12.5mm）上面の周方向うねり（RMS, Max-Min：最終＋段0）
+    // 2) ぷっくり感の半径プロファイル（r帯5区間の上面平均高さ＋上面高さ半減位置 r）
+    // 3) 肩 HF RMS（[127] 方式）＋ [120 ガビ計測] 周方向グレイン（相互参照用）
+    // を計測して [B-5 計測]（条件ごと1行）と [B-5 まとめ]（6条件比較）を出力する。
+    public static class WaxRimConditionChecks
+    {
+        private const string Menu = "シーリングワックス/検証/B-5 ふちの粗さ・膨らみ計測";
+        private const string Tag = "B-5";
+
+        private const float Dt = WaxFluidSimulation.StepSeconds;
+        private const float SettleDuration = 1.0f;
+        private const float PourDuration = 4.0f;
+        private const float PourMargin = 10f; // 融点 + 10℃（Tenacious = 80℃）
+        private const float TargetGap = WaxFluidSimulation.RimPressGap; // 1.8 mm
+        private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight; // 28.0 mm
+        private const float PressSpeed = WaxFluidDemo.DefaultPressSpeed; // 22.0 mm/s
+        private const int MaxPressSteps = 4 * 120;
+        private const int MaxHoldSteps = WaxHeadReleaseChecks.MaximumWaitSteps;
+        private const int HoldPollSteps = WaxHeadReleaseChecks.SweepSampleSteps;
+        private const int BubbleSeed = 6202;
+
+        // 描画・密度場設定（8個でも輪郭が収まる視野半径 26mm）
+        private const float CameraY = 50f;
+        private const float ViewHalfHeight = 26f;
+        private const int RenderTargetSize = 1024;
+        private const int VolumeWidth = 128;
+        private const int VolumeHeight = 96;
+        private const int VolumeDepth = 128;
+        private const int DensityStageSlotCount = 7;
+        private const int Stage0Slot = 0;    // ClearVolume/SplatParticles/NormalizeVolume 直後
+        private const int FinalStageSlot = 6; // AddBubbleCarvePass 直後・最終
+        private const int Sections = 512;
+        private const int ProfileAzimuthStride = 4; // 512 / 4 = 128方位で半径プロファイル計測
+
+        private const float RimBandInnerMm = 10.0f;
+        private const float RimBandOuterMm = 12.5f;
+
+        private readonly struct ConditionSpec
+        {
+            public readonly int Beads;
+            public readonly float WaitSeconds;
+            public readonly string Label;
+
+            public ConditionSpec(int beads, float waitSeconds)
+            {
+                Beads = beads;
+                WaitSeconds = waitSeconds;
+                Label = beads.ToString(CultureInfo.InvariantCulture) + "個/待"
+                    + waitSeconds.ToString("F0", CultureInfo.InvariantCulture) + "s";
+            }
+        }
+
+        private static readonly ConditionSpec[] Conditions =
+        {
+            new ConditionSpec(2, 0f),
+            new ConditionSpec(2, 5f),
+            new ConditionSpec(5, 0f),
+            new ConditionSpec(5, 5f),
+            new ConditionSpec(8, 0f),
+            new ConditionSpec(8, 5f),
+        };
+
+        private static readonly (float Min, float Max, string Label)[] ProfileBands =
+        {
+            (0.0f, 5.0f, "0-5"),
+            (5.0f, 8.0f, "5-8"),
+            (8.0f, 10.0f, "8-10"),
+            (10.0f, 11.5f, "10-11.5"),
+            (11.5f, 12.5f, "11.5-12.5"),
+        };
+
+        private readonly struct BandUndulationStats
+        {
+            public readonly int Valid;
+            public readonly double Mean;
+            public readonly double Rms;
+            public readonly double MaxMinusMin;
+
+            public BandUndulationStats(int valid, double mean, double rms, double maxMinusMin)
+            {
+                Valid = valid;
+                Mean = mean;
+                Rms = rms;
+                MaxMinusMin = maxMinusMin;
+            }
+
+            public static BandUndulationStats Empty =>
+                new(0, double.NaN, double.NaN, double.NaN);
+        }
+
+        private readonly struct RadialProfileStats
+        {
+            public readonly double[] BandMeans;
+            public readonly double PeakHeight;
+            public readonly double HalfHeightRadius;
+
+            public RadialProfileStats(double[] bandMeans, double peakHeight, double halfHeightRadius)
+            {
+                BandMeans = bandMeans;
+                PeakHeight = peakHeight;
+                HalfHeightRadius = halfHeightRadius;
+            }
+
+            public static RadialProfileStats Empty
+            {
+                get
+                {
+                    var means = new double[ProfileBands.Length];
+                    for (int i = 0; i < means.Length; i++) means[i] = double.NaN;
+                    return new RadialProfileStats(means, double.NaN, double.NaN);
+                }
+            }
+        }
+
+        private readonly struct ConditionResult
+        {
+            public readonly ConditionSpec Spec;
+            public readonly int ParticleCount;
+            public readonly float ActualGapMm;
+            public readonly bool ReleaseReady;
+            public readonly string FormingOutcome;
+            public readonly BandUndulationStats FinalRimBand;
+            public readonly BandUndulationStats Stage0RimBand;
+            public readonly RadialProfileStats Profile;
+            public readonly WaxRimMultiHeightMeasurement.ShoulderSummary Shoulder;
+            public readonly WaxRimGrainMeasurement.GrainSummary Grain;
+
+            public ConditionResult(
+                ConditionSpec spec, int particleCount, float actualGapMm, bool releaseReady,
+                string formingOutcome, BandUndulationStats finalRimBand, BandUndulationStats stage0RimBand,
+                RadialProfileStats profile,
+                WaxRimMultiHeightMeasurement.ShoulderSummary shoulder,
+                WaxRimGrainMeasurement.GrainSummary grain)
+            {
+                Spec = spec;
+                ParticleCount = particleCount;
+                ActualGapMm = actualGapMm;
+                ReleaseReady = releaseReady;
+                FormingOutcome = formingOutcome;
+                FinalRimBand = finalRimBand;
+                Stage0RimBand = stage0RimBand;
+                Profile = profile;
+                Shoulder = shoulder;
+                Grain = grain;
+            }
+        }
+
+        [MenuItem(Menu, true)]
+        private static bool CanRun() => !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        [MenuItem(Menu)]
+        public static void Run()
+        {
+            Require(!EditorApplication.isPlayingOrWillChangePlaymode,
+                $"[{Tag}] Play 停止中に実行してください。");
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
+                $"[{Tag}] Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+
+            var host = new GameObject($"{Tag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(RenderTargetSize, RenderTargetSize, 24, RenderTextureFormat.ARGB32);
+            WaxStampHead generatedHead = null;
+            ComputeShader solver = null;
+            RTHandle[] stageCaptures = null;
+            try
+            {
+                solver = UnityEngine.Object.Instantiate(shader);
+                var camera = host.GetComponent<Camera>();
+                var request = WaxImprintChecks.ConfigureImprintCamera(camera, target, ViewHalfHeight, CameraY);
+                Require(RenderPipeline.SupportsRenderRequest(camera, request),
+                    $"[{Tag}] URP の描画リクエストに対応していません。");
+
+                var head = WaxStampHead.LoadSnowflake(out generatedHead);
+                using var fluid = new WaxFluidSimulation(WaxParticleResolution.Fine);
+                fluid.Initialize(solver);
+                fluid.SetStampMode(WaxStampMode.Product, head);
+                using var stage = new WaxMeltingStage(null, lit, fluid);
+                stageCaptures = CreateStageCaptures();
+
+                var directions = new Vector2[Sections];
+                for (int i = 0; i < Sections; i++)
+                {
+                    float rad = 2f * Mathf.PI * i / Sections;
+                    directions[i] = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                }
+
+                var results = new List<ConditionResult>(Conditions.Length);
+                for (int c = 0; c < Conditions.Length; c++)
+                {
+                    ConditionSpec spec = Conditions[c];
+                    if (!RunCondition(c, Conditions.Length, spec, fluid, stage, camera, request,
+                            stageCaptures, directions, out ConditionResult result))
+                    {
+                        Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                        return;
+                    }
+                    results.Add(result);
+                    Debug.Log(FormatConditionLine(result));
+                }
+
+                Debug.Log(FormatSummaryTable(results));
+            }
+            finally
+            {
+                if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
+                if (stageCaptures != null)
+                {
+                    foreach (RTHandle capture in stageCaptures) capture?.Release();
+                }
+                WaxStampHead.DestroyGenerated(generatedHead);
+                UnityEngine.Object.DestroyImmediate(solver);
+                UnityEngine.Object.DestroyImmediate(host);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
+        private static bool RunCondition(
+            int index, int total, ConditionSpec spec,
+            WaxFluidSimulation fluid, WaxMeltingStage stage,
+            Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+            RTHandle[] stageCaptures, Vector2[] directions,
+            out ConditionResult result)
+        {
+            result = default;
+            float progressBase = index / (float)total;
+            float progressSpan = 1f / total;
+            string title = $"B-5 ふちの粗さ・膨らみ計測 ({index + 1}/{total}: {spec.Label})";
+
+            const WaxKind kind = WaxKind.Tenacious;
+            const WaxBaseKind baseKind = WaxBaseKind.Marble;
+            fluid.SetBaseKind(baseKind);
+            fluid.ResetMelting();
+            fluid.SetWaxKind(kind);
+            stage.ResetTools();
+            fluid.SetBubbleSeed(BubbleSeed);
+
+            float melt = WaxThermalModel.MeltingTemperature(kind);
+            float pourTemperature = melt + PourMargin;
+            float spoonTemperature = Mathf.Min(fluid.TemperatureLimit, pourTemperature
+                + (pourTemperature - WaxThermalModel.AmbientTemperature)
+                * (WaxThermalModel.LegacyAirExchange / WaxThermalModel.SpoonExchange));
+            fluid.SetSpoonTemperature(spoonTemperature);
+
+            var batch = new WaxBeadMelting(fluid.PortionsPerBead);
+            var paletteIndices = new int[spec.Beads];
+            for (int i = 0; i < spec.Beads; i++)
+                paletteIndices[i] = WaxParticleColor.DefaultBeadPaletteIndex(i % WaxBeadMelting.BeadsPerBatch);
+            Require(batch.AddBatch(paletteIndices: paletteIndices),
+                $"[{Tag}] ビーズバッチを準備できません ({spec.Label})。");
+            for (int bead = 0; bead < spec.Beads; bead++)
+                Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature, batch),
+                    $"[{Tag}] 計測用のビーズを準備できません ({spec.Label}, {bead + 1}/{spec.Beads})。");
+
+            int settleSteps = Mathf.RoundToInt(SettleDuration / Dt);
+            for (int i = 0; i < settleSteps; i++) fluid.Step(false, RaisedHeight, 0f);
+
+            // 注ぎフェーズ（4.0s）
+            int pourSteps = Mathf.RoundToInt(PourDuration / Dt);
+            float angle = 0f;
+            for (int step = 1; step <= pourSteps; step++)
+            {
+                float elapsed = step * Dt;
+                if (angle < 75f)
+                {
+                    angle = Mathf.Min(75f, 80f * elapsed);
+                    fluid.SetSpoonPose(angle, 0f);
+                }
+                fluid.Step(false, RaisedHeight, 0f);
+                if (step % 24 == 0 && !Application.isBatchMode
+                    && EditorUtility.DisplayCancelableProgressBar(title,
+                        "注ぎ中 t=" + F(elapsed, "F1") + "s / " + F(PourDuration, "F1") + "s",
+                        progressBase + progressSpan * 0.25f * (step / (float)pourSteps)))
+                    return false;
+            }
+
+            Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しません ({spec.Label})。");
+            fluid.Reset();
+
+            // 押印前待ち（0s / 5s）
+            int waitSteps = Mathf.RoundToInt(spec.WaitSeconds / Dt);
+            for (int step = 1; step <= waitSteps; step++)
+            {
+                fluid.Step(false, RaisedHeight, 0f, 0f, false);
+                if (step % 24 == 0 && !Application.isBatchMode
+                    && EditorUtility.DisplayCancelableProgressBar(title,
+                        "押印前待ち " + F(step * Dt, "F1") + "s / " + F(spec.WaitSeconds, "F1") + "s",
+                        progressBase + progressSpan * (0.25f + 0.15f * (step / (float)waitSteps))))
+                    return false;
+            }
+
+            // 押印降下（目標ギャップ 1.8mm）
+            fluid.ReadPressStart(0f, 0f);
+            float height = RaisedHeight;
+            int pressStep = 0;
+            int stagnantSteps = 0;
+            while (pressStep < MaxPressSteps)
+            {
+                float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
+                float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
+                pressStep++;
+
+                bool reachedGap = nextHeight <= TargetGap;
+                bool blockedBySolid = nextHeight > candidate + 1e-4f && Mathf.Abs(nextHeight - height) < 1e-4f;
+                if (blockedBySolid) stagnantSteps++;
+                else stagnantSteps = 0;
+                height = nextHeight;
+
+                if (pressStep % 24 == 0 && !Application.isBatchMode
+                    && EditorUtility.DisplayCancelableProgressBar(title,
+                        "押印降下中 gap=" + F(height, "F2") + "mm",
+                        progressBase + progressSpan * (0.40f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)))))
+                    return false;
+
+                if (reachedGap || stagnantSteps >= 6) break;
+            }
+
+            float pressFinalHeight = height;
+            fluid.EvaluateProductForming(TargetGap);
+            fluid.ReadThermalSummary(measureHeadContact: true);
+
+            // 冷却保持（離型条件到達まで）
+            int holdSteps = 0;
+            while (!fluid.CanReleaseHead && holdSteps < MaxHoldSteps)
+            {
+                for (int i = 0; i < HoldPollSteps && holdSteps < MaxHoldSteps; i++, holdSteps++)
+                    height = fluid.Step(true, TargetGap, 0f, 0f, false);
+                fluid.ReadThermalSummary(measureHeadContact: true);
+
+                if (holdSteps % 60 == 0 && !Application.isBatchMode
+                    && EditorUtility.DisplayCancelableProgressBar(title,
+                        "冷却保持中 " + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction * 100f, "F1") + "%",
+                        progressBase + progressSpan * (0.55f + 0.25f * Mathf.Clamp01(
+                            fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction)))))
+                    return false;
+            }
+            bool releaseReady = fluid.CanReleaseHead;
+            if (!releaseReady)
+            {
+                Debug.LogWarning($"[{Tag}] {spec.Label} 離型条件未到達のまま離型へ進みます: "
+                    + "保持=" + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction, "F4"));
+            }
+
+            // ヘッド離型上昇
+            int releaseSteps = 0;
+            while (height < RaisedHeight)
+            {
+                height = Mathf.MoveTowards(height, RaisedHeight, PressSpeed * Dt);
+                fluid.Step(height < RaisedHeight, height, 0f, 0f, releasing: true);
+                releaseSteps++;
+                if (releaseSteps % 24 == 0 && !Application.isBatchMode
+                    && EditorUtility.DisplayCancelableProgressBar(title,
+                        "ヘッド離型上昇中 height=" + F(height, "F1") + "mm",
+                        progressBase + progressSpan * 0.85f))
+                    return false;
+            }
+
+            // 成形済みフィールドを描画し、項目133 の段キャプチャ（段0・最終）で読み戻す
+            using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
+            Require(density.Error == null, density.Error);
+            density.EnableDepthCapture();
+            density.EnableGridCapture();
+            density.SetPressedSurface(pressFinalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+
+            density.SetDensityStageCaptures(stageCaptures);
+            NativeArray<Vector2> depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int depthSize);
+            density.SetDensityStageCaptures(null);
+
+            Vector4[] grid = density.CapturedGridData;
+            float threshold = density.DensityThreshold;
+
+            NativeArray<Vector4> stage0Volume = default;
+            NativeArray<Vector4> finalVolume = default;
+            try
+            {
+                stage0Volume = ReadbackDensityVolume(stageCaptures[Stage0Slot]?.rt, out bool stage0Ok);
+                finalVolume = ReadbackDensityVolume(stageCaptures[FinalStageSlot]?.rt, out bool finalOk);
+
+                BandUndulationStats stage0RimBand = stage0Ok
+                    ? MeasureRimBandUndulation(stage0Volume, VolumeWidth, VolumeHeight, VolumeDepth, grid, threshold, directions)
+                    : BandUndulationStats.Empty;
+                BandUndulationStats finalRimBand = finalOk
+                    ? MeasureRimBandUndulation(finalVolume, VolumeWidth, VolumeHeight, VolumeDepth, grid, threshold, directions)
+                    : BandUndulationStats.Empty;
+                RadialProfileStats profile = finalOk
+                    ? MeasureRadialProfile(finalVolume, VolumeWidth, VolumeHeight, VolumeDepth, grid, threshold, directions)
+                    : RadialProfileStats.Empty;
+                WaxRimMultiHeightMeasurement.ShoulderSummary shoulder = finalOk
+                    ? WaxRimMultiHeightMeasurement.MeasureShoulderSummary(depth, depthSize, ViewHalfHeight,
+                        finalVolume, VolumeWidth, VolumeHeight, VolumeDepth, grid, threshold)
+                    : WaxRimMultiHeightMeasurement.ShoulderSummary.Empty;
+                WaxRimGrainMeasurement.GrainSummary grain = finalOk
+                    ? WaxRimGrainMeasurement.MeasureSummary(depth, depthSize, ViewHalfHeight,
+                        finalVolume, VolumeWidth, VolumeHeight, VolumeDepth, grid, threshold)
+                    : WaxRimGrainMeasurement.GrainSummary.Empty;
+
+                result = new ConditionResult(
+                    spec, fluid.Count, pressFinalHeight, releaseReady,
+                    fluid.PatternFormingOutcome.ToString(),
+                    finalRimBand, stage0RimBand, profile, shoulder, grain);
+                return true;
+            }
+            finally
+            {
+                if (stage0Volume.IsCreated) stage0Volume.Dispose();
+                if (finalVolume.IsCreated) finalVolume.Dispose();
+            }
+        }
+
+        private static RTHandle[] CreateStageCaptures()
+        {
+            var descriptor = new RenderTextureDescriptor(VolumeWidth, VolumeHeight, GraphicsFormat.R16G16B16A16_SFloat, 0)
+            {
+                dimension = TextureDimension.Tex3D,
+                volumeDepth = VolumeDepth,
+                msaaSamples = 1,
+                enableRandomWrite = false
+            };
+            var captures = new RTHandle[DensityStageSlotCount];
+            try
+            {
+                captures[Stage0Slot] = RTHandles.Alloc(descriptor, filterMode: FilterMode.Point, name: "B-5 stage 0");
+                captures[FinalStageSlot] = RTHandles.Alloc(descriptor, filterMode: FilterMode.Point, name: "B-5 stage final");
+                return captures;
+            }
+            catch
+            {
+                foreach (RTHandle capture in captures) capture?.Release();
+                throw;
+            }
+        }
+
+        private static NativeArray<Vector4> ReadbackDensityVolume(RenderTexture volume, out bool ok)
+        {
+            if (volume == null || volume.dimension != TextureDimension.Tex3D)
+            {
+                ok = false;
+                return default;
+            }
+            int width = volume.width;
+            int height = volume.height;
+            int depth = volume.volumeDepth;
+            int sliceSize = width * height;
+            var result = new NativeArray<Vector4>(sliceSize * depth, Allocator.Temp);
+
+            // PC (D3D11) では 3D テクスチャの一括読み戻しが先頭スライスのみになるため、スライス単位で読み戻す。
+            for (int z = 0; z < depth; z++)
+            {
+                var slice = AsyncGPUReadback.Request(volume, 0, 0, width, 0, height, z, 1,
+                    GraphicsFormat.R32G32B32A32_SFloat);
+                slice.WaitForCompletion();
+                if (slice.hasError)
+                {
+                    result.Dispose();
+                    ok = false;
+                    return default;
+                }
+                slice.GetData<Vector4>().CopyTo(result.GetSubArray(z * sliceSize, sliceSize));
+            }
+            ok = true;
+            return result;
+        }
+
+        // 1) ふち帯（r 10〜12.5mm）の上面の周方向うねり（RMS と Max-Min）
+        private static BandUndulationStats MeasureRimBandUndulation(
+            NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold, Vector2[] directions)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || !float.IsFinite(threshold) || threshold <= 0f)
+                return BandUndulationStats.Empty;
+
+            float voxel = grid[0].w;
+            float radialStep = voxel * 0.5f;
+            float heightStep = voxel * 0.5f;
+            float bottomY = Mathf.Max(WaxFluidSimulation.DomainMin.y + voxel, grid[0].y + 2f * voxel);
+            float topY = grid[0].y + (Mathf.Min(height, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+            int radialCount = Mathf.Max(1, Mathf.FloorToInt((RimBandOuterMm - RimBandInnerMm) / radialStep) + 1);
+
+            var sampler = new WaxRimCrossSectionMeasurement.CrossingSampler(
+                volume, width, height, slices, grid, threshold, radialStep, radialCount);
+
+            var azimuthHeights = new double[directions.Length];
+            int valid = 0;
+            double sum = 0d;
+            double minVal = double.PositiveInfinity;
+            double maxVal = double.NegativeInfinity;
+
+            for (int s = 0; s < directions.Length; s++)
+            {
+                Vector2 dir = directions[s];
+                double bandSum = 0d;
+                int bandCount = 0;
+                for (int ri = 0; ri < radialCount; ri++)
+                {
+                    float r = Mathf.Min(RimBandOuterMm, RimBandInnerMm + ri * radialStep);
+                    float h = sampler.TopCrossing(dir, r, topY, bottomY, heightStep);
+                    if (!float.IsFinite(h)) continue;
+                    bandSum += h;
+                    bandCount++;
+                }
+                if (bandCount == 0)
+                {
+                    azimuthHeights[s] = double.NaN;
+                    continue;
+                }
+                double meanH = bandSum / bandCount;
+                azimuthHeights[s] = meanH;
+                valid++;
+                sum += meanH;
+                if (meanH < minVal) minVal = meanH;
+                if (meanH > maxVal) maxVal = meanH;
+            }
+
+            if (valid == 0) return BandUndulationStats.Empty;
+
+            double mean = sum / valid;
+            double sqSum = 0d;
+            for (int s = 0; s < directions.Length; s++)
+            {
+                double h = azimuthHeights[s];
+                if (!double.IsFinite(h)) continue;
+                double d = h - mean;
+                sqSum += d * d;
+            }
+            double rms = Math.Sqrt(sqSum / valid);
+            double maxMinusMin = maxVal - minVal;
+            return new BandUndulationStats(valid, mean, rms, maxMinusMin);
+        }
+
+        // 2) ぷっくり感の半径プロファイル（r帯5区間の上面平均高さ＋上面高さが半分に落ちる r）
+        private static RadialProfileStats MeasureRadialProfile(
+            NativeArray<Vector4> volume, int width, int height, int slices,
+            Vector4[] grid, float threshold, Vector2[] directions)
+        {
+            if (grid == null || grid.Length < 2 || !float.IsFinite(grid[0].w) || grid[0].w <= 0f
+                || !float.IsFinite(threshold) || threshold <= 0f)
+                return RadialProfileStats.Empty;
+
+            float voxel = grid[0].w;
+            float radialStep = voxel * 0.5f;
+            float heightStep = voxel * 0.5f;
+            float bottomY = Mathf.Max(WaxFluidSimulation.DomainMin.y + voxel, grid[0].y + 2f * voxel);
+            float topY = grid[0].y + (Mathf.Min(height, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+            float maxRadius = ViewHalfHeight - voxel;
+            int radialCount = Mathf.Max(1, Mathf.FloorToInt(maxRadius / radialStep));
+
+            var sampler = new WaxRimCrossSectionMeasurement.CrossingSampler(
+                volume, width, height, slices, grid, threshold, radialStep, radialCount);
+
+            var bandSums = new double[ProfileBands.Length];
+            var bandCounts = new int[ProfileBands.Length];
+            var radii = new float[radialCount];
+            var radialMeans = new double[radialCount];
+
+            int peakIndex = -1;
+            double peakHeight = double.NegativeInfinity;
+
+            for (int ri = 0; ri < radialCount; ri++)
+            {
+                // TopCrossing は radius > 0 が必要なため 0.5 * radialStep から開始する
+                float r = (ri + 0.5f) * radialStep;
+                radii[ri] = r;
+
+                int bandIndex = -1;
+                for (int b = 0; b < ProfileBands.Length; b++)
+                {
+                    bool last = b == ProfileBands.Length - 1;
+                    if (r >= ProfileBands[b].Min && (last ? r <= ProfileBands[b].Max : r < ProfileBands[b].Max))
+                    {
+                        bandIndex = b;
+                        break;
+                    }
+                }
+
+                double rSum = 0d;
+                int rCount = 0;
+                for (int s = 0; s < directions.Length; s += ProfileAzimuthStride)
+                {
+                    float h = sampler.TopCrossing(directions[s], r, topY, bottomY, heightStep);
+                    if (!float.IsFinite(h)) continue;
+                    rSum += h;
+                    rCount++;
+                    if (bandIndex >= 0)
+                    {
+                        bandSums[bandIndex] += h;
+                        bandCounts[bandIndex]++;
+                    }
+                }
+
+                if (rCount > 0)
+                {
+                    double meanH = rSum / rCount;
+                    radialMeans[ri] = meanH;
+                    if (meanH > peakHeight)
+                    {
+                        peakHeight = meanH;
+                        peakIndex = ri;
+                    }
+                }
+                else
+                {
+                    radialMeans[ri] = double.NaN;
+                }
+            }
+
+            var bandMeans = new double[ProfileBands.Length];
+            for (int b = 0; b < ProfileBands.Length; b++)
+                bandMeans[b] = bandCounts[b] > 0 ? bandSums[b] / bandCounts[b] : double.NaN;
+
+            // ふち角の位置：ピーク高さから外側へ向かい、上面平均高さが半分に落ちる r
+            double halfHeightRadius = double.NaN;
+            if (peakIndex >= 0 && double.IsFinite(peakHeight) && peakHeight > 0d)
+            {
+                double halfTarget = peakHeight * 0.5d;
+                for (int ri = peakIndex; ri + 1 < radialCount; ri++)
+                {
+                    double h0 = radialMeans[ri];
+                    double h1 = radialMeans[ri + 1];
+                    if (!double.IsFinite(h0) || h0 < halfTarget) continue;
+                    if (!double.IsFinite(h1))
+                    {
+                        double t = (h0 - halfTarget) / h0;
+                        halfHeightRadius = radii[ri] + (radii[ri + 1] - radii[ri]) * t;
+                        break;
+                    }
+                    if (h1 <= halfTarget)
+                    {
+                        double denom = h0 - h1;
+                        double t = denom > 1e-9d ? (h0 - halfTarget) / denom : 0d;
+                        halfHeightRadius = radii[ri] + (radii[ri + 1] - radii[ri]) * t;
+                        break;
+                    }
+                }
+            }
+
+            return new RadialProfileStats(bandMeans, peakIndex >= 0 ? peakHeight : double.NaN, halfHeightRadius);
+        }
+
+        private static string FormatConditionLine(ConditionResult r)
+        {
+            double[] bm = r.Profile.BandMeans;
+            return "[B-5 計測] 条件=" + r.Spec.Label
+                + " 粒子数=" + r.ParticleCount.ToString(CultureInfo.InvariantCulture)
+                + " 実gap=" + F(r.ActualGapMm, "F2") + "mm"
+                + " 成形=" + r.FormingOutcome
+                + " 離型可=" + (r.ReleaseReady ? "Y" : "N")
+                + " | ふち帯(10-12.5mm)最終:RMS=" + F(r.FinalRimBand.Rms) + "mm Max-Min=" + F(r.FinalRimBand.MaxMinusMin) + "mm(有効" + r.FinalRimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + Sections.ToString(CultureInfo.InvariantCulture) + ")"
+                + " 段0:RMS=" + F(r.Stage0RimBand.Rms) + "mm Max-Min=" + F(r.Stage0RimBand.MaxMinusMin) + "mm(有効" + r.Stage0RimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + Sections.ToString(CultureInfo.InvariantCulture) + ")"
+                + " | 半径プロファイル(0-5/5-8/8-10/10-11.5/11.5-12.5mm)="
+                + F(bm[0]) + "/" + F(bm[1]) + "/" + F(bm[2]) + "/" + F(bm[3]) + "/" + F(bm[4]) + "mm"
+                + " ふち角r(半減)=" + F(r.Profile.HalfHeightRadius, "F2") + "mm"
+                + " | 肩HF_RMS([127])H=" + F(r.Shoulder.HShoulderHighRms) + "mm R=" + F(r.Shoulder.RShoulderHighRms) + "mm"
+                + " | グレイン([120])平均R=" + F(r.Grain.MeanRadius, "F2") + "mm HF_RMS=" + F(r.Grain.HighRms) + "mm";
+        }
+
+        private static string FormatSummaryTable(List<ConditionResult> results)
+        {
+            var sb = new StringBuilder(2048);
+            sb.AppendLine("[B-5 まとめ] Fine 0.50mm / 押印1.8mm 6条件比較（単位: mm）");
+            sb.AppendLine("条件 | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
+            for (int i = 0; i < results.Count; i++)
+            {
+                ConditionResult r = results[i];
+                double[] bm = r.Profile.BandMeans;
+                sb.AppendLine(
+                    r.Spec.Label
+                    + " | " + F(r.FinalRimBand.Rms)
+                    + " | " + F(r.FinalRimBand.MaxMinusMin)
+                    + " | " + F(r.Stage0RimBand.Rms)
+                    + " | " + F(r.Stage0RimBand.MaxMinusMin)
+                    + " | " + F(bm[0]) + "/" + F(bm[1]) + "/" + F(bm[2]) + "/" + F(bm[3]) + "/" + F(bm[4])
+                    + " | " + F(r.Profile.HalfHeightRadius, "F2")
+                    + " | " + F(r.Shoulder.HShoulderHighRms)
+                    + " | " + F(r.Shoulder.RShoulderHighRms)
+                    + " | " + F(r.Grain.HighRms)
+                    + " | " + F(r.Grain.MeanRadius, "F2"));
+            }
+            return sb.ToString();
+        }
+
+        private static string F(float value, string format = "F3") =>
+            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
+
+        private static string F(double value, string format = "F3") =>
+            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
+    }
+}
+#endif
