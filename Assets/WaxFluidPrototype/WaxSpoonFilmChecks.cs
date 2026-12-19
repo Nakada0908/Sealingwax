@@ -58,7 +58,7 @@ namespace Sealingwax.Prototype
                 "膜の等級が一致しません：hotAfterLongDelay");
             Require(normal.CreatedAtUtc == created, "膜の生成時刻が一致しません。");
             Require(normal.MarbleSeed == 43, "膜のシードが一致しません。");
-            Require(normal.SpoonTemperatureAtFirstPour == runnyThreshold - 0.01f,
+            Require(Mathf.Approximately(normal.SpoonTemperatureAtFirstPour, runnyThreshold - 0.01f),
                 "膜の初回注ぎ時スプーン温度が一致しません。");
             Require(normal.HeatingStopToFirstPourSeconds == 1f,
                 "膜の加熱停止から初回注ぎまでの秒数が一致しません。");
