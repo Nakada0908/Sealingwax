@@ -247,7 +247,7 @@ namespace Sealingwax.Prototype
                     }
                 }
 
-                Require(fluid.BeginStampMode(), $"[{Tag}] 注いだ蝋を検出できません。");
+                Require(fluid.ReadPouredCount() > 0, $"[{Tag}] 注いだ蝋を検出できません。");
                 int pouredParticleCount = fluid.Count;
                 yield return null;
 
