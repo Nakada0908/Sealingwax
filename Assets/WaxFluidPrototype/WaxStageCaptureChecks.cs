@@ -376,7 +376,7 @@ namespace Sealingwax.Prototype
                         + "保持=" + F(holdDurationSec, "F2") + "s / 上限=" + F(MaxHoldSteps * Dt, "F1") + "s "
                         + "固化率=" + F(fluid.SolidFraction, "F4")
                         + " (目標=" + F(fluid.HeadReleaseSolidFraction, "F2") + ") "
-                        + "ヘッド接触固化率=" + F(fluid.HeadContactSolidFraction, "F4")
+                        + "ヘッド接触固化率=" + (fluid.HeadContactSolidFraction.HasValue ? F(fluid.HeadContactSolidFraction.Value, "F4") : "NA")
                         + " 平均温度=" + F(fluid.Temperature, "F2") + "C");
                     return;
                 }
