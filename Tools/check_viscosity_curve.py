@@ -518,9 +518,9 @@ def check_cooling_times(melting, solid):
     # Preset wax only, away from the tray. Fresh pours use the slower rates below.
     max_seconds = np.log((LIMIT - AMBIENT) / (solid - AMBIENT)) / BULK
     # The core is cooling from liquid, so it can still flow below the melting point.
-    # Item 98 scales both free-air rates by 0.7; the former 0.08/s gap and
-    # 16 s upper bound therefore become 0.056/s and 16/0.7 s.
-    passed = np.isclose(AIR - BULK, 0.056) and core > solid and max_seconds <= 16 / 0.7
+    # Item 129b scales item 98's 0.7x free-air rates by another 0.5 (0.35x total);
+    # the former 0.08/s gap and 16 s upper bound therefore become 0.028/s and 16/0.35 s.
+    passed = np.isclose(AIR - BULK, 0.028) and core > solid and max_seconds <= 16 / 0.35
     print(f"05-1 layers: {'PASS' if passed else 'FAIL'} surface freezes at {surface_seconds:.2f} s, "
           f"core then {core:.2f} °C, "
           f"{LIMIT:g}→{solid:g} °C bulk bound: {max_seconds:.2f} s")
@@ -612,8 +612,8 @@ def check_heat_transfer():
         slip_ok &= probe.remaining[0] > 0 if step < slip_steps else probe.remaining[0] == -FRESH_SECONDS
         rates.append(-np.log((probe.temperatures[0] - AMBIENT) / (before - AMBIENT)) / STEP)
     timed = (crossed and FRESH_SECONDS == 1.5 and slip_ok and np.allclose(rates, expected)
-             and np.isclose(rates[0], 0.11) and rates[-1] < rates[0])
-    for tray, fast, slow in ((MARBLE, 0.26, 0.0465), (SILICONE, 0.20, 0.0411)):
+             and np.isclose(rates[0], 0.055) and rates[-1] < rates[0])
+    for tray, fast, slow in ((MARBLE, 0.205, 0.0300), (SILICONE, 0.145, 0.0246)):
         timed &= np.isclose(sum(cooling_rates(95., 70., 1., tray, 1., True)), fast)
         timed &= np.isclose(sum(cooling_rates(65., 70., 1., tray, 1., True)), slow)
     print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)} steps {rates[0]:.3f}→{rates[-1]:.3f}/s, "
@@ -660,7 +660,7 @@ def drop_balance(wax, hot, timed, conduction, tray):
     probe = PourProbe(wax, tray, timed, conduction)
     probe.emit(0., hot)
     landing = first = None
-    for step in range(1, round(40 / STEP) + 1):
+    for step in range(1, round(80 / STEP) + 1):
         probe.step()
         if landing is None and np.any(~probe.contained & (probe.positions[:, 1] <= RADIUS + 0.001)):
             landing = step
@@ -673,7 +673,7 @@ def drop_balance(wax, hot, timed, conduction, tray):
                 raise ValueError("Drop did not reach the tray")
             span = np.ptp(probe.positions[:, ::2], axis=0)
             return landing * STEP, mean, (first - landing) * STEP, (step - landing) * STEP, span, probe.base, coldest
-    raise ValueError("Drop did not freeze within the existing 40 s observation limit")
+    raise ValueError("Drop did not freeze within the 80 s observation limit")
 
 
 def release_geometry(disk=False):
@@ -744,8 +744,8 @@ def release_balance(setup, wax, hot, timed, conduction, substrate, base=BASE_INI
     exposure, head = geometry(start)
     solid = np.zeros(len(t), dtype=bool)
     poured = np.full(len(t), timed, dtype=bool)
-    # Item 98: 40/0.7 = 57.14 s; observe up to 60 s without changing the release rule.
-    for step in range(1, pressed + round(60 / STEP) + 1):
+    # Item 129b: 60/0.5 = 120 s; observe up to 120 s without changing the release rule.
+    for step in range(1, pressed + round(120 / STEP) + 1):
         if conduction:
             t += conduction * STEP * np.bincount(i, links * (t[j] - t[i]))
         previous = exposure
@@ -761,7 +761,7 @@ def release_balance(setup, wax, hot, timed, conduction, substrate, base=BASE_INI
         if step >= pressed and (step - pressed) % interval == 0:
             if solid.all() or (solid.mean() >= threshold and contact.any() and solid[contact].all()):
                 return PressResult((step - pressed) * STEP, initial, after_pour, base)
-    raise ValueError("Release criterion not reached in 60 s")
+    raise ValueError("Release criterion not reached in 120 s")
 
 
 class SealCoolingProfile(NamedTuple):
@@ -773,7 +773,7 @@ class SealCoolingProfile(NamedTuple):
     base: float
 
 
-def seal_cooling_profile(setup, wax, hot, substrate, ratio=BASE_RATIO, limit=40.):
+def seal_cooling_profile(setup, wax, hot, substrate, ratio=BASE_RATIO, limit=120.):
     geometry, tray = setup[:2]
     exposure, _ = geometry(28.)
     t = np.full(len(tray), hot)
@@ -827,9 +827,9 @@ def check_balance(waxes, hot):
                     passed &= np.all(temperatures > wax.solid) and duration >= 0.1
                     results[wax] = drop, press, duration
                 (landing, mean, first, full, span, base, _), press, duration = results[wax]
-                passed &= (0 < first <= full < 40 and AMBIENT <= mean <= LIMIT and np.isfinite(span).all()
+                passed &= (0 < first <= full < 80 and AMBIENT <= mean <= LIMIT and np.isfinite(span).all()
                            and BASE_INITIAL < base < press.base_at_press < LIMIT
-                           and BASE_INITIAL < press.base_at_release < LIMIT and 0 < press.wait <= 60)
+                           and BASE_INITIAL < press.base_at_release < LIMIT and 0 < press.wait <= 120)
                 if timed and not conduction:
                     if tray == MARBLE:
                         reference[name] = first
@@ -846,7 +846,8 @@ def check_balance(waxes, hot):
         previous_first = np.inf
         for ratio in sorted({0.5, BASE_RATIO, 2.}):
             first, full, base = seal_cooling(seal, wax, hot, tray, ratio)
-            passed &= 9 <= first <= 14 and first < previous_first and first < full <= 40 and BASE_INITIAL < base < wax.solid
+            # Item 129b: cooling rates scaled by 0.5; unpressed first freeze moves from 9-14 s to 15-21 s and full to <= 80 s.
+            passed &= 15 <= first <= 21 and first < previous_first and first < full <= 80 and BASE_INITIAL < base < wax.solid
             previous_first = first
             print(f"22 {substrate} Tenacious unpressed {BATCH} particles, {seal[1].sum()*SPACING**2:.1f} mm², "
                   f"capacity {ratio:g}: first/full {first:.3f}/{full:.3f}s, tray at full freeze {base:.2f}°C")
@@ -858,13 +859,14 @@ def check_balance(waxes, hot):
             print(f"22 {substrate} consecutive {cycle+1}: tray {base:.2f}→{press.base_at_press:.2f}→"
                   f"{press.base_at_release:.2f}°C, wait {press.wait:.2f}s")
             base = press.base_at_release
-    passed &= 9 <= reference["Tenacious"] <= 11
+    # Item 129b: Tenacious marble timed first freeze moves from 9-11 s to 14-16 s.
+    passed &= 14 <= reference["Tenacious"] <= 16
     print(f"15/22 CPU heat transfer and work time: {'PASS' if passed else 'FAIL'}")
     # 項目129: 実プレイに近い注ぎ温度（融点+10°C基準）での5,000粒子プールの冷却作業時間診断（計測のみ）。
     cache = {}
     for name, wax in waxes.items():
         if wax not in cache:
-            cache[wax] = seal_cooling_profile(seal, wax, wax.melting + 10., MARBLE, BASE_RATIO, limit=60.)
+            cache[wax] = seal_cooling_profile(seal, wax, wax.melting + 10., MARBLE, BASE_RATIO, limit=120.)
         r = cache[wax]
         print(f"129 marble {name} pour={wax.melting + 10.:g}°C (melt+10, solid={wax.solid:g}°C) {BATCH} particles: "
               f"first={r.first:.3f}s half={r.half:.3f}s full={r.full:.3f}s "
@@ -1089,12 +1091,12 @@ def main():
     temperatures = np.array([100., 80., 74., 72.5, 60., 50.])
     tenacious = (70, [0.344, 0.480, 0.530, 0.544, 0.670, 0.791], [0.317, 0.771], [0.338, 0.921])
     expected = {
-        "Runny": (60, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], [0.373, 1.212], [0.397, 1.439]),
+        "Runny": (60, [0.059, 0.160, 0.216, 0.233, 0.435, 0.717], [0.373, 1.214], [0.397, 1.440]),
         "Tenacious": tenacious,
         "GlitterTenacious": tenacious,
-        "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.670], [0.324, 0.821]),
-        "GlueGun": (75, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.314, 0.750]),
-        "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.901], [0.358, 1.085]),
+        "Sunflower": (77, [0.430, 0.600, 0.663, 0.680, 0.837, 0.940], [0.301, 0.671], [0.324, 0.821]),
+        "GlueGun": (75, [0.502, 0.700, 0.774, 0.793, 0.940, 0.940], [0.289, 0.603], [0.314, 0.751]),
+        "Transparent": (65, [0.231, 0.360, 0.411, 0.425, 0.561, 0.701], [0.335, 0.901], [0.359, 1.086]),
     }
     waxes = wax_parameters()
     if waxes.keys() != expected.keys():
