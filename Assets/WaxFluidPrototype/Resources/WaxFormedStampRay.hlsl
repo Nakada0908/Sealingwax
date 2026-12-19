@@ -91,7 +91,12 @@ BubbleCarveList GatherFormedRayBubbles(float3 origin, float3 direction, float en
 
         if (list.count < BubbleCarveMaxPerColumn)
         {
-            list.items[list.count] = float4(bubbleXZ.x, surfaceY, bubbleXZ.y, effRadius);
+            [unroll]
+            for (uint k = 0u; k < BubbleCarveMaxPerColumn; k++)
+            {
+                if (k == list.count)
+                    list.items[k] = float4(bubbleXZ.x, surfaceY, bubbleXZ.y, effRadius);
+            }
             list.count++;
         }
     }
