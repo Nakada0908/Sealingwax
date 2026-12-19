@@ -463,9 +463,9 @@ namespace Sealingwax.Prototype
                 }
             }
             string metric(double value) => double.IsFinite(value) ? value.ToString("F3", CultureInfo.InvariantCulture) : "NA";
-            string band(int i) => valid == Sections ? metric(Math.Sqrt(bandSquares[i])) : "NA";
+            string bandText(int i) => valid == Sections ? metric(Math.Sqrt(bandSquares[i])) : "NA";
             return FormattableString.Invariant(
-                $"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。離型後の最終描画密度場、y={SampleY:F3}mm、しきい値={threshold:F3}、512方位。平均半径={metric(mean)}mm 隣接差RMS={metric(adjacentRms)}mm 高周波RMS(4mm移動平均差)={metric(highRms)}mm 主波長({metric(minimumWavelength)}〜4mm)={metric(peakWavelength)}mm 帯域RMS(下限〜1/1〜2/2〜4mm)={band(0)}/{band(1)}/{band(2)}mm 方位刻み={metric(pitch)}mm ボクセル幅={grid[0].w:F3}mm 有効={valid}/{Sections} 隣接={adjacent}/{Sections}。波長は欠測なしの場合のみ算出、下限は方位・格子の各2標本幅以上。");
+                $"[120 ガビ計測] {trial} 粒子数={count} 診断のみ（合否なし）。離型後の最終描画密度場、y={SampleY:F3}mm、しきい値={threshold:F3}、512方位。平均半径={metric(mean)}mm 隣接差RMS={metric(adjacentRms)}mm 高周波RMS(4mm移動平均差)={metric(highRms)}mm 主波長({metric(minimumWavelength)}〜4mm)={metric(peakWavelength)}mm 帯域RMS(下限〜1/1〜2/2〜4mm)={bandText(0)}/{bandText(1)}/{bandText(2)}mm 方位刻み={metric(pitch)}mm ボクセル幅={grid[0].w:F3}mm 有効={valid}/{Sections} 隣接={adjacent}/{Sections}。波長は欠測なしの場合のみ算出、下限は方位・格子の各2標本幅以上。");
         }
     }
 }
