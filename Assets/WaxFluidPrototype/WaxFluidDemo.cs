@@ -42,7 +42,7 @@ namespace Sealingwax.Prototype
         private const float SlowApproachDistance = 2f;
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
-        // 比較試験は先頭の隙間を使用し、通常の押印は 1.8 mm から始める。
+        // 比較試験は先頭の隙間を使用し、通常の押印は 1.1 mm から始める（2026-12-21 ユーザー決定）。
         private static readonly float[] LoweredStampHeights =
             { WaxFluidSimulation.ReferencePressGap, WaxFluidSimulation.RimPressGap, 1.5f, 1.1f };
 
@@ -166,7 +166,7 @@ namespace Sealingwax.Prototype
         private int pressSpeedIndex = 1;
         private readonly int releaseSpeedIndex = 1; // ヘッドを上げる速さは 22 mm/s に固定。
         private int grooveWidthIndex;
-        private int gapIndex = 1;
+        private int gapIndex = 3;
         private float simulatedTime;
         private bool pressed;
         private bool blockedBySolid;
