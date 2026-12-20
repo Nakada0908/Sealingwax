@@ -76,7 +76,9 @@ namespace Sealingwax.Prototype
             float poolSolid = float.NaN;
             float halfSolid = float.NaN, releaseFraction = float.NaN;
             float tilt = 0f;
-            float offset = 0f;
+            float offsetX = 0f;
+            float offsetZ = 0f;
+            float pourScanElapsed = 0f;
             bool landed = false;
             float firstOut = float.NaN, lastOut = float.NaN;
             int lastCount = 0;
@@ -88,9 +90,24 @@ namespace Sealingwax.Prototype
                 float angle = time <= returnAt ? Mathf.Min(75f, speed * time)
                     : Mathf.Max(0f, 75f - speed * (time - returnAt));
                 float x = move && time >= 1f ? 2f : 0f;
-                if (angle != tilt || x != offset) fluid.SetSpoonPose(angle, x);
+                Vector2 scan;
+                if (angle > 0f)
+                {
+                    pourScanElapsed += dt;
+                    scan = WaxFluidSimulation.ComputePourScanOffset(angle, pourScanElapsed);
+                }
+                else
+                {
+                    pourScanElapsed = 0f;
+                    scan = Vector2.zero;
+                }
+                float totalX = x + scan.x;
+                float totalZ = scan.y;
+                if (angle != tilt || totalX != offsetX || totalZ != offsetZ)
+                    fluid.SetSpoonPose(angle, totalX, totalZ);
                 tilt = angle;
-                offset = x;
+                offsetX = totalX;
+                offsetZ = totalZ;
                 Advance();
                 if (step % interval != 0) continue;
 

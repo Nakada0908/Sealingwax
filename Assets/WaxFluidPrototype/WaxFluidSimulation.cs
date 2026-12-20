@@ -45,6 +45,13 @@ namespace Sealingwax.Prototype
         internal const float SpoonSpoutStartRadius = 11.0f;
         internal const float SpoonSpoutHalfAngleDegrees = 10.0f;
         private const float PourRimTargetX = 3f;
+        // 項目149（A1 暫定値）: 注ぎ中の小円走査。落下点の中心集中を抑えるため注ぎ口を水平に周回させる（Unity 実測で調整可）。
+        internal const bool DefaultPourScanEnabled = true;
+        internal const float PourScanRadiusMm = 5.0f;
+        // 既定の注ぎ時間（4秒）に対して約1.6周（主流出区間 3.2秒で約1.28周、周期 2.5秒、線速度 約12.6mm/s）。
+        internal const float PourScanAngularSpeedRadPerSec = 2f * Mathf.PI / 2.5f;
+        // 主流出が始まる 64° に向けて半径を 0→PourScanRadiusMm へ滑らかに立ち上げる。
+        internal const float PourScanTiltRampDegrees = 64f;
         // 仮: 棒の影響半径・長さ (mm)、液体を引きずる強さ (/秒)、計測更新間隔 (秒)。
         // 暫定・調整可 (2026-12-15 ユーザー要望): 混ぜる道具を幅広くするため StirrerRadius を 3.5 mm から 1.5 倍 (5.25 mm) に拡大。
         internal const float StirrerRadius = 5.25f;
@@ -648,6 +655,18 @@ namespace Sealingwax.Prototype
                 if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
             }
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
+        }
+
+        internal static Vector2 ComputePourScanOffset(float tiltDegrees, float pourElapsedSeconds,
+            bool enabled = DefaultPourScanEnabled)
+        {
+            if (!enabled || !float.IsFinite(tiltDegrees) || !float.IsFinite(pourElapsedSeconds)
+                || tiltDegrees <= 0f || pourElapsedSeconds <= 0f || PourScanRadiusMm <= 0f)
+                return Vector2.zero;
+            float ramp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tiltDegrees / PourScanTiltRampDegrees));
+            float radius = PourScanRadiusMm * ramp;
+            float theta = PourScanAngularSpeedRadPerSec * pourElapsedSeconds;
+            return new Vector2(radius * Mathf.Cos(theta), radius * Mathf.Sin(theta));
         }
 
         internal void SetSpoonPose(float tiltDegrees, float offset, float offsetZ = 0f)

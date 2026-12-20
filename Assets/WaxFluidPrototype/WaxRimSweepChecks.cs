@@ -27,11 +27,6 @@ namespace Sealingwax.Prototype
         private const double RefGrainHfRmsMm = 0.159;
         private const int OuterProfileBandIndex = 4; // "11.5-12.5"
 
-        // 注ぎ位置分散（ON 水準）：既存 SetSpoonPose(angle, offsetX, offsetZ) の範囲（±MaxPourOffset=6mm 内）
-        private const float PourSweepRadiusMm = 5.0f;
-        private const float PourSweepTiltRampSeconds = 0.8f;
-        private const float PourSweepTurns = 0.9f;
-
         private static IEnumerator<object> activeRun;
 
         private readonly struct SweepCase
@@ -71,11 +66,12 @@ namespace Sealingwax.Prototype
             float baseViscRef = WaxFluidSimulation.DefaultViscosityCorrectionReference;
             float ref088 = baseViscRef * 0.88f;
             float ref150 = baseViscRef * 1.50f;
+            bool defaultScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
             string baselineLabel = "現行("
                 + "1.00x/"
                 + WaxFluidSimulation.DefaultViscosityCorrectionFloor.ToString("F2", CultureInfo.InvariantCulture) + "/"
                 + WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture) + "/"
-                + "0.45/OFF)";
+                + "0.45/" + (defaultScanEnabled ? "ON" : "OFF") + ")";
 
             return new[]
             {
@@ -108,20 +104,13 @@ namespace Sealingwax.Prototype
                 new SweepCase("Spoon減衰", "0.30",
                     fluid => fluid.SetSpoonCorrectionDamping(0.30f)),
 
-                // 軸5: 注ぎ位置分散（既存 SetSpoonPose で表現できる小円走査）— 現行 OFF は基準ケースに含む
-                new SweepCase("注ぎ位置分散", "ON(円走査r=5mm)",
-                    pourOffsetForElapsed: CircularPourOffset),
+                // 軸5: 注ぎ位置分散 — 基準ケースの既定水準に対する対照水準（既定 ON 時は固定 OFF、既定 OFF 時は円走査 ON）
+                defaultScanEnabled
+                    ? new SweepCase("注ぎ位置分散", "OFF(固定)",
+                        pourOffsetForElapsed: static _ => Vector2.zero)
+                    : new SweepCase("注ぎ位置分散", "ON(円走査r=" + WaxFluidSimulation.PourScanRadiusMm.ToString("F1", CultureInfo.InvariantCulture) + "mm)",
+                        pourOffsetForElapsed: static elapsed => WaxFluidSimulation.ComputePourScanOffset(Mathf.Min(75f, 80f * elapsed), elapsed, enabled: true)),
             };
-        }
-
-        private static Vector2 CircularPourOffset(float elapsed)
-        {
-            float ramp = Mathf.SmoothStep(0f, 1f, elapsed / PourSweepTiltRampSeconds);
-            float activeDuration = Mathf.Max(1e-4f, WaxRimConditionChecks.PourDuration - PourSweepTiltRampSeconds);
-            float pourPhase = Mathf.Clamp01((elapsed - PourSweepTiltRampSeconds) / activeDuration);
-            float theta = 2f * Mathf.PI * PourSweepTurns * pourPhase;
-            float r = PourSweepRadiusMm * ramp;
-            return new Vector2(r * Mathf.Cos(theta), r * Mathf.Sin(theta));
         }
 
         internal static bool IsRunning => activeRun != null;
