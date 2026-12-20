@@ -202,7 +202,8 @@ float StirrerInfluence(float3 position)
     float3 flatAxis = cross(_StirrerAxis, sideAxis);
     float side = dot(radial, sideAxis) / _StirrerSideRadius;
     float flat = dot(radial, flatAxis) / _StirrerFlatRadius;
-    float axial = dot(radial, _StirrerAxis) / _StirrerFlatRadius;
+    // 先端下側の影響半径は平たい形状でも湾曲したスプーン底まで届くよう長軸半径を使う（棒は両半径が同値のため不変）。
+    float axial = dot(radial, _StirrerAxis) / max(_StirrerSideRadius, _StirrerFlatRadius);
     return saturate(1.0 - sqrt(side * side + flat * flat + axial * axial));
 }
 
