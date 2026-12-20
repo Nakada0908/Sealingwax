@@ -19,10 +19,12 @@ namespace Sealingwax.Prototype
                 ClearPouredInitialState();
             }
             spoonActive = false;
+            spoonLevel = true;
             stirrerActive = false;
             stirrerSpeedSq = 0f;
             solver.SetInt("_SpoonActive", 0);
             solver.SetInt("_StirrerActive", 0);
+            UpdateSpillEnabledUniform();
             ResetPourCount();
             ResetBaseTemperature(HasPouredInitialState ? pouredBaseRise : null);
             if (HasPouredInitialState)
@@ -72,10 +74,12 @@ namespace Sealingwax.Prototype
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             spoonActive = true;
+            spoonLevel = true;
             stirrerActive = false;
             stirrerSpeedSq = 0f;
             solver.SetInt("_SpoonActive", 1);
             solver.SetInt("_StirrerActive", 0);
+            UpdateSpillEnabledUniform();
             ClearPouredInitialState();
             pouredBaseRise = null;
             if (!keepBaseHeat) ResetBaseTemperature();
@@ -312,7 +316,9 @@ namespace Sealingwax.Prototype
             wasReleasing = false;
             headReleaseTravel = 0f;
             PouredCount = 0;
-            countReadback[0] = 0;
+            NormalPouredCount = 0;
+            SpilledCount = 0;
+            Array.Clear(countReadback, 0, countReadback.Length);
             pourCount.SetData(countReadback);
             nextPourReadbackTime = 0f;
         }

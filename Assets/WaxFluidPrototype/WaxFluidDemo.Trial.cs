@@ -49,7 +49,7 @@ namespace Sealingwax.Prototype
         private void CompleteSpoonFilm()
         {
             if (spoonFilm != null || spoonFilmCreatedForBatch) return;
-            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.Kind, fluid.PouredCount,
+            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.Kind, fluid.NormalPouredCount,
                 spoonHeatingStoppedAt, firstPourAt, spoonTemperatureAtFirstPour,
                 unchecked(++spoonFilmSeed), System.DateTime.UtcNow, FluorineSpoonSelected);
             if (spoonFilm != null)
@@ -406,7 +406,7 @@ namespace Sealingwax.Prototype
 
         private void RecordFirstPour()
         {
-            if (firstPourAt.HasValue || fluid.PouredCount <= 0) return;
+            if (firstPourAt.HasValue || fluid.NormalPouredCount <= 0) return;
             firstPourAt = simulatedTime;
             spoonTemperatureAtFirstPour = beadMelting.SpoonTemperature;
         }

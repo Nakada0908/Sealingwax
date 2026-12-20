@@ -36,7 +36,7 @@ namespace Sealingwax.Prototype
             System.Array.Fill(emptyHeads, -1, 0, solidFlagIndex);
             cellHeads.SetData(emptyHeads);
             next = new ComputeBuffer(Capacity * 2, sizeof(int));
-            pourCount = new ComputeBuffer(1, sizeof(int));
+            pourCount = new ComputeBuffer(PourCountBufferLength, sizeof(int));
             ColorUnits = new ComputeBuffer(Capacity, WaxParticleColor.BufferStride);
             const int exchangeDeltasPerParticle = 6; // Color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5), as in WaxFluid.compute.
             exchangeDeltas = new ComputeBuffer(Capacity * exchangeDeltasPerParticle, sizeof(int));
@@ -116,6 +116,9 @@ namespace Sealingwax.Prototype
             SetViscosityCorrectionReference(ViscosityCorrectionReference);
             SetViscosityCorrectionFloor(ViscosityCorrectionFloor);
             SetFluorineSpoon(FluorineSpoon);
+            solver.SetFloat("_SpillMinRadialSpeed", SpillMinRadialSpeed);
+            solver.SetFloat("_SpillRimHeightMargin", SpillRimHeightMargin);
+            SetSpoonSpillEnabled(SpoonSpillEnabled);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),

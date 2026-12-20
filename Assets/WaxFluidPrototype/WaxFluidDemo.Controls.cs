@@ -171,6 +171,11 @@ namespace Sealingwax.Prototype
                 showSpoonFilm = !showSpoonFilm;
                 ApplySpoonFilmVisibility();
             }
+            if (DrawButton(spoonSpillEnabled ? "こぼれ ON（切り替え）" : "こぼれ OFF（切り替え）"))
+            {
+                spoonSpillEnabled = !spoonSpillEnabled;
+                fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
+            }
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
@@ -355,7 +360,7 @@ namespace Sealingwax.Prototype
                 DrawLabel($"スプーンの膜: {(spoonFilm.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い")}／色 {spoonFilm.Colors.Length}種／初流出まで {spoonFilm.HeatingStopToFirstPourSeconds:F1}秒", wrappedLabelStyle);
             GUI.enabled = enabled && spoonFilm == null && !spoonFilmCreatedForBatch
                 && firstPourAt.HasValue && spoonHeatingStoppedAt.HasValue
-                && spoonTemperatureAtFirstPour.HasValue && fluid.PouredCount > 0 && !beadMelting.Heating;
+                && spoonTemperatureAtFirstPour.HasValue && fluid.NormalPouredCount > 0 && !beadMelting.Heating;
             if (DrawButton("注ぎ完了（スプーンの膜を記録）")) CompleteSpoonFilm();
             GUI.enabled = enabled && spoonFilm != null && spoonFilm.FluorineSpoon && FluorineSpoonSelected
                 && spoonFilmStock.Count < WaxSpoonFilmStock.Capacity;
