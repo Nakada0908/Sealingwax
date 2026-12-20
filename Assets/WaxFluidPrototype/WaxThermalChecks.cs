@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -740,6 +741,110 @@ namespace Sealingwax.Prototype
             else Debug.LogError(message);
         }
 
+        private static readonly int[] ReleaseDecompositionSteps = { 0, 1, 2, 5, 10, 20, 40, 60 };
+
+        private readonly struct ReleaseDecompositionSample
+        {
+            internal readonly int Step;
+            internal readonly Vector2 SignedCenterDeltaXZ;
+            internal readonly float MaxDisplacement;
+            internal readonly float MeanPathLength;
+            internal readonly float MedianDisplacement;
+            internal readonly float P95Displacement;
+
+            internal ReleaseDecompositionSample(
+                int step,
+                Vector2 signedCenterDeltaXZ,
+                float maxDisplacement,
+                float meanPathLength,
+                float medianDisplacement,
+                float p95Displacement)
+            {
+                Step = step;
+                SignedCenterDeltaXZ = signedCenterDeltaXZ;
+                MaxDisplacement = maxDisplacement;
+                MeanPathLength = meanPathLength;
+                MedianDisplacement = medianDisplacement;
+                P95Displacement = p95Displacement;
+            }
+        }
+
+        private readonly struct StirDecompositionReport
+        {
+            internal readonly WaxKind Kind;
+            internal readonly float TargetTemperature;
+            internal readonly float MeasuredTemperature;
+            internal readonly float MeasuredViscosity;
+            internal readonly Vector2 StirCenterDeltaXZ;
+            internal readonly ReleaseDecompositionSample[] Samples;
+
+            internal StirDecompositionReport(
+                WaxKind kind,
+                float targetTemperature,
+                float measuredTemperature,
+                float measuredViscosity,
+                Vector2 stirCenterDeltaXZ,
+                ReleaseDecompositionSample[] samples)
+            {
+                Kind = kind;
+                TargetTemperature = targetTemperature;
+                MeasuredTemperature = measuredTemperature;
+                MeasuredViscosity = measuredViscosity;
+                StirCenterDeltaXZ = stirCenterDeltaXZ;
+                Samples = samples;
+            }
+        }
+
+        private readonly struct ControlledViscositySample
+        {
+            internal readonly WaxKind Kind;
+            internal readonly float TargetTemperature;
+            internal readonly float Temperature;
+            internal readonly float Viscosity;
+            internal readonly float VelocityRetention;
+            internal readonly float ExpectedRetention;
+            internal readonly float UpperMeanZ;
+            internal readonly float LowerMeanZ;
+            internal readonly float ShearRemaining;
+            internal readonly float ShearDecay;
+            internal readonly float ExchangeDecay;
+            internal readonly float InterlayerAlpha;
+            internal readonly float ExpectedShearRemaining;
+            internal readonly float ExpectedShearDecay;
+
+            internal ControlledViscositySample(
+                WaxKind kind,
+                float targetTemperature,
+                float temperature,
+                float viscosity,
+                float velocityRetention,
+                float expectedRetention,
+                float upperMeanZ,
+                float lowerMeanZ,
+                float shearRemaining,
+                float shearDecay,
+                float exchangeDecay,
+                float interlayerAlpha,
+                float expectedShearRemaining,
+                float expectedShearDecay)
+            {
+                Kind = kind;
+                TargetTemperature = targetTemperature;
+                Temperature = temperature;
+                Viscosity = viscosity;
+                VelocityRetention = velocityRetention;
+                ExpectedRetention = expectedRetention;
+                UpperMeanZ = upperMeanZ;
+                LowerMeanZ = lowerMeanZ;
+                ShearRemaining = shearRemaining;
+                ShearDecay = shearDecay;
+                ExchangeDecay = exchangeDecay;
+                InterlayerAlpha = interlayerAlpha;
+                ExpectedShearRemaining = expectedShearRemaining;
+                ExpectedShearDecay = expectedShearDecay;
+            }
+        }
+
         private static void CheckViscosityAndFlow(WaxFluidSimulation fluid)
         {
             foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
@@ -749,14 +854,22 @@ namespace Sealingwax.Prototype
                 CheckPouredTravel(fluid, kind, 100f, expected.at100.x, expected.at100.y);
             }
 
-            float runnyTravel = StirAndRelease(fluid, WaxKind.Runny, 80f, out float runnyTemperature, out float runnyViscosity);
-            float thickTravel = StirAndRelease(fluid, WaxKind.Tenacious, 80f, out float thickTemperature, out float thickViscosity);
+            // 1. 攪拌→解放シナリオは計測の分解（報告のみ・合否なし）として残す。
+            StirAndReleaseCore(fluid, WaxKind.Runny, 80f, out float runnyTemperature, out float runnyViscosity,
+                collectDecomposition: true, out StirDecompositionReport runnyReport);
+            StirAndReleaseCore(fluid, WaxKind.Tenacious, 80f, out float thickTemperature, out float thickViscosity,
+                collectDecomposition: true, out StirDecompositionReport thickReport);
             Require(Mathf.Abs(runnyTemperature - thickTemperature) < 0.0001f, "蝋の種類で同条件の温度が変わっています。");
-            Require(thickViscosity > runnyViscosity * 2f && runnyTravel > thickTravel + 0.01f,
-                $"同温度で蝋の種類による粘度と実際の流動の差が出ません（Runny μ={runnyViscosity:F6} 移動={runnyTravel:F4}mm、Tenacious μ={thickViscosity:F6} 移動={thickTravel:F4}mm）。");
-            float coldTravel = StirAndRelease(fluid, WaxKind.Runny, 55f, out _, out float coldViscosity);
-            Require(coldViscosity > runnyViscosity && coldTravel < runnyTravel,
-                "同じ蝋を冷やしても粘度と流れにくさが増しません。");
+            Require(thickViscosity > runnyViscosity * 2f,
+                $"同温度で蝋の種類による粘度の差が出ません（Runny μ={runnyViscosity:F6}、Tenacious μ={thickViscosity:F6}）。");
+            LogReleaseDecomposition(runnyReport);
+            LogReleaseDecomposition(thickReport);
+
+            StirAndRelease(fluid, WaxKind.Runny, 55f, out _, out float coldViscosity);
+            Require(coldViscosity > runnyViscosity, "同じ蝋を冷やしても粘度が増しません。");
+
+            // 2. 粘度の合否ゲートは棒オフの層状制御試験へ分離する。
+            CheckControlledViscosity(fluid);
         }
 
         private static void CheckPouredTravel(WaxFluidSimulation fluid, WaxKind kind, float temperature,
@@ -807,6 +920,12 @@ namespace Sealingwax.Prototype
 
         private static float StirAndRelease(WaxFluidSimulation fluid, WaxKind kind, float temperature,
             out float measuredTemperature, out float measuredViscosity)
+            => StirAndReleaseCore(fluid, kind, temperature, out measuredTemperature, out measuredViscosity,
+                collectDecomposition: false, out _);
+
+        private static float StirAndReleaseCore(WaxFluidSimulation fluid, WaxKind kind, float temperature,
+            out float measuredTemperature, out float measuredViscosity,
+            bool collectDecomposition, out StirDecompositionReport report)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(kind);
@@ -832,6 +951,7 @@ namespace Sealingwax.Prototype
                 particles[index] = new Vector4(world.x, world.y, world.z, 0f);
                 colors[index++] = WaxParticleColor.RedUnits;
             }
+            Vector2 initialCenterXZ = MeanXZ(particles);
             Require(fluid.TryAppendParticles(particles, particles.Length, colors, temperature),
                 "流動比較用の液体を生成できません。");
             float stirY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.ParticleRadius
@@ -846,7 +966,57 @@ namespace Sealingwax.Prototype
             fluid.SetStirrer(false, Vector3.zero, Vector3.zero);
             var before = new Vector4[particles.Length];
             fluid.Positions.GetData(before, 0, 0, before.Length);
-            for (int step = 0; step < releaseSteps; step++) fluid.Step(false, 28f, 0f);
+            Vector2 beforeCenterXZ = MeanXZ(before);
+            Vector2 stirCenterDeltaXZ = beforeCenterXZ - initialCenterXZ;
+
+            Vector4[] after;
+            ReleaseDecompositionSample[] samples = null;
+            if (collectDecomposition)
+            {
+                int count = particles.Length;
+                var previous = new Vector4[count];
+                Array.Copy(before, previous, count);
+                var current = new Vector4[count];
+                var cumulativePath = new float[count];
+                var displacements = new float[count];
+                samples = new ReleaseDecompositionSample[ReleaseDecompositionSteps.Length];
+                samples[0] = new ReleaseDecompositionSample(0, Vector2.zero, 0f, 0f, 0f, 0f);
+                int sampleCursor = 1;
+                for (int step = 1; step <= releaseSteps; step++)
+                {
+                    fluid.Step(false, 28f, 0f);
+                    fluid.Positions.GetData(current, 0, 0, count);
+                    for (int i = 0; i < count; i++)
+                        cumulativePath[i] += Vector3.Distance(previous[i], current[i]);
+                    if (sampleCursor < ReleaseDecompositionSteps.Length && step == ReleaseDecompositionSteps[sampleCursor])
+                    {
+                        Vector2 deltaXZ = MeanXZ(current) - beforeCenterXZ;
+                        float pathSum = 0f;
+                        for (int i = 0; i < count; i++)
+                        {
+                            displacements[i] = Vector3.Distance(current[i], before[i]);
+                            pathSum += cumulativePath[i];
+                        }
+                        Array.Sort(displacements);
+                        samples[sampleCursor++] = new ReleaseDecompositionSample(
+                            step,
+                            deltaXZ,
+                            displacements[count - 1],
+                            pathSum / count,
+                            Percentile(displacements, 0.50f),
+                            Percentile(displacements, 0.95f));
+                    }
+                    (previous, current) = (current, previous);
+                }
+                after = previous;
+            }
+            else
+            {
+                for (int step = 0; step < releaseSteps; step++) fluid.Step(false, 28f, 0f);
+                after = new Vector4[particles.Length];
+                fluid.Positions.GetData(after, 0, 0, after.Length);
+            }
+
             measuredTemperature = ReadTemperature(fluid);
             var viscosity = new float[1];
             fluid.Viscosities.GetData(viscosity, 0, 0, 1);
@@ -856,16 +1026,217 @@ namespace Sealingwax.Prototype
             Require(fluid.Count == particles.Length
                 && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) * particles.Length,
                 "温度・粘度を変えると質量または色が変わりました。");
-            var after = new Vector4[particles.Length];
-            fluid.Positions.GetData(after, 0, 0, after.Length);
-            Vector2 beforeCenter = Vector2.zero;
-            Vector2 afterCenter = Vector2.zero;
-            for (int i = 0; i < particles.Length; i++)
+            report = collectDecomposition
+                ? new StirDecompositionReport(kind, temperature, measuredTemperature, measuredViscosity, stirCenterDeltaXZ, samples)
+                : default;
+            Vector2 afterCenterXZ = MeanXZ(after);
+            return Vector2.Distance(beforeCenterXZ, afterCenterXZ);
+        }
+
+        private static Vector2 MeanXZ(Vector4[] positions)
+        {
+            Vector2 sum = Vector2.zero;
+            for (int i = 0; i < positions.Length; i++)
+                sum += new Vector2(positions[i].x, positions[i].z);
+            return sum / positions.Length;
+        }
+
+        private static float Percentile(float[] sorted, float fraction)
+        {
+            float pos = Mathf.Clamp01(fraction) * (sorted.Length - 1);
+            int lower = Mathf.FloorToInt(pos);
+            int upper = Mathf.Min(lower + 1, sorted.Length - 1);
+            return Mathf.Lerp(sorted[lower], sorted[upper], pos - lower);
+        }
+
+        private static void LogReleaseDecomposition(StirDecompositionReport report)
+        {
+            var sb = new StringBuilder();
+            sb.Append($"[06-2 粘度分解] {report.Kind} {report.TargetTemperature:F0}℃ ")
+              .Append($"(T={report.MeasuredTemperature:F3}℃ μ={report.MeasuredViscosity:F6} ")
+              .Append($"攪拌ΔXZ=({report.StirCenterDeltaXZ.x:+0.000;-0.000},{report.StirCenterDeltaXZ.y:+0.000;-0.000})mm)");
+            for (int i = 0; i < report.Samples.Length; i++)
             {
-                beforeCenter += new Vector2(before[i].x, before[i].z);
-                afterCenter += new Vector2(after[i].x, after[i].z);
+                ReleaseDecompositionSample s = report.Samples[i];
+                sb.Append($" | +{s.Step}:")
+                  .Append($"ΔXZ=({s.SignedCenterDeltaXZ.x:+0.000;-0.000},{s.SignedCenterDeltaXZ.y:+0.000;-0.000})")
+                  .Append($" max={s.MaxDisplacement:F3} path={s.MeanPathLength:F3}")
+                  .Append($" p50={s.MedianDisplacement:F3} p95={s.P95Displacement:F3}");
             }
-            return Vector2.Distance(beforeCenter, afterCenter) / particles.Length;
+            Debug.Log(sb.ToString());
+        }
+
+        private static void CheckControlledViscosity(WaxFluidSimulation fluid)
+        {
+            ControlledViscositySample runny = RunControlledViscosityTrial(fluid, WaxKind.Runny, 80f);
+            ControlledViscositySample tenacious = RunControlledViscosityTrial(fluid, WaxKind.Tenacious, 80f);
+            ControlledViscositySample coldRunny = RunControlledViscosityTrial(fluid, WaxKind.Runny, 55f);
+
+            // ソルバ式 v' = (v + μ Σw(v_j - v)/(1 + Σw)) * r(μ), r(μ) = 0.78^(μ/0.42) から最小分離幅を導出。
+            float minRetSep = 0.5f * (runny.ExpectedRetention - tenacious.ExpectedRetention);
+            float minDecaySep = 0.5f * (tenacious.ExpectedShearDecay - runny.ExpectedShearDecay);
+            float alphaMean = 0.5f * (runny.InterlayerAlpha + tenacious.InterlayerAlpha);
+            float minExchangeSep = 0.5f * 2f * (tenacious.Viscosity - runny.Viscosity) * alphaMean;
+
+            float minColdRetSep = 0.5f * (runny.ExpectedRetention - coldRunny.ExpectedRetention);
+            float minColdDecaySep = 0.5f * (coldRunny.ExpectedShearDecay - runny.ExpectedShearDecay);
+            float coldAlphaMean = 0.5f * (runny.InterlayerAlpha + coldRunny.InterlayerAlpha);
+            float minColdExchangeSep = 0.5f * 2f * (coldRunny.Viscosity - runny.Viscosity) * coldAlphaMean;
+
+            bool sameTempAndMu = Mathf.Abs(runny.Temperature - tenacious.Temperature) < 0.0001f
+                && tenacious.Viscosity > runny.Viscosity * 2f
+                && coldRunny.Viscosity > runny.Viscosity * 2f;
+            bool retentionFormulaMatch = Mathf.Abs(runny.VelocityRetention - runny.ExpectedRetention) < 0.005f
+                && Mathf.Abs(tenacious.VelocityRetention - tenacious.ExpectedRetention) < 0.005f
+                && Mathf.Abs(coldRunny.VelocityRetention - coldRunny.ExpectedRetention) < 0.005f;
+            bool retentionOrderPass = (runny.VelocityRetention - tenacious.VelocityRetention) >= minRetSep
+                && (runny.VelocityRetention - coldRunny.VelocityRetention) >= minColdRetSep;
+            bool shearOrderPass = runny.ShearRemaining > 0f && tenacious.ShearRemaining > 0f && coldRunny.ShearRemaining > 0f
+                && (tenacious.ShearDecay - runny.ShearDecay) >= minDecaySep
+                && (tenacious.ExchangeDecay - runny.ExchangeDecay) >= minExchangeSep
+                && (coldRunny.ShearDecay - runny.ShearDecay) >= minColdDecaySep
+                && (coldRunny.ExchangeDecay - runny.ExchangeDecay) >= minColdExchangeSep;
+            bool pass = sameTempAndMu && retentionFormulaMatch && retentionOrderPass && shearOrderPass;
+
+            string FormatSample(ControlledViscositySample s) =>
+                $"{s.Kind} {s.TargetTemperature:F0}℃(T={s.Temperature:F3}℃ μ={s.Viscosity:F6} α={s.InterlayerAlpha:F4} "
+                + $"保持率={s.VelocityRetention:F4}/理論{s.ExpectedRetention:F4} "
+                + $"層間減衰={s.ShearDecay:F4}/理論{s.ExpectedShearDecay:F4} 交換減衰={s.ExchangeDecay:F4})";
+
+            string report = $"[06-2 粘度制御] {(pass ? "PASS" : "FAIL")} "
+                + "根拠式: v'=(v+μ*Σw(v_j-v)/(1+Σw))*r(μ), r(μ)=0.78^(μ/0.42), 1step層間減衰理論 1-r(μ)*(1-2μα) | "
+                + $"{FormatSample(runny)} | {FormatSample(tenacious)} | {FormatSample(coldRunny)} | "
+                + $"80℃差(R-T保持={runny.VelocityRetention - tenacious.VelocityRetention:F4}≥{minRetSep:F4}, "
+                + $"T-R減衰={tenacious.ShearDecay - runny.ShearDecay:F4}≥{minDecaySep:F4}, "
+                + $"T-R交換={tenacious.ExchangeDecay - runny.ExchangeDecay:F4}≥{minExchangeSep:F4}) "
+                + $"温度差(R80-R55保持={runny.VelocityRetention - coldRunny.VelocityRetention:F4}≥{minColdRetSep:F4}, "
+                + $"R55-R80減衰={coldRunny.ShearDecay - runny.ShearDecay:F4}≥{minColdDecaySep:F4}, "
+                + $"R55-R80交換={coldRunny.ExchangeDecay - runny.ExchangeDecay:F4}≥{minColdExchangeSep:F4})";
+            if (pass) Debug.Log(report);
+            else Debug.LogError(report);
+            Require(pass, report);
+        }
+
+        private static ControlledViscositySample RunControlledViscosityTrial(
+            WaxFluidSimulation fluid, WaxKind kind, float temperature)
+        {
+            const int side = 5;
+            const int layers = 2;
+            const int perLayer = side * side;
+            const int count = perLayer * layers;
+            const float initialUpperSpeed = 24f;
+            float baseLocalY = WaxFluidSimulation.SpoonBaseHeight + 8f;
+
+            fluid.ResetMelting();
+            fluid.SetWaxKind(kind);
+            fluid.SetSpoonTemperature(temperature);
+            fluid.SetStirrer(false, Vector3.zero, Vector3.zero);
+
+            var particles = new Vector4[count];
+            var colors = new Vector3Int[count];
+            var initialVelocities = new Vector4[count];
+            int index = 0;
+            for (int layer = 0; layer < layers; layer++)
+            for (int z = 0; z < side; z++)
+            for (int x = 0; x < side; x++)
+            {
+                float localX = (x - (side - 1) * 0.5f) * WaxFluidSimulation.Spacing;
+                float localZ = (z - (side - 1) * 0.5f) * WaxFluidSimulation.Spacing;
+                float localY = baseLocalY + layer * WaxFluidSimulation.Spacing;
+                Vector3 world = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(localX, localY, localZ));
+                particles[index] = new Vector4(world.x, world.y, world.z, 0f);
+                colors[index] = WaxParticleColor.RedUnits;
+                initialVelocities[index] = layer == 1 ? new Vector4(0f, 0f, initialUpperSpeed, 0f) : Vector4.zero;
+                index++;
+            }
+
+            Require(fluid.TryAppendParticles(particles, count, colors, temperature),
+                "粘度制御試験の粒子を準備できません。");
+            fluid.ReleaseCheckVelocities.SetData(initialVelocities, 0, 0, count);
+            fluid.Step(false, 28f, 0f);
+
+            var thermal = new Vector4[count];
+            var viscosities = new float[count];
+            var positions = new Vector4[count];
+            var velocities = new Vector4[count];
+            fluid.ThermalState.GetData(thermal, 0, 0, count);
+            fluid.Viscosities.GetData(viscosities, 0, 0, count);
+            fluid.Positions.GetData(positions, 0, 0, count);
+            fluid.ReleaseCheckVelocities.GetData(velocities, 0, 0, count);
+
+            Require(fluid.Count == count
+                && fluid.ReadColorTotals() == WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) * count,
+                "粘度制御試験で質量または色が変わりました。");
+            Matrix4x4 worldToSpoon = fluid.SpoonToWorld.inverse;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 local = worldToSpoon.MultiplyPoint3x4(new Vector3(positions[i].x, positions[i].y, positions[i].z));
+                Require(positions[i].w < 0.5f && thermal[i].z < 0.5f
+                    && local.y > SpoonFloor(fluid, local.x, local.z) + 0.01f,
+                    $"粘度制御試験の粒子{i}がスプーン内の浮遊液体状態を保てません。");
+            }
+            float measuredTemperature = thermal[0].x;
+            float measuredViscosity = viscosities[0];
+            Require(Mathf.Abs(measuredViscosity - WaxThermalModel.ViscosityAt(measuredTemperature, kind)) < 0.00001f,
+                "粘度制御試験でGPUの粘度が温度から計算した係数と一致しません。");
+
+            float lowerSum = 0f;
+            float upperSum = 0f;
+            for (int i = 0; i < perLayer; i++)
+            {
+                lowerSum += velocities[i].z;
+                upperSum += velocities[perLayer + i].z;
+            }
+            float lowerMeanZ = lowerSum / perLayer;
+            float upperMeanZ = upperSum / perLayer;
+            float meanZ = 0.5f * (lowerMeanZ + upperMeanZ);
+            float velocityRetention = meanZ / (0.5f * initialUpperSpeed);
+            float expectedRetention = Mathf.Pow(0.78f, measuredViscosity / 0.42f);
+            float shearRemaining = (upperMeanZ - lowerMeanZ) / initialUpperSpeed;
+            float shearDecay = 1f - shearRemaining;
+            float exchangeDecay = velocityRetention > 0f ? 1f - shearRemaining / velocityRetention : float.NaN;
+
+            float supportSq = WaxFluidSimulation.Support * WaxFluidSimulation.Support;
+            float invSupportSq = 1f / supportSq;
+            float alphaSum = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 pi = new(positions[i].x, positions[i].y, positions[i].z);
+                bool upperI = i >= perLayer;
+                float weightSum = 0f;
+                float interlayerWeight = 0f;
+                for (int j = 0; j < count; j++)
+                {
+                    if (j == i) continue;
+                    Vector3 pj = new(positions[j].x, positions[j].y, positions[j].z);
+                    float d2 = (pi - pj).sqrMagnitude;
+                    if (d2 >= supportSq) continue;
+                    float q = Mathf.Max(0f, 1f - d2 * invSupportSq);
+                    float w = q * q * q;
+                    weightSum += w;
+                    if (upperI != (j >= perLayer)) interlayerWeight += w;
+                }
+                alphaSum += interlayerWeight / (1f + weightSum);
+            }
+            float interlayerAlpha = alphaSum / count;
+            float expectedShearRemaining = expectedRetention * (1f - 2f * measuredViscosity * interlayerAlpha);
+            float expectedShearDecay = 1f - expectedShearRemaining;
+
+            return new ControlledViscositySample(
+                kind,
+                temperature,
+                measuredTemperature,
+                measuredViscosity,
+                velocityRetention,
+                expectedRetention,
+                upperMeanZ,
+                lowerMeanZ,
+                shearRemaining,
+                shearDecay,
+                exchangeDecay,
+                interlayerAlpha,
+                expectedShearRemaining,
+                expectedShearDecay);
         }
 
         private static void CheckContacts(WaxFluidSimulation fluid)
