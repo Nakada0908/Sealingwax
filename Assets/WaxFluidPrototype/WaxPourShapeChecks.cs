@@ -16,7 +16,7 @@ namespace Sealingwax.Prototype
         private const float Radius = WaxFluidSimulation.ParticleRadius;
         private const float SectorAngle = 2f * Mathf.PI / Directions;
 
-        [MenuItem("シーリングワックス/検証/11-1 実注ぎの円形度（押印前）")]
+        [MenuItem("シーリングワックス/検証/過去の検証/11-1 実注ぎの円形度（押印前）")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "Compute Shader が必要です。");

@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
             return shader;
         }
 
-        [MenuItem("シーリングワックス/検証/15 流出後の冷却と粒子間熱伝導")]
+        [MenuItem("シーリングワックス/検証/過去の検証/15 流出後の冷却と粒子間熱伝導")]
         public static void RunHeatTransfer()
         {
             using var fluid = new WaxFluidSimulation();
@@ -272,10 +272,10 @@ namespace Sealingwax.Prototype
             fluid.SetEmbossHeating(false);
         }
 
-        [MenuItem("シーリングワックス/検証/15 注ぎから離型までの比較（大理石）")]
+        [MenuItem("シーリングワックス/検証/過去の検証/15 注ぎから離型までの比較（大理石）")]
         public static void RunMarbleBalance() => CompareBalance(WaxBaseKind.Marble);
 
-        [MenuItem("シーリングワックス/検証/15 注ぎから離型までの比較（シリコン）")]
+        [MenuItem("シーリングワックス/検証/過去の検証/15 注ぎから離型までの比較（シリコン）")]
         public static void RunSiliconeBalance() => CompareBalance(WaxBaseKind.SiliconeMat);
 
         [MenuItem("シーリングワックス/検証/129 実プレイ条件の冷却作業時間")]

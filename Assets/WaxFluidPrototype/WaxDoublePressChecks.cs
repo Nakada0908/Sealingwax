@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxDoublePressChecks
     {
-        [MenuItem("シーリングワックス/検証/07-2 パーツを戻して二度押し")]
+        [MenuItem("シーリングワックス/検証/過去の検証/07-2 パーツを戻して二度押し")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

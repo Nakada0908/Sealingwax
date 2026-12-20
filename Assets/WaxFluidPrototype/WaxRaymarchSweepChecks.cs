@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
     // 描画パスの実測時間（CPU+GPU 同期中央値）を記録する。
     public static class WaxRaymarchSweepChecks
     {
-        private const string Menu = "シーリングワックス/検証/S-3 閾値・段数の掃引";
+        private const string Menu = "シーリングワックス/検証/過去の検証/S-3 閾値・段数の掃引";
         private const string Tag = "S-3";
 
         // 基準シーン（項目132/133 と同じ標準の注ぎ→押印条件：5ビーズ・Tenacious・大理石・雪の結晶ヘッド・ギャップ1.8mm）

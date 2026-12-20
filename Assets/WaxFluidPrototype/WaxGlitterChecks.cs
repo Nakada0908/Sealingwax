@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxGlitterChecks
     {
-        [MenuItem("シーリングワックス/検証/09-1 ラメの投入と保存")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09-1 ラメの投入と保存")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -125,7 +125,7 @@ namespace Sealingwax.Prototype
         private const int GridWidth = 13;
         private const int GridLayers = 8;
 
-        [MenuItem("シーリングワックス/検証/09-2 ラメの反射と透け")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09-2 ラメの反射と透け")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback

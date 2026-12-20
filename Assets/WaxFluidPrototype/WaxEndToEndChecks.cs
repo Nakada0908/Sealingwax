@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
         private const float RaisedHeight = 28f;
         private const float HeadSpeed = WaxFluidDemo.AirTrialPressSpeed;
 
-        [MenuItem("シーリングワックス/検証/08-2 通し検証とビルド")]
+        [MenuItem("シーリングワックス/検証/過去の検証/08-2 通し検証とビルド")]
         public static void Run()
         {
             var results = new List<string>();

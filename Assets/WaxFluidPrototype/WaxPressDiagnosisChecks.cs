@@ -14,7 +14,7 @@ namespace Sealingwax.Prototype
     // 3版共通の読み取り API のみを使用する。
     public static class WaxPressDiagnosisChecks
     {
-        private const string Menu = "シーリングワックス/検証/132 注ぎと押印の段階計測";
+        private const string Menu = "シーリングワックス/検証/過去の検証/132 注ぎと押印の段階計測";
         private const string Tag = "132";
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const float SampleInterval = 0.1f;

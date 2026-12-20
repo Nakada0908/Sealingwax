@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static partial class WaxThermalChecks
     {
-        [MenuItem("シーリングワックス/検証/05-1 温度と粘度")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-1 温度と粘度")]
         public static void Run()
         {
             // Existing menus form a regression chain: 04-2 → 04-1 → 03-2 → 03-1.
@@ -106,7 +106,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        [MenuItem("シーリングワックス/検証/05-1 デバッグ温度設定")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-1 デバッグ温度設定")]
         public static void RunDebugTemperature()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -182,7 +182,7 @@ namespace Sealingwax.Prototype
             Debug.Log("05-1 デバッグ温度設定の検証に合格しました。");
         }
 
-        [MenuItem("シーリングワックス/検証/05-1 スプーン内の加熱")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-1 スプーン内の加熱")]
         public static void RunSpoonHeating()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -280,7 +280,7 @@ namespace Sealingwax.Prototype
                 + fluid.CollisionRadius * Mathf.Sqrt(1f + 4f * curvature * curvature * r2);
         }
 
-        [MenuItem("シーリングワックス/検証/05-1 熱モデル（外側から冷える）")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-1 熱モデル（外側から冷える）")]
         public static void RunCooling()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -294,7 +294,7 @@ namespace Sealingwax.Prototype
             Require(surface && contacts && time && shape, "05-1 熱モデルの検証に失敗しました。各計測値を確認してください。");
         }
 
-        [MenuItem("シーリングワックス/検証/05-1 注いだ2滴の合流")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-1 注いだ2滴の合流")]
         public static void RunPour()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

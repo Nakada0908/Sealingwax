@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
     // 04-2 stamp alignment and surface-filter checks, sharing the 04-1 conservation regression.
     public static partial class WaxParticleColorChecks
     {
-        [MenuItem("シーリングワックス/検証/04-2 マーブル表面")]
+        [MenuItem("シーリングワックス/検証/過去の検証/04-2 マーブル表面")]
         public static void RunMarbleSurface()
         {
             Run(); // 03-1・03-2・04-1の質量と色の総量も再確認する。

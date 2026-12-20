@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         private const decimal Spacing = (decimal)WaxFluidSimulation.Spacing;
         private const decimal PortionVolume = Spacing * Spacing * Spacing; // mm³, nominal solver lattice volume
 
-        [MenuItem("シーリングワックス/検証/スプーン上の動作")]
+        [MenuItem("シーリングワックス/検証/過去の検証/スプーン上の動作")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
