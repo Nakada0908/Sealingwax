@@ -237,19 +237,25 @@ namespace Sealingwax.Prototype
             public readonly Action<WaxFluidSimulation> Apply;
             public readonly Action<WaxFluidSimulation> Restore;
             public readonly Func<float, Vector2> PourOffsetForElapsed;
+            public readonly Action<WaxFluidSimulation, bool> OnBeforePressStep;
+            public readonly Action<WaxFluidSimulation> OnAfterPress;
 
             public SingleConditionOverrides(
                 string tag = null,
                 string title = null,
                 Action<WaxFluidSimulation> apply = null,
                 Action<WaxFluidSimulation> restore = null,
-                Func<float, Vector2> pourOffsetForElapsed = null)
+                Func<float, Vector2> pourOffsetForElapsed = null,
+                Action<WaxFluidSimulation, bool> onBeforePressStep = null,
+                Action<WaxFluidSimulation> onAfterPress = null)
             {
                 Tag = tag;
                 Title = title;
                 Apply = apply;
                 Restore = restore;
                 PourOffsetForElapsed = pourOffsetForElapsed;
+                OnBeforePressStep = onBeforePressStep;
+                OnAfterPress = onAfterPress;
             }
         }
 
@@ -540,6 +546,10 @@ namespace Sealingwax.Prototype
                 {
                     float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
                     float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                    bool inPressWindow = pressStep > 0
+                        && candidate < height
+                        && (candidate - WaxFluidSimulation.DomainMin.y) <= WaxFluidSimulation.PressWindowGapThresholdMm;
+                    overrides.OnBeforePressStep?.Invoke(fluid, inPressWindow);
                     float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
                     pressStep++;
                     if (fluid.PressWindowBoostActive) pressBoostSteps++;
@@ -567,6 +577,8 @@ namespace Sealingwax.Prototype
                         stepsThisTick = 0;
                     }
                 }
+
+                overrides.OnAfterPress?.Invoke(fluid);
 
                 yield return null;
                 tickWatch.Restart();
