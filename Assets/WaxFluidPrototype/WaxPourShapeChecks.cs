@@ -94,7 +94,7 @@ namespace Sealingwax.Prototype
                 if (angle > 0f)
                 {
                     pourScanElapsed += dt;
-                    scan = WaxFluidSimulation.ComputePourScanOffset(angle, pourScanElapsed);
+                    scan = WaxFluidSimulation.ComputePourScanOffset(angle, pourScanElapsed, fluid.PourScanEnabled);
                 }
                 else
                 {

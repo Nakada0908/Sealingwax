@@ -181,6 +181,17 @@ namespace Sealingwax.Prototype
                 containerWallEnabled = !containerWallEnabled;
                 fluid.SetContainerWallEnabled(containerWallEnabled);
             }
+            if (DrawButton(pourScanEnabled ? "注ぎ走査 ON（切り替え）" : "注ぎ走査 OFF（切り替え）"))
+            {
+                pourScanEnabled = !pourScanEnabled;
+                fluid.SetPourScanEnabled(pourScanEnabled);
+                if (!pourScanEnabled && (pourScanElapsed != 0f || pourScanOffset != Vector2.zero))
+                {
+                    pourScanElapsed = 0f;
+                    pourScanOffset = Vector2.zero;
+                    if (meltingMode) fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
+                }
+            }
             DrawPoolFilmControls();
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)
