@@ -1,0 +1,349 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+using Debug = UnityEngine.Debug;
+
+namespace Sealingwax.Prototype
+{
+    // 項目148：B-5 スイープ基盤（計測のみ・ソルバ既定値変更なし）。
+    // B-5 条件3（5粒・待ち0秒、Fine 0.50mm、Tenacious、押印1.8mm）を基準に、
+    // 項目149〜153で扱う各つまみを1軸ずつ振る（OFAT）スイープを Tick 駆動で実行し、
+    // [B-5S 計測]（ケースごと1行）と [B-5S まとめ]（現行値再現＋比較表）を出力する。
+    // 一時上書きしたパラメータはケース完了・中断・例外のいずれでも必ず現行値へ復元する。
+    public static class WaxRimSweepChecks
+    {
+        private const string Menu = "シーリングワックス/検証/148 B-5スイープ";
+        private const string Tag = "B-5S";
+
+        // 基準再現チェック用の B-5 条件3 既測値（動作改善設計-2026-12-20.md §1）
+        private const double RefFinalRimBandRmsMm = 0.339;
+        private const double RefOuterProfileHeightMm = 1.351;
+        private const double RefGrainHfRmsMm = 0.159;
+        private const int OuterProfileBandIndex = 4; // "11.5-12.5"
+
+        // 注ぎ位置分散（ON 水準）：既存 SetSpoonPose(angle, offsetX, offsetZ) の範囲（±MaxPourOffset=6mm 内）
+        private const float PourSweepRadiusMm = 5.0f;
+        private const float PourSweepTiltRampSeconds = 0.8f;
+        private const float PourSweepTurns = 0.9f;
+
+        private static IEnumerator<object> activeRun;
+
+        private readonly struct SweepCase
+        {
+            public readonly string Axis;
+            public readonly string LevelLabel;
+            public readonly Action<WaxFluidSimulation> ApplyOverride;
+            public readonly Func<float, Vector2> PourOffsetForElapsed;
+
+            public SweepCase(
+                string axis,
+                string levelLabel,
+                Action<WaxFluidSimulation> applyOverride = null,
+                Func<float, Vector2> pourOffsetForElapsed = null)
+            {
+                Axis = axis;
+                LevelLabel = levelLabel;
+                ApplyOverride = applyOverride;
+                PourOffsetForElapsed = pourOffsetForElapsed;
+            }
+        }
+
+        private readonly struct SweepRow
+        {
+            public readonly SweepCase Case;
+            public readonly WaxRimConditionChecks.ConditionResult Result;
+
+            public SweepRow(SweepCase sweepCase, WaxRimConditionChecks.ConditionResult result)
+            {
+                Case = sweepCase;
+                Result = result;
+            }
+        }
+
+        private static SweepCase[] BuildCases()
+        {
+            float baseViscRef = WaxFluidSimulation.DefaultViscosityCorrectionReference;
+            float ref088 = baseViscRef * 0.88f;
+            float ref150 = baseViscRef * 1.50f;
+            string baselineLabel = "現行("
+                + "1.00x/"
+                + WaxFluidSimulation.DefaultViscosityCorrectionFloor.ToString("F2", CultureInfo.InvariantCulture) + "/"
+                + WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture) + "/"
+                + "0.45/OFF)";
+
+            return new[]
+            {
+                // 全軸の現行水準を共有する基準ケース（B-5 条件3 の再現確認を兼ねる）
+                new SweepCase("基準", baselineLabel),
+
+                // 軸1: 粘度補正スケール（μ_ref 倍率）— 現行 1.00x は基準ケースに含む
+                new SweepCase("μ_ref倍率",
+                    "0.88x(" + ref088.ToString("F3", CultureInfo.InvariantCulture) + ")",
+                    fluid => fluid.SetViscosityCorrectionReference(ref088)),
+                new SweepCase("μ_ref倍率",
+                    "1.50x(" + ref150.ToString("F3", CultureInfo.InvariantCulture) + ")",
+                    fluid => fluid.SetViscosityCorrectionReference(ref150)),
+
+                // 軸2: 粘度補正の下限 — 現行 0.25 は基準ケースに含む
+                new SweepCase("粘度補正下限", "0.50",
+                    fluid => fluid.SetViscosityCorrectionFloor(0.50f)),
+                new SweepCase("粘度補正下限", "0.75",
+                    fluid => fluid.SetViscosityCorrectionFloor(0.75f)),
+
+                // 軸3: 濡れ広がり _WettingSpread — 現行 0.06 は基準ケースに含む
+                new SweepCase("濡れ広がり", "0.12",
+                    fluid => fluid.SetWettingSpread(0.12f)),
+                new SweepCase("濡れ広がり", "0.18",
+                    fluid => fluid.SetWettingSpread(0.18f)),
+
+                // 軸4: SpoonCorrectionDamping — 現行 0.45 は基準ケースに含む
+                new SweepCase("Spoon減衰", "0.375",
+                    fluid => fluid.SetSpoonCorrectionDamping(0.375f)),
+                new SweepCase("Spoon減衰", "0.30",
+                    fluid => fluid.SetSpoonCorrectionDamping(0.30f)),
+
+                // 軸5: 注ぎ位置分散（既存 SetSpoonPose で表現できる小円走査）— 現行 OFF は基準ケースに含む
+                new SweepCase("注ぎ位置分散", "ON(円走査r=5mm)",
+                    pourOffsetForElapsed: CircularPourOffset),
+            };
+        }
+
+        private static Vector2 CircularPourOffset(float elapsed)
+        {
+            float ramp = Mathf.SmoothStep(0f, 1f, elapsed / PourSweepTiltRampSeconds);
+            float activeDuration = Mathf.Max(1e-4f, WaxRimConditionChecks.PourDuration - PourSweepTiltRampSeconds);
+            float pourPhase = Mathf.Clamp01((elapsed - PourSweepTiltRampSeconds) / activeDuration);
+            float theta = 2f * Mathf.PI * PourSweepTurns * pourPhase;
+            float r = PourSweepRadiusMm * ramp;
+            return new Vector2(r * Mathf.Cos(theta), r * Mathf.Sin(theta));
+        }
+
+        internal static bool IsRunning => activeRun != null;
+
+        [MenuItem(Menu, true)]
+        private static bool CanRun() =>
+            activeRun == null && !WaxRimConditionChecks.IsRunning && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        [MenuItem(Menu)]
+        public static void Run()
+        {
+            if (!CanRun()) return;
+            Require(!EditorApplication.isPlayingOrWillChangePlaymode,
+                $"[{Tag}] Play 停止中に実行してください。");
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
+                $"[{Tag}] Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+
+            SweepCase[] cases = BuildCases();
+            WaxRimConditionChecks.ConditionSpec spec = WaxRimConditionChecks.Condition3;
+            Debug.Log($"[{Tag}] スイープ開始: 条件={spec.Label} 5軸OFAT 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（共有基準1＋単独変更{((cases.Length - 1)).ToString(CultureInfo.InvariantCulture)}、Tick駆動）");
+
+            activeRun = RunSweep(spec, cases, shader, lit).GetEnumerator();
+            EditorApplication.update += Tick;
+            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        private static void Tick()
+        {
+            try
+            {
+                if (activeRun == null || !activeRun.MoveNext()) Stop();
+            }
+            catch (Exception error)
+            {
+                Stop();
+                Debug.LogException(error);
+            }
+        }
+
+        private static void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode)
+            {
+                Debug.Log($"[{Tag}] PlayMode 切替のためスイープを安全に中断しました。");
+                Stop();
+            }
+        }
+
+        private static void Stop()
+        {
+            EditorApplication.update -= Tick;
+            AssemblyReloadEvents.beforeAssemblyReload -= Stop;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            var current = activeRun;
+            activeRun = null;
+            try
+            {
+                current?.Dispose();
+            }
+            finally
+            {
+                if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private static IEnumerable<object> RunSweep(
+            WaxRimConditionChecks.ConditionSpec spec,
+            SweepCase[] cases,
+            ComputeShader shader,
+            Shader lit)
+        {
+            var tickWatch = Stopwatch.StartNew();
+            var directions = new Vector2[WaxRimConditionChecks.Sections];
+            for (int i = 0; i < directions.Length; i++)
+            {
+                float rad = 2f * Mathf.PI * i / directions.Length;
+                directions[i] = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+            }
+
+            var rows = new List<SweepRow>(cases.Length);
+            for (int c = 0; c < cases.Length; c++)
+            {
+                SweepCase sweepCase = cases[c];
+                string title = $"B-5 スイープ ({c + 1}/{cases.Length}: {sweepCase.Axis}={sweepCase.LevelLabel})";
+
+                float origViscRef = 0f;
+                float origViscFloor = 0f;
+                float origWetting = 0f;
+                float origDamping = 0f;
+                bool captured = false;
+
+                var overrides = new WaxRimConditionChecks.SingleConditionOverrides(
+                    tag: Tag,
+                    title: title,
+                    apply: fluid =>
+                    {
+                        origViscRef = fluid.ViscosityCorrectionReference;
+                        origViscFloor = fluid.ViscosityCorrectionFloor;
+                        origWetting = fluid.WettingSpread;
+                        origDamping = fluid.SpoonCorrectionDamping;
+                        captured = true;
+                        sweepCase.ApplyOverride?.Invoke(fluid);
+                    },
+                    restore: fluid =>
+                    {
+                        if (!captured) return;
+                        fluid.SetViscosityCorrectionReference(origViscRef);
+                        fluid.SetViscosityCorrectionFloor(origViscFloor);
+                        fluid.SetWettingSpread(origWetting);
+                        fluid.SetSpoonCorrectionDamping(origDamping);
+                        fluid.SetSpoonPose(0f, 0f, 0f);
+                    },
+                    pourOffsetForElapsed: sweepCase.PourOffsetForElapsed);
+
+                WaxRimConditionChecks.ConditionResult? result = null;
+                foreach (object _ in WaxRimConditionChecks.RunSingleCondition(
+                    c, cases.Length, spec, shader, lit, directions, tickWatch, r => result = r, overrides))
+                {
+                    yield return null;
+                }
+
+                if (!result.HasValue) yield break;
+
+                var row = new SweepRow(sweepCase, result.Value);
+                rows.Add(row);
+                Debug.Log(FormatCaseLine(row));
+
+                // ケース単位の GPU 解放・キュー消化のため1フレーム譲る
+                yield return null;
+                tickWatch.Restart();
+            }
+
+            Debug.Log(FormatSummaryTable(spec, rows));
+        }
+
+        private static string FormatCaseLine(SweepRow row)
+        {
+            WaxRimConditionChecks.ConditionResult r = row.Result;
+            double[] bm = r.Profile.BandMeans;
+            double outerH = bm != null && bm.Length > OuterProfileBandIndex ? bm[OuterProfileBandIndex] : double.NaN;
+            return "[B-5S 計測] 軸=" + row.Case.Axis
+                + " 水準=" + row.Case.LevelLabel
+                + " 条件=" + r.Spec.Label
+                + " 粒子数=" + r.ParticleCount.ToString(CultureInfo.InvariantCulture)
+                + " 実gap=" + F(r.ActualGapMm, "F2") + "mm"
+                + " 成形=" + r.FormingOutcome
+                + " 離型可=" + (r.ReleaseReady ? "Y" : "N")
+                + " | ふち帯(10-12.5mm)最終:RMS=" + F(r.FinalRimBand.Rms) + "mm Max-Min=" + F(r.FinalRimBand.MaxMinusMin) + "mm(有効" + r.FinalRimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + WaxRimConditionChecks.Sections.ToString(CultureInfo.InvariantCulture) + ")"
+                + " 段0:RMS=" + F(r.Stage0RimBand.Rms) + "mm Max-Min=" + F(r.Stage0RimBand.MaxMinusMin) + "mm(有効" + r.Stage0RimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + WaxRimConditionChecks.Sections.ToString(CultureInfo.InvariantCulture) + ")"
+                + " | 最外帯H(11.5-12.5)=" + F(outerH) + "mm"
+                + " 半径プロファイル(0-5/5-8/8-10/10-11.5/11.5-12.5mm)="
+                + F(bm[0]) + "/" + F(bm[1]) + "/" + F(bm[2]) + "/" + F(bm[3]) + "/" + F(bm[4]) + "mm"
+                + " ふち角r(半減)=" + F(r.Profile.HalfHeightRadius, "F2") + "mm"
+                + " | 肩HF_RMS([127])H=" + F(r.Shoulder.HShoulderHighRms) + "mm R=" + F(r.Shoulder.RShoulderHighRms) + "mm"
+                + " | グレイン([120])平均R=" + F(r.Grain.MeanRadius, "F2") + "mm HF_RMS=" + F(r.Grain.HighRms) + "mm";
+        }
+
+        private static string FormatSummaryTable(WaxRimConditionChecks.ConditionSpec spec, List<SweepRow> rows)
+        {
+            var sb = new StringBuilder(3072);
+            sb.AppendLine("[B-5S まとめ] Fine 0.50mm / 押印1.8mm 条件=" + spec.Label
+                + " OFAT " + rows.Count.ToString(CultureInfo.InvariantCulture) + "ケース（共有基準1＋単独変更"
+                + Math.Max(0, rows.Count - 1).ToString(CultureInfo.InvariantCulture) + "、単位: mm）");
+
+            if (rows.Count > 0)
+            {
+                WaxRimConditionChecks.ConditionResult b = rows[0].Result;
+                double outerH = b.Profile.BandMeans != null && b.Profile.BandMeans.Length > OuterProfileBandIndex
+                    ? b.Profile.BandMeans[OuterProfileBandIndex]
+                    : double.NaN;
+                sb.AppendLine("基準再現(既測比±10%目安): "
+                    + "最終帯RMS=" + F(b.FinalRimBand.Rms) + " vs " + F(RefFinalRimBandRmsMm)
+                    + "(" + FormatDeltaPct(b.FinalRimBand.Rms, RefFinalRimBandRmsMm) + ") | "
+                    + "最外帯H=" + F(outerH) + " vs " + F(RefOuterProfileHeightMm)
+                    + "(" + FormatDeltaPct(outerH, RefOuterProfileHeightMm) + ") | "
+                    + "グレインHF_RMS=" + F(b.Grain.HighRms) + " vs " + F(RefGrainHfRmsMm)
+                    + "(" + FormatDeltaPct(b.Grain.HighRms, RefGrainHfRmsMm) + ")");
+            }
+
+            sb.AppendLine("軸 | 水準 | 条件 | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | 最外帯H(11.5-12.5) | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
+            for (int i = 0; i < rows.Count; i++)
+            {
+                SweepRow row = rows[i];
+                WaxRimConditionChecks.ConditionResult r = row.Result;
+                double[] bm = r.Profile.BandMeans;
+                double outerH = bm != null && bm.Length > OuterProfileBandIndex ? bm[OuterProfileBandIndex] : double.NaN;
+                sb.AppendLine(
+                    row.Case.Axis
+                    + " | " + row.Case.LevelLabel
+                    + " | " + r.Spec.Label
+                    + " | " + F(r.FinalRimBand.Rms)
+                    + " | " + F(r.FinalRimBand.MaxMinusMin)
+                    + " | " + F(r.Stage0RimBand.Rms)
+                    + " | " + F(r.Stage0RimBand.MaxMinusMin)
+                    + " | " + F(outerH)
+                    + " | " + F(bm[0]) + "/" + F(bm[1]) + "/" + F(bm[2]) + "/" + F(bm[3]) + "/" + F(bm[4])
+                    + " | " + F(r.Profile.HalfHeightRadius, "F2")
+                    + " | " + F(r.Shoulder.HShoulderHighRms)
+                    + " | " + F(r.Shoulder.RShoulderHighRms)
+                    + " | " + F(r.Grain.HighRms)
+                    + " | " + F(r.Grain.MeanRadius, "F2"));
+            }
+            return sb.ToString();
+        }
+
+        private static string FormatDeltaPct(double measured, double reference)
+        {
+            if (!double.IsFinite(measured) || !double.IsFinite(reference) || reference == 0d)
+                return "NA";
+            double pct = (measured - reference) / reference * 100d;
+            return (pct >= 0d ? "+" : "") + pct.ToString("F1", CultureInfo.InvariantCulture) + "%";
+        }
+
+        private static string F(float value, string format = "F3") =>
+            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
+
+        private static string F(double value, string format = "F3") =>
+            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
+    }
+}
+#endif
