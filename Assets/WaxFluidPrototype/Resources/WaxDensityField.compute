@@ -1698,10 +1698,14 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             // Box coverage is partial at both the tray and the reconstructed top.
             float lowest = max(FormedFloor, worldY - 0.5 * grid.w);
             float covered = saturate((min(target, worldY + 0.5 * grid.w) - lowest) / grid.w);
-            if (abs(worldY - target) <= grid.w && topColor.w > 1e-5) colorField = topColor;
-            if (colorField.w <= 1e-5) colorField = float4(_WaxGrid[2].xyz, 1.0);
-            field.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
-            field.g = colorField.w;
+            float4 formedColor = colorField;
+            if (abs(worldY - target) <= grid.w && topColor.w > 1e-5) formedColor = topColor;
+            if (formedColor.w <= 1e-5) formedColor = float4(_WaxGrid[2].xyz, 1.0);
+            float4 formedField = field;
+            formedField.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
+            formedField.g = formedColor.w;
+            field = lerp(field, formedField, _FormedBlend);
+            colorField = lerp(colorField, formedColor, _FormedBlend);
         }
         else if (applyShoulder && originalTop > FormedFloor)
         {
