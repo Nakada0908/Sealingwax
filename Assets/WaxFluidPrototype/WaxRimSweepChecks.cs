@@ -25,7 +25,11 @@ namespace Sealingwax.Prototype
         private const string MenuAxis4 = "シーリングワックス/検証/148 スイープ 軸4 スプーン減衰";
         private const string MenuAxis5 = "シーリングワックス/検証/148 スイープ 軸5 注ぎ走査";
         private const string MenuAxis6 = "シーリングワックス/検証/148 スイープ 軸6 押印ブースト";
+        private const string MenuAxis7a = "シーリングワックス/検証/148 スイープ 軸7a 濡れ押印窓のみ";
+        private const string MenuAxis7b = "シーリングワックス/検証/148 スイープ 軸7b 濡れ押印前のみ";
         private const string Tag = "B-5S";
+        private const float PhaseWettingSpread = 0.18f;
+        private const int Axis7Repeats = 3;
 
         // 基準再現チェック用の B-5 条件3 既測値（動作改善設計-2026-12-20.md §1）
         private const double RefFinalRimBandRmsMm = 0.339;
@@ -42,19 +46,25 @@ namespace Sealingwax.Prototype
             public readonly Action<WaxFluidSimulation> ApplyOverride;
             public readonly Func<float, Vector2> PourOffsetForElapsed;
             public readonly bool IsBaseline;
+            public readonly Action<WaxFluidSimulation, bool, float> OnBeforePressStep;
+            public readonly Action<WaxFluidSimulation, float> OnAfterPress;
 
             public SweepCase(
                 string axis,
                 string levelLabel,
                 Action<WaxFluidSimulation> applyOverride = null,
                 Func<float, Vector2> pourOffsetForElapsed = null,
-                bool isBaseline = false)
+                bool isBaseline = false,
+                Action<WaxFluidSimulation, bool, float> onBeforePressStep = null,
+                Action<WaxFluidSimulation, float> onAfterPress = null)
             {
                 Axis = axis;
                 LevelLabel = levelLabel;
                 ApplyOverride = applyOverride;
                 PourOffsetForElapsed = pourOffsetForElapsed;
                 IsBaseline = isBaseline;
+                OnBeforePressStep = onBeforePressStep;
+                OnAfterPress = onAfterPress;
             }
         }
 
@@ -175,6 +185,53 @@ namespace Sealingwax.Prototype
             };
         }
 
+        private static SweepCase[] BuildAxis7aCases()
+        {
+            string baseLabel = WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture);
+            string highLabel = PhaseWettingSpread.ToString("F2", CultureInfo.InvariantCulture);
+            var cases = new SweepCase[Axis7Repeats];
+            for (int i = 0; i < Axis7Repeats; i++)
+            {
+                cases[i] = new SweepCase(
+                    "濡れ押印窓のみ",
+                    $"{baseLabel}→窓{highLabel}→{baseLabel} (#{(i + 1).ToString(CultureInfo.InvariantCulture)}/{Axis7Repeats.ToString(CultureInfo.InvariantCulture)})",
+                    onBeforePressStep: static (fluid, inPressWindow, baseWetting) =>
+                    {
+                        float target = inPressWindow ? PhaseWettingSpread : baseWetting;
+                        if (fluid.WettingSpread != target) fluid.SetWettingSpread(target);
+                    },
+                    onAfterPress: static (fluid, baseWetting) =>
+                    {
+                        if (fluid.WettingSpread != baseWetting) fluid.SetWettingSpread(baseWetting);
+                    });
+            }
+            return cases;
+        }
+
+        private static SweepCase[] BuildAxis7bCases()
+        {
+            string baseLabel = WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture);
+            string highLabel = PhaseWettingSpread.ToString("F2", CultureInfo.InvariantCulture);
+            var cases = new SweepCase[Axis7Repeats];
+            for (int i = 0; i < Axis7Repeats; i++)
+            {
+                cases[i] = new SweepCase(
+                    "濡れ押印前のみ",
+                    $"{highLabel}→窓{baseLabel} (#{(i + 1).ToString(CultureInfo.InvariantCulture)}/{Axis7Repeats.ToString(CultureInfo.InvariantCulture)})",
+                    applyOverride: static fluid => fluid.SetWettingSpread(PhaseWettingSpread),
+                    onBeforePressStep: static (fluid, inPressWindow, baseWetting) =>
+                    {
+                        if (inPressWindow && fluid.WettingSpread != baseWetting)
+                            fluid.SetWettingSpread(baseWetting);
+                    },
+                    onAfterPress: static (fluid, baseWetting) =>
+                    {
+                        if (fluid.WettingSpread != baseWetting) fluid.SetWettingSpread(baseWetting);
+                    });
+            }
+            return cases;
+        }
+
         internal static bool IsRunning => activeRun != null;
 
         private static bool CanRun() =>
@@ -222,7 +279,19 @@ namespace Sealingwax.Prototype
         [MenuItem(MenuAxis6)]
         public static void RunAxis6() => StartSweep("軸6 押印ブースト", BuildAxis6Cases());
 
-        private static void StartSweep(string groupLabel, SweepCase[] cases)
+        [MenuItem(MenuAxis7a, true)]
+        private static bool CanRunAxis7a() => CanRun();
+
+        [MenuItem(MenuAxis7a)]
+        public static void RunAxis7a() => StartSweep("軸7a 濡れ押印窓のみ", BuildAxis7aCases(), includeMedianRow: true);
+
+        [MenuItem(MenuAxis7b, true)]
+        private static bool CanRunAxis7b() => CanRun();
+
+        [MenuItem(MenuAxis7b)]
+        public static void RunAxis7b() => StartSweep("軸7b 濡れ押印前のみ", BuildAxis7bCases(), includeMedianRow: true);
+
+        private static void StartSweep(string groupLabel, SweepCase[] cases, bool includeMedianRow = false)
         {
             if (!CanRun()) return;
             Require(!EditorApplication.isPlayingOrWillChangePlaymode,
@@ -236,7 +305,7 @@ namespace Sealingwax.Prototype
             WaxRimConditionChecks.ConditionSpec spec = WaxRimConditionChecks.Condition3;
             Debug.Log($"[{Tag}] スイープ開始 [{groupLabel}]: 条件={spec.Label} 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（Tick駆動）");
 
-            activeRun = RunSweep(spec, groupLabel, cases, shader, lit).GetEnumerator();
+            activeRun = RunSweep(spec, groupLabel, cases, shader, lit, includeMedianRow).GetEnumerator();
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
@@ -286,7 +355,8 @@ namespace Sealingwax.Prototype
             string groupLabel,
             SweepCase[] cases,
             ComputeShader shader,
-            Shader lit)
+            Shader lit,
+            bool includeMedianRow)
         {
             var tickWatch = Stopwatch.StartNew();
             var directions = new Vector2[WaxRimConditionChecks.Sections];
@@ -332,7 +402,21 @@ namespace Sealingwax.Prototype
                         fluid.SetPressWindowBoostEnabled(origPressWindowBoost);
                         fluid.SetSpoonPose(0f, 0f, 0f);
                     },
-                    pourOffsetForElapsed: sweepCase.PourOffsetForElapsed);
+                    pourOffsetForElapsed: sweepCase.PourOffsetForElapsed,
+                    onBeforePressStep: sweepCase.OnBeforePressStep != null
+                        ? (fluid, inPressWindow) =>
+                        {
+                            if (!captured) return;
+                            sweepCase.OnBeforePressStep(fluid, inPressWindow, origWetting);
+                        }
+                        : null,
+                    onAfterPress: sweepCase.OnAfterPress != null
+                        ? fluid =>
+                        {
+                            if (!captured) return;
+                            sweepCase.OnAfterPress(fluid, origWetting);
+                        }
+                        : null);
 
                 WaxRimConditionChecks.ConditionResult? result = null;
                 foreach (object _ in WaxRimConditionChecks.RunSingleCondition(
@@ -352,7 +436,7 @@ namespace Sealingwax.Prototype
                 tickWatch.Restart();
             }
 
-            Debug.Log(FormatSummaryTable(spec, groupLabel, rows));
+            Debug.Log(FormatSummaryTable(spec, groupLabel, rows, includeMedianRow));
         }
 
         private static string FormatCaseLine(SweepRow row)
@@ -379,7 +463,11 @@ namespace Sealingwax.Prototype
                 + " | グレイン([120])平均R=" + F(r.Grain.MeanRadius, "F2") + "mm HF_RMS=" + F(r.Grain.HighRms) + "mm";
         }
 
-        private static string FormatSummaryTable(WaxRimConditionChecks.ConditionSpec spec, string groupLabel, List<SweepRow> rows)
+        private static string FormatSummaryTable(
+            WaxRimConditionChecks.ConditionSpec spec,
+            string groupLabel,
+            List<SweepRow> rows,
+            bool includeMedianRow)
         {
             var sb = new StringBuilder(3072);
             sb.AppendLine("[B-5S まとめ] [" + groupLabel + "] Fine 0.50mm / 押印1.8mm 条件=" + spec.Label
@@ -427,7 +515,52 @@ namespace Sealingwax.Prototype
                     + " | " + F(r.Grain.HighRms)
                     + " | " + F(r.Grain.MeanRadius, "F2"));
             }
+
+            if (includeMedianRow && rows.Count > 0)
+            {
+                sb.AppendLine(
+                    rows[0].Case.Axis
+                    + " | 中央値(n=" + rows.Count.ToString(CultureInfo.InvariantCulture) + ")"
+                    + " | " + spec.Label
+                    + " | " + F(Median(rows, static r => r.PressSteps), "F0")
+                        + "(" + F(Median(rows, static r => r.PressBoostSteps), "F0") + ")"
+                    + " | " + F(Median(rows, static r => r.FinalRimBand.Rms))
+                    + " | " + F(Median(rows, static r => r.FinalRimBand.MaxMinusMin))
+                    + " | " + F(Median(rows, static r => r.Stage0RimBand.Rms))
+                    + " | " + F(Median(rows, static r => r.Stage0RimBand.MaxMinusMin))
+                    + " | " + F(Median(rows, static r => BandMean(r, OuterProfileBandIndex)))
+                    + " | " + F(Median(rows, static r => BandMean(r, 0)))
+                        + "/" + F(Median(rows, static r => BandMean(r, 1)))
+                        + "/" + F(Median(rows, static r => BandMean(r, 2)))
+                        + "/" + F(Median(rows, static r => BandMean(r, 3)))
+                        + "/" + F(Median(rows, static r => BandMean(r, 4)))
+                    + " | " + F(Median(rows, static r => r.Profile.HalfHeightRadius), "F2")
+                    + " | " + F(Median(rows, static r => r.Shoulder.HShoulderHighRms))
+                    + " | " + F(Median(rows, static r => r.Shoulder.RShoulderHighRms))
+                    + " | " + F(Median(rows, static r => r.Grain.HighRms))
+                    + " | " + F(Median(rows, static r => r.Grain.MeanRadius), "F2"));
+            }
             return sb.ToString();
+        }
+
+        private static double BandMean(WaxRimConditionChecks.ConditionResult r, int bandIndex)
+        {
+            double[] bm = r.Profile.BandMeans;
+            return bm != null && bandIndex >= 0 && bandIndex < bm.Length ? bm[bandIndex] : double.NaN;
+        }
+
+        private static double Median(List<SweepRow> rows, Func<WaxRimConditionChecks.ConditionResult, double> selector)
+        {
+            var values = new List<double>(rows.Count);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                double v = selector(rows[i].Result);
+                if (double.IsFinite(v)) values.Add(v);
+            }
+            if (values.Count == 0) return double.NaN;
+            values.Sort();
+            int mid = values.Count / 2;
+            return (values.Count & 1) == 1 ? values[mid] : 0.5d * (values[mid - 1] + values[mid]);
         }
 
         private static string FormatDeltaPct(double measured, double reference)
