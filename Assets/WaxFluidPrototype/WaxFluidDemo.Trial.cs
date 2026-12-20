@@ -389,7 +389,16 @@ namespace Sealingwax.Prototype
             pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
             spoonOffsetZ = Mathf.Clamp(spoonOffsetZ + offsetZChange, -MaxSpoonOffsetZ, MaxSpoonOffsetZ);
             if (!SpoonOverFurnace) StopSpoonHeating();
-            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
+            if (spoonTiltDegrees <= 0f)
+            {
+                pourScanElapsed = 0f;
+                pourScanOffset = Vector2.zero;
+            }
+            else
+            {
+                pourScanOffset = WaxFluidSimulation.ComputePourScanOffset(spoonTiltDegrees, pourScanElapsed);
+            }
+            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y);
             UpdateTrialPresentation();
             ResetMeasurements();
         }
@@ -487,6 +496,8 @@ namespace Sealingwax.Prototype
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
             spoonOffsetZ = 0f;
+            pourScanElapsed = 0f;
+            pourScanOffset = Vector2.zero;
             if (meltingMode)
             {
                 fluid.ResetMelting(keepBaseHeat);

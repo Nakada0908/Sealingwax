@@ -130,6 +130,8 @@ namespace Sealingwax.Prototype
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;
         private float spoonOffsetZ;
+        private float pourScanElapsed;
+        private Vector2 pourScanOffset;
         private float? spoonHeatingStoppedAt;
         private float? firstPourAt;
         private float? spoonTemperatureAtFirstPour;
@@ -355,6 +357,26 @@ namespace Sealingwax.Prototype
         internal static float PressApproachSpeed(float height, float minimumHeight, float approachSpeed)
             => height > minimumHeight + SlowApproachDistance ? approachSpeed : PressSpeeds[0];
 
+        private void UpdatePourScanInStep()
+        {
+            if (spoonTiltDegrees > 0f)
+            {
+                pourScanElapsed += WaxFluidSimulation.StepSeconds;
+                Vector2 scan = WaxFluidSimulation.ComputePourScanOffset(spoonTiltDegrees, pourScanElapsed);
+                if (scan != pourScanOffset)
+                {
+                    pourScanOffset = scan;
+                    fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + scan.x, spoonOffsetZ + scan.y);
+                }
+            }
+            else if (pourScanElapsed != 0f || pourScanOffset != Vector2.zero)
+            {
+                pourScanElapsed = 0f;
+                pourScanOffset = Vector2.zero;
+                fluid.SetSpoonPose(0f, pourOffset, spoonOffsetZ);
+            }
+        }
+
         private void Advance()
         {
             // The resting, level pose is over the furnace. Moving or tilting the spoon removes its heat input.
@@ -365,6 +387,7 @@ namespace Sealingwax.Prototype
             fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
             if (meltingMode)
             {
+                UpdatePourScanInStep();
                 if (manualStirring)
                 {
                     meltingStage.StepManualStirrer(manualStirTarget, manualStirVelocity);

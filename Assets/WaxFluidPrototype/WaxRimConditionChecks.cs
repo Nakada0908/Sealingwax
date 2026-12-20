@@ -451,21 +451,21 @@ namespace Sealingwax.Prototype
 
                 // 注ぎフェーズ（4.0s）
                 int pourSteps = Mathf.RoundToInt(PourDuration / Dt);
-                float angle = 0f;
+                float lastAngle = float.NaN;
+                Vector2 lastOffset = new(float.NaN, float.NaN);
                 stepsThisTick = 0;
                 for (int step = 1; step <= pourSteps; step++)
                 {
                     float elapsed = step * Dt;
-                    if (overrides.PourOffsetForElapsed != null)
+                    float angle = Mathf.Min(75f, 80f * elapsed);
+                    Vector2 offsetXZ = overrides.PourOffsetForElapsed != null
+                        ? overrides.PourOffsetForElapsed(elapsed)
+                        : WaxFluidSimulation.ComputePourScanOffset(angle, elapsed);
+                    if (angle != lastAngle || offsetXZ != lastOffset)
                     {
-                        angle = Mathf.Min(75f, 80f * elapsed);
-                        Vector2 offsetXZ = overrides.PourOffsetForElapsed(elapsed);
                         fluid.SetSpoonPose(angle, offsetXZ.x, offsetXZ.y);
-                    }
-                    else if (angle < 75f)
-                    {
-                        angle = Mathf.Min(75f, 80f * elapsed);
-                        fluid.SetSpoonPose(angle, 0f);
+                        lastAngle = angle;
+                        lastOffset = offsetXZ;
                     }
                     fluid.Step(false, RaisedHeight, 0f);
                     stepsThisTick++;
@@ -490,6 +490,7 @@ namespace Sealingwax.Prototype
 
                 Require(fluid.CapturePouredWax(), $"[{logTag}] 注ぎ後の蝋が流出しません ({spec.Label})。");
                 fluid.Reset();
+                fluid.SetSpoonPose(0f, 0f, 0f);
 
                 yield return null;
                 tickWatch.Restart();
