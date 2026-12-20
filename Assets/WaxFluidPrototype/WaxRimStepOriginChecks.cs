@@ -230,6 +230,7 @@ namespace Sealingwax.Prototype
             activeRun == null
             && !WaxRimConditionChecks.IsRunning
             && !WaxRimSweepChecks.IsRunning
+            && !WaxConsolidatedChecks.IsRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]
@@ -252,6 +253,26 @@ namespace Sealingwax.Prototype
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        internal static IEnumerable<object> RunCore(
+            Action<string> onSummary = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(!EditorApplication.isPlayingOrWillChangePlaymode,
+                $"[{Tag}] Play 停止中に実行してください。");
+            Require(SystemInfo.supportsComputeShaders
+                && SystemInfo.supportsAsyncGPUReadback
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
+                $"[{Tag}] Compute Shader・GPU 読み戻し・ARGBFloat 描画が必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+
+            Debug.Log($"[{Tag}] 計測開始: ふち段差の初出段階（B-5条件3相当: {Beads}粒/待{WaitSeconds:F0}s、半径 {RadialEvalMinMm:F2}〜{RadialEvalMaxMm:F2}mm、Tick駆動）");
+
+            foreach (object frame in RunRoutine(shader, lit, onSummary, reportProgress))
+                yield return frame;
         }
 
         private static void Tick()
@@ -300,13 +321,17 @@ namespace Sealingwax.Prototype
             return 16;
         }
 
-        private static bool UpdateProgress(string info, float progress)
+        private static bool UpdateProgress(string info, float progress, Func<string, float, bool> reportProgress = null)
         {
+            if (reportProgress != null) return reportProgress(info, Mathf.Clamp01(progress));
             if (Application.isBatchMode) return false;
             return EditorUtility.DisplayCancelableProgressBar("157 段差の初出段階", info, Mathf.Clamp01(progress));
         }
 
-        private static IEnumerable<object> RunRoutine(ComputeShader shader, Shader lit)
+        private static IEnumerable<object> RunRoutine(
+            ComputeShader shader, Shader lit,
+            Action<string> onSummary = null,
+            Func<string, float, bool> reportProgress = null)
         {
             var tickWatch = Stopwatch.StartNew();
             var directions = new Vector2[AzimuthCount];
@@ -380,7 +405,8 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress(
                             "安定待ち中 " + (i + 1).ToString(CultureInfo.InvariantCulture) + "/" + settleSteps.ToString(CultureInfo.InvariantCulture),
-                            0.05f * ((i + 1) / (float)settleSteps)))
+                            0.05f * ((i + 1) / (float)settleSteps),
+                            reportProgress))
                         {
                             Debug.Log($"[{Tag}] 計測を中断しました。");
                             yield break;
@@ -414,7 +440,8 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress(
                             "注ぎ中 t=" + F(elapsed, "F1") + "s / " + F(PourDuration, "F1") + "s",
-                            0.05f + 0.15f * (step / (float)pourSteps)))
+                            0.05f + 0.15f * (step / (float)pourSteps),
+                            reportProgress))
                         {
                             Debug.Log($"[{Tag}] 計測を中断しました。");
                             yield break;
@@ -463,7 +490,8 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress(
                             "押印降下中 gap=" + F(height, "F2") + "mm",
-                            0.20f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap))))
+                            0.20f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)),
+                            reportProgress))
                         {
                             Debug.Log($"[{Tag}] 計測を中断しました。");
                             yield break;
@@ -494,7 +522,8 @@ namespace Sealingwax.Prototype
                         if (UpdateProgress(
                             "冷却保持中 " + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction * 100f, "F1") + "%",
                             0.35f + 0.25f * Mathf.Clamp01(
-                                fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction))))
+                                fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction)),
+                            reportProgress))
                         {
                             Debug.Log($"[{Tag}] 計測を中断しました。");
                             yield break;
@@ -522,7 +551,7 @@ namespace Sealingwax.Prototype
                     stepsThisTick++;
                     if (stepsThisTick >= maxAsyncSteps || tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs)
                     {
-                        if (UpdateProgress("ヘッド離型上昇中 height=" + F(height, "F1") + "mm", 0.65f))
+                        if (UpdateProgress("ヘッド離型上昇中 height=" + F(height, "F1") + "mm", 0.65f, reportProgress))
                         {
                             Debug.Log($"[{Tag}] 計測を中断しました。");
                             yield break;
@@ -537,7 +566,7 @@ namespace Sealingwax.Prototype
                 tickWatch.Restart();
 
                 // 2) 同一フレームで GPU 形状法線・GPU 照明法線・最終深度・全密度段階を取得（新規 UAV なし）
-                if (UpdateProgress("GPU 法線・深度・密度段階を取得中", 0.68f))
+                if (UpdateProgress("GPU 法線・深度・密度段階を取得中", 0.68f, reportProgress))
                 {
                     Debug.Log($"[{Tag}] 計測を中断しました。");
                     yield break;
@@ -629,7 +658,8 @@ namespace Sealingwax.Prototype
                             readOk = ok;
                             currentVolume = data;
                             cancelled = wasCancelled;
-                        }))
+                        },
+                        reportProgress))
                     {
                         yield return null;
                     }
@@ -656,7 +686,7 @@ namespace Sealingwax.Prototype
                 }
 
                 // 4) 段階D（最終描画深度 + GPU 形状/照明法線）
-                if (UpdateProgress("段階D（最終描画深度）を集計中", 0.96f))
+                if (UpdateProgress("段階D（最終描画深度）を集計中", 0.96f, reportProgress))
                 {
                     Debug.Log($"[{Tag}] 計測を中断しました。");
                     yield break;
@@ -671,7 +701,9 @@ namespace Sealingwax.Prototype
                     particleCount, pressFinalHeight, pressStep, pressBoostSteps,
                     releaseReady, formingOutcome, formedStampActive,
                     voxelMm, threshold, depthSize);
-                Debug.Log(FormatSummary(info, allStats));
+                string summary = FormatSummary(info, allStats);
+                Debug.Log(summary);
+                onSummary?.Invoke(summary);
             }
             finally
             {
@@ -741,7 +773,8 @@ namespace Sealingwax.Prototype
         private static IEnumerable<object> ReadbackDensityVolumeAsync(
             RenderTexture volume, string phaseLabel,
             float progressBase, float progressSpan, Stopwatch tickWatch,
-            Action<bool, NativeArray<Vector4>, bool> onComplete)
+            Action<bool, NativeArray<Vector4>, bool> onComplete,
+            Func<string, float, bool> reportProgress = null)
         {
             if (volume == null || volume.dimension != TextureDimension.Tex3D)
             {
@@ -775,7 +808,8 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress(
                             phaseLabel + " " + (z + 1).ToString(CultureInfo.InvariantCulture) + "/" + depth.ToString(CultureInfo.InvariantCulture),
-                            progressBase + progressSpan * ((z + 1) / (float)depth)))
+                            progressBase + progressSpan * ((z + 1) / (float)depth),
+                            reportProgress))
                         {
                             onComplete(false, default, true);
                             yield break;
