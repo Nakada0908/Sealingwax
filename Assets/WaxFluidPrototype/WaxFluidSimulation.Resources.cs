@@ -109,7 +109,6 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_SpoonSpoutCosHalfAngle", Mathf.Cos(SpoonSpoutHalfAngleDegrees * Mathf.Deg2Rad));
             SetStirrerShape(StirrerShape);
             solver.SetFloat("_StirrerLength", StirrerLength);
-            solver.SetFloat("_StirrerDrag", StirrerDrag);
             SetSpoonCorrectionDamping(SpoonCorrectionDamping);
             SetFreshFloorRetention(FreshFloorRetention);
             SetWettingSpread(WettingSpread);
