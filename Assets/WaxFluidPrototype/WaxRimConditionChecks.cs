@@ -43,7 +43,7 @@ namespace Sealingwax.Prototype
 
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const float SettleDuration = 1.0f;
-        private const float PourDuration = 4.0f;
+        internal const float PourDuration = 4.0f;
         private const float PourMargin = 10f; // 融点 + 10℃（Tenacious = 80℃）
         private const float TargetGap = WaxFluidSimulation.RimPressGap; // 1.8 mm
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight; // 28.0 mm
@@ -63,13 +63,15 @@ namespace Sealingwax.Prototype
         private const int DensityStageSlotCount = 7;
         private const int Stage0Slot = 0;    // ClearVolume/SplatParticles/NormalizeVolume 直後
         private const int FinalStageSlot = 6; // AddBubbleCarvePass 直後・最終
-        private const int Sections = 512;
+        internal const int Sections = 512;
         private const int ProfileAzimuthStride = 4; // 512 / 4 = 128方位で半径プロファイル計測
 
         private const float RimBandInnerMm = 10.0f;
         private const float RimBandOuterMm = 12.5f;
 
-        private readonly struct ConditionSpec
+        internal static bool IsRunning => activeRun != null;
+
+        internal readonly struct ConditionSpec
         {
             public readonly int Beads;
             public readonly float WaitSeconds;
@@ -84,7 +86,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static readonly ConditionSpec[] Conditions =
+        internal static readonly ConditionSpec[] Conditions =
         {
             new ConditionSpec(2, 0f),
             new ConditionSpec(2, 5f),
@@ -93,6 +95,8 @@ namespace Sealingwax.Prototype
             new ConditionSpec(8, 0f),
             new ConditionSpec(8, 5f),
         };
+
+        internal static ConditionSpec Condition3 => Conditions[2];
 
         private static readonly (float Min, float Max, string Label)[] ProfileBands =
         {
@@ -103,7 +107,7 @@ namespace Sealingwax.Prototype
             (11.5f, 12.5f, "11.5-12.5"),
         };
 
-        private readonly struct BandUndulationStats
+        internal readonly struct BandUndulationStats
         {
             public readonly int Valid;
             public readonly double Mean;
@@ -122,7 +126,7 @@ namespace Sealingwax.Prototype
                 new(0, double.NaN, double.NaN, double.NaN);
         }
 
-        private readonly struct RadialProfileStats
+        internal readonly struct RadialProfileStats
         {
             public readonly double[] BandMeans;
             public readonly double PeakHeight;
@@ -146,7 +150,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private readonly struct ConditionResult
+        internal readonly struct ConditionResult
         {
             public readonly ConditionSpec Spec;
             public readonly int ParticleCount;
@@ -221,7 +225,30 @@ namespace Sealingwax.Prototype
         [MenuItem(MenuCond6)]
         public static void RunCondition6() => StartConditions(new[] { Conditions[5] });
 
-        private static bool CanRun() => activeRun == null && !EditorApplication.isPlayingOrWillChangePlaymode;
+        internal readonly struct SingleConditionOverrides
+        {
+            public readonly string Tag;
+            public readonly string Title;
+            public readonly Action<WaxFluidSimulation> Apply;
+            public readonly Action<WaxFluidSimulation> Restore;
+            public readonly Func<float, Vector2> PourOffsetForElapsed;
+
+            public SingleConditionOverrides(
+                string tag = null,
+                string title = null,
+                Action<WaxFluidSimulation> apply = null,
+                Action<WaxFluidSimulation> restore = null,
+                Func<float, Vector2> pourOffsetForElapsed = null)
+            {
+                Tag = tag;
+                Title = title;
+                Apply = apply;
+                Restore = restore;
+                PourOffsetForElapsed = pourOffsetForElapsed;
+            }
+        }
+
+        private static bool CanRun() => activeRun == null && !WaxRimSweepChecks.IsRunning && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         private static void StartConditions(ConditionSpec[] specs)
         {
@@ -331,14 +358,18 @@ namespace Sealingwax.Prototype
             Debug.Log(FormatSummaryTable(results));
         }
 
-        private static IEnumerable<object> RunSingleCondition(
+        internal static IEnumerable<object> RunSingleCondition(
             int index, int total, ConditionSpec spec,
             ComputeShader shader, Shader lit, Vector2[] directions,
-            Stopwatch tickWatch, Action<ConditionResult> onComplete)
+            Stopwatch tickWatch, Action<ConditionResult> onComplete,
+            SingleConditionOverrides overrides = default)
         {
             float progressBase = index / (float)total;
             float progressSpan = 1f / total;
-            string title = $"B-5 ふちの粗さ・膨らみ計測 ({index + 1}/{total}: {spec.Label})";
+            string logTag = string.IsNullOrEmpty(overrides.Tag) ? Tag : overrides.Tag;
+            string title = string.IsNullOrEmpty(overrides.Title)
+                ? $"B-5 ふちの粗さ・膨らみ計測 ({index + 1}/{total}: {spec.Label})"
+                : overrides.Title;
 
             ComputeShader solver = null;
             WaxStampHead generatedHead = null;
@@ -351,6 +382,8 @@ namespace Sealingwax.Prototype
             NativeArray<Vector2> depthCopy = default;
             NativeArray<Vector4> stage0Volume = default;
             NativeArray<Vector4> finalVolume = default;
+            bool overridesApplied = false;
+            bool overridesRestored = false;
 
             try
             {
@@ -369,6 +402,12 @@ namespace Sealingwax.Prototype
                 stage.ResetTools();
                 fluid.SetBubbleSeed(BubbleSeed);
 
+                if (overrides.Apply != null)
+                {
+                    overrides.Apply(fluid);
+                    overridesApplied = true;
+                }
+
                 float melt = WaxThermalModel.MeltingTemperature(kind);
                 float pourTemperature = melt + PourMargin;
                 float spoonTemperature = Mathf.Min(fluid.TemperatureLimit, pourTemperature
@@ -381,10 +420,10 @@ namespace Sealingwax.Prototype
                 for (int i = 0; i < spec.Beads; i++)
                     paletteIndices[i] = WaxParticleColor.DefaultBeadPaletteIndex(i % WaxBeadMelting.BeadsPerBatch);
                 Require(batch.AddBatch(paletteIndices: paletteIndices),
-                    $"[{Tag}] ビーズバッチを準備できません ({spec.Label})。");
+                    $"[{logTag}] ビーズバッチを準備できません ({spec.Label})。");
                 for (int bead = 0; bead < spec.Beads; bead++)
                     Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature, batch),
-                        $"[{Tag}] 計測用のビーズを準備できません ({spec.Label}, {bead + 1}/{spec.Beads})。");
+                        $"[{logTag}] 計測用のビーズを準備できません ({spec.Label}, {bead + 1}/{spec.Beads})。");
 
                 int maxAsyncSteps = MaxAsyncStepsPerTick(fluid.Count);
 
@@ -401,7 +440,7 @@ namespace Sealingwax.Prototype
                             "安定待ち中 " + (i + 1).ToString(CultureInfo.InvariantCulture) + "/" + settleSteps.ToString(CultureInfo.InvariantCulture),
                             progressBase + progressSpan * 0.05f * ((i + 1) / (float)settleSteps)))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -417,7 +456,13 @@ namespace Sealingwax.Prototype
                 for (int step = 1; step <= pourSteps; step++)
                 {
                     float elapsed = step * Dt;
-                    if (angle < 75f)
+                    if (overrides.PourOffsetForElapsed != null)
+                    {
+                        angle = Mathf.Min(75f, 80f * elapsed);
+                        Vector2 offsetXZ = overrides.PourOffsetForElapsed(elapsed);
+                        fluid.SetSpoonPose(angle, offsetXZ.x, offsetXZ.y);
+                    }
+                    else if (angle < 75f)
                     {
                         angle = Mathf.Min(75f, 80f * elapsed);
                         fluid.SetSpoonPose(angle, 0f);
@@ -431,7 +476,7 @@ namespace Sealingwax.Prototype
                             "注ぎ中 t=" + F(elapsed, "F1") + "s / " + F(PourDuration, "F1") + "s",
                             progressBase + progressSpan * (0.05f + 0.20f * (step / (float)pourSteps))))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -443,7 +488,7 @@ namespace Sealingwax.Prototype
                 yield return null;
                 tickWatch.Restart();
 
-                Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しません ({spec.Label})。");
+                Require(fluid.CapturePouredWax(), $"[{logTag}] 注ぎ後の蝋が流出しません ({spec.Label})。");
                 fluid.Reset();
 
                 yield return null;
@@ -463,7 +508,7 @@ namespace Sealingwax.Prototype
                             "押印前待ち " + F(step * Dt, "F1") + "s / " + F(spec.WaitSeconds, "F1") + "s",
                             progressBase + progressSpan * (0.25f + 0.15f * (step / (float)waitSteps))))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -506,7 +551,7 @@ namespace Sealingwax.Prototype
                             "押印降下中 gap=" + F(height, "F2") + "mm",
                             progressBase + progressSpan * (0.40f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)))))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -537,7 +582,7 @@ namespace Sealingwax.Prototype
                             progressBase + progressSpan * (0.55f + 0.25f * Mathf.Clamp01(
                                 fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction)))))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -547,7 +592,7 @@ namespace Sealingwax.Prototype
                 bool releaseReady = fluid.CanReleaseHead;
                 if (!releaseReady)
                 {
-                    Debug.LogWarning($"[{Tag}] {spec.Label} 離型条件未到達のまま離型へ進みます: "
+                    Debug.LogWarning($"[{logTag}] {spec.Label} 離型条件未到達のまま離型へ進みます: "
                         + "保持=" + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction, "F4"));
                 }
 
@@ -567,7 +612,7 @@ namespace Sealingwax.Prototype
                             "ヘッド離型上昇中 height=" + F(height, "F1") + "mm",
                             progressBase + progressSpan * 0.85f))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                            Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                             yield break;
                         }
                         yield return null;
@@ -580,12 +625,12 @@ namespace Sealingwax.Prototype
                 tickWatch.Restart();
 
                 // 成形済みフィールドを描画し、項目133 の段キャプチャ（段0・最終）を取得する
-                host = new GameObject($"{Tag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+                host = new GameObject($"{logTag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
                 target = new RenderTexture(RenderTargetSize, RenderTargetSize, 24, RenderTextureFormat.ARGB32);
                 var camera = host.GetComponent<Camera>();
                 var request = WaxImprintChecks.ConfigureImprintCamera(camera, target, ViewHalfHeight, CameraY);
                 Require(RenderPipeline.SupportsRenderRequest(camera, request),
-                    $"[{Tag}] URP の描画リクエストに対応していません。");
+                    $"[{logTag}] URP の描画リクエストに対応していません。");
 
                 stageCaptures = CreateStageCaptures();
                 density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
@@ -595,7 +640,7 @@ namespace Sealingwax.Prototype
                 density.SetPressedSurface(pressFinalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
 
                 density.SetDensityStageCaptures(stageCaptures);
-                NativeArray<Vector2> depthTemp = WaxImprintChecks.ReadImprintDepth(camera, request, density, Tag, out int depthSize);
+                NativeArray<Vector2> depthTemp = WaxImprintChecks.ReadImprintDepth(camera, request, density, logTag, out int depthSize);
                 depthCopy = new NativeArray<Vector2>(depthTemp.Length, Allocator.Persistent);
                 depthTemp.CopyTo(depthCopy);
                 density.SetDensityStageCaptures(null);
@@ -615,6 +660,11 @@ namespace Sealingwax.Prototype
                 host = null;
                 stage.Dispose();
                 stage = null;
+                if (overridesApplied && !overridesRestored && fluid != null)
+                {
+                    overridesRestored = true;
+                    overrides.Restore?.Invoke(fluid);
+                }
                 fluid.Dispose();
                 fluid = null;
                 WaxStampHead.DestroyGenerated(generatedHead);
@@ -644,7 +694,7 @@ namespace Sealingwax.Prototype
                 stageCaptures[Stage0Slot] = null;
                 if (stage0Cancelled)
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                    Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                     yield break;
                 }
 
@@ -670,7 +720,7 @@ namespace Sealingwax.Prototype
                 stageCaptures[FinalStageSlot] = null;
                 if (finalCancelled)
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                    Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                     yield break;
                 }
 
@@ -679,7 +729,7 @@ namespace Sealingwax.Prototype
 
                 if (UpdateProgress(title, "ふち指標を集計中", progressBase + progressSpan * 0.97f))
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました（{spec.Label}）。");
+                    Debug.Log($"[{logTag}] 計測を中断しました（{spec.Label}）。");
                     yield break;
                 }
 
@@ -717,6 +767,11 @@ namespace Sealingwax.Prototype
                 }
                 density?.Dispose();
                 stage?.Dispose();
+                if (overridesApplied && !overridesRestored && fluid != null)
+                {
+                    overridesRestored = true;
+                    overrides.Restore?.Invoke(fluid);
+                }
                 fluid?.Dispose();
                 WaxStampHead.DestroyGenerated(generatedHead);
                 if (solver != null) UnityEngine.Object.DestroyImmediate(solver);
