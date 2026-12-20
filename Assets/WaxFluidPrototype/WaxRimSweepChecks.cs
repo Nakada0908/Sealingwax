@@ -13,12 +13,18 @@ namespace Sealingwax.Prototype
 {
     // 項目148：B-5 スイープ基盤（計測のみ・ソルバ既定値変更なし）。
     // B-5 条件3（5粒・待ち0秒、Fine 0.50mm、Tenacious、押印1.8mm）を基準に、
-    // 項目149〜153で扱う各つまみを1軸ずつ振る（OFAT）スイープを Tick 駆動で実行し、
-    // [B-5S 計測]（ケースごと1行）と [B-5S まとめ]（現行値再現＋比較表）を出力する。
+    // 項目149〜153で扱う各つまみを1軸ずつ振る（OFAT）スイープを基準＋軸1〜軸6のメニューへ分割し、
+    // 各メニューを Tick 駆動で実行して [B-5S 計測]（ケースごと1行）と [B-5S まとめ]（軸タグ付き）を出力する。
     // 一時上書きしたパラメータはケース完了・中断・例外のいずれでも必ず現行値へ復元する。
     public static class WaxRimSweepChecks
     {
-        private const string Menu = "シーリングワックス/検証/148 B-5スイープ";
+        private const string MenuBaseline = "シーリングワックス/検証/148 スイープ 基準";
+        private const string MenuAxis1 = "シーリングワックス/検証/148 スイープ 軸1 粘度補正倍率";
+        private const string MenuAxis2 = "シーリングワックス/検証/148 スイープ 軸2 粘度補正下限";
+        private const string MenuAxis3 = "シーリングワックス/検証/148 スイープ 軸3 濡れ広がり";
+        private const string MenuAxis4 = "シーリングワックス/検証/148 スイープ 軸4 スプーン減衰";
+        private const string MenuAxis5 = "シーリングワックス/検証/148 スイープ 軸5 注ぎ走査";
+        private const string MenuAxis6 = "シーリングワックス/検証/148 スイープ 軸6 押印ブースト";
         private const string Tag = "B-5S";
 
         // 基準再現チェック用の B-5 条件3 既測値（動作改善設計-2026-12-20.md §1）
@@ -35,17 +41,20 @@ namespace Sealingwax.Prototype
             public readonly string LevelLabel;
             public readonly Action<WaxFluidSimulation> ApplyOverride;
             public readonly Func<float, Vector2> PourOffsetForElapsed;
+            public readonly bool IsBaseline;
 
             public SweepCase(
                 string axis,
                 string levelLabel,
                 Action<WaxFluidSimulation> applyOverride = null,
-                Func<float, Vector2> pourOffsetForElapsed = null)
+                Func<float, Vector2> pourOffsetForElapsed = null,
+                bool isBaseline = false)
             {
                 Axis = axis;
                 LevelLabel = levelLabel;
                 ApplyOverride = applyOverride;
                 PourOffsetForElapsed = pourOffsetForElapsed;
+                IsBaseline = isBaseline;
             }
         }
 
@@ -61,11 +70,8 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static SweepCase[] BuildCases()
+        private static SweepCase[] BuildBaselineCases()
         {
-            float baseViscRef = WaxFluidSimulation.DefaultViscosityCorrectionReference;
-            float ref088 = baseViscRef * 0.88f;
-            float ref150 = baseViscRef * 1.50f;
             bool defaultScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
             bool defaultBoostEnabled = WaxFluidSimulation.DefaultPressWindowBoostEnabled;
             string baselineLabel = "現行("
@@ -74,45 +80,89 @@ namespace Sealingwax.Prototype
                 + WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture) + "/"
                 + "0.45/" + (defaultScanEnabled ? "ON" : "OFF") + "/" + (defaultBoostEnabled ? "ON" : "OFF") + ")";
 
+            // 全軸の現行水準を共有する基準ケース（B-5 条件3 の再現確認を兼ねる）
             return new[]
             {
-                // 全軸の現行水準を共有する基準ケース（B-5 条件3 の再現確認を兼ねる）
-                new SweepCase("基準", baselineLabel),
+                new SweepCase("基準", baselineLabel, isBaseline: true),
+            };
+        }
 
-                // 軸1: 粘度補正スケール（μ_ref 倍率）— 現行 1.00x は基準ケースに含む
+        private static SweepCase[] BuildAxis1Cases()
+        {
+            float baseViscRef = WaxFluidSimulation.DefaultViscosityCorrectionReference;
+            float ref088 = baseViscRef * 0.88f;
+            float ref150 = baseViscRef * 1.50f;
+
+            // 軸1: 粘度補正スケール（μ_ref 倍率）— 現行 1.00x は基準メニューに含む
+            return new[]
+            {
                 new SweepCase("μ_ref倍率",
                     "0.88x(" + ref088.ToString("F3", CultureInfo.InvariantCulture) + ")",
                     fluid => fluid.SetViscosityCorrectionReference(ref088)),
                 new SweepCase("μ_ref倍率",
                     "1.50x(" + ref150.ToString("F3", CultureInfo.InvariantCulture) + ")",
                     fluid => fluid.SetViscosityCorrectionReference(ref150)),
+            };
+        }
 
-                // 軸2: 粘度補正の下限 — 現行 0.25 は基準ケースに含む
+        private static SweepCase[] BuildAxis2Cases()
+        {
+            // 軸2: 粘度補正の下限 — 現行 0.25 は基準メニューに含む
+            return new[]
+            {
                 new SweepCase("粘度補正下限", "0.50",
                     fluid => fluid.SetViscosityCorrectionFloor(0.50f)),
                 new SweepCase("粘度補正下限", "0.75",
                     fluid => fluid.SetViscosityCorrectionFloor(0.75f)),
+            };
+        }
 
-                // 軸3: 濡れ広がり _WettingSpread — 現行 0.06 は基準ケースに含む
+        private static SweepCase[] BuildAxis3Cases()
+        {
+            // 軸3: 濡れ広がり _WettingSpread — 現行 0.06 は基準メニューに含む
+            return new[]
+            {
                 new SweepCase("濡れ広がり", "0.12",
                     fluid => fluid.SetWettingSpread(0.12f)),
                 new SweepCase("濡れ広がり", "0.18",
                     fluid => fluid.SetWettingSpread(0.18f)),
+            };
+        }
 
-                // 軸4: SpoonCorrectionDamping — 現行 0.45 は基準ケースに含む
+        private static SweepCase[] BuildAxis4Cases()
+        {
+            // 軸4: SpoonCorrectionDamping — 現行 0.45 は基準メニューに含む
+            return new[]
+            {
                 new SweepCase("Spoon減衰", "0.375",
                     fluid => fluid.SetSpoonCorrectionDamping(0.375f)),
                 new SweepCase("Spoon減衰", "0.30",
                     fluid => fluid.SetSpoonCorrectionDamping(0.30f)),
+            };
+        }
 
-                // 軸5: 注ぎ位置分散 — 基準ケースの既定水準に対する対照水準（既定 ON 時は固定 OFF、既定 OFF 時は円走査 ON）
+        private static SweepCase[] BuildAxis5Cases()
+        {
+            bool defaultScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
+
+            // 軸5: 注ぎ位置分散 — 基準ケースの既定水準に対する対照水準（既定 ON 時は固定 OFF、既定 OFF 時は円走査 ON）
+            return new[]
+            {
                 defaultScanEnabled
                     ? new SweepCase("注ぎ位置分散", "OFF(固定)",
                         pourOffsetForElapsed: static _ => Vector2.zero)
                     : new SweepCase("注ぎ位置分散", "ON(円走査r=" + WaxFluidSimulation.PourScanRadiusMm.ToString("F1", CultureInfo.InvariantCulture) + "mm)",
                         pourOffsetForElapsed: static elapsed => WaxFluidSimulation.ComputePourScanOffset(Mathf.Min(75f, 80f * elapsed), elapsed, enabled: true)),
+            };
+        }
 
-                // 軸6: 押印ウィンドウ限定ブースト（項目150）— 基準ケースの既定水準に対する対照水準
+        private static SweepCase[] BuildAxis6Cases()
+        {
+            bool defaultBoostEnabled = WaxFluidSimulation.DefaultPressWindowBoostEnabled;
+
+            // 軸6: 押印ウィンドウ限定ブースト（項目150）— 基準ケースの既定水準に対する対照水準
+            return new[]
+            {
                 defaultBoostEnabled
                     ? new SweepCase("押印ブースト",
                         "OFF(通常" + WaxFluidSimulation.Iterations.ToString(CultureInfo.InvariantCulture) + "回/"
@@ -127,12 +177,52 @@ namespace Sealingwax.Prototype
 
         internal static bool IsRunning => activeRun != null;
 
-        [MenuItem(Menu, true)]
         private static bool CanRun() =>
             activeRun == null && !WaxRimConditionChecks.IsRunning && !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        [MenuItem(Menu)]
-        public static void Run()
+        [MenuItem(MenuBaseline, true)]
+        private static bool CanRunBaseline() => CanRun();
+
+        [MenuItem(MenuBaseline)]
+        public static void RunBaseline() => StartSweep("基準", BuildBaselineCases());
+
+        [MenuItem(MenuAxis1, true)]
+        private static bool CanRunAxis1() => CanRun();
+
+        [MenuItem(MenuAxis1)]
+        public static void RunAxis1() => StartSweep("軸1 粘度補正倍率", BuildAxis1Cases());
+
+        [MenuItem(MenuAxis2, true)]
+        private static bool CanRunAxis2() => CanRun();
+
+        [MenuItem(MenuAxis2)]
+        public static void RunAxis2() => StartSweep("軸2 粘度補正下限", BuildAxis2Cases());
+
+        [MenuItem(MenuAxis3, true)]
+        private static bool CanRunAxis3() => CanRun();
+
+        [MenuItem(MenuAxis3)]
+        public static void RunAxis3() => StartSweep("軸3 濡れ広がり", BuildAxis3Cases());
+
+        [MenuItem(MenuAxis4, true)]
+        private static bool CanRunAxis4() => CanRun();
+
+        [MenuItem(MenuAxis4)]
+        public static void RunAxis4() => StartSweep("軸4 スプーン減衰", BuildAxis4Cases());
+
+        [MenuItem(MenuAxis5, true)]
+        private static bool CanRunAxis5() => CanRun();
+
+        [MenuItem(MenuAxis5)]
+        public static void RunAxis5() => StartSweep("軸5 注ぎ走査", BuildAxis5Cases());
+
+        [MenuItem(MenuAxis6, true)]
+        private static bool CanRunAxis6() => CanRun();
+
+        [MenuItem(MenuAxis6)]
+        public static void RunAxis6() => StartSweep("軸6 押印ブースト", BuildAxis6Cases());
+
+        private static void StartSweep(string groupLabel, SweepCase[] cases)
         {
             if (!CanRun()) return;
             Require(!EditorApplication.isPlayingOrWillChangePlaymode,
@@ -143,11 +233,10 @@ namespace Sealingwax.Prototype
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
             Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
 
-            SweepCase[] cases = BuildCases();
             WaxRimConditionChecks.ConditionSpec spec = WaxRimConditionChecks.Condition3;
-            Debug.Log($"[{Tag}] スイープ開始: 条件={spec.Label} 6軸OFAT 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（共有基準1＋単独変更{((cases.Length - 1)).ToString(CultureInfo.InvariantCulture)}、Tick駆動）");
+            Debug.Log($"[{Tag}] スイープ開始 [{groupLabel}]: 条件={spec.Label} 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（Tick駆動）");
 
-            activeRun = RunSweep(spec, cases, shader, lit).GetEnumerator();
+            activeRun = RunSweep(spec, groupLabel, cases, shader, lit).GetEnumerator();
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
@@ -194,6 +283,7 @@ namespace Sealingwax.Prototype
 
         private static IEnumerable<object> RunSweep(
             WaxRimConditionChecks.ConditionSpec spec,
+            string groupLabel,
             SweepCase[] cases,
             ComputeShader shader,
             Shader lit)
@@ -210,7 +300,7 @@ namespace Sealingwax.Prototype
             for (int c = 0; c < cases.Length; c++)
             {
                 SweepCase sweepCase = cases[c];
-                string title = $"B-5 スイープ ({c + 1}/{cases.Length}: {sweepCase.Axis}={sweepCase.LevelLabel})";
+                string title = $"B-5 スイープ [{groupLabel}] ({c + 1}/{cases.Length}: {sweepCase.Axis}={sweepCase.LevelLabel})";
 
                 float origViscRef = 0f;
                 float origViscFloor = 0f;
@@ -262,7 +352,7 @@ namespace Sealingwax.Prototype
                 tickWatch.Restart();
             }
 
-            Debug.Log(FormatSummaryTable(spec, rows));
+            Debug.Log(FormatSummaryTable(spec, groupLabel, rows));
         }
 
         private static string FormatCaseLine(SweepRow row)
@@ -289,16 +379,16 @@ namespace Sealingwax.Prototype
                 + " | グレイン([120])平均R=" + F(r.Grain.MeanRadius, "F2") + "mm HF_RMS=" + F(r.Grain.HighRms) + "mm";
         }
 
-        private static string FormatSummaryTable(WaxRimConditionChecks.ConditionSpec spec, List<SweepRow> rows)
+        private static string FormatSummaryTable(WaxRimConditionChecks.ConditionSpec spec, string groupLabel, List<SweepRow> rows)
         {
             var sb = new StringBuilder(3072);
-            sb.AppendLine("[B-5S まとめ] Fine 0.50mm / 押印1.8mm 条件=" + spec.Label
-                + " OFAT " + rows.Count.ToString(CultureInfo.InvariantCulture) + "ケース（共有基準1＋単独変更"
-                + Math.Max(0, rows.Count - 1).ToString(CultureInfo.InvariantCulture) + "、単位: mm）");
+            sb.AppendLine("[B-5S まとめ] [" + groupLabel + "] Fine 0.50mm / 押印1.8mm 条件=" + spec.Label
+                + " " + rows.Count.ToString(CultureInfo.InvariantCulture) + "ケース（単位: mm）");
 
-            if (rows.Count > 0)
+            for (int i = 0; i < rows.Count; i++)
             {
-                WaxRimConditionChecks.ConditionResult b = rows[0].Result;
+                if (!rows[i].Case.IsBaseline) continue;
+                WaxRimConditionChecks.ConditionResult b = rows[i].Result;
                 double outerH = b.Profile.BandMeans != null && b.Profile.BandMeans.Length > OuterProfileBandIndex
                     ? b.Profile.BandMeans[OuterProfileBandIndex]
                     : double.NaN;
@@ -309,6 +399,7 @@ namespace Sealingwax.Prototype
                     + "(" + FormatDeltaPct(outerH, RefOuterProfileHeightMm) + ") | "
                     + "グレインHF_RMS=" + F(b.Grain.HighRms) + " vs " + F(RefGrainHfRmsMm)
                     + "(" + FormatDeltaPct(b.Grain.HighRms, RefGrainHfRmsMm) + ")");
+                break;
             }
 
             sb.AppendLine("軸 | 水準 | 条件 | 押印step(boost) | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | 最外帯H(11.5-12.5) | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
