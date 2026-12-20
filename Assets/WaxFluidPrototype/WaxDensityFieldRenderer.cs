@@ -97,7 +97,10 @@ namespace Sealingwax.Prototype
         internal WaxPenCoating? Pen { get; set; }
         internal WaxThinSheetPlacement ThinSheet { get; set; }
         internal WaxSpoonFilmPlacement SpoonFilmSheet { get; set; }
-        internal bool HasPlacedSheet => ThinSheet != null || SpoonFilmSheet != null;
+        internal WaxPoolFilmPlacement PoolFilmSheet { get; set; }
+        internal bool HasUnderlaySheet => ThinSheet != null || SpoonFilmSheet != null;
+        internal bool HasPoolFilm => PoolFilmSheet != null;
+        internal bool HasPlacedSheet => HasUnderlaySheet || HasPoolFilm;
         internal bool PlacedSheetReadyToPress => (ThinSheet == null || ThinSheet.ReadyToPress)
             && (SpoonFilmSheet == null || SpoonFilmSheet.ReadyToPress);
         internal bool UseEdgePreservingBlur { get; set; } = true;
@@ -328,6 +331,11 @@ namespace Sealingwax.Prototype
                 {
                     sheetShape = SpoonFilmSheet.ShaderShape;
                     sheetColor = SpoonFilmSheet.ShaderColor;
+                }
+                else if (PoolFilmSheet != null)
+                {
+                    sheetShape = PoolFilmSheet.ShaderShape;
+                    sheetColor = PoolFilmSheet.ShaderColor;
                 }
             }
             pass.SetThinSheet(sheetShape, sheetColor);

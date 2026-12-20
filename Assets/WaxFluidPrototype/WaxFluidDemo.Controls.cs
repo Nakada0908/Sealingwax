@@ -176,6 +176,7 @@ namespace Sealingwax.Prototype
                 spoonSpillEnabled = !spoonSpillEnabled;
                 fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
             }
+            DrawPoolFilmControls();
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
@@ -370,6 +371,38 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
         }
 
+        private void DrawPoolFilmControls()
+        {
+            if (meltingMode) return;
+            WaxPoolFilmPlacement placed = densityRenderer.PoolFilmSheet;
+            bool canOfferPlace = HasUnpressedPouredPool && spoonFilmStock.Count > 0;
+            if (placed == null && !canOfferPlace) return;
+
+            bool enabled = GUI.enabled;
+            if (placed == null)
+            {
+                GUI.enabled = enabled && CanPlacePoolFilm;
+                string label = densityRenderer.HasUnderlaySheet
+                    ? "膜を池に載せる（下敷き配置中は不可）"
+                    : $"膜を池に載せる（在庫 {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚）";
+                if (DrawButton(label)) PlacePoolFilm();
+                GUI.enabled = enabled;
+            }
+            else if (!placed.Consumed)
+            {
+                string gradeLabel = placed.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い";
+                DrawLabel($"池の上の膜：{gradeLabel}（押印で上面に反映／押印前なら戻せます）", wrappedLabelStyle);
+                GUI.enabled = enabled && CanReturnPoolFilm;
+                if (DrawButton("膜を戻す")) ReturnPoolFilm();
+                GUI.enabled = enabled;
+            }
+            else
+            {
+                string gradeLabel = placed.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い";
+                DrawLabel($"池の上の膜：押印済み（{gradeLabel}）");
+            }
+        }
+
         private void DrawThinSheetControls()
         {
             DrawLabel("09-5 ペラペラとエンボスヒーター");
@@ -419,7 +452,8 @@ namespace Sealingwax.Prototype
             bool isHeating = sheet?.IsHeating ?? filmSheet?.IsHeating ?? false;
             bool readyToPress = sheet?.ReadyToPress ?? filmSheet?.ReadyToPress ?? false;
             float elapsedSeconds = sheet?.ElapsedSeconds ?? filmSheet?.ElapsedSeconds ?? 0f;
-            GUI.enabled = enabled && densityRenderer.HasPlacedSheet && !isHeating && !readyToPress;
+            bool hasUnderlay = densityRenderer.HasUnderlaySheet;
+            GUI.enabled = enabled && hasUnderlay && !isHeating && !readyToPress;
             if (DrawButton("エンボスヒーターで照射する")
                 && (sheet?.TryStartHeating(fluid) ?? filmSheet?.TryStartHeating(fluid)) == true)
             {
@@ -429,13 +463,14 @@ namespace Sealingwax.Prototype
                 ShowSurfaceCoatings();
             }
             GUI.enabled = enabled;
-            if (densityRenderer.HasPlacedSheet)
+            if (hasUnderlay)
             {
                 DrawLabel(readyToPress ? "照射完了。Space で押印できます。"
                     : isHeating ? embossElapsedText.Get(RoundDisplayTime(elapsedSeconds), static v => $"照射中 {v:F1}秒")
                     : filmSheet != null ? "注ぎの膜シートを載せました。エンボスヒーターで温めてから押印します。"
                     : "ペラペラを載せました。エンボスヒーターで温めてから押印します。");
             }
+            else if (densityRenderer.HasPoolFilm) DrawLabel("池の上に膜を載せているため、下敷きは同時に使えません。", wrappedLabelStyle);
             else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
             else if (!fluid.HasPouredInitialState) DrawLabel("押印前の注いだ蝋に載せられます。");
         }

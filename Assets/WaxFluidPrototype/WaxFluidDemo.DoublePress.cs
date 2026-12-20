@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         {
             if (!DoublePressActive)
             {
+                DrawPoolFilmControls();
                 DrawHeadReleaseControls();
                 if (!fluid.UsesPatternStamp) DrawCutPatternControls();
             }
@@ -71,6 +72,7 @@ namespace Sealingwax.Prototype
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;
             densityRenderer.SpoonFilmSheet = null;
+            ClearPoolFilm();
             secondPressHeight = target;
             InvalidateSurfaceDetails();
             stampTiltDegrees = tilt;
