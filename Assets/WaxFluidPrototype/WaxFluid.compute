@@ -161,6 +161,9 @@ float4x4 _SpoonToWorld;
 float4x4 _WorldToSpoon;
 float4x4 _SpoonMotion;
 int _PourEnabled;
+int _SpillEnabled;
+float _SpillMinRadialSpeed;
+float _SpillRimHeightMargin;
 int _StirrerActive;
 float3 _StirrerPosition;
 float3 _StirrerVelocity;
@@ -264,6 +267,12 @@ float SpoonFloor(float2 xz)
     return _SpoonBaseHeight + _SpoonCurvature * r2
         + _Radius * sqrt(1.0 + 4.0 * _SpoonCurvature * _SpoonCurvature * r2)
         - SpoonSpoutNotch(xz);
+}
+
+float SpoonRimHeight(float2 rimDir)
+{
+    float2 rimXZ = rimDir * _SpoonRadius;
+    return _SpoonBaseHeight + _SpoonCurvature * _SpoonRadius * _SpoonRadius - SpoonSpoutNotch(rimXZ);
 }
 
 float3 SpoonContactNormal(float2 xz)
@@ -423,13 +432,38 @@ float4 ProjectToContainer(uint id, float4 particle)
         float radius = length(local.xz);
         float limit = _SpoonRadius - _Radius;
         float2 edge = local.xz * min(1.0, limit / max(radius, 0.0001));
+        bool released = false;
         if (_PourEnabled && radius > limit && dot(local.xz / radius, float2(-1.0, 0.0)) >= _SpoonSpoutCosHalfAngle)
         {
             // The particle reaches the lowered rim along the spout, then falls under world gravity.
             local.y = max(local.y, SpoonFloor(edge));
             particle.w = 1.0;
+            released = true;
         }
-        else
+        else if (_SpillEnabled && !_PourEnabled && _ThermalState[id].z < 0.5 && radius >= limit)
+        {
+            float3 previousLocal = mul(_WorldToSpoon, float4(_Positions[id].xyz, 1.0)).xyz;
+            float previousRadius = length(previousLocal.xz);
+            float radialDelta = radius - previousRadius;
+            // 内側から縁を外向きに横切る実移動（前ステップ半径 < 縁半径 <= 新半径）。
+            // 前ステップで壁にクランプされた粒子の浮動小数誤差だけ僅かに許容する。
+            if (previousRadius < limit + 1e-4 && radialDelta > 1e-5)
+            {
+                float t = saturate((limit - previousRadius) / radialDelta);
+                float3 crossLocal = lerp(previousLocal, local, t);
+                float crossRadius = length(crossLocal.xz);
+                float2 crossDir = crossRadius > 1e-4 ? crossLocal.xz / crossRadius : float2(1.0, 0.0);
+                float radialSpeed = dot((local.xz - previousLocal.xz) / _Step, crossDir);
+                float rimHeight = SpoonRimHeight(crossDir);
+                if (crossLocal.y > rimHeight + _SpillRimHeightMargin && radialSpeed > _SpillMinRadialSpeed)
+                {
+                    // 位置・速度を保ったまま解放する（削除・キックはしない）。
+                    particle.w = 1.0;
+                    released = true;
+                }
+            }
+        }
+        if (!released)
         {
             // Keep the closed rim on the high side and all the way around when level.
             local.xz = edge;
@@ -866,9 +900,14 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
         }
         _Scratch[id] = float4(velocity, 0.0);
         // 最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
+        // [0] = 全流出数（残量・押印引き継ぎ用）、[1] = 通常注ぎ数（膜の時計用）、[2] = こぼれ数。
         if (_SpoonActive && previous.w < 0.5 && predicted.w >= 0.5)
         {
             InterlockedAdd(_PourCount[0], 1);
+            if (_PourEnabled)
+                InterlockedAdd(_PourCount[1], 1);
+            else
+                InterlockedAdd(_PourCount[2], 1);
         }
     }
 }

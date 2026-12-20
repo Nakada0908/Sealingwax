@@ -215,7 +215,10 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        PouredCount = Mathf.Clamp(Mathf.Max(PouredCount, pourReadback.GetData<int>()[0]), 0, Count);
+                        var counts = pourReadback.GetData<int>();
+                        PouredCount = Mathf.Clamp(Mathf.Max(PouredCount, counts[0]), 0, Count);
+                        NormalPouredCount = Mathf.Clamp(Mathf.Max(NormalPouredCount, counts[1]), 0, Count);
+                        SpilledCount = Mathf.Clamp(Mathf.Max(SpilledCount, counts[2]), 0, Count);
                     }
                 }
                 pourReadbackPending = false;
@@ -241,6 +244,8 @@ namespace Sealingwax.Prototype
         {
             using (PourReadbackWait.Auto()) pourCount.GetData(countReadback);
             PouredCount = countReadback[0];
+            NormalPouredCount = countReadback[1];
+            SpilledCount = countReadback[2];
             return PouredCount;
         }
 

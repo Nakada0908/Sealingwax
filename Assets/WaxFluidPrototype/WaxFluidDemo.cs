@@ -96,6 +96,7 @@ namespace Sealingwax.Prototype
         [SerializeField] private bool useFluorineSpoon;
         [SerializeField] private bool spoonWallAdhesionEnabled = false;
         [SerializeField] private bool showSpoonFilm = false;
+        [SerializeField] private bool spoonSpillEnabled = false;
         [Header("11 表面の見た目")]
         [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
         [SerializeField] private bool matteRim = true;
@@ -219,6 +220,7 @@ namespace Sealingwax.Prototype
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);
                 fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
+                fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();

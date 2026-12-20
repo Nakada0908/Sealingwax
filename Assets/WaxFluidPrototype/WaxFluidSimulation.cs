@@ -64,6 +64,10 @@ namespace Sealingwax.Prototype
         internal const float NormalSpoonWallAdhesion = 22f;
         internal const float FluorineSpoonWallAdhesion = 0f;
         private const float StirrerDrag = 80f;
+        // 暫定値（項目147）: スプーンこぼれゲートの閾値。具体値は Unity 実測で後から調整する。
+        internal const float SpillMinRadialSpeed = 40f; // mm/s（暫定）
+        internal const float SpillRimHeightMargin = 0.25f; // mm（暫定：縁高からの余裕）
+        private const int PourCountBufferLength = 3;
         private const float PourReadbackInterval = 0.2f;
         private const float SummaryReadbackInterval = 0.2f;
         private static readonly int[] ZeroInt = { 0 };
@@ -142,6 +146,7 @@ namespace Sealingwax.Prototype
             internal static readonly int SpoonToWorld = Shader.PropertyToID("_SpoonToWorld");
             internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
             internal static readonly int PourEnabled = Shader.PropertyToID("_PourEnabled");
+            internal static readonly int SpillEnabled = Shader.PropertyToID("_SpillEnabled");
             internal static readonly int SpoonMotion = Shader.PropertyToID("_SpoonMotion");
             internal static readonly int StirrerActive = Shader.PropertyToID("_StirrerActive");
             internal static readonly int StirrerPosition = Shader.PropertyToID("_StirrerPosition");
@@ -275,7 +280,7 @@ namespace Sealingwax.Prototype
         private int colorReadbackCount;
         private WaxColorTotals colorReadbackExpected;
         private float nextColorReadbackTime;
-        private readonly int[] countReadback = new int[1];
+        private readonly int[] countReadback = new int[PourCountBufferLength];
         private Vector4[] zeroVelocities;
         private Vector4[] pouredInitialPositions;
         private Vector4[] pouredInitialVelocities;
@@ -342,6 +347,7 @@ namespace Sealingwax.Prototype
         private Vector4[] initialPositions;
         private Vector4[] initialVelocities;
         private bool spoonActive;
+        private bool spoonLevel = true;
         private bool previousStampActive;
         private bool wasReleasing;
         private float previousStampHeight;
@@ -408,6 +414,7 @@ namespace Sealingwax.Prototype
         internal float StirrerFlatRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaFlatRadius : StirrerRadius;
         internal float ActiveStirrerMaxRadius => Mathf.Max(StirrerSideRadius, StirrerFlatRadius);
         internal bool SpoonWallAdhesionEnabled { get; private set; } = false;
+        internal bool SpoonSpillEnabled { get; private set; } = false;
         internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -439,6 +446,8 @@ namespace Sealingwax.Prototype
         internal int Capacity { get; private set; }
         internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
         internal int PouredCount { get; private set; }
+        internal int NormalPouredCount { get; private set; }
+        internal int SpilledCount { get; private set; }
         internal bool HasPouredInitialState => pouredInitialPositions != null;
         internal bool SpoonActive => spoonActive;
         internal Matrix4x4 SpoonToWorld { get; private set; } = Matrix4x4.identity;
@@ -591,6 +600,18 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_SpoonWallAdhesion", SpoonWallAdhesion);
         }
 
+        private bool IsSpillGateActive =>
+            SpoonSpillEnabled && spoonActive && spoonLevel && stirrerActive && stirrerSpeedSq > 1e-6f;
+
+        private void UpdateSpillEnabledUniform()
+            => solver.SetInt(ShaderId.SpillEnabled, IsSpillGateActive ? 1 : 0);
+
+        internal void SetSpoonSpillEnabled(bool enabled)
+        {
+            SpoonSpillEnabled = enabled;
+            UpdateSpillEnabledUniform();
+        }
+
         internal void SetColorExchange(float diffusion, float stirring)
         {
             ColorDiffusion = Mathf.Max(0f, diffusion);
@@ -654,6 +675,7 @@ namespace Sealingwax.Prototype
             solver.SetMatrix(ShaderId.SpoonToWorld, SpoonToWorld);
             solver.SetMatrix(ShaderId.WorldToSpoon, SpoonToWorld.inverse);
             solver.SetInt(ShaderId.PourEnabled, tiltDegrees > 0f ? 1 : 0);
+            spoonLevel = tiltDegrees == 0f;
             if (spoonActive && Count > 0)
             {
                 // 固化部も含め、スプーン内の蝋だけを剛体移動。注いだ蝋は世界座標に残す。
@@ -666,6 +688,7 @@ namespace Sealingwax.Prototype
             stirrerActive = false;
             stirrerSpeedSq = 0f;
             solver.SetInt(ShaderId.StirrerActive, 0); // Refreshed with the rod's new pose before the next step.
+            UpdateSpillEnabledUniform();
         }
 
         internal void SetStirrer(bool active, Vector3 localPosition, Vector3 localVelocity)
@@ -677,6 +700,7 @@ namespace Sealingwax.Prototype
             solver.SetVector(ShaderId.StirrerPosition, SpoonToWorld.MultiplyPoint3x4(localPosition));
             solver.SetVector(ShaderId.StirrerVelocity, worldVelocity);
             solver.SetVector(ShaderId.StirrerAxis, SpoonRotation * Vector3.up);
+            UpdateSpillEnabledUniform();
         }
 
         private void SetStampFootprint(float slope, float offset)
@@ -813,6 +837,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.StampStickShift, stickShift);
             mountedHeight = stampHeight;
             solver.SetInt(ShaderId.SupportGridValid, supportGridValid ? 1 : 0);
+            UpdateSpillEnabledUniform();
 #if UNITY_EDITOR
             if (profilePasses) passWatch.Restart();
 #endif
