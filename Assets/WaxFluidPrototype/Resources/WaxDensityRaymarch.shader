@@ -135,14 +135,15 @@ Shader "Sealingwax/Prototype Density Raymarch"
         {
             float4 field = ReadField(position, size);
             [branch]
-            if (_FormedPlane.w > 0.0)
+            if (_FormedPlane.w > 0.0 && _FormedBlend > 0.0)
             {
                 float3 world = grid.xyz + position * grid.w;
                 float2 local = FormedLocal(world.xz);
                 if (dot(local, local) < _FormedPlane.w * _FormedPlane.w && FormedFill(local) > 0.0)
                 {
                     float gap = min(FormedCarvedTop(local, grid.w, formedBubbles) - world.y, world.y - FormedFloor);
-                    field.r = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);
+                    float analytic = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);
+                    field.r = lerp(field.r, analytic, _FormedBlend);
                     return field;
                 }
             }
@@ -354,15 +355,17 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float stride = max(0.5, (interval.y - interval.x) / steps);
             BubbleCarveList formedBubbles = (BubbleCarveList)0;
             float formedHit = 1e20;
+            bool formedActive = _FormedPlane.w > 0.0 && _FormedBlend > 0.0;
+            bool fullFormed = formedActive && _FormedBlend >= 1.0;
             [branch]
-            if (_FormedPlane.w > 0.0)
+            if (formedActive)
             {
                 formedBubbles = GatherFormedRayBubbles(input.originWS, direction,
                     interval.x * grid.w, interval.y * grid.w, grid.w, (uint)spoonState.z);
                 formedHit = FirstFormedHit(input.originWS, direction,
                     interval.x * grid.w, interval.y * grid.w, grid.w, formedBubbles) / grid.w;
                 // Still march the foreground shoulder. The analytic crossing caps this ray's search.
-                interval.y = min(interval.y, formedHit);
+                if (fullFormed) interval.y = min(interval.y, formedHit);
             }
             float lower = interval.x;
             float upper = lower;
@@ -376,7 +379,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 upper = min(interval.x + (i + 1) * stride, interval.y);
                 upperField = ReadSurfaceField(origin + upper * direction, size, grid, particleContact, formedBubbles);
             }
-            bool exactFormedHit = upper >= formedHit;
+            bool exactFormedHit = fullFormed && upper >= formedHit;
             if (!exactFormedHit) clip(upperField.r - _DensityThreshold);
             // Refine the first threshold crossing for a stable silhouette and scene depth.
             if (!exactFormedHit)
@@ -402,12 +405,38 @@ Shader "Sealingwax/Prototype Density Raymarch"
             // to avoid depth terraces on a flat face seen from an angled camera.
             if (!exactFormedHit && upperField.a > 0.0 && upper > lower)
                 upper = lerp(lower, upper, (_DensityThreshold - lowerDensity) / (upperField.r - lowerDensity));
+            float densityHit = upper;
+            bool formedTransitionHit = false;
+            [branch]
+            if (formedActive && !fullFormed && formedHit < 1e19)
+            {
+                if (formedHit <= densityHit)
+                {
+                    formedTransitionHit = true;
+                }
+                else
+                {
+                    float3 densityWorld = grid.xyz + (origin + densityHit * direction) * grid.w;
+                    float2 densityLocal = FormedLocal(densityWorld.xz);
+                    if (dot(densityLocal, densityLocal) < _FormedPlane.w * _FormedPlane.w
+                        && FormedFill(densityLocal) > 0.0)
+                    {
+                        formedTransitionHit = true;
+                    }
+                }
+                if (formedTransitionHit)
+                {
+                    upper = lerp(densityHit, formedHit, _FormedBlend);
+                    exactFormedHit = true;
+                }
+            }
             float3 hit = origin + upper * direction;
+            float3 formedHitPos = formedTransitionHit ? (origin + formedHit * direction) : hit;
             float normalStep = exactFormedHit ? 0.5 * FormedPitch / grid.w : 1.0;
             float3 axis = float3(normalStep, 0.0, 0.0);
             float3 outward;
             [branch]
-            if (!exactFormedHit && _FormedPlane.w > 0.0)
+            if (!exactFormedHit && formedActive)
             {
                 outward = float3(
                     ReadField(hit - axis.xyy, size).r - ReadField(hit + axis.xyy, size).r,
@@ -416,20 +445,21 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
             else
             {
+                float3 samplePos = exactFormedHit ? formedHitPos : hit;
                 outward = float3(
-                    ReadSurfaceField(hit - axis.xyy, size, grid, particleContact, formedBubbles).r
-                        - ReadSurfaceField(hit + axis.xyy, size, grid, particleContact, formedBubbles).r,
-                    ReadSurfaceField(hit - axis.yxy, size, grid, particleContact, formedBubbles).r
-                        - ReadSurfaceField(hit + axis.yxy, size, grid, particleContact, formedBubbles).r,
-                    ReadSurfaceField(hit - axis.yyx, size, grid, particleContact, formedBubbles).r
-                        - ReadSurfaceField(hit + axis.yyx, size, grid, particleContact, formedBubbles).r);
+                    ReadSurfaceField(samplePos - axis.xyy, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(samplePos + axis.xyy, size, grid, particleContact, formedBubbles).r,
+                    ReadSurfaceField(samplePos - axis.yxy, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(samplePos + axis.yxy, size, grid, particleContact, formedBubbles).r,
+                    ReadSurfaceField(samplePos - axis.yyx, size, grid, particleContact, formedBubbles).r
+                        - ReadSurfaceField(samplePos + axis.yyx, size, grid, particleContact, formedBubbles).r);
             }
             bool smoothFormedEdge = exactFormedHit && _FormedEdgeSmoothing > 0.0;
             float3 smoothedOutward = outward;
             [branch]
             if (exactFormedHit)
             {
-                float3 world = grid.xyz + hit * grid.w;
+                float3 world = grid.xyz + formedHitPos * grid.w;
                 float2 local = FormedLocal(world.xz);
                 const float Tap = 0.5 * FormedPitch;
                 if (world.y > FormedFloor + Tap)
@@ -460,9 +490,27 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
             // Keep the original normal for thin-sheet depth and color sampling.
             float3 shadingNormal = normal;
-            if (smoothFormedEdge)
-                shadingNormal = dot(smoothedOutward, smoothedOutward) > 1e-8 ? normalize(smoothedOutward) : view;
-            else if (!exactFormedHit && _ShoulderNormalSmoothing > 0.0)
+            if (exactFormedHit)
+            {
+                if (smoothFormedEdge)
+                    shadingNormal = dot(smoothedOutward, smoothedOutward) > 1e-8 ? normalize(smoothedOutward) : view;
+                [branch]
+                if (formedTransitionHit)
+                {
+                    float3 densityHitPos = origin + densityHit * direction;
+                    float3 densityAxis = float3(1.0, 0.0, 0.0);
+                    float3 densityOutward = float3(
+                        ReadField(densityHitPos - densityAxis.xyy, size).r - ReadField(densityHitPos + densityAxis.xyy, size).r,
+                        ReadField(densityHitPos - densityAxis.yxy, size).r - ReadField(densityHitPos + densityAxis.yxy, size).r,
+                        ReadField(densityHitPos - densityAxis.yyx, size).r - ReadField(densityHitPos + densityAxis.yyx, size).r);
+                    float3 densityNormal = dot(densityOutward, densityOutward) > 1e-8 ? normalize(densityOutward) : view;
+                    float3 blendedNormal = lerp(densityNormal, normal, _FormedBlend);
+                    normal = dot(blendedNormal, blendedNormal) > 1e-8 ? normalize(blendedNormal) : normal;
+                    float3 blendedShading = lerp(densityNormal, shadingNormal, _FormedBlend);
+                    shadingNormal = dot(blendedShading, blendedShading) > 1e-8 ? normalize(blendedShading) : normal;
+                }
+            }
+            else if (_ShoulderNormalSmoothing > 0.0)
             {
                 float shoulderBand = smoothstep(_ShoulderNormalBand.x,
                         max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y)

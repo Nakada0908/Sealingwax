@@ -13,7 +13,8 @@ float FormedCarvedTop(float2 local, float voxelSize, BubbleCarveList bubbles)
     float baseTop = FormedTop(local);
     if (bubbles.count == 0u) return baseTop;
     float2 worldXZ = local + float2(_FormedPlane.x, 0.0);
-    return BubbleCarveColumnTop(worldXZ, baseTop, FormedFloor, voxelSize, bubbles);
+    float carvedTop = BubbleCarveColumnTop(worldXZ, baseTop, FormedFloor, voxelSize, bubbles);
+    return lerp(baseTop, carvedTop, _FormedBlend);
 }
 
 float FormedGap(float3 origin, float3 direction, float distance, float voxelSize, BubbleCarveList bubbles)
@@ -59,7 +60,7 @@ BubbleCarveList GatherFormedRayBubbles(float3 origin, float3 direction, float en
 {
     BubbleCarveList list = (BubbleCarveList)0;
     uint capacity = min((uint)_BubbleCapacity, activeBubbleEnd);
-    if (capacity == 0u || _FormedPlane.w <= 0.0) return list;
+    if (capacity == 0u || _FormedPlane.w <= 0.0 || _FormedBlend <= 0.0) return list;
 
     float clippedEntry = entry;
     float clippedExit = exit;
