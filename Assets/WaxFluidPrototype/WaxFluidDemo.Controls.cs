@@ -176,6 +176,11 @@ namespace Sealingwax.Prototype
                 spoonSpillEnabled = !spoonSpillEnabled;
                 fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
             }
+            if (DrawButton(containerWallEnabled ? "容器の壁 ON（切り替え）" : "容器の壁 OFF（切り替え）"))
+            {
+                containerWallEnabled = !containerWallEnabled;
+                fluid.SetContainerWallEnabled(containerWallEnabled);
+            }
             DrawPoolFilmControls();
             DrawMixedStock();
             if (lastSealMeltReturnGrams is decimal returned)

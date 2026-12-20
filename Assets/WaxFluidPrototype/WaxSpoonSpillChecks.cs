@@ -74,26 +74,42 @@ namespace Sealingwax.Prototype
                 using var fluid = new WaxFluidSimulation();
                 fluid.Initialize(solver);
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+                bool previousContainerWall = fluid.ContainerWallEnabled;
+                if (!previousContainerWall)
+                {
+                    fluid.SetContainerWallEnabled(true);
+                    Debug.Log($"[{Tag}] 壁 ON 前提の検証のため容器の壁を一時的に ON に切り替えました（元の値={previousContainerWall}）。");
+                }
+                try
+                {
+                    bool offPassed = false;
+                    foreach (object frame in CheckOffRegression(fluid, stage, ok => offPassed = ok))
+                        yield return frame;
 
-                bool offPassed = false;
-                foreach (object frame in CheckOffRegression(fluid, stage, ok => offPassed = ok))
-                    yield return frame;
+                    bool nonTriggerPassed = false;
+                    foreach (object frame in CheckOnNonTriggerCases(fluid, stage, ok => nonTriggerPassed = ok))
+                        yield return frame;
 
-                bool nonTriggerPassed = false;
-                foreach (object frame in CheckOnNonTriggerCases(fluid, stage, ok => nonTriggerPassed = ok))
-                    yield return frame;
+                    bool spillAndLandPassed = false;
+                    foreach (object frame in CheckOnSpillAndLanding(fluid, stage, ok => spillAndLandPassed = ok))
+                        yield return frame;
 
-                bool spillAndLandPassed = false;
-                foreach (object frame in CheckOnSpillAndLanding(fluid, stage, ok => spillAndLandPassed = ok))
-                    yield return frame;
+                    bool filmClockPassed = false;
+                    foreach (object frame in CheckFilmClockSeparation(fluid, stage, ok => filmClockPassed = ok))
+                        yield return frame;
 
-                bool filmClockPassed = false;
-                foreach (object frame in CheckFilmClockSeparation(fluid, stage, ok => filmClockPassed = ok))
-                    yield return frame;
-
-                Require(offPassed && nonTriggerPassed && spillAndLandPassed && filmClockPassed,
-                    $"{Tag} FAIL。各測定値はコンソールを参照してください。");
-                Debug.Log($"{Tag} PASS");
+                    Require(offPassed && nonTriggerPassed && spillAndLandPassed && filmClockPassed,
+                        $"{Tag} FAIL。各測定値はコンソールを参照してください。");
+                    Debug.Log($"{Tag} PASS");
+                }
+                finally
+                {
+                    if (fluid.ContainerWallEnabled != previousContainerWall)
+                    {
+                        fluid.SetContainerWallEnabled(previousContainerWall);
+                        Debug.Log($"[{Tag}] 容器の壁を元の設定（{previousContainerWall}）に復旧しました。");
+                    }
+                }
             }
             finally
             {

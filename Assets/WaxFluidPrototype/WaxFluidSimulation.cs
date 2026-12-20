@@ -159,6 +159,7 @@ namespace Sealingwax.Prototype
             internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
             internal static readonly int PourEnabled = Shader.PropertyToID("_PourEnabled");
             internal static readonly int SpillEnabled = Shader.PropertyToID("_SpillEnabled");
+            internal static readonly int ContainerWallEnabled = Shader.PropertyToID("_ContainerWallEnabled");
             internal static readonly int SpoonMotion = Shader.PropertyToID("_SpoonMotion");
             internal static readonly int StirrerActive = Shader.PropertyToID("_StirrerActive");
             internal static readonly int StirrerPosition = Shader.PropertyToID("_StirrerPosition");
@@ -443,6 +444,7 @@ namespace Sealingwax.Prototype
             ? Mathf.Max(SpatulaSideRadius, SpatulaFlatRadius) : StirrerRadius;
         internal bool SpoonWallAdhesionEnabled { get; private set; } = false;
         internal bool SpoonSpillEnabled { get; private set; } = false;
+        internal bool ContainerWallEnabled { get; private set; } = false;
         internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -664,7 +666,7 @@ namespace Sealingwax.Prototype
         }
 
         private bool IsSpillGateActive =>
-            SpoonSpillEnabled && spoonActive && spoonLevel && stirrerActive && stirrerSpeedSq > 1e-6f;
+            ContainerWallEnabled && SpoonSpillEnabled && spoonActive && spoonLevel && stirrerActive && stirrerSpeedSq > 1e-6f;
 
         private void UpdateSpillEnabledUniform()
             => solver.SetInt(ShaderId.SpillEnabled, IsSpillGateActive ? 1 : 0);
@@ -672,6 +674,13 @@ namespace Sealingwax.Prototype
         internal void SetSpoonSpillEnabled(bool enabled)
         {
             SpoonSpillEnabled = enabled;
+            UpdateSpillEnabledUniform();
+        }
+
+        internal void SetContainerWallEnabled(bool enabled)
+        {
+            ContainerWallEnabled = enabled;
+            solver.SetInt(ShaderId.ContainerWallEnabled, enabled ? 1 : 0);
             UpdateSpillEnabledUniform();
         }
 
