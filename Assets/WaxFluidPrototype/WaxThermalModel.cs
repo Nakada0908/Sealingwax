@@ -55,15 +55,17 @@ namespace Sealingwax.Prototype
         // 冷却中も粘度の順を保ち、固化前には上限 0.94 に達しないようにする。
         private static (float melt, float mu80, float scale) Parameters(WaxKind kind) => kind switch
         {
-            WaxKind.Runny => (60f, 0.16f, 20f),
-            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, 0.48f, 60f),
+            WaxKind.Runny => (60f, 0.18f, 20f),
+            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, 0.54f, 60f),
             // 製品仕様 74～80℃の中点。μ80 は Tenacious の 1.25 倍と仮定。
-            WaxKind.Sunflower => (77f, 0.60f, 60f),
+            WaxKind.Sunflower => (77f, 0.675f, 60f),
             // ホットメルト接着剤を最も粘り強く設定。融点もヒマワリより高く、
             // 上限100℃で加熱した蝋の平衡温度（約97.46℃）で溶かせる仮の値。
-            WaxKind.GlueGun => (75f, 0.70f, 60f),
+            // 項目153: 固化温度65℃での未クランプ粘度が 0.92 以下に収まり（0.715×exp(15/60)≒0.9181）、
+            // かつ 4.5 mm 2滴合流検証にも合格する小数第3位最大の μ80（0.716f は contact=0.050s で FAIL）。
+            WaxKind.GlueGun => (75f, 0.715f, 60f),
             // 透明度から物性は決まらないため、Runny と Tenacious の間でやや粘り強い側に仮置き。
-            WaxKind.Transparent => (65f, 0.36f, 45f),
+            WaxKind.Transparent => (65f, 0.405f, 45f),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
