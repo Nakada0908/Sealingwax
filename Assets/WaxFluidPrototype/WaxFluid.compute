@@ -162,6 +162,7 @@ float4x4 _WorldToSpoon;
 float4x4 _SpoonMotion;
 int _PourEnabled;
 int _SpillEnabled;
+int _ContainerWallEnabled;
 float _SpillMinRadialSpeed;
 float _SpillRimHeightMargin;
 int _StirrerActive;
@@ -433,48 +434,72 @@ float4 ProjectToContainer(uint id, float4 particle)
         float radius = length(local.xz);
         float limit = _SpoonRadius - _Radius;
         float2 edge = local.xz * min(1.0, limit / max(radius, 0.0001));
-        bool released = false;
-        if (_PourEnabled && radius > limit && dot(local.xz / radius, float2(-1.0, 0.0)) >= _SpoonSpoutCosHalfAngle)
+        if (_ContainerWallEnabled)
         {
-            // The particle reaches the lowered rim along the spout, then falls under world gravity.
-            local.y = max(local.y, SpoonFloor(edge));
-            particle.w = 1.0;
-            released = true;
-        }
-        else if (_SpillEnabled && !_PourEnabled && _ThermalState[id].z < 0.5 && radius >= limit)
-        {
-            float3 previousLocal = mul(_WorldToSpoon, float4(_Positions[id].xyz, 1.0)).xyz;
-            float previousRadius = length(previousLocal.xz);
-            float radialDelta = radius - previousRadius;
-            // 内側から縁を外向きに横切る実移動（前ステップ半径 < 縁半径 <= 新半径）。
-            // 前ステップで壁にクランプされた粒子の浮動小数誤差だけ僅かに許容する。
-            if (previousRadius < limit + 1e-4 && radialDelta > 1e-5)
+            bool released = false;
+            if (_PourEnabled && radius > limit && dot(local.xz / radius, float2(-1.0, 0.0)) >= _SpoonSpoutCosHalfAngle)
             {
-                float t = saturate((limit - previousRadius) / radialDelta);
-                float3 crossLocal = lerp(previousLocal, local, t);
-                float crossRadius = length(crossLocal.xz);
-                float2 crossDir = crossRadius > 1e-4 ? crossLocal.xz / crossRadius : float2(1.0, 0.0);
-                float radialSpeed = dot((local.xz - previousLocal.xz) / _Step, crossDir);
-                float rimHeight = SpoonRimHeight(crossDir);
-                if (crossLocal.y > rimHeight + _SpillRimHeightMargin && radialSpeed > _SpillMinRadialSpeed)
+                // The particle reaches the lowered rim along the spout, then falls under world gravity.
+                local.y = max(local.y, SpoonFloor(edge));
+                particle.w = 1.0;
+                released = true;
+            }
+            else if (_SpillEnabled && !_PourEnabled && _ThermalState[id].z < 0.5 && radius >= limit)
+            {
+                float3 previousLocal = mul(_WorldToSpoon, float4(_Positions[id].xyz, 1.0)).xyz;
+                float previousRadius = length(previousLocal.xz);
+                float radialDelta = radius - previousRadius;
+                // 内側から縁を外向きに横切る実移動（前ステップ半径 < 縁半径 <= 新半径）。
+                // 前ステップで壁にクランプされた粒子の浮動小数誤差だけ僅かに許容する。
+                if (previousRadius < limit + 1e-4 && radialDelta > 1e-5)
                 {
-                    // 位置・速度を保ったまま解放する（削除・キックはしない）。
-                    particle.w = 1.0;
-                    released = true;
+                    float t = saturate((limit - previousRadius) / radialDelta);
+                    float3 crossLocal = lerp(previousLocal, local, t);
+                    float crossRadius = length(crossLocal.xz);
+                    float2 crossDir = crossRadius > 1e-4 ? crossLocal.xz / crossRadius : float2(1.0, 0.0);
+                    float radialSpeed = dot((local.xz - previousLocal.xz) / _Step, crossDir);
+                    float rimHeight = SpoonRimHeight(crossDir);
+                    if (crossLocal.y > rimHeight + _SpillRimHeightMargin && radialSpeed > _SpillMinRadialSpeed)
+                    {
+                        // 位置・速度を保ったまま解放する（削除・キックはしない）。
+                        particle.w = 1.0;
+                        released = true;
+                    }
+                }
+            }
+            if (!released)
+            {
+                // Keep the closed rim on the high side and all the way around when level.
+                local.xz = edge;
+                float penetration = SpoonFloor(edge) - local.y;
+                if (penetration > 0.0)
+                {
+                    // Push along the bowl normal so contact redirects motion along the slope.
+                    float3 normal = SpoonContactNormal(edge);
+                    local += penetration * normal.y * normal;
+                    local.y = max(local.y, SpoonFloor(local.xz));
                 }
             }
         }
-        if (!released)
+        else
         {
-            // Keep the closed rim on the high side and all the way around when level.
-            local.xz = edge;
-            float penetration = SpoonFloor(edge) - local.y;
-            if (penetration > 0.0)
+            if (radius > limit)
             {
-                // Push along the bowl normal so contact redirects motion along the slope.
-                float3 normal = SpoonContactNormal(edge);
-                local += penetration * normal.y * normal;
-                local.y = max(local.y, SpoonFloor(local.xz));
+                // 壁 OFF: 容器の透明な壁（半径クランプ）を掛けず、ボウル縁を越えた粒子を解放する。
+                local.y = max(local.y, SpoonFloor(edge));
+                particle.w = 1.0;
+            }
+            else
+            {
+                // スプーン実体のボウル面衝突のみ残す。
+                float penetration = SpoonFloor(local.xz) - local.y;
+                if (penetration > 0.0)
+                {
+                    // Push along the bowl normal so contact redirects motion along the slope.
+                    float3 normal = SpoonContactNormal(local.xz);
+                    local += penetration * normal.y * normal;
+                    local.y = max(local.y, SpoonFloor(local.xz));
+                }
             }
         }
         position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
