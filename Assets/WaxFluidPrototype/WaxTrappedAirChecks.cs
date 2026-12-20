@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxTrappedAirChecks
     {
-        [MenuItem("シーリングワックス/検証/06-1 溝に閉じ込められる空気")]
+        [MenuItem("シーリングワックス/検証/過去の検証/06-1 溝に閉じ込められる空気")]
         public static void Run()
         {
             CheckTrappedAir();

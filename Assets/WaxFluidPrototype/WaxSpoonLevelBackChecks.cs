@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         private const float BaseHeight = WaxFluidSimulation.SpoonBaseHeight;
         private const float ParticleRadius = WaxFluidSimulation.ParticleRadius;
 
-        [MenuItem("シーリングワックス/検証/28 スプーンの平ら戻り")]
+        [MenuItem("シーリングワックス/検証/過去の検証/28 スプーンの平ら戻り")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,

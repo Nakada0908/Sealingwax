@@ -26,13 +26,13 @@ namespace Sealingwax.Prototype
     // 1条件ごとに GPU リソース（流体・ステージ・描画ターゲット・段キャプチャ）を完結解放する。
     public static class WaxRimConditionChecks
     {
-        private const string Menu = "シーリングワックス/検証/B-5 ふちの粗さ・膨らみ計測";
-        private const string MenuCond1 = "シーリングワックス/検証/B-5 条件1（2粒・待ち0秒）";
-        private const string MenuCond2 = "シーリングワックス/検証/B-5 条件2（2粒・待ち5秒）";
-        private const string MenuCond3 = "シーリングワックス/検証/B-5 条件3（5粒・待ち0秒）";
-        private const string MenuCond4 = "シーリングワックス/検証/B-5 条件4（5粒・待ち5秒）";
-        private const string MenuCond5 = "シーリングワックス/検証/B-5 条件5（8粒・待ち0秒）";
-        private const string MenuCond6 = "シーリングワックス/検証/B-5 条件6（8粒・待ち5秒）";
+        private const string Menu = "シーリングワックス/検証/過去の検証/B-5 ふちの粗さ・膨らみ計測";
+        private const string MenuCond1 = "シーリングワックス/検証/過去の検証/B-5 条件1（2粒・待ち0秒）";
+        private const string MenuCond2 = "シーリングワックス/検証/過去の検証/B-5 条件2（2粒・待ち5秒）";
+        private const string MenuCond3 = "シーリングワックス/検証/過去の検証/B-5 条件3（5粒・待ち0秒）";
+        private const string MenuCond4 = "シーリングワックス/検証/過去の検証/B-5 条件4（5粒・待ち5秒）";
+        private const string MenuCond5 = "シーリングワックス/検証/過去の検証/B-5 条件5（8粒・待ち0秒）";
+        private const string MenuCond6 = "シーリングワックス/検証/過去の検証/B-5 条件6（8粒・待ち5秒）";
         private const string Tag = "B-5";
 
         // Tick 駆動の1フレームあたり CPU 時間予算（項目134b と同じ 50ms 目安）

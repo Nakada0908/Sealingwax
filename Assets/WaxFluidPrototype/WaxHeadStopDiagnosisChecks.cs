@@ -15,9 +15,9 @@ namespace Sealingwax.Prototype
     // 停止高さ・停止内訳・成形判定・凹凸 p95-p5 を計測する。
     public static class WaxHeadStopDiagnosisChecks
     {
-        private const string Menu = "シーリングワックス/検証/136 ヘッド停止の再現計測";
+        private const string Menu = "シーリングワックス/検証/過去の検証/136 ヘッド停止の再現計測";
         private const string Tag = "136";
-        private const string SupportMenu = "シーリングワックス/検証/137 面の支持ベース停止の検証";
+        private const string SupportMenu = "シーリングワックス/検証/過去の検証/137 面の支持ベース停止の検証";
         private const string SupportTag = "137";
         private const float SupportCaseALiquidTemperature = 95f;
         private const int SupportCaseAStraySolidCount = 8;

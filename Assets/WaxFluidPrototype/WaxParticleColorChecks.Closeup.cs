@@ -11,7 +11,7 @@ namespace Sealingwax.Prototype
     {
         private const int CloseupFixtureWidth = 11;
 
-        [MenuItem("シーリングワックス/検証/08-1 近接表示を仕上げる")]
+        [MenuItem("シーリングワックス/検証/過去の検証/08-1 近接表示を仕上げる")]
         public static void RunCloseup()
         {
             RunMarbleSurface(); // 既存の質量・赤と金の総量・細い筋・押印位置の検証も実行する。

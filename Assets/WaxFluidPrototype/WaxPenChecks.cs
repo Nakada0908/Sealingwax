@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
 
-        [MenuItem("シーリングワックス/検証/09-4 ペンのなぞり")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09-4 ペンのなぞり")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback

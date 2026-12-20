@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
         private const float SpoonOffset = 3f;
         private const float TrayPatchX = 8f;
 
-        [MenuItem("シーリングワックス/検証/27 スプーン傾斜時の描画（ぼかし）")]
+        [MenuItem("シーリングワックス/検証/過去の検証/27 スプーン傾斜時の描画（ぼかし）")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,

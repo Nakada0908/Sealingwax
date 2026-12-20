@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
         private const float MinimumReliefRetention = 0.90f;
         private const float MaximumReliefChange = 0.25f; // mm
 
-        [MenuItem("シーリングワックス/検証/05-3 ヘッドを外す")]
+        [MenuItem("シーリングワックス/検証/過去の検証/05-3 ヘッドを外す")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -48,7 +48,7 @@ namespace Sealingwax.Prototype
                 + "固化部の位置と色、冷却時間、質量と色の保存、リセット、既存の回帰検証。");
         }
 
-        [MenuItem("シーリングワックス/検証/123 固化前の上昇解禁と成形")]
+        [MenuItem("シーリングワックス/検証/過去の検証/123 固化前の上昇解禁と成形")]
         public static void RunLiftGate()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

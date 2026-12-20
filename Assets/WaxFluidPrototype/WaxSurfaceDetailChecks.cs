@@ -17,7 +17,7 @@ namespace Sealingwax.Prototype
         private const float Top = 3f * Spacing + 2f * WaxFluidSimulation.ParticleRadius;
         private static readonly Vector4 Pit = new(3f, Top, 0f, 0.5f);
 
-        [MenuItem("シーリングワックス/検証/11-2～4 外周の冷え・ピット・シワの輪")]
+        [MenuItem("シーリングワックス/検証/過去の検証/11-2～4 外周の冷え・ピット・シワの輪")]
         public static void Run()
         {
             CheckWrinkleTemperatures();
