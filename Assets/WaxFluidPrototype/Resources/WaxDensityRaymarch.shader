@@ -1,5 +1,12 @@
 Shader "Sealingwax/Prototype Density Raymarch"
 {
+    Properties
+    {
+        _ShoulderNormalSmoothing ("Shoulder Normal Smoothing", Range(0, 1)) = 1.0
+        _ShoulderNormalStep ("Shoulder Normal Tap Step (voxels)", Range(1, 4)) = 2.5
+        _ShoulderNormalBand ("Shoulder Normal Y Band", Vector) = (0.05, 0.25, 0.82, 0.95)
+    }
+
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" }
@@ -36,6 +43,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _WaxRim;
         float _WaxRelief;
         float _FormedEdgeSmoothing;
+        float _ShoulderNormalSmoothing;
+        float _ShoulderNormalStep;
+        float4 _ShoulderNormalBand; // normal.y band: (sideLo, sideHi, topLo, topHi).
         float _GlitterBrightness;
         float _GlitterReferenceInverse;
         float _GlitterTransmissionDepth;
@@ -452,6 +462,45 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 shadingNormal = normal;
             if (smoothFormedEdge)
                 shadingNormal = dot(smoothedOutward, smoothedOutward) > 1e-8 ? normalize(smoothedOutward) : view;
+            else if (!exactFormedHit && _ShoulderNormalSmoothing > 0.0)
+            {
+                float shoulderBand = smoothstep(_ShoulderNormalBand.x,
+                        max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y)
+                    * (1.0 - smoothstep(_ShoulderNormalBand.z,
+                        max(_ShoulderNormalBand.z + 1e-4, _ShoulderNormalBand.w), normal.y));
+                float shoulderWeight = saturate(_ShoulderNormalSmoothing) * shoulderBand;
+                [branch]
+                if (shoulderWeight > 0.0)
+                {
+                    float3 wideAxis = float3(max(1.0, _ShoulderNormalStep), 0.0, 0.0);
+                    float3 shadingOutward;
+                    [branch]
+                    if (_FormedPlane.w > 0.0)
+                    {
+                        shadingOutward = float3(
+                            ReadField(hit - wideAxis.xyy, size).r - ReadField(hit + wideAxis.xyy, size).r,
+                            ReadField(hit - wideAxis.yxy, size).r - ReadField(hit + wideAxis.yxy, size).r,
+                            ReadField(hit - wideAxis.yyx, size).r - ReadField(hit + wideAxis.yyx, size).r);
+                    }
+                    else
+                    {
+                        shadingOutward = float3(
+                            ReadSurfaceField(hit - wideAxis.xyy, size, grid, particleContact, formedBubbles).r
+                                - ReadSurfaceField(hit + wideAxis.xyy, size, grid, particleContact, formedBubbles).r,
+                            ReadSurfaceField(hit - wideAxis.yxy, size, grid, particleContact, formedBubbles).r
+                                - ReadSurfaceField(hit + wideAxis.yxy, size, grid, particleContact, formedBubbles).r,
+                            ReadSurfaceField(hit - wideAxis.yyx, size, grid, particleContact, formedBubbles).r
+                                - ReadSurfaceField(hit + wideAxis.yyx, size, grid, particleContact, formedBubbles).r);
+                    }
+                    if (dot(shadingOutward, shadingOutward) > 1e-8)
+                    {
+                        float3 wideNormal = normalize(shadingOutward);
+                        float align = smoothstep(0.0, 0.25, dot(wideNormal, normal));
+                        float3 blended = lerp(normal, wideNormal, shoulderWeight * align);
+                        shadingNormal = dot(blended, blended) > 1e-8 ? normalize(blended) : normal;
+                    }
+                }
+            }
             float sheetDepth = 0.0;
             bool cap = false;
             [branch]
