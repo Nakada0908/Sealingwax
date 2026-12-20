@@ -21,6 +21,8 @@ namespace Sealingwax.Prototype
         private const int ChunkSteps = 12;
         private static IEnumerator<object> trials;
 
+        internal static bool IsRunning => trials != null;
+
         [MenuItem(Menu)]
         public static void Run()
         {
@@ -35,8 +37,23 @@ namespace Sealingwax.Prototype
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
         }
 
+        internal static IEnumerable<object> RunCore(
+            Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, $"[{Tag}] Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+            foreach (object frame in RunTrials(shader, lit, onJudgmentLine, reportProgress))
+                yield return frame;
+        }
+
         [MenuItem(Menu, true)]
-        private static bool CanRun() => trials == null && !EditorApplication.isPlayingOrWillChangePlaymode;
+        private static bool CanRun() =>
+            trials == null
+            && !WaxConsolidatedChecks.IsRunning
+            && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         private static void Tick()
         {
@@ -65,7 +82,10 @@ namespace Sealingwax.Prototype
             trials = null;
         }
 
-        private static IEnumerable<object> RunTrials(ComputeShader shader, Shader lit)
+        private static IEnumerable<object> RunTrials(
+            ComputeShader shader, Shader lit,
+            Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
         {
             ComputeShader solver = UnityEngine.Object.Instantiate(shader);
             var parent = new GameObject($"{Tag} 検証用") { hideFlags = HideFlags.HideAndDontSave };
@@ -82,25 +102,48 @@ namespace Sealingwax.Prototype
                 }
                 try
                 {
+                    if (reportProgress != null && reportProgress("OFF 回帰を検証中", 0.05f)) yield break;
                     bool offPassed = false;
-                    foreach (object frame in CheckOffRegression(fluid, stage, ok => offPassed = ok))
+                    foreach (object frame in CheckOffRegression(fluid, stage, ok => offPassed = ok, onJudgmentLine))
+                    {
+                        if (reportProgress != null && reportProgress("OFF 回帰を検証中", 0.15f)) yield break;
                         yield return frame;
+                    }
 
+                    if (reportProgress != null && reportProgress("ON 非該当ケースを検証中", 0.30f)) yield break;
                     bool nonTriggerPassed = false;
-                    foreach (object frame in CheckOnNonTriggerCases(fluid, stage, ok => nonTriggerPassed = ok))
+                    foreach (object frame in CheckOnNonTriggerCases(fluid, stage, ok => nonTriggerPassed = ok, onJudgmentLine))
+                    {
+                        if (reportProgress != null && reportProgress("ON 非該当ケースを検証中", 0.40f)) yield break;
                         yield return frame;
+                    }
 
+                    if (reportProgress != null && reportProgress("ON 離脱・着地を検証中", 0.55f)) yield break;
                     bool spillAndLandPassed = false;
-                    foreach (object frame in CheckOnSpillAndLanding(fluid, stage, ok => spillAndLandPassed = ok))
+                    foreach (object frame in CheckOnSpillAndLanding(fluid, stage, ok => spillAndLandPassed = ok, onJudgmentLine))
+                    {
+                        if (reportProgress != null && reportProgress("ON 離脱・着地を検証中", 0.65f)) yield break;
                         yield return frame;
+                    }
 
+                    if (reportProgress != null && reportProgress("膜の時計分離を検証中", 0.78f)) yield break;
                     bool filmClockPassed = false;
-                    foreach (object frame in CheckFilmClockSeparation(fluid, stage, ok => filmClockPassed = ok))
+                    foreach (object frame in CheckFilmClockSeparation(fluid, stage, ok => filmClockPassed = ok, onJudgmentLine))
+                    {
+                        if (reportProgress != null && reportProgress("膜の時計分離を検証中", 0.90f)) yield break;
                         yield return frame;
+                    }
 
-                    Require(offPassed && nonTriggerPassed && spillAndLandPassed && filmClockPassed,
-                        $"{Tag} FAIL。各測定値はコンソールを参照してください。");
-                    Debug.Log($"{Tag} PASS");
+                    bool allPassed = offPassed && nonTriggerPassed && spillAndLandPassed && filmClockPassed;
+                    if (!allPassed)
+                    {
+                        string failLine = $"{Tag} FAIL。各測定値はコンソールを参照してください。";
+                        onJudgmentLine?.Invoke(failLine);
+                        Require(false, failLine);
+                    }
+                    string passLine = $"{Tag} PASS";
+                    onJudgmentLine?.Invoke(passLine);
+                    Debug.Log(passLine);
                 }
                 finally
                 {
@@ -119,7 +162,8 @@ namespace Sealingwax.Prototype
         }
 
         private static IEnumerable<object> CheckOffRegression(
-            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done)
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done,
+            Action<string> onJudgmentLine = null)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
@@ -173,11 +217,13 @@ namespace Sealingwax.Prototype
                 && pushTotal == 0 && pushNormal == 0 && pushSpilled == 0 && pushAllInside;
             done(Report(passed,
                 $"OFF 回帰: 既定OFF={defaultOff}、強攪拌120step流出={poolTotal}(通常={poolNormal},こぼれ={poolSpilled},全w<0.5={poolAllInside})、"
-                + $"縁高外向き強押流出={pushTotal}(通常={pushNormal},こぼれ={pushSpilled},全w<0.5={pushAllInside})"));
+                + $"縁高外向き強押流出={pushTotal}(通常={pushNormal},こぼれ={pushSpilled},全w<0.5={pushAllInside})",
+                onJudgmentLine));
         }
 
         private static IEnumerable<object> CheckOnNonTriggerCases(
-            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done)
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done,
+            Action<string> onJudgmentLine = null)
         {
             float limit = WaxFluidSimulation.SpoonRadius - fluid.CollisionRadius;
             float rimHeight = PlusXRimHeight();
@@ -231,11 +277,13 @@ namespace Sealingwax.Prototype
                 $"ON 非該当: 静置(棒OFF={stillOff},棒速度0={stillZeroVel})、"
                 + $"弱攪拌(単粒子{WeakStirSpeed:F0}mm/s={weakPush},通常プール={weakPool})、"
                 + $"縁未満(高さ={belowRimHeight},半径={insideRimRadius})、"
-                + $"内向き(内側={inwardFromInside},縁外={inwardFromEdge})"));
+                + $"内向き(内側={inwardFromInside},縁外={inwardFromEdge})",
+                onJudgmentLine));
         }
 
         private static IEnumerable<object> CheckOnSpillAndLanding(
-            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done)
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done,
+            Action<string> onJudgmentLine = null)
         {
             PrepareSingleSpillTrial(fluid, stage, spillEnabled: true, out Vector3 targetLocal);
             Vector3 controlLocal = new(0f, WaxFluidSimulation.SpoonBaseHeight + fluid.CollisionRadius + 0.5f, 0f);
@@ -285,11 +333,13 @@ namespace Sealingwax.Prototype
             done(Report(passed,
                 $"ON 離脱・着地: 直後={exitTotal}(こぼれ={exitSpilled},通常={exitNormal},target.w={afterExit[0].w:F1},ctrl.w={afterExit[1].w:F1})、"
                 + $"最終={finalTotal}(こぼれ={finalSpilled},通常={finalNormal})、"
-                + $"着地={landed}(step={landedStep}, y={finalPos[0].y:F3} <= {floorThreshold:F3}mm, ctrl.w={finalPos[1].w:F1})"));
+                + $"着地={landed}(step={landedStep}, y={finalPos[0].y:F3} <= {floorThreshold:F3}mm, ctrl.w={finalPos[1].w:F1})",
+                onJudgmentLine));
         }
 
         private static IEnumerable<object> CheckFilmClockSeparation(
-            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done)
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done,
+            Action<string> onJudgmentLine = null)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
@@ -402,7 +452,8 @@ namespace Sealingwax.Prototype
             done(Report(passed,
                 $"膜の時計分離: こぼれ時(total={spillCheckTotal},通常={spillCheckNormal},こぼれ={spillCheckSpilled},T={spillTemperature:F2}℃,時計未開始={spillDidNotStartClock})、"
                 + $"加熱停止={heatingStoppedAt:F3}s、本注ぎ後(total={finalTotal},通常={finalNormal},こぼれ={finalSpilled})、"
-                + $"初回通常注ぎ={firstPourText}(T={firstTempText})、膜生成={filmAfterPour != null}"));
+                + $"初回通常注ぎ={firstPourText}(T={firstTempText})、膜生成={filmAfterPour != null}",
+                onJudgmentLine));
         }
 
         private static float PlusXRimHeight()
@@ -458,11 +509,12 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        private static bool Report(bool passed, string measurement)
+        private static bool Report(bool passed, string measurement, Action<string> onJudgmentLine = null)
         {
             string line = $"[{Tag}] {(passed ? "PASS" : "FAIL")}　{measurement}";
             if (passed) Debug.Log(line);
             else Debug.LogError(line);
+            onJudgmentLine?.Invoke(line);
             return passed;
         }
     }

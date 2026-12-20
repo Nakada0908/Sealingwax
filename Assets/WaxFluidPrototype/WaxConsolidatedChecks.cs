@@ -1,0 +1,428 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    // 項目159：残っている数値検証を1回のメニュー操作で順番に実行し、最後に [まとめ検証] を1ブロックで出力する。
+    // 将来のチェックを追加する際は Steps 配列へ1行追加するだけで拡張できる。
+    public static class WaxConsolidatedChecks
+    {
+        private const string Menu = "シーリングワックス/検証/まとめ検証（残り）";
+        private const string Tag = "まとめ検証";
+        private const string ProgressTitle = "まとめ検証（残り）";
+
+        // WaxDensityFieldRenderer が共有する PlayerPrefs キー（編集・復元用）
+        private static readonly string[] SharedPrefKeys =
+        {
+            "WaxOutlineSmoothingStrength",
+            "WaxRimHeightSmoothingStrength",
+            "WaxFormedEdgeSmoothingStrength",
+        };
+
+        private readonly struct CheckStep
+        {
+            public readonly string Id;
+            public readonly string Name;
+            public readonly Func<Action<string>, Func<string, float, bool>, IEnumerable<object>> CreateRoutine;
+
+            public CheckStep(
+                string id,
+                string name,
+                Func<Action<string>, Func<string, float, bool>, IEnumerable<object>> createRoutine)
+            {
+                Id = id;
+                Name = name;
+                CreateRoutine = createRoutine;
+            }
+        }
+
+        private enum CheckOutcomeKind
+        {
+            Completed,
+            Failed,
+            Cancelled,
+        }
+
+        private readonly struct CheckOutcome
+        {
+            public readonly CheckStep Step;
+            public readonly CheckOutcomeKind Kind;
+            public readonly Exception Failure;
+            public readonly string[] JudgmentLines;
+
+            public CheckOutcome(
+                CheckStep step,
+                CheckOutcomeKind kind,
+                Exception failure,
+                string[] judgmentLines)
+            {
+                Step = step;
+                Kind = kind;
+                Failure = failure;
+                JudgmentLines = judgmentLines ?? Array.Empty<string>();
+            }
+        }
+
+        private sealed class DemoStateSnapshot
+        {
+            private readonly RenderTexture activeRenderTexture;
+            private readonly (string key, bool hasKey, float value)[] prefs;
+            private readonly (WaxFluidDemo demo, string json)[] demos;
+
+            private DemoStateSnapshot(
+                RenderTexture activeRenderTexture,
+                (string key, bool hasKey, float value)[] prefs,
+                (WaxFluidDemo demo, string json)[] demos)
+            {
+                this.activeRenderTexture = activeRenderTexture;
+                this.prefs = prefs;
+                this.demos = demos;
+            }
+
+            public static DemoStateSnapshot Capture()
+            {
+                var prefEntries = new (string key, bool hasKey, float value)[SharedPrefKeys.Length];
+                for (int i = 0; i < SharedPrefKeys.Length; i++)
+                {
+                    string key = SharedPrefKeys[i];
+                    bool hasKey = PlayerPrefs.HasKey(key);
+                    float value = hasKey ? PlayerPrefs.GetFloat(key) : 0f;
+                    prefEntries[i] = (key, hasKey, value);
+                }
+
+                WaxFluidDemo[] found = UnityEngine.Object.FindObjectsByType<WaxFluidDemo>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var demoEntries = new (WaxFluidDemo demo, string json)[found.Length];
+                for (int i = 0; i < found.Length; i++)
+                {
+                    demoEntries[i] = (found[i], EditorJsonUtility.ToJson(found[i]));
+                }
+
+                return new DemoStateSnapshot(RenderTexture.active, prefEntries, demoEntries);
+            }
+
+            public void Restore()
+            {
+                RenderTexture.active = activeRenderTexture != null ? activeRenderTexture : null;
+
+                bool prefChanged = false;
+                for (int i = 0; i < prefs.Length; i++)
+                {
+                    var entry = prefs[i];
+                    bool currentHasKey = PlayerPrefs.HasKey(entry.key);
+                    if (entry.hasKey)
+                    {
+                        if (!currentHasKey || !Mathf.Approximately(PlayerPrefs.GetFloat(entry.key), entry.value))
+                        {
+                            PlayerPrefs.SetFloat(entry.key, entry.value);
+                            prefChanged = true;
+                        }
+                    }
+                    else if (currentHasKey)
+                    {
+                        PlayerPrefs.DeleteKey(entry.key);
+                        prefChanged = true;
+                    }
+                }
+                if (prefChanged) PlayerPrefs.Save();
+
+                for (int i = 0; i < demos.Length; i++)
+                {
+                    var entry = demos[i];
+                    if (entry.demo == null) continue;
+                    if (EditorJsonUtility.ToJson(entry.demo) != entry.json)
+                    {
+                        EditorJsonUtility.FromJsonOverwrite(entry.json, entry.demo);
+                    }
+                }
+            }
+        }
+
+        private static readonly CheckStep[] Steps =
+        {
+            new CheckStep("147", "147 スプーンこぼれ", WaxSpoonSpillChecks.RunCore),
+            new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
+        };
+
+        private static IEnumerator<object> activeRun;
+
+        internal static bool IsRunning => activeRun != null;
+
+        [MenuItem(Menu, true)]
+        private static bool CanRun() =>
+            activeRun == null
+            && !WaxSpoonSpillChecks.IsRunning
+            && !WaxRimStepOriginChecks.IsRunning
+            && !WaxRimConditionChecks.IsRunning
+            && !WaxRimSweepChecks.IsRunning
+            && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        [MenuItem(Menu)]
+        public static void Run()
+        {
+            if (!CanRun()) return;
+            Require(!EditorApplication.isPlayingOrWillChangePlaymode,
+                $"[{Tag}] Play 停止中に実行してください。");
+
+            Debug.Log($"[{Tag}] 開始: 計{Steps.Length.ToString(CultureInfo.InvariantCulture)}チェックを順次実行します（Tick駆動）");
+
+            activeRun = RunRoutine().GetEnumerator();
+            EditorApplication.update += Tick;
+            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        private static void Tick()
+        {
+            try
+            {
+                if (activeRun == null || !activeRun.MoveNext()) Stop();
+            }
+            catch (Exception error)
+            {
+                Stop();
+                Debug.LogException(error);
+            }
+        }
+
+        private static void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode)
+            {
+                Debug.Log($"[{Tag}] PlayMode 切替のためまとめ検証を安全に中断しました。");
+                Stop();
+            }
+        }
+
+        private static void Stop()
+        {
+            EditorApplication.update -= Tick;
+            AssemblyReloadEvents.beforeAssemblyReload -= Stop;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            var current = activeRun;
+            activeRun = null;
+            try
+            {
+                current?.Dispose();
+            }
+            finally
+            {
+                if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private static bool UpdateCleanupProgress(int index, string stepName, string detail)
+        {
+            if (Application.isBatchMode) return false;
+            float overall = Mathf.Clamp01((index + 1f) / Steps.Length);
+            return EditorUtility.DisplayCancelableProgressBar(
+                ProgressTitle,
+                $"({index + 1}/{Steps.Length}) {stepName}: {detail}",
+                overall);
+        }
+
+        private static IEnumerable<object> RunRoutine()
+        {
+            DemoStateSnapshot snapshot = DemoStateSnapshot.Capture();
+            var outcomes = new List<CheckOutcome>(Steps.Length);
+            bool abortedByCancel = false;
+
+            try
+            {
+                for (int index = 0; index < Steps.Length; index++)
+                {
+                    CheckStep step = Steps[index];
+                    snapshot.Restore();
+
+                    IEnumerator<object> enumerator = null;
+                    Exception failure = null;
+                    var capturedLines = new List<string>();
+                    bool stepCancelled = false;
+
+                    void RecordLine(string line)
+                    {
+                        if (!string.IsNullOrWhiteSpace(line))
+                            capturedLines.Add(line.TrimEnd('\r', '\n'));
+                    }
+
+                    bool ReportStepProgress(string info, float stepProgress)
+                    {
+                        float overall = (index + Mathf.Clamp01(stepProgress)) / Steps.Length;
+                        string message = $"({index + 1}/{Steps.Length}) {step.Name}: {info}";
+                        if (!Application.isBatchMode
+                            && EditorUtility.DisplayCancelableProgressBar(ProgressTitle, message, overall))
+                        {
+                            stepCancelled = true;
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    try
+                    {
+                        try
+                        {
+                            enumerator = step.CreateRoutine(RecordLine, ReportStepProgress).GetEnumerator();
+                        }
+                        catch (Exception error)
+                        {
+                            failure = error;
+                        }
+
+                        while (failure == null && !stepCancelled)
+                        {
+                            bool hasNext;
+                            try
+                            {
+                                hasNext = enumerator.MoveNext();
+                            }
+                            catch (Exception error)
+                            {
+                                failure = error;
+                                break;
+                            }
+
+                            if (!hasNext) break;
+                            yield return enumerator.Current;
+                        }
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            enumerator?.Dispose();
+                        }
+                        catch (Exception disposeError)
+                        {
+                            Debug.LogException(disposeError);
+                            failure ??= disposeError;
+                        }
+                    }
+
+                    if (stepCancelled)
+                    {
+                        snapshot.Restore();
+                        outcomes.Add(new CheckOutcome(
+                            step, CheckOutcomeKind.Cancelled, null, capturedLines.ToArray()));
+                        abortedByCancel = true;
+                        break;
+                    }
+
+                    if (failure != null)
+                    {
+                        Debug.LogError($"[{Tag}] {step.Name} が例外で失敗しました: {failure.GetType().Name}: {failure.Message}");
+                        Debug.LogException(failure);
+                        outcomes.Add(new CheckOutcome(
+                            step, CheckOutcomeKind.Failed, failure, capturedLines.ToArray()));
+                    }
+                    else
+                    {
+                        outcomes.Add(new CheckOutcome(
+                            step, CheckOutcomeKind.Completed, null, capturedLines.ToArray()));
+                    }
+
+                    snapshot.Restore();
+                    if (UpdateCleanupProgress(index, step.Name, "状態復旧・メモリ解放中"))
+                    {
+                        abortedByCancel = true;
+                        break;
+                    }
+
+                    EditorUtility.UnloadUnusedAssetsImmediate();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+
+                    // Unity Editor の遅延 GPU 解放・コマンドキュー消化のため2フレーム譲る
+                    yield return null;
+                    yield return null;
+                }
+
+                string summary = FormatConsolidatedSummary(outcomes, abortedByCancel, out bool hasFailure);
+                if (hasFailure) Debug.LogError(summary);
+                else Debug.Log(summary);
+            }
+            finally
+            {
+                snapshot.Restore();
+            }
+        }
+
+        private static string FormatConsolidatedSummary(
+            List<CheckOutcome> outcomes, bool cancelled, out bool hasFailure)
+        {
+            int completed = 0;
+            int failed = 0;
+            string cancelledName = null;
+
+            for (int i = 0; i < outcomes.Count; i++)
+            {
+                switch (outcomes[i].Kind)
+                {
+                    case CheckOutcomeKind.Completed:
+                        completed++;
+                        break;
+                    case CheckOutcomeKind.Failed:
+                        failed++;
+                        break;
+                    case CheckOutcomeKind.Cancelled:
+                        cancelledName = outcomes[i].Step.Name;
+                        break;
+                }
+            }
+            hasFailure = failed > 0;
+
+            var sb = new StringBuilder(2048);
+            if (cancelled)
+            {
+                string cancelledLabel = cancelledName ?? "処理中";
+                sb.AppendLine($"[{Tag}] 中断（実行={outcomes.Count.ToString(CultureInfo.InvariantCulture)}/{Steps.Length.ToString(CultureInfo.InvariantCulture)}"
+                    + $"、完了={completed.ToString(CultureInfo.InvariantCulture)}"
+                    + $"、失敗={failed.ToString(CultureInfo.InvariantCulture)}"
+                    + $"、中断={cancelledLabel}）");
+            }
+            else
+            {
+                sb.AppendLine($"[{Tag}] 全チェック完了（実行={outcomes.Count.ToString(CultureInfo.InvariantCulture)}/{Steps.Length.ToString(CultureInfo.InvariantCulture)}"
+                    + $"、完了={completed.ToString(CultureInfo.InvariantCulture)}"
+                    + $"、失敗={failed.ToString(CultureInfo.InvariantCulture)}）");
+            }
+
+            for (int i = 0; i < outcomes.Count; i++)
+            {
+                CheckOutcome outcome = outcomes[i];
+                string kindLabel = outcome.Kind switch
+                {
+                    CheckOutcomeKind.Completed => "完了",
+                    CheckOutcomeKind.Failed => "失敗",
+                    CheckOutcomeKind.Cancelled => "中断",
+                    _ => outcome.Kind.ToString(),
+                };
+                sb.AppendLine($"--- {outcome.Step.Name} [{kindLabel}] ---");
+
+                if (outcome.JudgmentLines.Length > 0)
+                {
+                    for (int lineIndex = 0; lineIndex < outcome.JudgmentLines.Length; lineIndex++)
+                        sb.AppendLine(outcome.JudgmentLines[lineIndex]);
+                }
+                else if (outcome.Kind == CheckOutcomeKind.Completed)
+                {
+                    sb.AppendLine("(判定行なし)");
+                }
+
+                if (outcome.Failure != null)
+                {
+                    sb.AppendLine($"失敗詳細: {outcome.Failure.GetType().Name}: {outcome.Failure.Message}");
+                }
+            }
+
+            return sb.ToString();
+        }
+    }
+}
+#endif
