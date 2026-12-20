@@ -17,6 +17,17 @@ namespace Sealingwax.Prototype
 
         private bool CanPlaceSpoonFilmSheet => CanPlaceSheetBase && spoonFilmStock.Count > 0;
 
+        private bool HasUnpressedPouredPool => !meltingMode && fluid.HasPouredInitialState
+            && !fluid.IsSolidificationTrial && !fluid.IsTrappedAirTrial && !DoublePressActive
+            && cutResult == null && fluid.Count > 0 && pressBeganAt < 0f
+            && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && densityRenderer.Error == null;
+
+        private bool CanPlacePoolFilm => HasUnpressedPouredPool
+            && !densityRenderer.HasPlacedSheet && spoonFilmStock.Count > 0;
+
+        private bool CanReturnPoolFilm => densityRenderer.PoolFilmSheet != null
+            && !densityRenderer.PoolFilmSheet.Consumed && !pressed && pressBeganAt < 0f;
+
         private void PlaceThinSheet()
         {
             float splitX = fluid.ReadPouredMidpointX();
@@ -32,6 +43,33 @@ namespace Sealingwax.Prototype
             if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
             densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, splitX, thinSheetThickness, embossHeatingSeconds);
             ShowSurfaceCoatings();
+        }
+
+        private void PlacePoolFilm()
+        {
+            if (!CanPlacePoolFilm) return;
+            if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
+            densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film);
+            ShowSurfaceCoatings();
+        }
+
+        private void ReturnPoolFilm()
+        {
+            if (!CanReturnPoolFilm) return;
+            WaxSpoonFilm film = densityRenderer.PoolFilmSheet.Film;
+            densityRenderer.PoolFilmSheet = null;
+            spoonFilmStock.TryReturn(film);
+            UpdateTrialPresentation();
+            ResetMeasurements();
+        }
+
+        private void ClearPoolFilm(bool returnIfUnconsumed = true)
+        {
+            WaxPoolFilmPlacement placed = densityRenderer.PoolFilmSheet;
+            if (placed == null) return;
+            if (returnIfUnconsumed && !placed.Consumed)
+                spoonFilmStock.TryReturn(placed.Film);
+            densityRenderer.PoolFilmSheet = null;
         }
 
         private void CollectSpoonPeel()
@@ -100,7 +138,7 @@ namespace Sealingwax.Prototype
             if (!pressed && !densityRenderer.PlacedSheetReadyToPress) return;
             // Item 130 (user decision 2026-12-19): lifting is never gated on
             // solidification. Lifting early smears the seal, which is valid play.
-            bool keepEmbossTiming = !pressed && densityRenderer.HasPlacedSheet && pressBeganAt < 0f;
+            bool keepEmbossTiming = !pressed && densityRenderer.HasUnderlaySheet && pressBeganAt < 0f;
             if (DoublePressActive)
             {
                 if (pressed)
@@ -142,6 +180,7 @@ namespace Sealingwax.Prototype
             else
             {
                 densityRenderer.ClearSurfaceCoatings();
+                densityRenderer.PoolFilmSheet?.MarkConsumed();
                 fluid.ReadPressStart(stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
                 patternFormingSummaryPending = fluid.StampMode == WaxStampMode.Product;
                 patternFormingHeights = patternFormingSummaryPending
@@ -457,6 +496,7 @@ namespace Sealingwax.Prototype
             densityRenderer.ClearSurfaceCoatings();
             densityRenderer.ThinSheet = null;
             densityRenderer.SpoonFilmSheet = null;
+            ClearPoolFilm();
             ClearCutResult();
             imprintMeasurement = null;
             spoonPeelMessage = null;

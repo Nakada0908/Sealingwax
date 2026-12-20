@@ -58,8 +58,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         SamplerState sampler_PenHeightfield;
         float _PenPatternMode; // 0 = groove strip, 1 = heightfield.
         float _PenRimWidth; // mm inside the footprint edge.
-        float4 _ThinSheet; // Left edge X, thickness in mm (zero disables), unused, bonded flag.
-        float4 _ThinSheetColor; // Linear RGB of the thin sheet palette color.
+        float4 _ThinSheet; // Left edge X, thickness in mm (zero disables unless z > 0.5), full-top mode flag (>0.5), bonded/pressed flag.
+        float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
         float _DebugDisplayMode; // 0=normal, 1=hit mask, 2=hit depth, 3=geometry normal, 4=lighting normal.
         float4 _DebugLightDir; // xyz=normalized override light direction, w>0.5 enables override.
 
@@ -550,9 +550,25 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 }
             }
             float sheetDepth = 0.0;
+            float sheetAlpha = 0.0;
+            bool fullTopSheet = _ThinSheet.z > 0.5;
             bool cap = false;
             [branch]
-            if (_ThinSheet.y > 0.0 && normal.y > 0.18)
+            if (fullTopSheet)
+            {
+                if (_ThinSheetColor.a > 0.0 && normal.y > 0.18)
+                {
+                    float topMask = smoothstep(0.18, 0.55, normal.y);
+                    sheetAlpha = _ThinSheetColor.a * topMask;
+                    if (_ThinSheet.y > 0.0)
+                    {
+                        float thickness = _ThinSheet.y * topMask;
+                        sheetDepth = min(2.0 * thickness, thickness * normal.y / max(0.01, dot(normal, view)));
+                    }
+                    cap = true;
+                }
+            }
+            else if (_ThinSheet.y > 0.0 && normal.y > 0.18)
             {
                 // Extrude the local surface plane upward. Fade its thickness at the curved rim
                 // so the base remains visible on the side. Resolve the cap or its cut edge
@@ -617,7 +633,15 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 emphasizedColor = saturate(composition.xyz + colorDelta * (1.0 + _ColorEmphasisStrength * emphasisRamp));
             float3 color = lerp(rawColor, emphasizedColor, _ColorCutoff * colorContrast);
 
-            if (sheetDepth > 0.0)
+            if (fullTopSheet)
+            {
+                if (sheetAlpha > 0.0)
+                {
+                    color = lerp(color, _ThinSheetColor.rgb, sheetAlpha);
+                    reflection *= lerp(1.0, lerp(0.80, 1.05, _ThinSheet.w), sheetAlpha);
+                }
+            }
+            else if (sheetDepth > 0.0)
             {
                 color = _ThinSheetColor.rgb;
                 // The opaque film shares the pressed relief and exposes its darker cut edge.
@@ -652,7 +676,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
             float3 glitter = 0.0;
             [branch]
-            if (_GlitterBrightness > 0.0 && sheetDepth <= 0.0)
+            if (_GlitterBrightness > 0.0 && (fullTopSheet ? sheetAlpha < 0.99 : sheetDepth <= 0.0))
             {
                 GlitterLighting lighting;
                 lighting.view = view;
@@ -665,6 +689,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     : lerp(violet, float3(1.0, 0.28, 0.42), 2.0 * hue - 1.0);
                 lighting.pixelRadius = max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
                 glitter = GlitterReflection(grid, size, hit, colorPosition, (interval.y - upper) * grid.w, lighting);
+                if (fullTopSheet && sheetAlpha > 0.0) glitter *= 1.0 - sheetAlpha;
             }
 
             [branch]

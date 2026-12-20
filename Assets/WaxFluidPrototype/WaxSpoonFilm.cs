@@ -104,5 +104,12 @@ namespace Sealingwax.Prototype
             sheets.RemoveAt(0);
             return true;
         }
+
+        internal bool TryReturn(WaxSpoonFilm film)
+        {
+            if (film == null || sheets.Count >= Capacity) return false;
+            sheets.Insert(0, film);
+            return true;
+        }
     }
 }
