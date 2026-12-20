@@ -163,6 +163,7 @@ namespace Sealingwax.Prototype
             internal static readonly int StirrerFlatRadius = Shader.PropertyToID("_StirrerFlatRadius");
             internal static readonly int StampHeightfield = Shader.PropertyToID("_StampHeightfield");
             internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
+            internal static readonly int ViscosityCorrectionFloor = Shader.PropertyToID("_ViscosityCorrectionFloor");
             internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
             internal static readonly int TrappedAirStrength = Shader.PropertyToID("_TrappedAirStrength");
             internal static readonly int TrappedAirSections = Shader.PropertyToID("_TrappedAirSections");
@@ -175,7 +176,13 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker DensityMarker = new("Wax fluid: density and boundaries");
         private static readonly ProfilerMarker FinishMarker = new("Wax fluid: velocity, bubbles and color");
         private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
+        // 既定の PBF 反復回数（Tools/check_viscosity_curve.py が参照する基準定数）。
         internal const int Iterations = 3;
+        // 項目150（B1 暫定値）: 押印ウィンドウ限定ブースト（隙間 ≤ 6mm の降下中のみ反復回数と粘度補正下限を引き上げる）。
+        internal const bool DefaultPressWindowBoostEnabled = true;
+        internal const float PressWindowGapThresholdMm = 6.0f;
+        internal const int PressWindowBoostIterations = 5;
+        internal const float PressWindowViscosityCorrectionFloor = 0.50f;
 
         internal static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
@@ -415,6 +422,11 @@ namespace Sealingwax.Prototype
         internal float WettingSpread { get; private set; } = DefaultWettingSpread;
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
+        private float lastShaderViscosityCorrectionFloor = float.NaN;
+        internal bool PressWindowBoostEnabled { get; private set; } = DefaultPressWindowBoostEnabled;
+        internal bool PressWindowBoostActive { get; private set; }
+        internal int LastStepIterations { get; private set; } = Iterations;
+        internal float LastStepViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         internal bool FluorineSpoon { get; private set; }
         internal WaxStirrerShape StirrerShape { get; private set; } = WaxStirrerShape.Rod;
         internal float StirrerSideRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaSideRadius : StirrerRadius;
@@ -576,10 +588,44 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ViscosityCorrectionReference", ViscosityCorrectionReference);
         }
 
+        private void ApplyEffectiveViscosityCorrectionFloor(float effectiveFloor)
+        {
+            if (solver == null || lastShaderViscosityCorrectionFloor == effectiveFloor) return;
+            lastShaderViscosityCorrectionFloor = effectiveFloor;
+            solver.SetFloat(ShaderId.ViscosityCorrectionFloor, effectiveFloor);
+        }
+
+        private void ResetPressWindowBoostState()
+        {
+            PressWindowBoostActive = false;
+            LastStepIterations = Iterations;
+            LastStepViscosityCorrectionFloor = ViscosityCorrectionFloor;
+            ApplyEffectiveViscosityCorrectionFloor(ViscosityCorrectionFloor);
+        }
+
+        internal void SetPressWindowBoostEnabled(bool enabled)
+        {
+            PressWindowBoostEnabled = enabled;
+            if (!enabled) ResetPressWindowBoostState();
+        }
+
         internal void SetViscosityCorrectionFloor(float floor)
         {
             ViscosityCorrectionFloor = Mathf.Clamp01(floor);
-            solver.SetFloat("_ViscosityCorrectionFloor", ViscosityCorrectionFloor);
+            if (!PressWindowBoostActive) LastStepViscosityCorrectionFloor = ViscosityCorrectionFloor;
+            ApplyEffectiveViscosityCorrectionFloor(ViscosityCorrectionFloor);
+        }
+
+        private bool IsPressWindowActive(
+            bool active, bool releasing, bool hadPreviousStamp,
+            float stampHeight, float previousHeight, float slope)
+        {
+            if (!PressWindowBoostEnabled || !active || releasing || MountedPartCount != 0 || LastStepUsedFixedPoolSurface)
+                return false;
+            if (!hadPreviousStamp || !(stampHeight < previousHeight))
+                return false;
+            float lowEdgeGap = stampHeight - Mathf.Abs(slope) * (StampRadius + CollisionRadius) - DomainMin.y;
+            return lowEdgeGap <= PressWindowGapThresholdMm;
         }
 
         internal void SetWettingSpread(float spread)
@@ -835,6 +881,8 @@ namespace Sealingwax.Prototype
             // The first active step establishes contact at its initial offset.
             float stickShift = previousStampActive ? stampOffset - previousStampOffset : 0f;
             bool nearSolidWait = active && previousStampActive && !releasing && !(stampHeight < previousStampHeight);
+            bool pressWindowActive = IsPressWindowActive(
+                active, releasing, previousStampActive, stampHeight, previousStampHeight, slope);
             previousStampHeight = stampHeight;
             previousStampSlope = slope;
             previousStampOffset = stampOffset;
@@ -843,6 +891,7 @@ namespace Sealingwax.Prototype
             wasReleasing = releasing;
             if (Count == 0)
             {
+                ResetPressWindowBoostState();
 #if UNITY_EDITOR
                 if (profilePasses) LastStepPassTiming = default;
 #endif
@@ -870,17 +919,34 @@ namespace Sealingwax.Prototype
             }
 #endif
 
-            using (DensityMarker.Auto())
+            int stepIterations = pressWindowActive ? PressWindowBoostIterations : Iterations;
+            float effectiveViscosityFloor = pressWindowActive
+                ? Mathf.Max(ViscosityCorrectionFloor, PressWindowViscosityCorrectionFloor)
+                : ViscosityCorrectionFloor;
+            PressWindowBoostActive = pressWindowActive;
+            LastStepIterations = stepIterations;
+            LastStepViscosityCorrectionFloor = effectiveViscosityFloor;
+            ApplyEffectiveViscosityCorrectionFloor(effectiveViscosityFloor);
+
+            try
             {
-                for (int i = 0; i < Iterations; i++)
+                using (DensityMarker.Auto())
                 {
-                    // The first build can follow a reset or emission with a different count.
-                    // Each subsequent build follows an ApplyCorrection that cleared this grid.
-                    RebuildGrid(alreadyCleared: i > 0);
-                    solver.Dispatch(calculateLambda, particleGroups, 1, 1);
-                    solver.Dispatch(calculateCorrection, particleGroups, 1, 1);
-                    solver.Dispatch(applyCorrection, particleGroups, 1, 1);
+                    for (int i = 0; i < stepIterations; i++)
+                    {
+                        // The first build can follow a reset or emission with a different count.
+                        // Each subsequent build follows an ApplyCorrection that cleared this grid.
+                        RebuildGrid(alreadyCleared: i > 0);
+                        solver.Dispatch(calculateLambda, particleGroups, 1, 1);
+                        solver.Dispatch(calculateCorrection, particleGroups, 1, 1);
+                        solver.Dispatch(applyCorrection, particleGroups, 1, 1);
+                    }
                 }
+            }
+            finally
+            {
+                if (pressWindowActive)
+                    ApplyEffectiveViscosityCorrectionFloor(ViscosityCorrectionFloor);
             }
 #if UNITY_EDITOR
             if (profilePasses)

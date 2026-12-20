@@ -315,6 +315,7 @@ namespace Sealingwax.Prototype
             previousStampActive = false;
             wasReleasing = false;
             headReleaseTravel = 0f;
+            ResetPressWindowBoostState();
             PouredCount = 0;
             NormalPouredCount = 0;
             SpilledCount = 0;

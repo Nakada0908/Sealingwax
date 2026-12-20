@@ -67,11 +67,12 @@ namespace Sealingwax.Prototype
             float ref088 = baseViscRef * 0.88f;
             float ref150 = baseViscRef * 1.50f;
             bool defaultScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
+            bool defaultBoostEnabled = WaxFluidSimulation.DefaultPressWindowBoostEnabled;
             string baselineLabel = "現行("
                 + "1.00x/"
                 + WaxFluidSimulation.DefaultViscosityCorrectionFloor.ToString("F2", CultureInfo.InvariantCulture) + "/"
                 + WaxFluidSimulation.DefaultWettingSpread.ToString("F2", CultureInfo.InvariantCulture) + "/"
-                + "0.45/" + (defaultScanEnabled ? "ON" : "OFF") + ")";
+                + "0.45/" + (defaultScanEnabled ? "ON" : "OFF") + "/" + (defaultBoostEnabled ? "ON" : "OFF") + ")";
 
             return new[]
             {
@@ -110,6 +111,17 @@ namespace Sealingwax.Prototype
                         pourOffsetForElapsed: static _ => Vector2.zero)
                     : new SweepCase("注ぎ位置分散", "ON(円走査r=" + WaxFluidSimulation.PourScanRadiusMm.ToString("F1", CultureInfo.InvariantCulture) + "mm)",
                         pourOffsetForElapsed: static elapsed => WaxFluidSimulation.ComputePourScanOffset(Mathf.Min(75f, 80f * elapsed), elapsed, enabled: true)),
+
+                // 軸6: 押印ウィンドウ限定ブースト（項目150）— 基準ケースの既定水準に対する対照水準
+                defaultBoostEnabled
+                    ? new SweepCase("押印ブースト",
+                        "OFF(通常" + WaxFluidSimulation.Iterations.ToString(CultureInfo.InvariantCulture) + "回/"
+                            + WaxFluidSimulation.DefaultViscosityCorrectionFloor.ToString("F2", CultureInfo.InvariantCulture) + ")",
+                        fluid => fluid.SetPressWindowBoostEnabled(false))
+                    : new SweepCase("押印ブースト",
+                        "ON(" + WaxFluidSimulation.PressWindowBoostIterations.ToString(CultureInfo.InvariantCulture) + "回/"
+                            + WaxFluidSimulation.PressWindowViscosityCorrectionFloor.ToString("F2", CultureInfo.InvariantCulture) + ")",
+                        fluid => fluid.SetPressWindowBoostEnabled(true)),
             };
         }
 
@@ -133,7 +145,7 @@ namespace Sealingwax.Prototype
 
             SweepCase[] cases = BuildCases();
             WaxRimConditionChecks.ConditionSpec spec = WaxRimConditionChecks.Condition3;
-            Debug.Log($"[{Tag}] スイープ開始: 条件={spec.Label} 5軸OFAT 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（共有基準1＋単独変更{((cases.Length - 1)).ToString(CultureInfo.InvariantCulture)}、Tick駆動）");
+            Debug.Log($"[{Tag}] スイープ開始: 条件={spec.Label} 6軸OFAT 計{cases.Length.ToString(CultureInfo.InvariantCulture)}ケース（共有基準1＋単独変更{((cases.Length - 1)).ToString(CultureInfo.InvariantCulture)}、Tick駆動）");
 
             activeRun = RunSweep(spec, cases, shader, lit).GetEnumerator();
             EditorApplication.update += Tick;
@@ -204,6 +216,7 @@ namespace Sealingwax.Prototype
                 float origViscFloor = 0f;
                 float origWetting = 0f;
                 float origDamping = 0f;
+                bool origPressWindowBoost = true;
                 bool captured = false;
 
                 var overrides = new WaxRimConditionChecks.SingleConditionOverrides(
@@ -215,6 +228,7 @@ namespace Sealingwax.Prototype
                         origViscFloor = fluid.ViscosityCorrectionFloor;
                         origWetting = fluid.WettingSpread;
                         origDamping = fluid.SpoonCorrectionDamping;
+                        origPressWindowBoost = fluid.PressWindowBoostEnabled;
                         captured = true;
                         sweepCase.ApplyOverride?.Invoke(fluid);
                     },
@@ -225,6 +239,7 @@ namespace Sealingwax.Prototype
                         fluid.SetViscosityCorrectionFloor(origViscFloor);
                         fluid.SetWettingSpread(origWetting);
                         fluid.SetSpoonCorrectionDamping(origDamping);
+                        fluid.SetPressWindowBoostEnabled(origPressWindowBoost);
                         fluid.SetSpoonPose(0f, 0f, 0f);
                     },
                     pourOffsetForElapsed: sweepCase.PourOffsetForElapsed);
@@ -260,6 +275,8 @@ namespace Sealingwax.Prototype
                 + " 条件=" + r.Spec.Label
                 + " 粒子数=" + r.ParticleCount.ToString(CultureInfo.InvariantCulture)
                 + " 実gap=" + F(r.ActualGapMm, "F2") + "mm"
+                + " 押印step=" + r.PressSteps.ToString(CultureInfo.InvariantCulture)
+                + "(boost=" + r.PressBoostSteps.ToString(CultureInfo.InvariantCulture) + ")"
                 + " 成形=" + r.FormingOutcome
                 + " 離型可=" + (r.ReleaseReady ? "Y" : "N")
                 + " | ふち帯(10-12.5mm)最終:RMS=" + F(r.FinalRimBand.Rms) + "mm Max-Min=" + F(r.FinalRimBand.MaxMinusMin) + "mm(有効" + r.FinalRimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + WaxRimConditionChecks.Sections.ToString(CultureInfo.InvariantCulture) + ")"
@@ -294,7 +311,7 @@ namespace Sealingwax.Prototype
                     + "(" + FormatDeltaPct(b.Grain.HighRms, RefGrainHfRmsMm) + ")");
             }
 
-            sb.AppendLine("軸 | 水準 | 条件 | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | 最外帯H(11.5-12.5) | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
+            sb.AppendLine("軸 | 水準 | 条件 | 押印step(boost) | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | 最外帯H(11.5-12.5) | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
             for (int i = 0; i < rows.Count; i++)
             {
                 SweepRow row = rows[i];
@@ -305,6 +322,8 @@ namespace Sealingwax.Prototype
                     row.Case.Axis
                     + " | " + row.Case.LevelLabel
                     + " | " + r.Spec.Label
+                    + " | " + r.PressSteps.ToString(CultureInfo.InvariantCulture)
+                        + "(" + r.PressBoostSteps.ToString(CultureInfo.InvariantCulture) + ")"
                     + " | " + F(r.FinalRimBand.Rms)
                     + " | " + F(r.FinalRimBand.MaxMinusMin)
                     + " | " + F(r.Stage0RimBand.Rms)

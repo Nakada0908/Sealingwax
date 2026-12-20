@@ -155,6 +155,8 @@ namespace Sealingwax.Prototype
             public readonly ConditionSpec Spec;
             public readonly int ParticleCount;
             public readonly float ActualGapMm;
+            public readonly int PressSteps;
+            public readonly int PressBoostSteps;
             public readonly bool ReleaseReady;
             public readonly string FormingOutcome;
             public readonly BandUndulationStats FinalRimBand;
@@ -164,7 +166,8 @@ namespace Sealingwax.Prototype
             public readonly WaxRimGrainMeasurement.GrainSummary Grain;
 
             public ConditionResult(
-                ConditionSpec spec, int particleCount, float actualGapMm, bool releaseReady,
+                ConditionSpec spec, int particleCount, float actualGapMm, int pressSteps, int pressBoostSteps,
+                bool releaseReady,
                 string formingOutcome, BandUndulationStats finalRimBand, BandUndulationStats stage0RimBand,
                 RadialProfileStats profile,
                 WaxRimMultiHeightMeasurement.ShoulderSummary shoulder,
@@ -173,6 +176,8 @@ namespace Sealingwax.Prototype
                 Spec = spec;
                 ParticleCount = particleCount;
                 ActualGapMm = actualGapMm;
+                PressSteps = pressSteps;
+                PressBoostSteps = pressBoostSteps;
                 ReleaseReady = releaseReady;
                 FormingOutcome = formingOutcome;
                 FinalRimBand = finalRimBand;
@@ -528,6 +533,7 @@ namespace Sealingwax.Prototype
                 fluid.ReadPressStart(0f, 0f);
                 float height = RaisedHeight;
                 int pressStep = 0;
+                int pressBoostSteps = 0;
                 int stagnantSteps = 0;
                 stepsThisTick = 0;
                 while (pressStep < MaxPressSteps)
@@ -536,6 +542,7 @@ namespace Sealingwax.Prototype
                     float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
                     float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
                     pressStep++;
+                    if (fluid.PressWindowBoostActive) pressBoostSteps++;
                     stepsThisTick++;
 
                     bool reachedGap = nextHeight <= TargetGap;
@@ -753,7 +760,7 @@ namespace Sealingwax.Prototype
                     : WaxRimGrainMeasurement.GrainSummary.Empty;
 
                 onComplete(new ConditionResult(
-                    spec, particleCount, pressFinalHeight, releaseReady,
+                    spec, particleCount, pressFinalHeight, pressStep, pressBoostSteps, releaseReady,
                     formingOutcome,
                     finalRimBand, stage0RimBand, profile, shoulder, grain));
             }
@@ -1049,6 +1056,8 @@ namespace Sealingwax.Prototype
             return "[B-5 計測] 条件=" + r.Spec.Label
                 + " 粒子数=" + r.ParticleCount.ToString(CultureInfo.InvariantCulture)
                 + " 実gap=" + F(r.ActualGapMm, "F2") + "mm"
+                + " 押印step=" + r.PressSteps.ToString(CultureInfo.InvariantCulture)
+                + "(boost=" + r.PressBoostSteps.ToString(CultureInfo.InvariantCulture) + ")"
                 + " 成形=" + r.FormingOutcome
                 + " 離型可=" + (r.ReleaseReady ? "Y" : "N")
                 + " | ふち帯(10-12.5mm)最終:RMS=" + F(r.FinalRimBand.Rms) + "mm Max-Min=" + F(r.FinalRimBand.MaxMinusMin) + "mm(有効" + r.FinalRimBand.Valid.ToString(CultureInfo.InvariantCulture) + "/" + Sections.ToString(CultureInfo.InvariantCulture) + ")"
@@ -1067,13 +1076,15 @@ namespace Sealingwax.Prototype
                 ? "単条件（" + results[0].Spec.Label + "）"
                 : results.Count.ToString(CultureInfo.InvariantCulture) + "条件比較";
             sb.AppendLine("[B-5 まとめ] Fine 0.50mm / 押印1.8mm " + scope + "（単位: mm）");
-            sb.AppendLine("条件 | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
+            sb.AppendLine("条件 | 押印step(boost) | 最終帯RMS | 最終帯Max-Min | 段0帯RMS | 段0帯Max-Min | H(0-5/5-8/8-10/10-11.5/11.5-12.5) | ふち角r(半減) | 肩H_HF_RMS[127] | 肩R_HF_RMS[127] | グレインHF_RMS[120] | 平均R[120]");
             for (int i = 0; i < results.Count; i++)
             {
                 ConditionResult r = results[i];
                 double[] bm = r.Profile.BandMeans;
                 sb.AppendLine(
                     r.Spec.Label
+                    + " | " + r.PressSteps.ToString(CultureInfo.InvariantCulture)
+                        + "(" + r.PressBoostSteps.ToString(CultureInfo.InvariantCulture) + ")"
                     + " | " + F(r.FinalRimBand.Rms)
                     + " | " + F(r.FinalRimBand.MaxMinusMin)
                     + " | " + F(r.Stage0RimBand.Rms)
