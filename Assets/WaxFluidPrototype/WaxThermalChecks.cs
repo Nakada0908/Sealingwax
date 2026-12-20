@@ -37,16 +37,16 @@ namespace Sealingwax.Prototype
         // モデルとは独立した回帰値。粘度は100/80/74/72.5/60℃、移動距離は大理石上・落下中の順。
         private static (float melt, float[] curve, Vector2 at80, Vector2 at100) Expected(WaxKind kind) => kind switch
         {
-            WaxKind.Runny => (60f, new[] { 0.059f, 0.160f, 0.216f, 0.233f, 0.435f },
-                new Vector2(0.373f, 1.214f), new Vector2(0.397f, 1.440f)),
-            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, new[] { 0.344f, 0.480f, 0.530f, 0.544f, 0.670f },
-                new Vector2(0.317f, 0.771f), new Vector2(0.338f, 0.921f)),
-            WaxKind.Sunflower => (77f, new[] { 0.430f, 0.600f, 0.663f, 0.680f, 0.837f },
-                new Vector2(0.301f, 0.671f), new Vector2(0.324f, 0.821f)),
-            WaxKind.GlueGun => (75f, new[] { 0.502f, 0.700f, 0.774f, 0.793f, 0.940f },
-                new Vector2(0.289f, 0.603f), new Vector2(0.314f, 0.751f)),
-            WaxKind.Transparent => (65f, new[] { 0.231f, 0.360f, 0.411f, 0.425f, 0.561f },
-                new Vector2(0.335f, 0.901f), new Vector2(0.359f, 1.086f)),
+            WaxKind.Runny => (60f, new[] { 0.066f, 0.180f, 0.243f, 0.262f, 0.489f },
+                new Vector2(0.369f, 1.175f), new Vector2(0.395f, 1.421f)),
+            WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, new[] { 0.387f, 0.540f, 0.597f, 0.612f, 0.754f },
+                new Vector2(0.308f, 0.718f), new Vector2(0.331f, 0.869f)),
+            WaxKind.Sunflower => (77f, new[] { 0.484f, 0.675f, 0.746f, 0.765f, 0.940f },
+                new Vector2(0.292f, 0.619f), new Vector2(0.316f, 0.768f)),
+            WaxKind.GlueGun => (75f, new[] { 0.512f, 0.715f, 0.790f, 0.810f, 0.940f },
+                new Vector2(0.287f, 0.594f), new Vector2(0.312f, 0.742f)),
+            WaxKind.Transparent => (65f, new[] { 0.260f, 0.405f, 0.463f, 0.478f, 0.632f },
+                new Vector2(0.328f, 0.848f), new Vector2(0.353f, 1.040f)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
