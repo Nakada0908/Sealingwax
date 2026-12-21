@@ -318,27 +318,14 @@ namespace Sealingwax.Prototype
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
             pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
-            Vector4 sheetShape = Vector4.zero;
-            Vector4 sheetColor = Vector4.zero;
+            WaxThinSheetShaderData sheetData = default;
             if (!showingCutParticles)
             {
-                if (ThinSheet != null)
-                {
-                    sheetShape = ThinSheet.ShaderShape;
-                    sheetColor = ThinSheet.ShaderColor;
-                }
-                else if (SpoonFilmSheet != null)
-                {
-                    sheetShape = SpoonFilmSheet.ShaderShape;
-                    sheetColor = SpoonFilmSheet.ShaderColor;
-                }
-                else if (PoolFilmSheet != null)
-                {
-                    sheetShape = PoolFilmSheet.ShaderShape;
-                    sheetColor = PoolFilmSheet.ShaderColor;
-                }
+                if (ThinSheet != null) sheetData = ThinSheet.ShaderData;
+                else if (SpoonFilmSheet != null) sheetData = SpoonFilmSheet.ShaderData;
+                else if (PoolFilmSheet != null) sheetData = PoolFilmSheet.ShaderData;
             }
-            pass.SetThinSheet(sheetShape, sheetColor);
+            pass.SetThinSheet(sheetData);
             pass.SpoonFloor = spoonFloor;
             bool spoonActive = fluid.SpoonActive && !showingCutParticles;
             pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);

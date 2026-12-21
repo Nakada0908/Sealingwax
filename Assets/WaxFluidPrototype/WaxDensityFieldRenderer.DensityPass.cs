@@ -95,6 +95,13 @@ namespace Sealingwax.Prototype
                 internal static readonly int SpoonFloor = Shader.PropertyToID("_SpoonFloor");
                 internal static readonly int SpoonShape = Shader.PropertyToID("_SpoonShape");
                 internal static readonly int StampRadius = Shader.PropertyToID("_StampRadius");
+                internal static readonly int ThinSheet = Shader.PropertyToID("_ThinSheet");
+                internal static readonly int ThinSheetColor = Shader.PropertyToID("_ThinSheetColor");
+                internal static readonly int ThinSheetContour = Shader.PropertyToID("_ThinSheetContour");
+                internal static readonly int ThinSheetStyle = Shader.PropertyToID("_ThinSheetStyle");
+                internal static readonly int ThinSheetMarbleA = Shader.PropertyToID("_ThinSheetMarbleA");
+                internal static readonly int ThinSheetMarbleB = Shader.PropertyToID("_ThinSheetMarbleB");
+                internal static readonly int ThinSheetMarbleC = Shader.PropertyToID("_ThinSheetMarbleC");
                 internal static readonly int VolumeDispatch = Shader.PropertyToID("_VolumeDispatch");
                 internal static readonly int VolumeSize = Shader.PropertyToID("_VolumeSize");
                 internal static readonly int VoxelSize = Shader.PropertyToID("_VoxelSize");
@@ -167,7 +174,7 @@ namespace Sealingwax.Prototype
             private (float brightness, float depth, float shift)? glitterSettings;
             private (float threshold, int steps, float cutoff, float emphasisStrength, float emphasisLo, float emphasisHi)? raySettings;
             private float? formedEdgeSmoothing;
-            private (Vector4 shape, Vector4 color)? sheetState;
+            private WaxThinSheetShaderData? sheetState;
             private Vector4? lastSpoonFloor;
             private bool? spoonContactActive;
             private Matrix4x4 lastSpoonPose;
@@ -348,12 +355,17 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.MatteStamp, width > 0f ? stamp : Vector4.zero);
             }
 
-            internal void SetThinSheet(Vector4 shape, Vector4 color)
+            internal void SetThinSheet(WaxThinSheetShaderData data)
             {
-                if (sheetState.HasValue && sheetState.Value.shape.Equals(shape) && sheetState.Value.color.Equals(color)) return;
-                sheetState = (shape, color);
-                properties.SetVector("_ThinSheet", shape);
-                properties.SetVector("_ThinSheetColor", color);
+                if (sheetState.HasValue && sheetState.Value.Equals(data)) return;
+                sheetState = data;
+                properties.SetVector(Id.ThinSheet, data.Shape);
+                properties.SetVector(Id.ThinSheetColor, data.Color);
+                properties.SetVector(Id.ThinSheetContour, data.Contour);
+                properties.SetVector(Id.ThinSheetStyle, data.Style);
+                properties.SetVector(Id.ThinSheetMarbleA, data.MarbleA);
+                properties.SetVector(Id.ThinSheetMarbleB, data.MarbleB);
+                properties.SetVector(Id.ThinSheetMarbleC, data.MarbleC);
             }
 
             internal void SetSpoonContact(bool active, Matrix4x4 spoonToWorld)

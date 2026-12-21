@@ -28,28 +28,59 @@ namespace Sealingwax.Prototype
         private bool CanReturnPoolFilm => densityRenderer.PoolFilmSheet != null
             && !densityRenderer.PoolFilmSheet.Consumed && !pressed && pressBeganAt < 0f;
 
+        private void SetSheetSize(WaxSheetSize size)
+        {
+            sheetSize = size;
+            bool changed = false;
+            if (densityRenderer.PoolFilmSheet is WaxPoolFilmPlacement pool && !pool.Consumed && pool.Size != size)
+            {
+                pool.Size = size;
+                changed = true;
+            }
+            if (pressBeganAt < 0f)
+            {
+                if (densityRenderer.SpoonFilmSheet is WaxSpoonFilmPlacement filmSheet && filmSheet.Size != size)
+                {
+                    filmSheet.Size = size;
+                    changed = true;
+                }
+                if (densityRenderer.ThinSheet is WaxThinSheetPlacement thin && thin.Size != size)
+                {
+                    thin.Size = size;
+                    changed = true;
+                }
+            }
+            if (changed) ResetMeasurements();
+        }
+
         private void PlaceThinSheet()
         {
-            float splitX = fluid.ReadPouredMidpointX();
+            Vector2 centerXZ = fluid.ReadPouredCenterXZ();
             if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
-            densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, splitX, thinSheetThickness, embossHeatingSeconds);
+            densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, centerXZ.x,
+                thinSheetThickness, embossHeatingSeconds, centerXZ.y, sheetSize, unchecked(++thinSheetSeed));
             ShowSurfaceCoatings();
         }
 
         private void PlaceSpoonFilmSheet()
         {
             if (!CanPlaceSpoonFilmSheet) return;
-            float splitX = fluid.ReadPouredMidpointX();
+            Vector2 centerXZ = fluid.ReadPouredCenterXZ();
             if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
-            densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, splitX, thinSheetThickness, embossHeatingSeconds);
+            float thickness = film.Grade == WaxSpoonFilmGrade.Normal
+                ? thinSheetThickness
+                : Mathf.Min(thinSheetThickness, WaxPoolFilmPlacement.ThinThickness);
+            densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, centerXZ.x, thickness,
+                embossHeatingSeconds, centerXZ.y, sheetSize);
             ShowSurfaceCoatings();
         }
 
         private void PlacePoolFilm()
         {
             if (!CanPlacePoolFilm) return;
+            Vector2 centerXZ = fluid.ReadPouredCenterXZ();
             if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
-            densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film);
+            densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film, centerXZ, sheetSize);
             ShowSurfaceCoatings();
         }
 
