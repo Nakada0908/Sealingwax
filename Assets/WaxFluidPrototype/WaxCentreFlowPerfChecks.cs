@@ -13,12 +13,14 @@ using Debug = UnityEngine.Debug;
 
 namespace Sealingwax.Prototype
 {
-    // 項目161：中心集中と melting 相カクつきの再現計測（へら＋棒、Fine 0.50mm × 8粒 = 27,000粒子）。
+    // 項目161／161b：中心集中と melting 相カクつきの再現計測（Fine 0.50mm × 8粒 = 27,000粒子）。
     // 計測専用。ソルバ・デモ・既定値は一切変更しない。新規 UAV なし。
     public static class WaxCentreFlowPerfChecks
     {
         private const string Menu = "シーリングワックス/検証/161 中心集中とカクつき計測";
         private const string Tag = "161";
+        private const string Menu161b = "シーリングワックス/検証/161b 中心集中とカクつき計測（手動＋デモ環境）";
+        private const string Tag161b = "161b";
 
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const int StepsPerSecond = 120;
@@ -26,13 +28,21 @@ namespace Sealingwax.Prototype
         private const int StirDurationSteps = StirDurationSeconds * StepsPerSecond;
         private const int MaxStepsPerFrame = 8; // WaxFluidDemo.MaxStepsPerFrame と同値
         private const float StirringSpeed = WaxFluidDemo.DefaultStirringSpeed;
+        private const float AutoStirringOrbitRadius = 8f; // WaxMeltingStage.StirringOrbitRadius と同値
+        private const int ManualReversalSteps = StepsPerSecond / 2; // 0.5 秒ごとに反転
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight;
         private const int BubbleSeed = 6202;
 
         // 描画設定（WaxFluidDemo / 項目143 と同じ固定カメラ）
         private const int ViewportWidth = 1280;
         private const int ViewportHeight = 720;
+        private const int DemoViewportWidth = 1920;
+        private const int DemoViewportHeight = 1080;
         private const float CameraOrthoSize = 32f;
+
+        // 自動攪拌（円運動）の 1 ステップあたり実効速度 (mm/s)
+        private static readonly float AutoStirringEffectiveSpeedMmPerSec =
+            2f * AutoStirringOrbitRadius * Mathf.Sin(0.5f * StirringSpeed * Dt) / Dt;
 
         // 溶融準備フェーズ（全溶融まで加熱のみ）
         private const int MeltStepsPerTick = 12;
@@ -58,10 +68,50 @@ namespace Sealingwax.Prototype
             WaxParticleColor.GoldIndex,
         };
 
-        private static readonly (WaxStirrerShape shape, string label)[] Conditions =
+        private enum StirMode
         {
-            (WaxStirrerShape.Spatula, "へら"),
-            (WaxStirrerShape.Rod, "棒"),
+            Auto,
+            ManualThrash,
+        }
+
+        private readonly struct ConditionSpec
+        {
+            public readonly WaxStirrerShape Shape;
+            public readonly string Label;
+            public readonly StirMode Mode;
+            public readonly int ViewportWidth;
+            public readonly int ViewportHeight;
+            public readonly bool IncludeDemoStageProps;
+
+            public ConditionSpec(
+                WaxStirrerShape shape,
+                string label,
+                StirMode mode,
+                int viewportWidth,
+                int viewportHeight,
+                bool includeDemoStageProps)
+            {
+                Shape = shape;
+                Label = label;
+                Mode = mode;
+                ViewportWidth = viewportWidth;
+                ViewportHeight = viewportHeight;
+                IncludeDemoStageProps = includeDemoStageProps;
+            }
+        }
+
+        private static readonly ConditionSpec[] Conditions161 =
+        {
+            new(WaxStirrerShape.Spatula, "へら", StirMode.Auto, ViewportWidth, ViewportHeight, false),
+            new(WaxStirrerShape.Rod, "棒", StirMode.Auto, ViewportWidth, ViewportHeight, false),
+        };
+
+        private static readonly ConditionSpec[] Conditions161b =
+        {
+            new(WaxStirrerShape.Spatula, "手動240/へら", StirMode.ManualThrash, ViewportWidth, ViewportHeight, false),
+            new(WaxStirrerShape.Rod, "手動240/棒", StirMode.ManualThrash, ViewportWidth, ViewportHeight, false),
+            new(WaxStirrerShape.Spatula, "デモ1080p・自動/へら", StirMode.Auto, DemoViewportWidth, DemoViewportHeight, true),
+            new(WaxStirrerShape.Rod, "デモ1080p・自動/棒", StirMode.Auto, DemoViewportWidth, DemoViewportHeight, true),
         };
 
         private static IEnumerator<object> activeRun;
@@ -143,6 +193,153 @@ namespace Sealingwax.Prototype
                 StepAvg = stepAvg;
                 StepMax = stepMax;
                 CappedCount = cappedCount;
+            }
+        }
+
+        private readonly struct SpeedSummary
+        {
+            public readonly int Count;
+            public readonly double AvgMmPerSec;
+            public readonly double MaxMmPerSec;
+
+            public SpeedSummary(int count, double avgMmPerSec, double maxMmPerSec)
+            {
+                Count = count;
+                AvgMmPerSec = avgMmPerSec;
+                MaxMmPerSec = maxMmPerSec;
+            }
+        }
+
+        private sealed class SpeedAccumulator
+        {
+            private int count;
+            private double sum;
+            private double max = double.NegativeInfinity;
+
+            public void Clear()
+            {
+                count = 0;
+                sum = 0.0;
+                max = double.NegativeInfinity;
+            }
+
+            public void Record(double speedMmPerSec)
+            {
+                count++;
+                sum += speedMmPerSec;
+                if (speedMmPerSec > max) max = speedMmPerSec;
+            }
+
+            public SpeedSummary Summarize()
+            {
+                if (count == 0)
+                {
+                    return new SpeedSummary(0, double.NaN, double.NaN);
+                }
+                return new SpeedSummary(count, sum / count, max);
+            }
+        }
+
+        private sealed class StirrerDriver
+        {
+            private readonly StirMode mode;
+            private readonly float maxRadius;
+            private readonly float orbitAngularStep;
+            private Vector2 manualPos;
+            private float orbitAngle;
+            private float recipAxisAngle;
+            private float recipSign = 1f;
+            private int stepIndex;
+
+            public StirrerDriver(StirMode mode, float maxRadius)
+            {
+                this.mode = mode;
+                this.maxRadius = maxRadius;
+                float chordRatio = maxRadius > 1e-6f
+                    ? (WaxFluidDemo.MaxManualStirSpeedMmPerSecond * Dt) / (2f * maxRadius)
+                    : 0f;
+                orbitAngularStep = 2f * Mathf.Asin(Mathf.Clamp(chordRatio, 0f, 1f));
+                manualPos = new Vector2(maxRadius, 0f);
+            }
+
+            public float Step(WaxMeltingStage stage)
+            {
+                if (mode == StirMode.Auto)
+                {
+                    stage.StepStirrer(true, StirringSpeed);
+                    return AutoStirringEffectiveSpeedMmPerSec;
+                }
+
+                int block = stepIndex / ManualReversalSteps;
+                int phase = block % 4;
+                int stepInBlock = stepIndex % ManualReversalSteps;
+
+                Vector2 desired;
+                Vector2 recipAxis = Vector2.right;
+
+                if (phase == 0 || phase == 1)
+                {
+                    if (stepInBlock == 0 && phase == 0)
+                    {
+                        orbitAngle = manualPos.sqrMagnitude > 1e-6f
+                            ? Mathf.Atan2(manualPos.y, manualPos.x)
+                            : 0f;
+                    }
+                    if (manualPos.magnitude < maxRadius - 1e-3f)
+                    {
+                        Vector2 radialDir = manualPos.sqrMagnitude > 1e-6f
+                            ? manualPos.normalized
+                            : new Vector2(Mathf.Cos(orbitAngle), Mathf.Sin(orbitAngle));
+                        orbitAngle = Mathf.Atan2(radialDir.y, radialDir.x);
+                        desired = radialDir * maxRadius;
+                    }
+                    else
+                    {
+                        orbitAngle += (phase == 0 ? 1f : -1f) * orbitAngularStep;
+                        desired = new Vector2(Mathf.Cos(orbitAngle), Mathf.Sin(orbitAngle)) * maxRadius;
+                    }
+                }
+                else
+                {
+                    if (stepInBlock == 0)
+                    {
+                        if (phase == 2)
+                        {
+                            recipAxisAngle = (block / 4) * (Mathf.PI * 0.25f);
+                            Vector2 initAxis = new(Mathf.Cos(recipAxisAngle), Mathf.Sin(recipAxisAngle));
+                            recipSign = Vector2.Dot(manualPos, initAxis) >= 0f ? -1f : 1f;
+                        }
+                        else
+                        {
+                            Vector2 axis = new(Mathf.Cos(recipAxisAngle), Mathf.Sin(recipAxisAngle));
+                            Vector2 reversedEndpoint = axis * (-recipSign * maxRadius);
+                            if (Vector2.Distance(manualPos, reversedEndpoint) > 1e-3f)
+                            {
+                                recipSign = -recipSign;
+                            }
+                        }
+                    }
+                    recipAxis = new Vector2(Mathf.Cos(recipAxisAngle), Mathf.Sin(recipAxisAngle));
+                    desired = recipAxis * (recipSign * maxRadius);
+                }
+
+                Vector2 clamped = WaxFluidDemo.ClampStirDisplacement(
+                    desired - manualPos, Dt, WaxFluidDemo.MaxManualStirSpeedMmPerSecond);
+                Vector2 nextPos = Vector2.ClampMagnitude(manualPos + clamped, maxRadius);
+                Vector2 actualDelta = nextPos - manualPos;
+                manualPos = nextPos;
+
+                if (phase == 2 || phase == 3)
+                {
+                    if (Vector2.Distance(manualPos, recipAxis * (recipSign * maxRadius)) <= 1e-3f)
+                    {
+                        recipSign = -recipSign;
+                    }
+                }
+
+                stage.StepManualStirrer(manualPos, new Vector3(actualDelta.x / Dt, 0f, actualDelta.y / Dt));
+                stepIndex++;
+                return actualDelta.magnitude / Dt;
             }
         }
 
@@ -372,10 +569,15 @@ namespace Sealingwax.Prototype
         private sealed class ConditionResult
         {
             public string Label;
+            public StirMode Mode;
+            public int ViewportWidth;
+            public int ViewportHeight;
+            public bool IncludeDemoStageProps;
             public int ParticleCount;
             public float NeighborSupportMm;
             public int MeltSteps;
             public LoadSummary TotalLoad;
+            public SpeedSummary TotalSpeed;
             public int SlowestSecond;
             public double SlowestSecondFps = double.NaN;
             public double SlowestSecondP95Ms = double.NaN;
@@ -396,23 +598,41 @@ namespace Sealingwax.Prototype
 
         [MenuItem(Menu)]
         public static void Run()
+            => StartRun(
+                Tag,
+                "161 中心集中とカクつき計測",
+                Conditions161,
+                $"[{Tag}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / へら→棒 各{StirDurationSeconds}s / {ViewportWidth}x{ViewportHeight}");
+
+        [MenuItem(Menu, true)]
+        private static bool CanRun() => activeRun == null && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        [MenuItem(Menu161b)]
+        public static void Run161b()
+            => StartRun(
+                Tag161b,
+                "161b 中心集中とカクつき計測（手動＋デモ環境）",
+                Conditions161b,
+                $"[{Tag161b}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / 手動{F(WaxFluidDemo.MaxManualStirSpeedMmPerSecond, "F0")}mm/s(0.5s反転往復+円)×2 + デモ{DemoViewportWidth}x{DemoViewportHeight}・自動×2 各{StirDurationSeconds}s");
+
+        [MenuItem(Menu161b, true)]
+        private static bool CanRun161b() => CanRun();
+
+        private static void StartRun(string tag, string progressTitle, ConditionSpec[] conditions, string startLog)
         {
             if (!CanRun()) return;
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
-                $"[{Tag}] Compute Shader と GPU 読み戻しが必要です。");
+                $"[{tag}] Compute Shader と GPU 読み戻しが必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
-            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+            Require(shader != null && lit != null, $"[{tag}] 流体またはスプーンのシェーダーが見つかりません。");
 
-            Debug.Log($"[{Tag}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / へら→棒 各{StirDurationSeconds}s / {ViewportWidth}x{ViewportHeight}");
-            activeRun = RunAllConditions(shader, lit).GetEnumerator();
+            Debug.Log(startLog);
+            activeRun = RunAllConditions(tag, progressTitle, conditions, shader, lit).GetEnumerator();
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
         }
-
-        [MenuItem(Menu, true)]
-        private static bool CanRun() => activeRun == null && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         private static void Tick()
         {
@@ -453,36 +673,44 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static IEnumerable<object> RunAllConditions(ComputeShader shader, Shader lit)
+        private static IEnumerable<object> RunAllConditions(
+            string tag,
+            string progressTitle,
+            ConditionSpec[] conditions,
+            ComputeShader shader,
+            Shader lit)
         {
-            var host = new GameObject($"{Tag} 計測カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
-            var lightObject = new GameObject($"{Tag} 計測ライト", typeof(Light)) { hideFlags = HideFlags.HideAndDontSave };
+            var host = new GameObject($"{tag} 計測カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var lightObject = new GameObject($"{tag} 計測ライト", typeof(Light)) { hideFlags = HideFlags.HideAndDontSave };
             lightObject.transform.SetParent(host.transform, false);
-            var stageParent = new GameObject($"{Tag} 計測ステージ") { hideFlags = HideFlags.HideAndDontSave };
-            var target = new RenderTexture(ViewportWidth, ViewportHeight, 24, RenderTextureFormat.ARGB32);
+            var stageParent = new GameObject($"{tag} 計測ステージ") { hideFlags = HideFlags.HideAndDontSave };
             ComputeShader solver = null;
 
             try
             {
                 solver = UnityEngine.Object.Instantiate(shader);
                 var camera = host.GetComponent<Camera>();
-                UniversalRenderPipeline.SingleCameraRequest request = ConfigureCamera(camera, target);
-                Require(RenderPipeline.SupportsRenderRequest(camera, request),
-                    $"[{Tag}] URP の描画リクエストに対応していません。");
 
                 Light key = lightObject.GetComponent<Light>();
                 key.type = LightType.Directional;
                 key.intensity = 1.35f;
                 lightObject.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
 
-                var results = new List<ConditionResult>(Conditions.Length);
-                for (int c = 0; c < Conditions.Length; c++)
+                var results = new List<ConditionResult>(conditions.Length);
+                for (int c = 0; c < conditions.Length; c++)
                 {
-                    (WaxStirrerShape shape, string label) = Conditions[c];
-                    var result = new ConditionResult { Label = label };
+                    ConditionSpec spec = conditions[c];
+                    var result = new ConditionResult
+                    {
+                        Label = spec.Label,
+                        Mode = spec.Mode,
+                        ViewportWidth = spec.ViewportWidth,
+                        ViewportHeight = spec.ViewportHeight,
+                        IncludeDemoStageProps = spec.IncludeDemoStageProps,
+                    };
                     foreach (object step in RunSingleCondition(
-                        solver, lit, camera, request, target, stageParent.transform,
-                        shape, label, c, Conditions.Length, result))
+                        tag, progressTitle, solver, lit, camera, stageParent.transform,
+                        spec, c, conditions.Length, result))
                     {
                         yield return step;
                     }
@@ -490,41 +718,62 @@ namespace Sealingwax.Prototype
                     results.Add(result);
                 }
 
-                LogFinalSummary(results);
+                LogFinalSummary(tag, results);
             }
             finally
             {
                 if (!Application.isBatchMode) EditorUtility.ClearProgressBar();
                 if (solver != null) UnityEngine.Object.DestroyImmediate(solver);
-                if (target != null)
-                {
-                    target.Release();
-                    UnityEngine.Object.DestroyImmediate(target);
-                }
                 if (stageParent != null) UnityEngine.Object.DestroyImmediate(stageParent);
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
 
         private static IEnumerable<object> RunSingleCondition(
+            string tag,
+            string progressTitle,
             ComputeShader solver,
             Shader lit,
             Camera camera,
-            UniversalRenderPipeline.SingleCameraRequest request,
-            RenderTexture target,
             Transform stageParent,
-            WaxStirrerShape shape,
-            string label,
+            ConditionSpec spec,
             int conditionIndex,
             int conditionCount,
             ConditionResult result)
         {
+            WaxStirrerShape shape = spec.Shape;
+            string label = spec.Label;
+            RenderTexture target = null;
+            GameObject tray = null;
+            Material trayMaterial = null;
             WaxFluidSimulation fluid = null;
             WaxMeltingStage stage = null;
             WaxDensityFieldRenderer density = null;
 
             try
             {
+                target = new RenderTexture(spec.ViewportWidth, spec.ViewportHeight, 24, RenderTextureFormat.ARGB32);
+                UniversalRenderPipeline.SingleCameraRequest request = ConfigureCamera(
+                    camera, target, spec.ViewportWidth, spec.ViewportHeight, spec.IncludeDemoStageProps);
+                Require(RenderPipeline.SupportsRenderRequest(camera, request),
+                    $"[{tag}] {label}: URP の描画リクエストに対応していません。");
+
+                if (spec.IncludeDemoStageProps)
+                {
+                    trayMaterial = new Material(lit);
+                    trayMaterial.SetColor("_BaseColor", new Color(0.19f, 0.27f, 0.33f));
+                    trayMaterial.SetFloat("_Smoothness", 0.24f);
+                    trayMaterial.SetFloat("_Metallic", 0.05f);
+                    tray = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    tray.name = "Wax Tray";
+                    tray.hideFlags = HideFlags.HideAndDontSave;
+                    tray.transform.SetParent(stageParent, false);
+                    tray.transform.localPosition = new Vector3(0f, -1f, 0f);
+                    tray.transform.localScale = new Vector3(62f, 2f, 62f);
+                    tray.GetComponent<Collider>().enabled = false;
+                    tray.GetComponent<MeshRenderer>().sharedMaterial = trayMaterial;
+                }
+
                 fluid = new WaxFluidSimulation(WaxParticleResolution.Fine);
                 fluid.Initialize(solver);
                 fluid.SetBaseKind(WaxBaseKind.Marble);
@@ -547,10 +796,10 @@ namespace Sealingwax.Prototype
                     TemperatureLimit = fluid.TemperatureLimit,
                 };
                 Require(beads.AddBatch(paletteIndices: EightBeadPaletteIndices),
-                    $"[{Tag}] {label}: 8粒バッチの準備に失敗しました。");
+                    $"[{tag}] {label}: 8粒バッチの準備に失敗しました。");
                 int expectedParticles = 8 * WaxBeadMelting.FineParticlesPerBead;
                 Require(beads.BatchParticleCount == expectedParticles,
-                    $"[{Tag}] {label}: 粒子数想定外 {beads.BatchParticleCount} != {expectedParticles}");
+                    $"[{tag}] {label}: 粒子数想定外 {beads.BatchParticleCount} != {expectedParticles}");
                 stage.BeginBeadDrop(beads);
                 beads.Heating = true;
 
@@ -562,9 +811,16 @@ namespace Sealingwax.Prototype
                     Enabled = true,
                     UseMatteRim = true,
                 };
-                Require(density.Error == null, $"[{Tag}] {label}: 密度レンダラーの初期化に失敗しました: {density.Error}");
+                Require(density.Error == null, $"[{tag}] {label}: 密度レンダラーの初期化に失敗しました: {density.Error}");
                 density.SetPressedSurface(null, 0f, 0f, fluid.GrooveWidth, 0f);
                 density.MatteStamp = Vector4.zero;
+                if (spec.IncludeDemoStageProps)
+                {
+                    density.SetFinish(0.85f, 0.3f, 1f);
+                    density.GlitterBrightness = WaxGlitter.DefaultBrightness;
+                    density.GlitterTransmissionDepth = WaxGlitter.DefaultTransmissionDepth;
+                    density.GlitterAuroraShift = WaxGlitter.DefaultAuroraShift;
+                }
 
                 int targetParticleCount = beads.BatchParticleCount;
                 result.ParticleCount = targetParticleCount;
@@ -580,21 +836,22 @@ namespace Sealingwax.Prototype
                     int batchLimit = Mathf.Min(MeltStepsPerTick, MaxMeltSteps - meltSteps);
                     for (int i = 0; i < batchLimit && (beads.SolidGrams > 0m || fluid.Count < targetParticleCount); i++)
                     {
-                        AdvanceOneStep(fluid, stage, beads, emit, stirring: false, profilePasses: false);
+                        AdvanceOneStep(fluid, stage, beads, emit, stirrerDriver: null, profilePasses: false);
                         meltSteps++;
                     }
                     float frac = meltSteps / (float)MaxMeltSteps;
                     if (UpdateProgress(
+                        progressTitle,
                         $"[{conditionIndex + 1}/{conditionCount} {label}] 全溶融準備中 ({fluid.Count}/{targetParticleCount}粒, {meltSteps}step)",
                         baseProgress + sliceProgress * (0.15f * frac)))
                     {
-                        Debug.Log($"[{Tag}] {label}: 全溶融準備中に中断しました。");
+                        Debug.Log($"[{tag}] {label}: 全溶融準備中に中断しました。");
                         yield break;
                     }
                     yield return null;
                 }
                 Require(beads.SolidGrams == 0m && fluid.Count == targetParticleCount,
-                    $"[{Tag}] {label}: {MaxMeltSteps} ステップ以内に全溶融しませんでした (solid={beads.SolidGrams}g, count={fluid.Count}/{targetParticleCount})。");
+                    $"[{tag}] {label}: {MaxMeltSteps} ステップ以内に全溶融しませんでした (solid={beads.SolidGrams}g, count={fluid.Count}/{targetParticleCount})。");
                 result.MeltSteps = meltSteps;
 
                 var positionBuffer = new Vector4[targetParticleCount];
@@ -618,14 +875,19 @@ namespace Sealingwax.Prototype
                 result.PeakMaxCellSecond = 0;
 
                 Debug.Log(
-                    $"[{Tag} {label} t=00s] 全溶融完了(meltSteps={meltSteps}) | "
+                    $"[{tag} {label} t=00s] 全溶融完了(meltSteps={meltSteps}) | "
+                    + $"条件={spec.ViewportWidth}x{spec.ViewportHeight} mode={spec.Mode} demoProps={spec.IncludeDemoStageProps} | "
                     + $"温度 スプーン={F(beads.SpoonTemperature, "F1")}℃ 蝋平均={F(fluid.Temperature, "F1")}℃ 固化={F(fluid.SolidFraction * 100f, "F1")}% | "
                     + $"中心(r<={F(CentreRadiusMm, "F0")}mm)={startSpatial.CentreCount}/{startSpatial.InSpoonCount}({F(startSpatial.CentrePercent, "F1")}%) | "
                     + $"近傍(標本{SampleParticleCount},h={F(fluid.NeighborSupport, "F2")}mm) max={startSpatial.NeighborMax} avg={F(startSpatial.NeighborAvg, "F1")}(candMax={startSpatial.CandidateMax},maxCell={startSpatial.MaxCellCount})");
 
-                // --- フェーズ 2：自動かき混ぜ 30 秒間の計測 ---
+                // --- フェーズ 2：攪拌 30 秒間の計測 ---
+                float maxManualRadius = WaxFluidSimulation.SpoonRadius - fluid.ActiveStirrerMaxRadius;
+                var stirrerDriver = new StirrerDriver(spec.Mode, maxManualRadius);
                 var secLoad = new LoadAccumulator();
                 var totalLoad = new LoadAccumulator();
+                var secSpeed = new SpeedAccumulator();
+                var totalSpeed = new SpeedAccumulator();
                 var frameWatch = new Stopwatch();
                 var probeWatch = new Stopwatch();
 
@@ -645,6 +907,8 @@ namespace Sealingwax.Prototype
 
                         LoadSummary secSummary = secLoad.Summarize();
                         secLoad.Clear();
+                        SpeedSummary secSpeedSummary = secSpeed.Summarize();
+                        secSpeed.Clear();
                         if (!double.IsNaN(secSummary.AvgFps)
                             && (double.IsNaN(result.SlowestSecondFps) || secSummary.AvgFps < result.SlowestSecondFps))
                         {
@@ -679,14 +943,15 @@ namespace Sealingwax.Prototype
 
                         // 別 Tick で step 時間内訳プローブ（lastFrameWallSeconds と accumulator を汚染しない）
                         ProbeSample probe = RunPassProbe(
-                            fluid, stage, beads, emit, camera, request, target, probeWatch);
+                            fluid, stage, beads, emit, stirrerDriver, camera, request, target, probeWatch);
                         result.Probes.Record(probe);
                         if (stirSteps < StirDurationSteps) stirSteps += 2;
 
                         Debug.Log(
-                            $"[{Tag} {label} t={sec:D2}s] "
+                            $"[{tag} {label} t={sec:D2}s] "
                             + $"frames={secSummary.Frames} frameAvg={F(secSummary.FrameAvgMs, "F2")}ms frameP95={F(secSummary.FrameP95Ms, "F2")}ms "
                             + $"steps/f={F(secSummary.StepAvg, "F2")}(max={secSummary.StepMax},cap{MaxStepsPerFrame}={secSummary.CappedCount}/{secSummary.Frames}) | "
+                            + $"道具速度(mm/s) avg={F(secSpeedSummary.AvgMmPerSec, "F1")} max={F(secSpeedSummary.MaxMmPerSec, "F1")} | "
                             + $"中心(r<={F(CentreRadiusMm, "F0")}mm)={spatial.CentreCount}/{spatial.InSpoonCount}({F(spatial.CentrePercent, "F1")}%) | "
                             + $"近傍(標本{SampleParticleCount}) max={spatial.NeighborMax} avg={F(spatial.NeighborAvg, "F1")}(candMax={spatial.CandidateMax},maxCell={spatial.MaxCellCount}) | "
                             + $"step(ms) 非分割={F(probe.UnsplitStepMs, "F2")} pass計={F(probe.PassSumMs, "F2")}"
@@ -694,10 +959,11 @@ namespace Sealingwax.Prototype
                             + $"描画={F(probe.RenderFrameMs, "F2")}");
 
                         if (UpdateProgress(
+                            progressTitle,
                             $"[{conditionIndex + 1}/{conditionCount} {label}] 計測 {sec}/{StirDurationSeconds}s",
                             baseProgress + sliceProgress * (0.15f + 0.85f * (sec / (float)StirDurationSeconds))))
                         {
-                            Debug.Log($"[{Tag}] {label}: 計測中に中断しました (t={sec}s)。");
+                            Debug.Log($"[{tag}] {label}: 計測中に中断しました (t={sec}s)。");
                             yield break;
                         }
                         yield return null;
@@ -713,7 +979,9 @@ namespace Sealingwax.Prototype
                     frameWatch.Restart();
                     while (accumulator >= Dt && stirSteps < StirDurationSteps)
                     {
-                        AdvanceOneStep(fluid, stage, beads, emit, stirring: true, profilePasses: false);
+                        float toolSpeed = AdvanceOneStep(fluid, stage, beads, emit, stirrerDriver, profilePasses: false);
+                        secSpeed.Record(toolSpeed);
+                        totalSpeed.Record(toolSpeed);
                         accumulator -= Dt;
                         stepsThisFrame++;
                         stirSteps++;
@@ -736,10 +1004,11 @@ namespace Sealingwax.Prototype
 
                     float stirFrac = stirSteps / (float)StirDurationSteps;
                     if (UpdateProgress(
+                        progressTitle,
                         $"[{conditionIndex + 1}/{conditionCount} {label}] 攪拌中 {stirSteps * Dt:F1}/{StirDurationSeconds}s ({stepsThisFrame}step, {frameMs:F1}ms)",
                         baseProgress + sliceProgress * (0.15f + 0.85f * stirFrac)))
                     {
-                        Debug.Log($"[{Tag}] {label}: 攪拌計測中に中断しました。");
+                        Debug.Log($"[{tag}] {label}: 攪拌計測中に中断しました。");
                         yield break;
                     }
                     yield return null;
@@ -747,6 +1016,7 @@ namespace Sealingwax.Prototype
 
                 fluid.ReadThermalSummary(false);
                 result.TotalLoad = totalLoad.Summarize();
+                result.TotalSpeed = totalSpeed.Summarize();
                 result.EndSpoonTemp = beads.SpoonTemperature;
                 result.EndWaxTemp = fluid.Temperature;
                 result.EndSolidPercent = fluid.SolidFraction * 100f;
@@ -758,21 +1028,37 @@ namespace Sealingwax.Prototype
                 density?.Dispose();
                 stage?.Dispose();
                 fluid?.Dispose();
+                if (tray != null) UnityEngine.Object.DestroyImmediate(tray);
+                if (trayMaterial != null) UnityEngine.Object.DestroyImmediate(trayMaterial);
+                if (target != null)
+                {
+                    target.Release();
+                    UnityEngine.Object.DestroyImmediate(target);
+                }
             }
         }
 
-        private static void AdvanceOneStep(
+        private static float AdvanceOneStep(
             WaxFluidSimulation fluid,
             WaxMeltingStage stage,
             WaxBeadMelting beads,
             Func<int, int, int, bool> emit,
-            bool stirring,
+            StirrerDriver stirrerDriver,
             bool profilePasses)
         {
             beads.Step(Dt, fluid.Kind, emit);
             stage.StepBeadDrop(beads, Dt);
             fluid.SetSpoonTemperature(beads.SpoonTemperature);
-            stage.StepStirrer(stirring, StirringSpeed);
+            float toolSpeedMmPerSec;
+            if (stirrerDriver != null)
+            {
+                toolSpeedMmPerSec = stirrerDriver.Step(stage);
+            }
+            else
+            {
+                stage.StepStirrer(false, StirringSpeed);
+                toolSpeedMmPerSec = 0f;
+            }
             fluid.ProfileStepPasses = profilePasses;
             try
             {
@@ -782,6 +1068,7 @@ namespace Sealingwax.Prototype
             {
                 fluid.ProfileStepPasses = false;
             }
+            return toolSpeedMmPerSec;
         }
 
         private static void RunFrameReadbacksAndRender(
@@ -806,6 +1093,7 @@ namespace Sealingwax.Prototype
             WaxMeltingStage stage,
             WaxBeadMelting beads,
             Func<int, int, int, bool> emit,
+            StirrerDriver stirrerDriver,
             Camera camera,
             UniversalRenderPipeline.SingleCameraRequest request,
             RenderTexture target,
@@ -813,13 +1101,13 @@ namespace Sealingwax.Prototype
         {
             // 非分割 1 step（GPU 完了待ち込み）
             watch.Restart();
-            AdvanceOneStep(fluid, stage, beads, emit, stirring: true, profilePasses: false);
+            AdvanceOneStep(fluid, stage, beads, emit, stirrerDriver, profilePasses: false);
             SyncBuffer(fluid.Positions);
             watch.Stop();
             double unsplitMs = watch.Elapsed.TotalMilliseconds;
 
             // パス分割 1 step（#if UNITY_EDITOR フックで各パスを同期計測）
-            AdvanceOneStep(fluid, stage, beads, emit, stirring: true, profilePasses: true);
+            AdvanceOneStep(fluid, stage, beads, emit, stirrerDriver, profilePasses: true);
             WaxFluidSimulation.StepPassTiming timing = fluid.LastStepPassTiming;
 
             // 描画 1 frame（GPU 完了待ち込み）
@@ -833,28 +1121,34 @@ namespace Sealingwax.Prototype
             return new ProbeSample(unsplitMs, timing, renderMs);
         }
 
-        private static void LogFinalSummary(List<ConditionResult> results)
+        private static void LogFinalSummary(string tag, List<ConditionResult> results)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"[{Tag} まとめ] 条件: Fine 0.50mm / 8粒(27,000粒) / Tenacious / Candle(100℃) / 自動攪拌{F(StirringSpeed, "F2")}rad/s / {StirDurationSeconds}s / {ViewportWidth}x{ViewportHeight}(ortho={F(CameraOrthoSize, "F0")}) / 近傍標本=均等抽出{SampleParticleCount}粒");
+            sb.AppendLine($"[{tag} まとめ] 条件: Fine 0.50mm / 8粒(27,000粒) / Tenacious / Candle(100℃) / 各{StirDurationSeconds}s / ortho={F(CameraOrthoSize, "F0")} / 近傍標本=均等抽出{SampleParticleCount}粒");
             for (int i = 0; i < results.Count; i++)
             {
                 ConditionResult r = results[i];
                 LoadSummary l = r.TotalLoad;
+                SpeedSummary sp = r.TotalSpeed;
                 ProbeAccumulator p = r.Probes;
+                string modeDesc = r.Mode == StirMode.Auto
+                    ? $"自動{F(StirringSpeed, "F2")}rad/s"
+                    : $"手動上限{F(WaxFluidDemo.MaxManualStirSpeedMmPerSecond, "F0")}mm/s(0.5s反転往復+円)";
+                string demoDesc = r.IncludeDemoStageProps ? "デモprops+HDR" : "計測環境";
                 sb.AppendLine(
-                    $"[{Tag} まとめ] [{r.Label}] FPS相当={F(l.AvgFps, "F1")}(frameAvg={F(l.FrameAvgMs, "F2")}ms, p95={F(l.FrameP95Ms, "F2")}ms, 最遅1s帯 t={r.SlowestSecond:D2}s:{F(r.SlowestSecondFps, "F1")}fps/p95={F(r.SlowestSecondP95Ms, "F2")}ms) / "
-                    + $"steps/f avg={F(l.StepAvg, "F2")} max={l.StepMax}(cap{MaxStepsPerFrame}={l.CappedCount}/{l.Frames}) / frames={l.Frames}");
+                    $"[{tag} まとめ] [{r.Label}] ({r.ViewportWidth}x{r.ViewportHeight}, {modeDesc}, {demoDesc}) FPS相当={F(l.AvgFps, "F1")}(frameAvg={F(l.FrameAvgMs, "F2")}ms, p95={F(l.FrameP95Ms, "F2")}ms, 最遅1s帯 t={r.SlowestSecond:D2}s:{F(r.SlowestSecondFps, "F1")}fps/p95={F(r.SlowestSecondP95Ms, "F2")}ms) / "
+                    + $"steps/f avg={F(l.StepAvg, "F2")} max={l.StepMax}(cap{MaxStepsPerFrame}={l.CappedCount}/{l.Frames}) / frames={l.Frames} / "
+                    + $"道具実効速度(mm/s): avg={F(sp.AvgMmPerSec, "F1")} max={F(sp.MaxMmPerSec, "F1")}");
                 sb.AppendLine(
-                    $"[{Tag} まとめ] [{r.Label}] 中心粒子比(r<={F(CentreRadiusMm, "F0")}mm): {F(r.StartSpatial.CentrePercent, "F1")}% → {F(r.EndSpatial.CentrePercent, "F1")}% (最大 {F(r.MaxCentrePercent, "F1")}% @t={r.MaxCentreSecond:D2}s) / "
+                    $"[{tag} まとめ] [{r.Label}] 中心粒子比(r<={F(CentreRadiusMm, "F0")}mm): {F(r.StartSpatial.CentrePercent, "F1")}% → {F(r.EndSpatial.CentrePercent, "F1")}% (最大 {F(r.MaxCentrePercent, "F1")}% @t={r.MaxCentreSecond:D2}s) / "
                     + $"近傍数最大(標本{SampleParticleCount},h={F(r.NeighborSupportMm, "F2")}mm): {r.StartSpatial.NeighborMax} → {r.EndSpatial.NeighborMax} (ピーク {r.PeakNeighborMax} @t={r.PeakNeighborSecond:D2}s) / "
                     + $"maxCell: {r.StartSpatial.MaxCellCount} → {r.EndSpatial.MaxCellCount} (ピーク {r.PeakMaxCell} @t={r.PeakMaxCellSecond:D2}s)");
                 sb.AppendLine(
-                    $"[{Tag} まとめ] [{r.Label}] step時間平均(N={p.Count}回, ms): 非分割={F(p.AvgUnsplitMs, "F2")} pass計={F(p.AvgPassSumMs, "F2")} "
+                    $"[{tag} まとめ] [{r.Label}] step時間平均(N={p.Count}回, ms): 非分割={F(p.AvgUnsplitMs, "F2")} pass計={F(p.AvgPassSumMs, "F2")} "
                     + $"(PBF={F(p.AvgDensityMs, "F2")} 粘度={F(p.AvgViscosityMs, "F2")} 温度={F(p.AvgTemperatureMs, "F2")} 混色={F(p.AvgColorMs, "F2")} 他={F(p.AvgOtherMs, "F2")}) 描画={F(p.AvgRenderMs, "F2")} / "
                     + $"終了時状態: スプーン={F(r.EndSpoonTemp, "F1")}℃ 蝋平均={F(r.EndWaxTemp, "F1")}℃ 固化={F(r.EndSolidPercent, "F1")}%");
             }
-            sb.AppendLine($"[{Tag} まとめ] 環境: GPU={SystemInfo.graphicsDeviceName} / API={SystemInfo.graphicsDeviceType} / Unity={Application.unityVersion}");
+            sb.AppendLine($"[{tag} まとめ] 環境: GPU={SystemInfo.graphicsDeviceName} / API={SystemInfo.graphicsDeviceType} / Unity={Application.unityVersion}");
             Debug.Log(sb.ToString().TrimEnd());
         }
 
@@ -870,7 +1164,12 @@ namespace Sealingwax.Prototype
             req.WaitForCompletion();
         }
 
-        private static UniversalRenderPipeline.SingleCameraRequest ConfigureCamera(Camera camera, RenderTexture target)
+        private static UniversalRenderPipeline.SingleCameraRequest ConfigureCamera(
+            Camera camera,
+            RenderTexture target,
+            int width,
+            int height,
+            bool demoMode)
         {
             camera.orthographic = true;
             camera.orthographicSize = CameraOrthoSize;
@@ -878,16 +1177,17 @@ namespace Sealingwax.Prototype
             camera.farClipPlane = 200f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.065f, 0.081f, 0.105f);
-            camera.aspect = ViewportWidth / (float)ViewportHeight;
+            camera.allowHDR = demoMode;
+            camera.aspect = width / (float)height;
             camera.transform.position = new Vector3(58f, 52f, -72f);
             camera.transform.LookAt(new Vector3(0f, 5f, 0f));
             return new UniversalRenderPipeline.SingleCameraRequest { destination = target };
         }
 
-        private static bool UpdateProgress(string info, float progress)
+        private static bool UpdateProgress(string progressTitle, string info, float progress)
         {
             if (Application.isBatchMode) return false;
-            return EditorUtility.DisplayCancelableProgressBar("161 中心集中とカクつき計測", info, Mathf.Clamp01(progress));
+            return EditorUtility.DisplayCancelableProgressBar(progressTitle, info, Mathf.Clamp01(progress));
         }
 
         private static double PercentileSorted(List<double> sorted, double q)
