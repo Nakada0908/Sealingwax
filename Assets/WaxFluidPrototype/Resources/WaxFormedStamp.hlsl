@@ -12,16 +12,27 @@ static const float FormedDiameter = 25.0;
 static const float FormedDepthRange = 2.0;
 static const float FormedPitch = FormedDiameter / 512.0;
 static const float FormedFloor = 0.0;
+static const float FormedFillFade = 0.05; // mm edge fade width for local fill transitions.
 
 float2 FormedLocal(float2 worldXZ)
 {
     return worldXZ - float2(_FormedPlane.x, 0.0);
 }
 
+float FormedRawFill(float2 local)
+{
+    return FormedDepthRange * _FormedLocalFill.SampleLevel(sampler_FormedLocalFill,
+        local / FormedDiameter + 0.5, 0);
+}
+
 float FormedFill(float2 local)
 {
-    return _FormedBlend * FormedDepthRange * _FormedLocalFill.SampleLevel(sampler_FormedLocalFill,
-        local / FormedDiameter + 0.5, 0);
+    return _FormedBlend * FormedRawFill(local);
+}
+
+float FormedFillWeight(float2 local)
+{
+    return smoothstep(0.0, FormedFillFade, FormedRawFill(local));
 }
 
 float FormedTop(float2 local)

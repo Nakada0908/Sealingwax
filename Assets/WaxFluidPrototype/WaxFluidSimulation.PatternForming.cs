@@ -167,17 +167,23 @@ namespace Sealingwax.Prototype
                             int maxX = Mathf.Min(size - 1, Mathf.FloorToInt((local.x + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
                             int minZ = Mathf.Max(0, Mathf.FloorToInt((local.y - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
                             int maxZ = Mathf.Min(size - 1, Mathf.FloorToInt((local.y + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
-                            int covered = 0;
+                            float weightSum = 0f;
                             for (int z = minZ; z <= maxZ; z++)
                             for (int x = minX; x <= maxX; x++)
-                                if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared) covered++;
-                            if (covered > 0)
                             {
-                                float contribution = localFillEfficiency * ParticleVolume / (covered * texelArea);
+                                float distSq = (WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude;
+                                if (distSq < footprintSquared) weightSum += 1f - distSq / footprintSquared;
+                            }
+                            if (weightSum > 0f)
+                            {
+                                float scale = localFillEfficiency * ParticleVolume / (weightSum * texelArea);
                                 for (int z = minZ; z <= maxZ; z++)
                                 for (int x = minX; x <= maxX; x++)
-                                    if ((WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude <= footprintSquared)
-                                        localHeight[z * size + x] += contribution;
+                                {
+                                    float distSq = (WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude;
+                                    if (distSq < footprintSquared)
+                                        localHeight[z * size + x] += scale * (1f - distSq / footprintSquared);
+                                }
                             }
                         }
                     }
