@@ -117,7 +117,6 @@ namespace Sealingwax.Prototype
             SetFluorineSpoon(FluorineSpoon);
             solver.SetFloat("_SpillMinRadialSpeed", SpillMinRadialSpeed);
             solver.SetFloat("_SpillRimHeightMargin", SpillRimHeightMargin);
-            SetSpoonSpillEnabled(SpoonSpillEnabled);
             SetContainerWallEnabled(ContainerWallEnabled);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);

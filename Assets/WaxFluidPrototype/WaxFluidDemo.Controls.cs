@@ -171,11 +171,6 @@ namespace Sealingwax.Prototype
                 showSpoonFilm = !showSpoonFilm;
                 ApplySpoonFilmVisibility();
             }
-            if (DrawButton(spoonSpillEnabled ? "こぼれ ON（切り替え）" : "こぼれ OFF（切り替え）"))
-            {
-                spoonSpillEnabled = !spoonSpillEnabled;
-                fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
-            }
             if (DrawButton(containerWallEnabled ? "容器の壁 ON（切り替え）" : "容器の壁 OFF（切り替え）"))
             {
                 containerWallEnabled = !containerWallEnabled;

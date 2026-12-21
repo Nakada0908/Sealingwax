@@ -95,6 +95,8 @@ namespace Sealingwax.Prototype
                 fluid.Initialize(solver);
                 using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
                 bool previousContainerWall = fluid.ContainerWallEnabled;
+                bool previousSpoonSpill = fluid.SpoonSpillEnabled;
+                bool defaultOff = !previousContainerWall && !previousSpoonSpill;
                 if (!previousContainerWall)
                 {
                     fluid.SetContainerWallEnabled(true);
@@ -104,7 +106,7 @@ namespace Sealingwax.Prototype
                 {
                     if (reportProgress != null && reportProgress("OFF 回帰を検証中", 0.05f)) yield break;
                     bool offPassed = false;
-                    foreach (object frame in CheckOffRegression(fluid, stage, ok => offPassed = ok, onJudgmentLine))
+                    foreach (object frame in CheckOffRegression(fluid, stage, defaultOff, ok => offPassed = ok, onJudgmentLine))
                     {
                         if (reportProgress != null && reportProgress("OFF 回帰を検証中", 0.15f)) yield break;
                         yield return frame;
@@ -152,6 +154,10 @@ namespace Sealingwax.Prototype
                         fluid.SetContainerWallEnabled(previousContainerWall);
                         Debug.Log($"[{Tag}] 容器の壁を元の設定（{previousContainerWall}）に復旧しました。");
                     }
+                    if (fluid.SpoonSpillEnabled != previousSpoonSpill)
+                    {
+                        fluid.SetSpoonSpillEnabled(previousSpoonSpill);
+                    }
                 }
             }
             finally
@@ -162,12 +168,12 @@ namespace Sealingwax.Prototype
         }
 
         private static IEnumerable<object> CheckOffRegression(
-            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done,
+            WaxFluidSimulation fluid, WaxMeltingStage stage, bool defaultOff, Action<bool> done,
             Action<string> onJudgmentLine = null)
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
-            bool defaultOff = !fluid.SpoonSpillEnabled;
+            fluid.SetContainerWallEnabled(true);
             fluid.SetSpoonSpillEnabled(false);
             stage.ResetTools();
             float spoonTemp = fluid.TemperatureLimit;
@@ -241,7 +247,7 @@ namespace Sealingwax.Prototype
 
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
-            fluid.SetSpoonSpillEnabled(true);
+            fluid.SetContainerWallEnabled(true);
             stage.ResetTools();
             fluid.SetSpoonTemperature(fluid.TemperatureLimit);
             for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
@@ -343,7 +349,7 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
-            fluid.SetSpoonSpillEnabled(true);
+            fluid.SetContainerWallEnabled(true);
             stage.ResetTools();
 
             var batch = new WaxBeadMelting(fluid.PortionsPerBead);
@@ -465,7 +471,8 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
-            fluid.SetSpoonSpillEnabled(spillEnabled);
+            fluid.SetContainerWallEnabled(true);
+            if (!spillEnabled) fluid.SetSpoonSpillEnabled(false);
             stage.ResetTools();
             fluid.SetSpoonTemperature(fluid.TemperatureLimit);
             float limit = WaxFluidSimulation.SpoonRadius - fluid.CollisionRadius;
@@ -480,7 +487,7 @@ namespace Sealingwax.Prototype
         {
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.Runny);
-            fluid.SetSpoonSpillEnabled(true);
+            fluid.SetContainerWallEnabled(true);
             stage.ResetTools();
             fluid.SetSpoonTemperature(fluid.TemperatureLimit);
             AppendLocalParticle(fluid, localPos);

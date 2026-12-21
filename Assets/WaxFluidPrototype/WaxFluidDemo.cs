@@ -96,7 +96,6 @@ namespace Sealingwax.Prototype
         [SerializeField] private bool useFluorineSpoon;
         [SerializeField] private bool spoonWallAdhesionEnabled = false;
         [SerializeField] private bool showSpoonFilm = false;
-        [SerializeField] private bool spoonSpillEnabled = false;
         [SerializeField] private bool containerWallEnabled = false;
         [SerializeField] private bool pourScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
         [Header("11 表面の見た目")]
@@ -224,7 +223,6 @@ namespace Sealingwax.Prototype
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);
                 fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
-                fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
                 fluid.SetContainerWallEnabled(containerWallEnabled);
                 fluid.SetPourScanEnabled(pourScanEnabled);
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
