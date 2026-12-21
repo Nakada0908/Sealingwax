@@ -88,6 +88,7 @@ namespace Sealingwax.Prototype
         private float thinSheetThickness = WaxThinSheetPlacement.DefaultThickness;
         [SerializeField, Range(WaxThinSheetPlacement.MinHeatingSeconds, WaxThinSheetPlacement.MaxHeatingSeconds)]
         private float embossHeatingSeconds = WaxThinSheetPlacement.DefaultHeatingSeconds;
+        [SerializeField] private WaxSheetSize sheetSize = WaxSheetSize.Medium;
         [Header("10-1 炉")]
         [SerializeField] private bool electricFurnaceUnlocked = true;
         [SerializeField] private WaxFurnace furnace = WaxFurnace.Candle;
@@ -116,6 +117,7 @@ namespace Sealingwax.Prototype
         private WaxSpoonFilm spoonFilm;
         private bool spoonFilmCreatedForBatch;
         private int spoonFilmSeed = Environment.TickCount;
+        private int thinSheetSeed = Environment.TickCount;
         private WaxGlitterKind addedGlitterKind;
         private Func<int, int, int, bool> emitMeltedParticles;
         private bool meltingMode;

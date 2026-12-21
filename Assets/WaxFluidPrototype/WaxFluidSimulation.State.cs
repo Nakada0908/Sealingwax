@@ -289,20 +289,27 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        internal float ReadPouredMidpointX()
+        internal Vector2 ReadPouredCenterXZ()
         {
-            // One readback on placement to align the split with the actual pool, including an offset pour.
+            if (Count <= 0) return Vector2.zero;
+            // One readback on placement to align the sheet with the actual pool, including an offset pour.
             var positions = new Vector4[Count];
             Positions.GetData(positions, 0, 0, Count);
-            float minimum = positions[0].x;
-            float maximum = minimum;
+            float minX = positions[0].x;
+            float maxX = minX;
+            float minZ = positions[0].z;
+            float maxZ = minZ;
             foreach (Vector4 position in positions)
             {
-                minimum = Mathf.Min(minimum, position.x);
-                maximum = Mathf.Max(maximum, position.x);
+                minX = Mathf.Min(minX, position.x);
+                maxX = Mathf.Max(maxX, position.x);
+                minZ = Mathf.Min(minZ, position.z);
+                maxZ = Mathf.Max(maxZ, position.z);
             }
-            return (minimum + maximum) * 0.5f;
+            return new Vector2((minX + maxX) * 0.5f, (minZ + maxZ) * 0.5f);
         }
+
+        internal float ReadPouredMidpointX() => ReadPouredCenterXZ().x;
 
         private void ResetPourCount()
         {

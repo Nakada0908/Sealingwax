@@ -60,6 +60,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float _PenRimWidth; // mm inside the footprint edge.
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables unless z > 0.5), full-top mode flag (>0.5), bonded/pressed flag.
         float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
+        float4 _ThinSheetContour; // Center XZ (mm), nominal radius (mm; <=0 uses legacy mode), normalized seed.
+        float4 _ThinSheetStyle;   // Coverage scale, grade thinness (0=Normal, 1=Thin), unused, unused.
+        float4 _ThinSheetMarbleA; // Optional multi-color marble slot 0 (linear RGB, fraction; <=0 disables).
+        float4 _ThinSheetMarbleB; // Optional multi-color marble slot 1 (linear RGB, fraction).
+        float4 _ThinSheetMarbleC; // Optional multi-color marble slot 2 (linear RGB, fraction).
         float _DebugDisplayMode; // 0=normal, 1=hit mask, 2=hit depth, 3=geometry normal, 4=lighting normal.
         float4 _DebugLightDir; // xyz=normalized override light direction, w>0.5 enables override.
 
@@ -334,6 +339,120 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 min(farLimit, min(leave.x, min(leave.y, leave.z))));
         }
 
+        float SheetHash21(float2 p)
+        {
+            p = frac(p * float2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return frac(p.x * p.y);
+        }
+
+        float SheetValueNoise(float2 p)
+        {
+            float2 i = floor(p);
+            float2 f = frac(p);
+            float2 u = f * f * (3.0 - 2.0 * f);
+            float a = SheetHash21(i);
+            float b = SheetHash21(i + float2(1.0, 0.0));
+            float c = SheetHash21(i + float2(0.0, 1.0));
+            float d = SheetHash21(i + float2(1.0, 1.0));
+            return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y) * 2.0 - 1.0;
+        }
+
+        float SheetFbm(float2 p)
+        {
+            const float2x2 rot = float2x2(0.8, 0.6, -0.6, 0.8);
+            float value = 0.0;
+            float amp = 0.55;
+            value += amp * SheetValueNoise(p);
+            p = mul(rot, p * 2.03) + float2(13.7, 9.2);
+            amp *= 0.5;
+            value += amp * SheetValueNoise(p);
+            p = mul(rot, p * 2.07) + float2(5.1, 23.4);
+            amp *= 0.5;
+            value += amp * SheetValueNoise(p);
+            return value;
+        }
+
+        float EvaluateOrganicSheetMask(float2 worldXZ, float splitX, bool fullCircle, float4 contour,
+            float thinness, out float mottle)
+        {
+            float2 local = worldXZ - contour.xy;
+            float radius = contour.z;
+            float seed = contour.w;
+
+            // Slight seed-driven ovality and rotation so each peeled film reads as hand-formed.
+            float aspect = 1.0 + (frac(seed * 0.3719) - 0.5) * 0.14;
+            float rotAngle = frac(seed * 0.6180339) * 6.2831853;
+            float sr = sin(rotAngle);
+            float cr = cos(rotAngle);
+            float2 ovalLocal = float2(cr * local.x + sr * local.y, (-sr * local.x + cr * local.y) * aspect);
+
+            float dist = length(ovalLocal);
+            float2 dir = ovalLocal / max(dist, 1e-4);
+            // Chebyshev trig expansion for 2nd/3rd/4th angular lobes without an atan2 seam.
+            float c1 = dir.x;
+            float s1 = dir.y;
+            float c2 = c1 * c1 - s1 * s1;
+            float s2 = 2.0 * c1 * s1;
+            float c3 = c2 * c1 - s2 * s1;
+            float s3 = s2 * c1 + c2 * s1;
+            float c4 = c2 * c2 - s2 * s2;
+            float s4 = 2.0 * c2 * s2;
+            float angWobble = (0.045 * (c2 * cos(seed * 1.7) + s2 * sin(seed * 1.7))
+                + 0.035 * (c3 * cos(seed * 2.9) + s3 * sin(seed * 2.9))
+                + 0.020 * (c4 * cos(seed * 4.3) + s4 * sin(seed * 4.3)))
+                * smoothstep(0.0, 0.25 * radius, dist);
+
+            float2 seedOffset = float2(seed * 1.13, seed * 0.71);
+            float nMed = SheetFbm(local * 0.22 + seedOffset);
+            float nFine = SheetFbm(local * 0.65 + seedOffset * 1.9 + float2(7.3, 19.1));
+
+            float wobble = clamp(angWobble + 0.10 * nMed + 0.045 * nFine, -0.28, 0.28);
+            float effRadius = radius * (1.0 + wobble);
+            float distInside = effRadius - dist;
+
+            float feather = lerp(max(2.2, 0.22 * radius), max(2.8, 0.28 * radius), thinness);
+            float radialT = saturate((distInside + 0.35 * feather * nFine + 0.25 * feather) / (1.25 * feather));
+            float radialMask = radialT * radialT * (3.0 - 2.0 * radialT);
+
+            float shapeMask = radialMask;
+            if (!fullCircle)
+            {
+                float fromSplit = worldXZ.x - splitX;
+                float splitWarp = 0.85 * sin(0.32 * local.y + seed * 4.1) + 1.15 * nMed + 0.45 * nFine;
+                float splitFeather = lerp(2.2, 2.8, thinness);
+                float halfT = saturate((fromSplit + splitWarp + 0.25 * splitFeather) / (1.25 * splitFeather));
+                float halfMask = halfT * halfT * (3.0 - 2.0 * halfT);
+                shapeMask *= halfMask;
+            }
+
+            mottle = saturate(1.0 + lerp(0.10, 0.22, thinness) * (0.65 * nMed + 0.35 * nFine));
+            return shapeMask;
+        }
+
+        float3 EvaluateSheetColor(float2 worldXZ, float4 contour)
+        {
+            if (_ThinSheetMarbleA.a <= 0.0) return _ThinSheetColor.rgb;
+            float2 uv = (worldXZ - contour.xy) / max(contour.z, 1.0);
+            float seed = contour.w;
+            float warpX = 0.38 * SheetFbm(uv * 2.1 + float2(seed * 0.9, seed * 1.4));
+            float warpY = 0.38 * SheetFbm(uv * 2.3 + float2(seed * 1.7 + 11.3, seed * 0.5 + 4.7));
+            float field = 0.5 + 0.5 * sin(3.6 * (uv.x + warpX) + 1.8 * (uv.y + warpY) + seed * 3.1);
+            float t = saturate(field + 0.16 * SheetFbm(uv * 3.4 - float2(seed * 0.6, seed * 1.2)));
+
+            const float halfWidth = 0.08;
+            float b0 = _ThinSheetMarbleA.a;
+            float3 col = lerp(_ThinSheetMarbleA.rgb, _ThinSheetMarbleB.rgb,
+                smoothstep(b0 - halfWidth, b0 + halfWidth, t));
+            if (_ThinSheetMarbleC.a > 0.0)
+            {
+                float b1 = b0 + _ThinSheetMarbleB.a;
+                col = lerp(col, _ThinSheetMarbleC.rgb,
+                    smoothstep(b1 - halfWidth, b1 + halfWidth, t));
+            }
+            return col;
+        }
+
         half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth, bool allowDebug)
         {
             float4 grid = _WaxGrid[0];
@@ -560,12 +679,51 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     }
                 }
             }
+            float3 worldHit = grid.xyz + hit * grid.w;
             float sheetDepth = 0.0;
             float sheetAlpha = 0.0;
+            float3 sheetNormal = shadingNormal;
+            bool organicSheet = _ThinSheetContour.z > 0.0;
             bool fullTopSheet = _ThinSheet.z > 0.5;
             bool cap = false;
             [branch]
-            if (fullTopSheet)
+            if (organicSheet)
+            {
+                float baseCoverage = _ThinSheetColor.a * _ThinSheetStyle.x;
+                if (baseCoverage > 0.0 && (fullTopSheet || _ThinSheet.y > 0.0) && normal.y > 0.18)
+                {
+                    float topMask = smoothstep(0.18, 0.55, normal.y);
+                    float thinness = saturate(_ThinSheetStyle.y);
+                    float mottle;
+                    float shapeMask = EvaluateOrganicSheetMask(worldHit.xz, _ThinSheet.x, fullTopSheet,
+                        _ThinSheetContour, thinness, mottle);
+                    if (shapeMask > 0.0)
+                    {
+                        sheetAlpha = saturate(baseCoverage * topMask * shapeMask * mottle);
+                        if (_ThinSheet.y > 0.0)
+                        {
+                            float localThickness = _ThinSheet.y * topMask * shapeMask * mottle;
+                            sheetDepth = min(2.0 * localThickness,
+                                localThickness * normal.y / max(0.01, dot(normal, view)));
+                            if (localThickness > 0.002)
+                            {
+                                const float eps = 0.45;
+                                float dummyMottle;
+                                float mx = EvaluateOrganicSheetMask(worldHit.xz + float2(eps, 0.0),
+                                    _ThinSheet.x, fullTopSheet, _ThinSheetContour, thinness, dummyMottle);
+                                float mz = EvaluateOrganicSheetMask(worldHit.xz + float2(0.0, eps),
+                                    _ThinSheet.x, fullTopSheet, _ThinSheetContour, thinness, dummyMottle);
+                                float slopeScale = _ThinSheet.y * topMask * 2.2;
+                                float3 edgeTilt = float3((shapeMask - mx) * slopeScale, 0.0,
+                                    (shapeMask - mz) * slopeScale);
+                                sheetNormal = normalize(shadingNormal + edgeTilt);
+                            }
+                        }
+                        cap = true;
+                    }
+                }
+            }
+            else if (fullTopSheet)
             {
                 if (_ThinSheetColor.a > 0.0 && normal.y > 0.18)
                 {
@@ -591,8 +749,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 if (cap) sheetDepth = capDepth;
                 else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
             }
-            float3 worldHit = grid.xyz + hit * grid.w;
-            float3 lightingNormal = sheetDepth > 0.0 ? shadingNormal : WaxLightingNormal(worldHit, shadingNormal, grid.w);
+            float3 baseLightingNormal = WaxLightingNormal(worldHit, shadingNormal, grid.w);
+            float3 lightingNormal = organicSheet
+                ? normalize(lerp(baseLightingNormal, sheetNormal, sheetAlpha))
+                : (sheetDepth > 0.0 ? shadingNormal : baseLightingNormal);
 
             // Match the existing composite's raking light and studio reflections.
             const float3 defaultLight = normalize(float3(-0.84, 0.44, -0.31));
@@ -603,9 +763,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float streak = pow(saturate(dot(reflected, light)), 12.0);
             float softReflection = pow(saturate(dot(reflected, fill)), 5.0);
             [branch]
-            if (_MatteRim.x > 0.0 && sheetDepth <= 0.0 && normal.y > 0.0)
+            if (_MatteRim.x > 0.0 && (organicSheet ? sheetAlpha < 0.99 : sheetDepth <= 0.0) && normal.y > 0.0)
             {
                 float matte = MatteWeight(hit.xz, size.xz, worldHit, grid.w) * smoothstep(0.0, 0.35, normal.y);
+                if (organicSheet) matte *= 1.0 - sheetAlpha;
                 streak *= 1.0 - 0.78 * matte;
                 softReflection *= 1.0 - 0.28 * matte;
             }
@@ -644,7 +805,16 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 emphasizedColor = saturate(composition.xyz + colorDelta * (1.0 + _ColorEmphasisStrength * emphasisRamp));
             float3 color = lerp(rawColor, emphasizedColor, _ColorCutoff * colorContrast);
 
-            if (fullTopSheet)
+            if (organicSheet)
+            {
+                if (sheetAlpha > 0.0)
+                {
+                    float3 sheetColor = EvaluateSheetColor(worldHit.xz, _ThinSheetContour);
+                    color = lerp(color, sheetColor, sheetAlpha);
+                    reflection *= lerp(1.0, lerp(0.80, 1.06, _ThinSheet.w), sheetAlpha);
+                }
+            }
+            else if (fullTopSheet)
             {
                 if (sheetAlpha > 0.0)
                 {
@@ -687,7 +857,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
             float3 glitter = 0.0;
             [branch]
-            if (_GlitterBrightness > 0.0 && (fullTopSheet ? sheetAlpha < 0.99 : sheetDepth <= 0.0))
+            if (_GlitterBrightness > 0.0 && ((organicSheet || fullTopSheet) ? sheetAlpha < 0.99 : sheetDepth <= 0.0))
             {
                 GlitterLighting lighting;
                 lighting.view = view;
@@ -700,7 +870,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     : lerp(violet, float3(1.0, 0.28, 0.42), 2.0 * hue - 1.0);
                 lighting.pixelRadius = max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
                 glitter = GlitterReflection(grid, size, hit, colorPosition, (interval.y - upper) * grid.w, lighting);
-                if (fullTopSheet && sheetAlpha > 0.0) glitter *= 1.0 - sheetAlpha;
+                if ((organicSheet || fullTopSheet) && sheetAlpha > 0.0) glitter *= 1.0 - sheetAlpha;
             }
 
             [branch]

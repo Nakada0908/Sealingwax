@@ -382,6 +382,19 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
         }
 
+        private void DrawSheetSizeControls(bool editable)
+        {
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && editable;
+            DrawLabel("シートサイズ（大 28mm／中 22mm／小 16mm）");
+            GUILayout.BeginHorizontal();
+            if (DrawButton(sheetSize == WaxSheetSize.Large ? "大（選択中）" : "大")) SetSheetSize(WaxSheetSize.Large);
+            if (DrawButton(sheetSize == WaxSheetSize.Medium ? "中（選択中）" : "中")) SetSheetSize(WaxSheetSize.Medium);
+            if (DrawButton(sheetSize == WaxSheetSize.Small ? "小（選択中）" : "小")) SetSheetSize(WaxSheetSize.Small);
+            GUILayout.EndHorizontal();
+            GUI.enabled = previousEnabled;
+        }
+
         private void DrawPoolFilmControls()
         {
             if (meltingMode) return;
@@ -392,6 +405,7 @@ namespace Sealingwax.Prototype
             bool enabled = GUI.enabled;
             if (placed == null)
             {
+                DrawSheetSizeControls(CanPlacePoolFilm);
                 GUI.enabled = enabled && CanPlacePoolFilm;
                 string label = densityRenderer.HasUnderlaySheet
                     ? "膜を池に載せる（下敷き配置中は不可）"
@@ -402,7 +416,8 @@ namespace Sealingwax.Prototype
             else if (!placed.Consumed)
             {
                 string gradeLabel = placed.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い";
-                DrawLabel($"池の上の膜：{gradeLabel}（押印で上面に反映／押印前なら戻せます）", wrappedLabelStyle);
+                DrawLabel($"池の上の膜：{gradeLabel}・{WaxSheetSizes.Label(placed.Size)}（押印で上面に反映／押印前なら戻せます）", wrappedLabelStyle);
+                DrawSheetSizeControls(CanReturnPoolFilm);
                 GUI.enabled = enabled && CanReturnPoolFilm;
                 if (DrawButton("膜を戻す")) ReturnPoolFilm();
                 GUI.enabled = enabled;
@@ -410,7 +425,7 @@ namespace Sealingwax.Prototype
             else
             {
                 string gradeLabel = placed.Grade == WaxSpoonFilmGrade.Normal ? "普通" : "薄い";
-                DrawLabel($"池の上の膜：押印済み（{gradeLabel}）");
+                DrawLabel($"池の上の膜：押印済み（{gradeLabel}・{WaxSheetSizes.Label(placed.Size)}）");
             }
         }
 
@@ -453,6 +468,10 @@ namespace Sealingwax.Prototype
                     static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
                 GUI.enabled = enabled && thinSheetStock.CanMake(thinSheetBeads);
                 if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads);
+            }
+            DrawSheetSizeControls(pressBeganAt < 0f && (!densityRenderer.HasPoolFilm || !densityRenderer.PoolFilmSheet.Consumed));
+            if (thinSheetKitUnlocked)
+            {
                 GUI.enabled = enabled && CanPlaceThinSheet;
                 if (DrawButton("下地の右半分にペラペラを載せる")) PlaceThinSheet();
             }
