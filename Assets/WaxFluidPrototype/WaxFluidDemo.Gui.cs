@@ -194,6 +194,7 @@ namespace Sealingwax.Prototype
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
                 DrawLabel(FpsText, statusStyle);
                 DrawMeasurementSummary();
+                GUILayout.Label(SheetPlacementStatusText, statusStyle);
                 measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
                 DrawThermalStatus(wrappedLabelStyle);
                 GUILayout.Space(8f);

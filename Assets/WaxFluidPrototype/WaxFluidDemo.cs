@@ -89,6 +89,7 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(WaxThinSheetPlacement.MinHeatingSeconds, WaxThinSheetPlacement.MaxHeatingSeconds)]
         private float embossHeatingSeconds = WaxThinSheetPlacement.DefaultHeatingSeconds;
         [SerializeField] private WaxSheetSize sheetSize = WaxSheetSize.Medium;
+        [SerializeField] private WaxSheetPlacementMode sheetPlacementMode = WaxSheetPlacementMode.RightHalf;
         [Header("10-1 炉")]
         [SerializeField] private bool electricFurnaceUnlocked = true;
         [SerializeField] private WaxFurnace furnace = WaxFurnace.Candle;
