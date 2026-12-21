@@ -150,6 +150,39 @@ namespace Sealingwax.Prototype
             solver.SetInt("_DebugHotParticleCount", temperature > TemperatureLimit ? Count : 0);
         }
 
+        internal void InstantEmbossMeltForDebug(float splitX, WaxSheetPlacementMode placementMode)
+        {
+            if (Count == 0) return;
+            fixedPoolSurface = null;
+            InvalidateFormedStamp("エンボス即時加熱（デバッグ）");
+            if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
+            SetEmbossHeating(false);
+            ReadThermalState(measureHeadContact: false);
+            Vector4[] positions = null;
+            if (placementMode != WaxSheetPlacementMode.Full)
+            {
+                positions = new Vector4[Count];
+                Positions.GetData(positions, 0, 0, Count);
+            }
+            float meltTemperature = Mathf.Clamp(
+                Mathf.Max(TemperatureLimit, RemeltingTemperature + 10f),
+                RemeltingTemperature + 1f,
+                WaxThermalModel.MaximumTemperatureLimit);
+            for (int i = 0; i < Count; i++)
+            {
+                bool inZone = placementMode == WaxSheetPlacementMode.Full
+                    || (placementMode == WaxSheetPlacementMode.LeftHalf
+                        ? positions[i].x <= splitX
+                        : positions[i].x >= splitX);
+                if (!inZone) continue;
+                thermalReadback[i].x = Mathf.Max(thermalReadback[i].x, meltTemperature);
+                UpdateParticlePhase(i);
+            }
+            ThermalState.SetData(thermalReadback, 0, 0, Count);
+            solver.SetInt("_DebugHotParticleCount", meltTemperature > TemperatureLimit ? Count : 0);
+            SummarizeThermalState(Count);
+        }
+
         private void RefreshParticlePhases(float? temperature = null)
         {
             fixedPoolSurface = null;

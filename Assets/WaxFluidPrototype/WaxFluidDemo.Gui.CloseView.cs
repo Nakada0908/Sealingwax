@@ -35,6 +35,7 @@ namespace Sealingwax.Prototype
                 static v => $"蝋の平均温度（仮）{v.temperature:F1}℃／固化 {v.solid:P1}／平均粘度（仮）{v.viscosity:F3}"));
             if (!meltingMode)
             {
+                DrawLabel(SheetPlacementStatusText, statusStyle);
                 DrawThinSheetControls();
                 DrawStampWorkControls();
                 DrawSurfaceCoatingControls();

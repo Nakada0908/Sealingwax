@@ -718,7 +718,8 @@ namespace Sealingwax.Prototype
             solver.SetInt("_ReheatSide", ReheatSide);
         }
 
-        internal void SetEmbossHeating(bool active, float splitX = 0f)
+        internal void SetEmbossHeating(bool active, float splitX = 0f,
+            WaxSheetPlacementMode placementMode = WaxSheetPlacementMode.RightHalf)
         {
             if (active)
             {
@@ -726,7 +727,8 @@ namespace Sealingwax.Prototype
                 InvalidateFormedStamp("エンボス加熱");
                 if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
             }
-            solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, 0f, 0f));
+            float zoneCode = active ? WaxSheetPlacementModes.EmbossZoneCode(placementMode) : 0f;
+            solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, splitX, zoneCode, 0f));
         }
 
         internal static Vector2 ComputePourScanOffset(float tiltDegrees, float pourElapsedSeconds,

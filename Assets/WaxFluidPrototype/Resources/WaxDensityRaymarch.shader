@@ -61,7 +61,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _ThinSheet; // Left edge X, thickness in mm (zero disables unless z > 0.5), full-top mode flag (>0.5), bonded/pressed flag.
         float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
         float4 _ThinSheetContour; // Center XZ (mm), nominal radius (mm; <=0 uses legacy mode), normalized seed.
-        float4 _ThinSheetStyle;   // Coverage scale, grade thinness (0=Normal, 1=Thin), unused, unused.
+        float4 _ThinSheetStyle;   // Coverage scale, grade thinness (0=Normal, 1=Thin), half sign (<-0.5=left half, else right half), unused.
         float4 _ThinSheetMarbleA; // Optional multi-color marble slot 0 (linear RGB, fraction; <=0 disables).
         float4 _ThinSheetMarbleB; // Optional multi-color marble slot 1 (linear RGB, fraction).
         float4 _ThinSheetMarbleC; // Optional multi-color marble slot 2 (linear RGB, fraction).
@@ -373,7 +373,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return value;
         }
 
-        float EvaluateOrganicSheetMask(float2 worldXZ, float splitX, bool fullCircle, float4 contour,
+        float EvaluateOrganicSheetMask(float2 worldXZ, float splitX, bool fullCircle, float halfSign, float4 contour,
             float thinness, out float mottle)
         {
             float2 local = worldXZ - contour.xy;
@@ -418,7 +418,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float shapeMask = radialMask;
             if (!fullCircle)
             {
-                float fromSplit = worldXZ.x - splitX;
+                float fromSplit = (worldXZ.x - splitX) * halfSign;
                 float splitWarp = 0.85 * sin(0.32 * local.y + seed * 4.1) + 1.15 * nMed + 0.45 * nFine;
                 float splitFeather = lerp(2.2, 2.8, thinness);
                 float halfT = saturate((fromSplit + splitWarp + 0.25 * splitFeather) / (1.25 * splitFeather));
@@ -685,6 +685,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float3 sheetNormal = shadingNormal;
             bool organicSheet = _ThinSheetContour.z > 0.0;
             bool fullTopSheet = _ThinSheet.z > 0.5;
+            float sheetHalfSign = _ThinSheetStyle.z < -0.5 ? -1.0 : 1.0;
             bool cap = false;
             [branch]
             if (organicSheet)
@@ -696,7 +697,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float thinness = saturate(_ThinSheetStyle.y);
                     float mottle;
                     float shapeMask = EvaluateOrganicSheetMask(worldHit.xz, _ThinSheet.x, fullTopSheet,
-                        _ThinSheetContour, thinness, mottle);
+                        sheetHalfSign, _ThinSheetContour, thinness, mottle);
                     if (shapeMask > 0.0)
                     {
                         sheetAlpha = saturate(baseCoverage * topMask * shapeMask * mottle);
@@ -710,9 +711,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                                 const float eps = 0.45;
                                 float dummyMottle;
                                 float mx = EvaluateOrganicSheetMask(worldHit.xz + float2(eps, 0.0),
-                                    _ThinSheet.x, fullTopSheet, _ThinSheetContour, thinness, dummyMottle);
+                                    _ThinSheet.x, fullTopSheet, sheetHalfSign, _ThinSheetContour, thinness, dummyMottle);
                                 float mz = EvaluateOrganicSheetMask(worldHit.xz + float2(0.0, eps),
-                                    _ThinSheet.x, fullTopSheet, _ThinSheetContour, thinness, dummyMottle);
+                                    _ThinSheet.x, fullTopSheet, sheetHalfSign, _ThinSheetContour, thinness, dummyMottle);
                                 float slopeScale = _ThinSheet.y * topMask * 2.2;
                                 float3 edgeTilt = float3((shapeMask - mx) * slopeScale, 0.0,
                                     (shapeMask - mz) * slopeScale);
@@ -744,10 +745,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 // against the same plane, with no extra density taps or base-particle recoloring.
                 float thickness = _ThinSheet.y * smoothstep(0.18, 0.55, normal.y);
                 float capDepth = min(2.0 * thickness, thickness * normal.y / max(0.01, dot(normal, view)));
-                float fromEdge = grid.x + hit.x * grid.w - _ThinSheet.x;
-                cap = fromEdge + capDepth * view.x >= 0.0;
+                float fromEdge = (grid.x + hit.x * grid.w - _ThinSheet.x) * sheetHalfSign;
+                float viewAlongSplit = view.x * sheetHalfSign;
+                cap = fromEdge + capDepth * viewAlongSplit >= 0.0;
                 if (cap) sheetDepth = capDepth;
-                else if (fromEdge > 0.0) sheetDepth = -fromEdge / view.x;
+                else if (fromEdge > 0.0) sheetDepth = -fromEdge / viewAlongSplit;
             }
             float3 baseLightingNormal = WaxLightingNormal(worldHit, shadingNormal, grid.w);
             float3 lightingNormal = organicSheet

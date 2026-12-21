@@ -76,6 +76,14 @@ namespace Sealingwax.Prototype
             return new WaxSpoonFilm(colors, marbleSeed, grade, createdAtUtc,
                 spoonTemperatureAtFirstPour.Value, delay, fluorineSpoon);
         }
+
+        internal static WaxSpoonFilm CreateForDebug(int paletteIndex, int marbleSeed, DateTime createdAtUtc,
+            WaxSpoonFilmGrade grade = WaxSpoonFilmGrade.Normal)
+        {
+            int index = WaxParticleColor.ClampPaletteIndex(paletteIndex);
+            var colors = new[] { new WaxSpoonFilmColor(WaxParticleColor.PaletteUnits(index), 1f) };
+            return new WaxSpoonFilm(colors, marbleSeed, grade, createdAtUtc, 0f, 0f, fluorineSpoon: true);
+        }
     }
 
     internal sealed class WaxSpoonFilmStock
