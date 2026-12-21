@@ -681,6 +681,7 @@ namespace Sealingwax.Prototype
         internal void SetContainerWallEnabled(bool enabled)
         {
             ContainerWallEnabled = enabled;
+            SpoonSpillEnabled = enabled;
             solver.SetInt(ShaderId.ContainerWallEnabled, enabled ? 1 : 0);
             UpdateSpillEnabledUniform();
         }
