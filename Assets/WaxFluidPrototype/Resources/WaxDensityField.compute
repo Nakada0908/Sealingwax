@@ -33,10 +33,10 @@ RWStructuredBuffer<float4> _FormingBalanceOutput;
 StructuredBuffer<float4> _FormingBalance;
 static const uint FormingColumnOffset = 3u; // Grid, volume balance, connection/shift diagnostics; matches the leading 3 elements of formingBalance in WaxDensityFieldRenderer.PatternForming.cs.
 static const float FormingShoulderRadius = 18.5; // Widened from 16.0 to restore the redistribution capacity lost when item 63 moved the support outward/narrower (09-11 residual was −17.37 mm³ with the allocation saturated at the 0.5 mm cap); sized from the redistribution weight integral (∫w dA 162.93 → 307.44 mm², predicted deliverable ≈ 79 mm³ vs max historical demand ≈ 63.4 mm³); FindBounds derives its range from this constant.
-static const float FormingShoulderLimit = 0.5; // mm per column
-static const float FormingConnectionStart = 12.2; // Connection roll sits across the 12.5 mm head edge so the crushed land stays flat to 12.5 mm.
-static const float FormingConnectionWidth = 0.9; // Connection band: 12.2 → 13.1 mm across the head edge (connectionW = 0 for r <= 12.2, rolls to 1 at 13.1).
-static const float FormingRedistributionStart = 12.6; // Redistribution support [12.6, FormingShoulderRadius]; weight is zero inside this radius.
+static const float FormingShoulderLimit = 0.5; // mm per column for redistribution.
+static const float FormingConnectionLimit = 1.5; // mm upward connection cap so steep rims do not leave a cliff at the head edge.
+static const float FormingConnectionWidth = 1.8; // Connection band width starting just outside the forming disk.
+static const float FormingRedistributionStart = 13.0; // Redistribution support [13.0, FormingShoulderRadius]; weight is zero inside this radius.
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -1473,6 +1473,19 @@ float FormingColumnTop(uint2 column, uint height, float4 grid, out int topVoxelY
     return FormedFloor;
 }
 
+float FormingConnectionBlend(float radius, float voxel)
+{
+    float start = _FormedPlane.w + 0.5 * voxel;
+    float u = saturate((radius - start) / FormingConnectionWidth);
+    return u * u * (3.0 - 2.0 * u);
+}
+
+float FormingEdgeFillWeight(float2 local, float radius)
+{
+    float2 edgeLocal = local * ((_FormedPlane.w - 0.5 * FormedPitch) / max(1e-5, radius));
+    return FormedFillWeight(edgeLocal);
+}
+
 [numthreads(8, 8, 1)]
 void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
 {
@@ -1500,7 +1513,8 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             {
                 float2 sub = (float2(x, z) + 0.5) / Samples - 0.5;
                 float2 tap = local + sub * grid.w;
-                target += FormedFill(tap) > 0.0 ? max(FormedFloor, FormedTop(tap)) : top;
+                float w = FormedFillWeight(tap);
+                target += w > 0.0 ? lerp(top, max(FormedFloor, FormedTop(tap)), w) : top;
             }
             entry.x = target / (Samples * Samples) - top;
         }
@@ -1527,17 +1541,17 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             {
                 float plane = _FormedPlane.y + _FormedPlane.z * local.x;
                 // Connection demand: roll from the formed plane P to the natural top H
-                // across the connection band [FormingConnectionStart, +FormingConnectionWidth]
-                // at the head edge (keeping the land flat out to 12.5 mm), with zero slope at both ends.
-                float connectionU = saturate((radius - FormingConnectionStart) / FormingConnectionWidth);
-                float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
+                // across the connection band just outside the head edge so voxels
+                // bordering _FormedPlane.w stay flush with P, weighted by edge fill.
+                float connectionW = FormingConnectionBlend(radius, grid.w);
+                float edgeFill = FormingEdgeFillWeight(local, radius);
                 // Redistribution weight: a separate, wider band further out, zero at
                 // both ends, so volume work never lifts the connection band.
                 float redistributionU = saturate((radius - FormingRedistributionStart)
                     / (FormingShoulderRadius - FormingRedistributionStart));
                 float endWeight = redistributionU * (1.0 - redistributionU);
-                entry.yzw = float3((1.0 - connectionW) * (plane - top),
-                    min(FormingShoulderLimit, top - FormedFloor), 16.0 * endWeight * endWeight);
+                entry.yzw = float3(edgeFill * (1.0 - connectionW) * (plane - top),
+                    max(0.0, top - FormedFloor), 16.0 * endWeight * endWeight);
             }
         }
     }
@@ -1560,9 +1574,10 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
         totals.x += entry.x;
         if (entry.z > 0.0)
         {
-            float connection = clamp(entry.y, -entry.z, FormingShoulderLimit);
-            totals.yzw += float3(connection, (FormingShoulderLimit - connection) * entry.w,
-                (entry.z + connection) * entry.w);
+            float connection = clamp(entry.y, -entry.z, FormingConnectionLimit);
+            float upAvail = max(0.0, FormingShoulderLimit - max(0.0, connection));
+            float downAvail = max(0.0, min(FormingShoulderLimit, entry.z + connection));
+            totals.yzw += float3(connection, upAvail * entry.w, downAvail * entry.w);
         }
     }
     formingTotals[lane] = totals;
@@ -1587,18 +1602,23 @@ void AllocateFormingShoulder(uint lane : SV_GroupIndex)
         float4 shoulderEntry = _FormingBalanceOutput[FormingColumnOffset + entryIndex];
         float shift = 0.0;
         float connectionPart = 0.0;
+        float connectedFlag = 0.0;
         if (shoulderEntry.z > 0.0)
         {
-            float shoulderConnection = clamp(shoulderEntry.y, -shoulderEntry.z, FormingShoulderLimit);
-            float available = removeVolume ? -(shoulderEntry.z + shoulderConnection) : FormingShoulderLimit - shoulderConnection;
+            float shoulderConnection = clamp(shoulderEntry.y, -shoulderEntry.z, FormingConnectionLimit);
+            float shoulderUpAvail = max(0.0, FormingShoulderLimit - max(0.0, shoulderConnection));
+            float shoulderDownAvail = max(0.0, min(FormingShoulderLimit, shoulderEntry.z + shoulderConnection));
+            float available = removeVolume ? -shoulderDownAvail : shoulderUpAvail;
             shift = shoulderConnection + available * shoulderEntry.w * fraction;
             connectionPart = shoulderConnection;
+            connectedFlag = 1.0;
             diagnostics.xw += float2(shift, 1.0);
             diagnostics.y = max(diagnostics.y, abs(shoulderConnection - shoulderEntry.y));
             diagnostics.z = max(diagnostics.z, abs(shift));
         }
-        // .y holds the applied connection component so ApplyFormedStamp can re-anchor it against the live surface.
-        _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, connectionPart, 0.0, 0.0);
+        // .y holds the applied connection component and .z flags connected shoulder columns
+        // so ApplyFormedStamp can re-anchor the connection against the live surface.
+        _FormingBalanceOutput[FormingColumnOffset + entryIndex] = float4(shift, connectionPart, connectedFlag, 0.0);
     }
     formingTotals[lane] = diagnostics;
     GroupMemoryBarrierWithGroupSync();
@@ -1638,10 +1658,12 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     float2 worldXZ = grid.xz + (column + 0.5) * grid.w;
     float2 local = FormedLocal(worldXZ);
     float radius = length(local);
-    bool inside = radius < _FormedPlane.w && FormedFill(local) > 0.0;
+    float fillWeight = radius < _FormedPlane.w ? FormedFillWeight(local) : 0.0;
+    bool inside = fillWeight > 0.0;
     float totalShift = 0.0;
     float frozenConnection = 0.0;
-    if (!inside && radius < FormingShoulderRadius)
+    bool shoulderConnected = false;
+    if (!inside && radius >= _FormedPlane.w && radius < FormingShoulderRadius)
     {
         float4 saved = _FormingBalance[0];
         int2 savedColumn = (int2)floor((worldXZ - saved.xy) / saved.z);
@@ -1650,13 +1672,15 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             float4 savedEntry = _FormingBalance[FormingColumnOffset + savedColumn.y * (uint)saved.w + savedColumn.x];
             totalShift = savedEntry.x;
             frozenConnection = savedEntry.y;
+            shoulderConnected = savedEntry.z > 0.5;
         }
     }
 
     float4 topColor = 0.0;
     float target = 0.0;
     float originalTop = 0.0;
-    bool applyShoulder = !inside && _FormedBlend > 0.0 && (totalShift != 0.0 || frozenConnection != 0.0);
+    bool applyShoulder = !inside && _FormedBlend > 0.0
+        && (shoulderConnected || totalShift != 0.0 || frozenConnection != 0.0);
     if (inside || applyShoulder)
     {
         int topVoxelY;
@@ -1676,11 +1700,11 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             // frozen. At the capture frame connectionNow == frozenConnection,
             // so that frame's output is identical to the frozen-shift version.
             float plane = _FormedPlane.y + _FormedPlane.z * local.x;
-            float connectionU = saturate((radius - FormingConnectionStart) / FormingConnectionWidth);
-            float connectionW = connectionU * connectionU * (3.0 - 2.0 * connectionU);
-            float capacityNow = max(0.0, min(FormingShoulderLimit, originalTop - FormedFloor));
-            float connectionNow = clamp((1.0 - connectionW) * (plane - originalTop),
-                -capacityNow, FormingShoulderLimit);
+            float connectionW = FormingConnectionBlend(radius, grid.w);
+            float edgeFill = FormingEdgeFillWeight(local, radius);
+            float capacityNow = max(0.0, originalTop - FormedFloor);
+            float connectionNow = clamp(edgeFill * (1.0 - connectionW) * (plane - originalTop),
+                -capacityNow, FormingConnectionLimit);
             float redistributionPart = totalShift - frozenConnection;
             target = max(FormedFloor, originalTop + _FormedBlend * (connectionNow + redistributionPart));
         }
@@ -1695,17 +1719,21 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
         float worldY = grid.y + (y + 0.5) * grid.w;
         if (inside)
         {
-            // Box coverage is partial at both the tray and the reconstructed top.
-            float lowest = max(FormedFloor, worldY - 0.5 * grid.w);
-            float covered = saturate((min(target, worldY + 0.5 * grid.w) - lowest) / grid.w);
+            // Two-voxel linear ramp matches the raymarcher's analytic field so
+            // vertical interpolation has no sub-voxel phase terrace.
+            float gap = target > FormedFloor + 1e-4
+                ? min(target - worldY, worldY - FormedFloor)
+                : -2.0 * grid.w;
+            float ramp = saturate(0.5 + gap / (2.0 * grid.w));
             float4 formedColor = colorField;
             if (abs(worldY - target) <= grid.w && topColor.w > 1e-5) formedColor = topColor;
             if (formedColor.w <= 1e-5) formedColor = float4(_WaxGrid[2].xyz, 1.0);
             float4 formedField = field;
-            formedField.ra = float2(2.0 * _DensityThreshold * covered, 1.0);
+            formedField.ra = float2(2.0 * _DensityThreshold * ramp, 1.0);
             formedField.g = formedColor.w;
-            field = lerp(field, formedField, _FormedBlend);
-            colorField = lerp(colorField, formedColor, _FormedBlend);
+            float formedWeight = _FormedBlend * fillWeight;
+            field = lerp(field, formedField, formedWeight);
+            colorField = lerp(colorField, formedColor, formedWeight);
         }
         else if (applyShoulder && originalTop > FormedFloor)
         {

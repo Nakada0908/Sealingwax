@@ -139,12 +139,16 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float3 world = grid.xyz + position * grid.w;
                 float2 local = FormedLocal(world.xz);
-                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w && FormedFill(local) > 0.0)
+                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w)
                 {
-                    float gap = min(FormedCarvedTop(local, grid.w, formedBubbles) - world.y, world.y - FormedFloor);
-                    float analytic = 2.0 * _DensityThreshold * saturate(0.5 + gap / grid.w);
-                    field.r = lerp(field.r, analytic, _FormedBlend);
-                    return field;
+                    float fillWeight = FormedFillWeight(local);
+                    if (fillWeight > 0.0)
+                    {
+                        float gap = min(FormedCarvedTop(local, grid.w, formedBubbles) - world.y, world.y - FormedFloor);
+                        float analytic = 2.0 * _DensityThreshold * saturate(0.5 + gap / (2.0 * grid.w));
+                        field.r = lerp(field.r, analytic, _FormedBlend * fillWeight);
+                        return field;
+                    }
                 }
             }
             [branch]
@@ -356,7 +360,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             BubbleCarveList formedBubbles = (BubbleCarveList)0;
             float formedHit = 1e20;
             bool formedActive = _FormedPlane.w > 0.0 && _FormedBlend > 0.0;
-            bool fullFormed = formedActive && _FormedBlend >= 1.0;
+            float formedWeight = 0.0;
+            bool fullFormed = false;
             [branch]
             if (formedActive)
             {
@@ -364,6 +369,12 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     interval.x * grid.w, interval.y * grid.w, grid.w, (uint)spoonState.z);
                 formedHit = FirstFormedHit(input.originWS, direction,
                     interval.x * grid.w, interval.y * grid.w, grid.w, formedBubbles) / grid.w;
+                if (formedHit < 1e19)
+                {
+                    float3 formedHitWorld = grid.xyz + (origin + formedHit * direction) * grid.w;
+                    formedWeight = _FormedBlend * FormedFillWeight(FormedLocal(formedHitWorld.xz));
+                    fullFormed = formedWeight >= 1.0;
+                }
                 // Still march the foreground shoulder. The analytic crossing caps this ray's search.
                 if (fullFormed) interval.y = min(interval.y, formedHit);
             }
@@ -401,14 +412,14 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     }
                 }
             }
-            // The polished band is linear near the crossing. Resolve it between steps
-            // to avoid depth terraces on a flat face seen from an angled camera.
-            if (!exactFormedHit && upperField.a > 0.0 && upper > lower)
-                upper = lerp(lower, upper, (_DensityThreshold - lowerDensity) / (upperField.r - lowerDensity));
+            // Linearly resolve the final bracket between refinement steps to avoid
+            // bisection staircases across unpolished shoulder slopes as well.
+            if (!exactFormedHit && upper > lower && upperField.r > lowerDensity)
+                upper = lerp(lower, upper, saturate((_DensityThreshold - lowerDensity) / (upperField.r - lowerDensity)));
             float densityHit = upper;
             bool formedTransitionHit = false;
             [branch]
-            if (formedActive && !fullFormed && formedHit < 1e19)
+            if (formedActive && !fullFormed && formedHit < 1e19 && formedWeight > 0.0)
             {
                 if (formedHit <= densityHit)
                 {
@@ -426,7 +437,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 }
                 if (formedTransitionHit)
                 {
-                    upper = lerp(densityHit, formedHit, _FormedBlend);
+                    upper = lerp(densityHit, formedHit, formedWeight);
                     exactFormedHit = true;
                 }
             }
@@ -504,9 +515,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                         ReadField(densityHitPos - densityAxis.yxy, size).r - ReadField(densityHitPos + densityAxis.yxy, size).r,
                         ReadField(densityHitPos - densityAxis.yyx, size).r - ReadField(densityHitPos + densityAxis.yyx, size).r);
                     float3 densityNormal = dot(densityOutward, densityOutward) > 1e-8 ? normalize(densityOutward) : view;
-                    float3 blendedNormal = lerp(densityNormal, normal, _FormedBlend);
+                    float3 blendedNormal = lerp(densityNormal, normal, formedWeight);
                     normal = dot(blendedNormal, blendedNormal) > 1e-8 ? normalize(blendedNormal) : normal;
-                    float3 blendedShading = lerp(densityNormal, shadingNormal, _FormedBlend);
+                    float3 blendedShading = lerp(densityNormal, shadingNormal, formedWeight);
                     shadingNormal = dot(blendedShading, blendedShading) > 1e-8 ? normalize(blendedShading) : normal;
                 }
             }
