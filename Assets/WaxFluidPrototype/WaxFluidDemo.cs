@@ -98,6 +98,7 @@ namespace Sealingwax.Prototype
         [SerializeField] private bool showSpoonFilm = false;
         [SerializeField] private bool spoonSpillEnabled = false;
         [SerializeField] private bool containerWallEnabled = false;
+        [SerializeField] private bool pourScanEnabled = WaxFluidSimulation.DefaultPourScanEnabled;
         [Header("11 表面の見た目")]
         [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
         [SerializeField] private bool matteRim = true;
@@ -225,6 +226,7 @@ namespace Sealingwax.Prototype
                 fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
                 fluid.SetSpoonSpillEnabled(spoonSpillEnabled);
                 fluid.SetContainerWallEnabled(containerWallEnabled);
+                fluid.SetPourScanEnabled(pourScanEnabled);
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
@@ -361,10 +363,10 @@ namespace Sealingwax.Prototype
 
         private void UpdatePourScanInStep()
         {
-            if (spoonTiltDegrees > 0f)
+            if (fluid.PourScanEnabled && spoonTiltDegrees > 0f)
             {
                 pourScanElapsed += WaxFluidSimulation.StepSeconds;
-                Vector2 scan = WaxFluidSimulation.ComputePourScanOffset(spoonTiltDegrees, pourScanElapsed);
+                Vector2 scan = WaxFluidSimulation.ComputePourScanOffset(spoonTiltDegrees, pourScanElapsed, fluid.PourScanEnabled);
                 if (scan != pourScanOffset)
                 {
                     pourScanOffset = scan;
@@ -375,7 +377,7 @@ namespace Sealingwax.Prototype
             {
                 pourScanElapsed = 0f;
                 pourScanOffset = Vector2.zero;
-                fluid.SetSpoonPose(0f, pourOffset, spoonOffsetZ);
+                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
             }
         }
 

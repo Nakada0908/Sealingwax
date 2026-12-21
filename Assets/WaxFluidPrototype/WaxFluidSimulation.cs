@@ -45,8 +45,8 @@ namespace Sealingwax.Prototype
         internal const float SpoonSpoutStartRadius = 11.0f;
         internal const float SpoonSpoutHalfAngleDegrees = 10.0f;
         private const float PourRimTargetX = 3f;
-        // 項目149（A1 暫定値）: 注ぎ中の小円走査。落下点の中心集中を抑えるため注ぎ口を水平に周回させる（Unity 実測で調整可）。
-        internal const bool DefaultPourScanEnabled = true;
+        // 項目149（A1 暫定値）／項目160（トグル化・既定 OFF）: 注ぎ中の小円走査。落下点の中心集中を抑えるため注ぎ口を水平に周回させる（Unity 実測で調整可）。
+        internal const bool DefaultPourScanEnabled = false;
         internal const float PourScanRadiusMm = 5.0f;
         // 既定の注ぎ時間（4秒）に対して約1.6周（主流出区間 3.2秒で約1.28周、周期 2.5秒、線速度 約12.6mm/s）。
         internal const float PourScanAngularSpeedRadPerSec = 2f * Mathf.PI / 2.5f;
@@ -445,6 +445,7 @@ namespace Sealingwax.Prototype
         internal bool SpoonWallAdhesionEnabled { get; private set; } = false;
         internal bool SpoonSpillEnabled { get; private set; } = false;
         internal bool ContainerWallEnabled { get; private set; } = false;
+        internal bool PourScanEnabled { get; private set; } = DefaultPourScanEnabled;
         internal float SpoonWallAdhesion => SpoonWallAdhesionEnabled && !FluorineSpoon
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
@@ -682,6 +683,11 @@ namespace Sealingwax.Prototype
             ContainerWallEnabled = enabled;
             solver.SetInt(ShaderId.ContainerWallEnabled, enabled ? 1 : 0);
             UpdateSpillEnabledUniform();
+        }
+
+        internal void SetPourScanEnabled(bool enabled)
+        {
+            PourScanEnabled = enabled;
         }
 
         internal void SetColorExchange(float diffusion, float stirring)

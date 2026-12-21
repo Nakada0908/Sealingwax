@@ -426,7 +426,7 @@ namespace Sealingwax.Prototype
                 {
                     float elapsed = step * Dt;
                     float angle = Mathf.Min(75f, 80f * elapsed);
-                    Vector2 offsetXZ = WaxFluidSimulation.ComputePourScanOffset(angle, elapsed);
+                    Vector2 offsetXZ = WaxFluidSimulation.ComputePourScanOffset(angle, elapsed, fluid.PourScanEnabled);
                     if (angle != lastAngle || offsetXZ != lastOffset)
                     {
                         fluid.SetSpoonPose(angle, offsetXZ.x, offsetXZ.y);
