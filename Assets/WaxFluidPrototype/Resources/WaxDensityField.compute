@@ -28,6 +28,7 @@
 
 #include "WaxFormedStamp.hlsl"
 #include "WaxBubbleCarve.hlsl"
+#include "../WaxParticleState.hlsl"
 
 RWStructuredBuffer<float4> _FormingBalanceOutput;
 StructuredBuffer<float4> _FormingBalance;
@@ -125,6 +126,7 @@ groupshared float3 boundsMax[256];
 groupshared float4 colorSumAndFill[256]; // RGB sum, contained count.
 groupshared float4 colorSqAndReach[256]; // RGB squared sum, highest poured Y.
 groupshared uint activeBubbleEnd[256];
+groupshared uint visibleParticleCount[256];
 groupshared float2 shoulderSums[256];
 
 static const float ShoulderGuard = 1.0; // mm next to the groove and the pressed/unpressed boundary
@@ -182,10 +184,13 @@ void FindBounds(uint lane : SV_GroupIndex)
     float3 hi = -1e20;
     float4 sumAndFill = 0.0;
     float4 sqAndReach = float4(0.0, 0.0, 0.0, -1e20);
-    // One group reduces the active prefix, including spoon particles and shifted cut copies.
+    uint visibleCount = 0;
+    // One group reduces live particles, including spoon particles and shifted cut copies.
     for (uint i = lane; i < _ParticleCount; i += 256)
     {
         float4 particle = _WaxPositions[i];
+        if (particle.w >= WaxDiscarded) continue;
+        visibleCount++;
         lo = min(lo, particle.xyz);
         hi = max(hi, particle.xyz);
         float3 rgb = saturate(_WaxColorUnits[i] * _WaxColorUnitInverse);
@@ -208,6 +213,7 @@ void FindBounds(uint lane : SV_GroupIndex)
     colorSumAndFill[lane] = sumAndFill;
     colorSqAndReach[lane] = sqAndReach;
     activeBubbleEnd[lane] = bubbleEnd;
+    visibleParticleCount[lane] = visibleCount;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128; stride > 0; stride >>= 1)
     {
@@ -220,6 +226,7 @@ void FindBounds(uint lane : SV_GroupIndex)
             float4 otherSq = colorSqAndReach[lane + stride];
             colorSqAndReach[lane] = float4(currentSq.xyz + otherSq.xyz, max(currentSq.w, otherSq.w));
             activeBubbleEnd[lane] = max(activeBubbleEnd[lane], activeBubbleEnd[lane + stride]);
+            visibleParticleCount[lane] += visibleParticleCount[lane + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -228,10 +235,12 @@ void FindBounds(uint lane : SV_GroupIndex)
     {
         float spread = max(_BlurRadius, _ColorCutoff > 0.0 ? _ColorFilterOffset : 0.0);
         float support = _SplatRadius + spread;
-        lo = boundsMin[0] - support;
-        hi = boundsMax[0] + support;
-        float3 meanColor = colorSumAndFill[0].xyz / _ParticleCount;
-        float3 variance = max(0.0, colorSqAndReach[0].xyz / _ParticleCount - meanColor * meanColor);
+        // All slots can be discarded while the spoon batch is still open.
+        uint count = visibleParticleCount[0];
+        lo = (count > 0 ? boundsMin[0] : 0.0) - support;
+        hi = (count > 0 ? boundsMax[0] : 0.0) + support;
+        float3 meanColor = colorSumAndFill[0].xyz / max(1u, count);
+        float3 variance = max(0.0, colorSqAndReach[0].xyz / max(1u, count) - meanColor * meanColor);
         float contrast = smoothstep(0.025, 0.12, sqrt(variance.x + variance.y + variance.z));
         float contained = colorSumAndFill[0].w;
         // Very small remnants still use their particle surface. The level pool uses a
@@ -312,6 +321,7 @@ void SplatParticle(uint id)
     if (id >= _ParticleCount) return;
     float4 grid = _WaxGrid[0];
     float4 particle = _WaxPositions[id];
+    if (particle.w >= WaxDiscarded) return;
     float3 center = (particle.xyz - grid.xyz) / grid.w - 0.5;
     float densityScale = particle.w < 0.5 ? 1.0 - _WaxGrid[3].y : 1.0;
     float radius = _SplatRadius / grid.w;

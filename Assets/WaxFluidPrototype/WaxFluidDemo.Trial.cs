@@ -208,11 +208,11 @@ namespace Sealingwax.Prototype
         {
             if (!CanFinishSpoonBatch) return;
 
-            // _PourCount[0] includes both normal pours and spills. Only a normal pour
-            // generates a film, but all outflow must be subtracted from spoon residue.
-            int pouredCount = fluid.ReadPouredCount();
+            // Only a normal pour generates a film. Tray outflow and outside-tray
+            // releases both reduce the remaining wax in the spoon.
+            fluid.ReadPouredCount();
             RecordFirstPour();
-            int residueCount = Mathf.Max(0, fluid.Count - pouredCount);
+            int residueCount = fluid.SpoonParticleCount;
             bool captured = fluid.CapturePouredWax();
             WaxSpoonFilm created = captured && fluid.NormalPouredCount > 0
                 ? WaxSpoonFilm.TryCreate(beadMelting, residueCount, unchecked(++spoonFilmSeed), System.DateTime.UtcNow)

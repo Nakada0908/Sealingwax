@@ -15,6 +15,7 @@ Shader "Sealingwax/Prototype Particles"
             #pragma vertex Vertex
             #pragma fragment Fragment
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "WaxParticleState.hlsl"
 
             StructuredBuffer<float4> _WaxPositions;
             StructuredBuffer<int3> _WaxColorUnits;
@@ -33,8 +34,15 @@ Shader "Sealingwax/Prototype Particles"
             Varyings Vertex(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
             {
                 Varyings output;
+                float4 particle = _WaxPositions[instanceID];
+                if (particle.w >= WaxDiscarded)
+                {
+                    output = (Varyings)0;
+                    output.positionCS = float4(2.0, 2.0, 2.0, 1.0);
+                    return output;
+                }
                 float3 normal = normalize(_SphereVertices[vertexID]);
-                output.worldPosition = _WaxPositions[instanceID].xyz + normal * _VisualRadius;
+                output.worldPosition = particle.xyz + normal * _VisualRadius;
                 output.positionCS = TransformWorldToHClip(output.worldPosition);
                 output.normal = normal;
                 output.color = saturate(_WaxColorUnits[instanceID] * _WaxColorUnitInverse);

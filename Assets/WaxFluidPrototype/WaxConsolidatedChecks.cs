@@ -151,6 +151,8 @@ namespace Sealingwax.Prototype
             new CheckStep("184", "184 空中静止粒子", WaxFloatingParticlesChecks.RunCore),
             new CheckStep("189", "189 ステーション移動", WaxSpoonStationChecks.RunCore),
             new CheckStep("191a", "191a 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
+            new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
+            new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
         };
 
         private static IEnumerator<object> activeRun;

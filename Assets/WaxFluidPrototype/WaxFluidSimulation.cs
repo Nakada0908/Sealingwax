@@ -96,7 +96,11 @@ namespace Sealingwax.Prototype
         // 暫定値（項目147）: スプーンこぼれゲートの閾値。具体値は Unity 実測で後から調整する。
         internal const float SpillMinRadialSpeed = 40f; // mm/s（暫定）
         internal const float SpillRimHeightMargin = 0.25f; // mm（暫定：縁高からの余裕）
-        private const int PourCountBufferLength = 3;
+        // The first three counters are tray outflow. Outside releases and desk
+        // contact are separate monotonic counters, sampled in the same readback.
+        private const int PourCountBufferLength = 5;
+        internal const float OutsideTrayParticle = 3f;
+        internal const float DiscardedParticle = 4f;
         private const float PourReadbackInterval = 0.2f;
         private const float SummaryReadbackInterval = 0.2f;
         private static readonly int[] ZeroInt = { 0 };
@@ -427,6 +431,7 @@ namespace Sealingwax.Prototype
         private int previousGridCount;
         private int previousGridGroups;
         private bool surfaceGridCurrent;
+        private bool gridAppendPending;
         private bool supportGridValid;
         private bool surfaceAnisotropyCurrent;
         private int predict;
@@ -522,7 +527,7 @@ namespace Sealingwax.Prototype
         internal float PouredTemperature { get; private set; }
         internal int ThermalPouredCount { get; private set; }
         internal int SolidCount { get; private set; }
-        internal float SolidFraction => Count > 0 ? SolidCount / (float)Count : 0f;
+        internal float SolidFraction => ActiveCount > 0 ? Mathf.Clamp01(SolidCount / (float)ActiveCount) : 0f;
         // In the 1.5 g sweep, 97% with solid contact lost a relief section for Runny on silicone.
         // 98% kept all five sections in both waxes on both substrates and saved 0.20–0.75 s.
         internal const float DefaultHeadReleaseSolidFraction = 0.98f;
@@ -537,13 +542,18 @@ namespace Sealingwax.Prototype
         internal WaxColorTotals ExpectedColorUnits { get; private set; }
         // Difference between the sampled GPU sum and the input sum at the same instant, per RGB channel.
         internal WaxColorTotals ColorErrorUnits { get; private set; }
-        // Only the active prefix is simulated and rendered. Capacity never changes after Initialize.
+        // Count is the occupied buffer prefix. Discarded slots retain their IDs
+        // until reset/capture; active mass and spoon mass exclude them.
         internal int Count { get; private set; }
+        internal int ActiveCount => Count - DiscardedCount;
+        internal int SpoonParticleCount => Count - PouredCount - OutsideTrayCount;
         internal int Capacity { get; private set; }
         internal float GrooveWidth { get; private set; } = DefaultGrooveWidth;
         internal int PouredCount { get; private set; }
         internal int NormalPouredCount { get; private set; }
         internal int SpilledCount { get; private set; }
+        internal int OutsideTrayCount { get; private set; }
+        internal int DiscardedCount { get; private set; }
         internal bool HasPouredInitialState => pouredInitialPositions != null;
         internal bool SpoonActive => spoonActive;
         internal Matrix4x4 SpoonToWorld { get; private set; } = Matrix4x4.identity;
@@ -892,6 +902,7 @@ namespace Sealingwax.Prototype
                 if (MayHaveBubbles || DisableS4Optimizations)
                     solver.Dispatch(moveSpoonBubbles, BubbleCapacity / ThreadsPerGroup, 1, 1);
                 surfaceGridCurrent = surfaceAnisotropyCurrent = false;
+                gridAppendPending = false;
             }
             stirrerActive = false;
             stirrerSpeedSq = 0f;
@@ -1089,11 +1100,18 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.MountedPartShift, MountedPartCount > 0 ? stampHeight - mountedHeight : 0f);
             solver.SetFloat(ShaderId.StampStickShift, stickShift);
             mountedHeight = stampHeight;
-            solver.SetInt(ShaderId.SupportGridValid, supportGridValid ? 1 : 0);
             UpdateSpillEnabledUniform();
 #if UNITY_EDITOR
             if (profilePasses) passWatch.Restart();
 #endif
+            // Emission invalidates support, even if the committed grid only needs
+            // its new tail. Restore it before both support propagation and grip fade.
+            if (spoonActive && !supportGridValid)
+            {
+                EnsureSurfaceGrid();
+                supportGridValid = true;
+            }
+            solver.SetInt(ShaderId.SupportGridValid, supportGridValid ? 1 : 0);
             if (supportGridValid)
             {
                 if (!surfaceGridCurrent) EnsureSurfaceGrid();
@@ -1242,7 +1260,23 @@ namespace Sealingwax.Prototype
             solver.SetBuffer(fillGrid, ShaderId.Predicted, Positions);
             try
             {
-                RebuildGrid();
+                if (gridAppendPending)
+                {
+                    int appendedCount = Count - previousGridCount;
+                    solver.SetInt("_GridStartIndex", previousGridCount);
+                    try
+                    {
+                        solver.Dispatch(fillGrid, (appendedCount + ThreadsPerGroup - 1) / ThreadsPerGroup, 1, 1);
+                    }
+                    finally
+                    {
+                        solver.SetInt("_GridStartIndex", 0);
+                    }
+                    previousGridCount = Count;
+                    previousGridGroups = particleGroups;
+                    gridAppendPending = false;
+                }
+                else RebuildGrid();
             }
             finally
             {
@@ -1261,6 +1295,7 @@ namespace Sealingwax.Prototype
             solver.Dispatch(fillGrid, particleGroups, 1, 1);
             previousGridCount = Count;
             previousGridGroups = particleGroups;
+            gridAppendPending = false;
         }
     }
 }

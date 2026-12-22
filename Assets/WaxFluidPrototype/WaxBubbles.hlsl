@@ -49,6 +49,7 @@ bool TryEmitBubble(uint slot, out WaxBubble bubble)
     if (_ThermalState[host].z > 0.5) return false;
     float4 before = _Positions[host];
     float4 after = _Predicted[host];
+    if (after.w >= WaxOutsideTray) return false;
     bool pouring = before.w < 0.5 && after.w >= 0.5;
     float agitation = ColorStirringInfluence(host) * length(_StirrerVelocity) / 12.0; // 仮の基準速度(mm/秒)。
     float activeSlots = max(1.0, (float)_BubbleGateMaxSlots);
@@ -176,6 +177,12 @@ void UpdateBubbles(uint id : SV_DispatchThreadID)
     int host = (int)bubble.offsetHost.w;
     if (host < 0 || host >= _ParticleCount) return;
     float4 wax = _Predicted[host];
+    if (wax.w >= WaxOutsideTray)
+    {
+        bubble.state.x = 3.0; // Escaped with the lost wax; keep the slot retired.
+        _Bubbles[id] = bubble;
+        return;
+    }
     float3 position = wax.xyz + bubble.offsetHost.xyz;
     float radius = bubble.positionRadius.w;
     bubble.state.y = max(bubble.state.y, wax.w);

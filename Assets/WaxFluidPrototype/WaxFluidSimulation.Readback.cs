@@ -181,8 +181,14 @@ namespace Sealingwax.Prototype
             double poured = 0;
             ThermalPouredCount = 0;
             SolidCount = 0;
+            int activeCount = count;
             for (int i = 0; i < count; i++)
             {
+                if (thermalReadback[i].y < -1.5f)
+                {
+                    activeCount--;
+                    continue;
+                }
                 temperature += thermalReadback[i].x;
                 coefficient += WaxThermalModel.ViscosityAt(thermalReadback[i].x, Kind);
                 if (thermalReadback[i].z > 0.5f) SolidCount++;
@@ -192,13 +198,13 @@ namespace Sealingwax.Prototype
                     ThermalPouredCount++;
                 }
             }
-            Temperature = count > 0 ? (float)(temperature / count) : WaxThermalModel.AmbientTemperature;
-            AverageViscosity = count > 0 ? (float)(coefficient / count) : 0f;
+            Temperature = activeCount > 0 ? (float)(temperature / activeCount) : WaxThermalModel.AmbientTemperature;
+            AverageViscosity = activeCount > 0 ? (float)(coefficient / activeCount) : 0f;
             PouredTemperature = ThermalPouredCount > 0 ? (float)(poured / ThermalPouredCount) : WaxThermalModel.AmbientTemperature;
         }
 
-        // Poll a single GPU counter without stalling the running trial. The displayed split can lag briefly;
-        // both portions always use the same count, so their sum remains exactly the active liquid mass.
+        // Poll the GPU counters without stalling the running trial. The displayed split can lag briefly;
+        // tray outflow, outside releases and discard counts are sampled together.
         internal void UpdatePouredCount()
         {
             if (pourReadbackPending)
@@ -219,6 +225,8 @@ namespace Sealingwax.Prototype
                         PouredCount = Mathf.Clamp(Mathf.Max(PouredCount, counts[0]), 0, Count);
                         NormalPouredCount = Mathf.Clamp(Mathf.Max(NormalPouredCount, counts[1]), 0, Count);
                         SpilledCount = Mathf.Clamp(Mathf.Max(SpilledCount, counts[2]), 0, Count);
+                        OutsideTrayCount = Mathf.Clamp(Mathf.Max(OutsideTrayCount, counts[3]), 0, Count);
+                        DiscardedCount = Mathf.Clamp(Mathf.Max(DiscardedCount, counts[4]), 0, OutsideTrayCount);
                     }
                 }
                 pourReadbackPending = false;
@@ -246,6 +254,8 @@ namespace Sealingwax.Prototype
             PouredCount = countReadback[0];
             NormalPouredCount = countReadback[1];
             SpilledCount = countReadback[2];
+            OutsideTrayCount = countReadback[3];
+            DiscardedCount = countReadback[4];
             return PouredCount;
         }
 

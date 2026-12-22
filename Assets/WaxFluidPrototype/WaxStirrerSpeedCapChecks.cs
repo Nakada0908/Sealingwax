@@ -1,4 +1,6 @@
 #if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -16,6 +18,107 @@ namespace Sealingwax.Prototype
             bool conservationPassed = CheckRoughManualStirConservation();
             Require(helperPassed && conservationPassed, "140 攪拌の速度制限 FAIL。各測定値はコンソールを参照してください。");
             Debug.Log("140 攪拌の速度制限 PASS");
+        }
+
+
+        [MenuItem("シーリングワックス/検証/191b 放出中の攪拌密度フェード")]
+        public static void RunEmissionDensityFade()
+        {
+            foreach (object _ in RunEmissionDensityFadeCore(Debug.Log)) { }
+        }
+
+        internal static IEnumerable<object> RunEmissionDensityFadeCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, "191b: Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, "191b: 流体またはスプーンのシェーダーが見つかりません。");
+
+            using var fluid = new WaxFluidSimulation(WaxParticleResolution.Fine);
+            fluid.Initialize(shader);
+            var parent = new GameObject("191b 放出中の攪拌検証用") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+                // Below the threshold, midway through the fade, and reaching the
+                // floor only after this step's release. Also cover thermal-grid reuse
+                // and the full rebuild needed after a spoon pose change.
+                int fixtureIndex = 0;
+                foreach (var fixture in new[] { (seed: 100, conduction: 0f, move: false),
+                    (seed: 190, conduction: 0f, move: false),
+                    (seed: 229, conduction: 1f, move: false),
+                    (seed: 190, conduction: 0f, move: true) })
+                {
+                    float step = WaxFluidSimulation.StepSeconds;
+                    fluid.ResetMelting();
+                    fluid.SetWaxKind(WaxKind.Runny);
+                    fluid.SetStirrerShape(WaxStirrerShape.Rod);
+                    fluid.SetHeatTransfer(true, fixture.conduction);
+                    fluid.SetSpoonPose(0f, 0f, 0f, WaxWorkbenchStage.FurnaceSpoonOffset);
+                    fluid.SetSpoonTemperature(fluid.TemperatureLimit);
+                    stage.ResetTools();
+
+                    var beads = new WaxBeadMelting(fluid.PortionsPerBead) { Heating = true,
+                        TemperatureLimit = fluid.TemperatureLimit };
+                    beads.Step(20f, fluid.Kind, null); // Preheat before adding the one-bead batch.
+                    Require(beads.AddBatch(paletteIndices: new[] { 0 }), "検証用のビーズを追加できません。");
+                    Vector3 local = new(0f, WaxFluidSimulation.SpoonBaseHeight + fluid.CollisionRadius + 1f, 0f);
+
+                    // Deliberately co-locate the particles at the rod axis: all PBF
+                    // gradients are zero, isolating the actual grip displacement.
+                    Vector3 world = fluid.SpoonToWorld.MultiplyPoint3x4(local);
+                    var seed = new Vector4[fixture.seed];
+                    Array.Fill(seed, new Vector4(world.x, world.y, world.z, 0f));
+                    Require(fluid.TryAppendParticles(seed, seed.Length, temperature: beads.Temperature),
+                        "過密 fixture を投入できません。");
+                    fluid.EnsureSurfaceGrid();
+                    if (fixture.move)
+                    {
+                        fluid.SetSpoonPose(0f, 0f, 0f, WaxWorkbenchStage.FurnaceSpoonOffset + Vector3.right);
+                        world = Positions(fluid)[0];
+                    }
+
+                    // Run the real bead release clock and append the emitted particles
+                    // before manual stirring and the very same physics step, as in play.
+                    int emitted = 0;
+                    beads.Step(step, fluid.Kind, (bead, first, count) =>
+                    {
+                        var release = new Vector4[count];
+                        Array.Fill(release, new Vector4(world.x, world.y, world.z, 0f));
+                        bool appended = fluid.TryAppendParticles(release, count, temperature: beads.Temperature);
+                        if (appended) emitted += count;
+                        return appended;
+                    });
+                    Require(emitted > 0 && fluid.Count == fixture.seed + emitted,
+                        "攪拌と同じ固定 step にビーズから粒子が放出されませんでした。");
+                    const float speed = WaxFluidDemo.MaxManualStirSpeedMmPerSecond;
+                    stage.StepManualStirrer(Vector2.zero, Vector3.right * speed);
+                    fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+
+                    int neighbors = fluid.Count - 1;
+                    float densityT = Mathf.InverseLerp(WaxFluidSimulation.StirrerGripFadeStartNeighbors,
+                        WaxFluidSimulation.StirrerGripFadeEndNeighbors, neighbors);
+                    float fade = Mathf.Lerp(1f, WaxFluidSimulation.StirrerGripFadeFloor,
+                        Mathf.SmoothStep(0f, 1f, densityT));
+                    float expected = Mathf.Min(speed * step, fluid.ActiveStirrerMaxStepDisplacement * fade)
+                        * Mathf.Clamp01(fluid.ActiveStirrerDrag * step);
+                    Vector4[] final = Positions(fluid);
+                    float actual = final[0].x - world.x;
+                    float newParticle = final[fixture.seed].x - world.x;
+                    Require(Mathf.Abs(actual - expected) < 0.0002f
+                        && Mathf.Abs(newParticle - expected) < 0.0002f,
+                        FormattableString.Invariant($"放出中の密度フェードが想定と異なります。近傍={neighbors}（追加={emitted}）変位={actual:F6}/{expected:F6}mm 新規ID={newParticle:F6}mm"));
+                    onJudgmentLine?.Invoke(FormattableString.Invariant($"PASS 放出中の手動攪拌 近傍={neighbors}（追加={emitted}）fade={fade:F4} 変位={actual:F6}/{expected:F6}mm 熱伝導={fixture.conduction} 移動={fixture.move}"));
+                    fixtureIndex++;
+                    if (reportProgress?.Invoke("放出中の手動攪拌", fixtureIndex / 4f) == true) yield break;
+                    yield return null;
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
         }
 
         private static bool CheckClampHelper()

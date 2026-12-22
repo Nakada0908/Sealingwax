@@ -85,7 +85,7 @@ namespace Sealingwax.Prototype
             motion.Reset();
             Require(motion.Start(WaxSpoonStation.Furnace), "炉への移動を開始できません。");
             Move(fluid, motion);
-            Require(motion.Offset == WaxWorkbenchStage.FurnaceSpoonOffset,
+            Require(!motion.IsMoving && motion.Offset == WaxWorkbenchStage.FurnaceSpoonOffset,
                 "炉ステーションの真上に到着しません。");
             Require(fluid.Count - fluid.ReadPouredCount() == before && fluid.ReadPouredCount() == 0,
                 "炉への移動でスプーン内粒子数が変わりました。");
@@ -95,19 +95,157 @@ namespace Sealingwax.Prototype
                     "炉でスプーン内粒子がトレイ端に押し戻されました。");
             Require(motion.Start(WaxSpoonStation.Work), "作業場所への移動を開始できません。");
             Move(fluid, motion);
-            Require(motion.Offset == Vector3.zero && fluid.Count - fluid.ReadPouredCount() == before
+            Require(!motion.IsMoving && motion.Offset == Vector3.zero && fluid.Count - fluid.ReadPouredCount() == before
                 && fluid.ReadPouredCount() == 0, "作業場所への移動でスプーン内粒子数が変わりました。");
             onJudgmentLine?.Invoke($"PASS 往復移動でスプーン内 {before} 粒子を保持");
         }
 
+
+        [MenuItem("シーリングワックス/検証/191b 炉上のこぼれ廃棄")]
+        public static void RunOutsideTraySpill()
+        {
+            foreach (object _ in RunOutsideTraySpillCore(Debug.Log)) { }
+        }
+
+        internal static IEnumerable<object> RunOutsideTraySpillCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, "191b: Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(
+                "Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "191b: 流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+
+            foreach (bool wallEnabled in new[] { true, false })
+            {
+                fluid.ResetMelting();
+                fluid.SetContainerWallEnabled(wallEnabled);
+                fluid.SetSpoonPose(0f, 0f, 0f, WaxWorkbenchStage.FurnaceSpoonOffset);
+                PrepareRimSpill(fluid);
+                Vector4 before = Positions(fluid)[0];
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                Vector4 released = Positions(fluid)[0];
+                Require(released.w == WaxFluidSimulation.OutsideTrayParticle
+                    && released.x < WaxFluidSimulation.DomainMin.x
+                    && Vector3.Distance(before, released) < 2f,
+                    $"壁={wallEnabled}: ID 0 が炉上で離脱しませんでした。before={before}, after={released}");
+                Require(fluid.ReadPouredCount() == 0 && fluid.NormalPouredCount == 0
+                    && fluid.SpilledCount == 0 && fluid.OutsideTrayCount == 1
+                    && fluid.DiscardedCount == 0 && fluid.ActiveCount == 2 && fluid.SpoonParticleCount == 1,
+                    "炉上離脱後のトレイ流出数またはスプーン残量が正しくありません。");
+                RequireExcludedFromGrid(fluid);
+
+                fluid.SetStirrer(false, Vector3.zero, Vector3.zero);
+                Vector4 previous = released;
+                int step = 0;
+                while (previous.w != WaxFluidSimulation.DiscardedParticle && step < 240)
+                {
+                    fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                    Vector4 particle = Positions(fluid)[0];
+                    Require(particle.x < WaxFluidSimulation.DomainMin.x && particle.y < previous.y
+                        && Vector3.Distance(previous, particle) < 2f,
+                        $"壁={wallEnabled}: ID 0 の落下が不連続です。{previous} → {particle}");
+                    if (particle.w != WaxFluidSimulation.DiscardedParticle)
+                        Require(particle.w == WaxFluidSimulation.OutsideTrayParticle
+                            && particle.y > WaxWorkbenchStage.DeskTopY, "机より上で落下状態が失われました。");
+                    previous = particle;
+                    step++;
+                    if (step % 12 == 0)
+                    {
+                        if (reportProgress?.Invoke($"壁={wallEnabled} ID 0 落下中", ((wallEnabled ? 0f : 1f) + step / 240f) / 3f) == true)
+                            yield break;
+                        yield return null;
+                    }
+                }
+                Require(previous.w == WaxFluidSimulation.DiscardedParticle
+                    && previous.y <= WaxWorkbenchStage.DeskTopY && step < 240, "机の高さで廃棄されませんでした。");
+                Require(fluid.ReadPouredCount() == 0 && fluid.NormalPouredCount == 0 && fluid.SpilledCount == 0
+                    && fluid.OutsideTrayCount == 1 && fluid.DiscardedCount == 1
+                    && fluid.ActiveCount == 1 && fluid.SpoonParticleCount == 1,
+                    "廃棄後の粒子数または流出カウントが正しくありません。");
+                RequireExcludedFromGrid(fluid);
+                // The discarded ID stays retired when the spoon returns and the
+                // grid is rebuilt. Batch capture must not transfer it to the tray.
+                fluid.SetSpoonPose(0f, 0f);
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                Vector4[] final = Positions(fluid);
+                Same(previous, final[0], "廃棄された ID がスプーンに追従しました。");
+                Require(final[1].w == 0f && fluid.ReadPouredCount() == 0
+                    && fluid.DiscardedCount == 1 && !fluid.CapturePouredWax(),
+                    "廃棄された蝋がトレイへ引き継がれました。");
+                onJudgmentLine?.Invoke($"PASS 壁={wallEnabled} ID 0 は炉上から落下し {step} step で廃棄、トレイ流出0・スプーン残り1");
+                yield return null;
+            }
+
+            fluid.ResetMelting();
+            fluid.SetContainerWallEnabled(true);
+            PrepareRimSpill(fluid);
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Require(Positions(fluid)[0].w == 1f && fluid.ReadPouredCount() == 1
+                && fluid.NormalPouredCount == 0 && fluid.SpilledCount == 1
+                && fluid.OutsideTrayCount == 0 && fluid.DiscardedCount == 0 && fluid.ActiveCount == 2,
+                "トレイ domain 内のこぼれが廃棄されました。");
+            fluid.SetStirrer(false, Vector3.zero, Vector3.zero);
+            for (int step = 0; step < 120; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % 12 == 11)
+                {
+                    if (reportProgress?.Invoke("トレイ内のこぼれ着地", (2f + (step + 1) / 120f) / 3f) == true)
+                        yield break;
+                    yield return null;
+                }
+            }
+            Vector4 landed = Positions(fluid)[0];
+            Require(landed.w == 1f && landed.y >= WaxFluidSimulation.DomainMin.y
+                && landed.y <= WaxFluidSimulation.DomainMin.y + fluid.CollisionRadius + 0.1f
+                && fluid.ReadPouredCount() == 1 && fluid.CapturePouredWax(),
+                "トレイ domain 内のこぼれが通常どおり着地・引き継ぎされません。");
+            onJudgmentLine?.Invoke("PASS トレイ内のこぼれは通常どおり着地・引き継ぎ");
+        }
+
+        private static void PrepareRimSpill(WaxFluidSimulation fluid)
+        {
+            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.SetSpoonTemperature(fluid.TemperatureLimit);
+            float limit = WaxFluidSimulation.SpoonRadius - fluid.CollisionRadius;
+            float rimY = WaxFluidSimulation.SpoonBaseHeight
+                + WaxFluidSimulation.SpoonCurvature * WaxFluidSimulation.SpoonRadius * WaxFluidSimulation.SpoonRadius;
+            Vector3 local = new(-limit + 0.3f, rimY + WaxFluidSimulation.SpillRimHeightMargin + 0.8f, 0f);
+            Vector3 target = fluid.SpoonToWorld.MultiplyPoint3x4(local);
+            Vector3 control = fluid.SpoonToWorld.MultiplyPoint3x4(
+                new Vector3(0f, WaxFluidSimulation.SpoonBaseHeight + fluid.CollisionRadius + 0.5f, 0f));
+            var particles = new[] { new Vector4(target.x, target.y, target.z, 0f),
+                new Vector4(control.x, control.y, control.z, 0f) };
+            Require(fluid.TryAppendParticles(particles, particles.Length, temperature: fluid.TemperatureLimit),
+                "こぼれ検証用の粒子を投入できません。");
+            fluid.SetStirrer(true, new Vector3(local.x, 8f, local.z), new Vector3(-200f, 0f, 0f));
+        }
+
+        private static void RequireExcludedFromGrid(WaxFluidSimulation fluid)
+        {
+            Vector3Int size = fluid.GridSize;
+            int cellCount = size.x * size.y * size.z;
+            var heads = new int[2 * cellCount];
+            var links = new int[fluid.Count];
+            fluid.SurfaceCellHeads.GetData(heads, 0, 0, heads.Length);
+            fluid.SurfaceNext.GetData(links, 0, 0, links.Length);
+            Require(Array.IndexOf(heads, 0) < 0 && Array.IndexOf(links, 0) < 0,
+                "炉上で離脱した ID 0 が近傍グリッドに残っています。");
+        }
+
         private static void Move(WaxFluidSimulation fluid, WaxSpoonStationMotion motion)
         {
-            for (int i = 0; i < 48; i++)
+            int steps = 0;
+            while (motion.IsMoving && steps < 50)
             {
+                steps++;
                 motion.Advance(WaxSpoonStationMotion.Duration / 48f);
                 fluid.SetSpoonPose(0f, 0f, 0f, motion.Offset);
                 fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
             }
+            Require(!motion.IsMoving && steps <= 48, "48分割の移動時間で停止しません。");
         }
     }
 }
