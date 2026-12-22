@@ -559,7 +559,7 @@ void Predict(uint id : SV_DispatchThreadID)
         float influence = StirrerInfluence(previous.xyz);
         if (influence > 0.0)
         {
-            // 項目173: 道具の掴み飽和。1ステップあたり粒子が受け取る変位を _StirrerMaxStepDisplacement (1.0 * _Spacing) 以内に抑え、超過分は滑らせる。
+            // 項目173／177: 道具の掴み飽和。1ステップあたり粒子が受け取る変位を道具別上限 _StirrerMaxStepDisplacement（棒 1.0 * _Spacing、へら 2.0 * _Spacing）以内に抑え、超過分は滑らせる。
             float maxGripSpeed = _StirrerMaxStepDisplacement / _Step;
             float stirrerSpeed = length(_StirrerVelocity);
             float3 gripVelocity = stirrerSpeed > maxGripSpeed && stirrerSpeed > 0.0

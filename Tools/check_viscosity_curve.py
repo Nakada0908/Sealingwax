@@ -93,6 +93,7 @@ WETTING_SPREAD = number(FLUID, "DefaultWettingSpread")
 PRE_PRESS_WETTING_SPREAD = number(FLUID, "PrePressWettingSpread")
 PRESS_WINDOW_COOLING_SCALE = number(FLUID, "PressWindowCoolingScale")
 STIRRER_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "StirrerMaxStepDisplacementSpacing")
+SPATULA_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "SpatulaMaxStepDisplacementSpacing")
 ROD_STIRRER_DRAG = number(FLUID, "StirrerDrag")
 SPATULA_STIRRER_DRAG = number(FLUID, "SpatulaStirrerDrag")
 RIM_TARGET = number(FLUID, "PourRimTargetX")
@@ -1144,17 +1145,26 @@ def check_wetting_phase_split(waxes, hot):
 
 
 def check_stirrer_grip_saturation():
-    # 項目173: 攪拌道具（棒・へら共通）から粒子が1ステップで受け取る変位の飽和と、161系手動計測の早期終了配線。
+    # 項目173／177: 攪拌道具別の1ステップ変位飽和（棒 1.0x spacing、へら 2.0x spacing）と、161系手動計測の早期終了配線。
     resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
     demo_cs = (ASSETS / "WaxFluidDemo.cs").read_text(encoding="utf-8")
     perf_cs = (ASSETS / "WaxCentreFlowPerfChecks.cs").read_text(encoding="utf-8")
 
     max_manual_speed = number(demo_cs, "MaxManualStirSpeedMmPerSecond")
     early_stop_after = int(number(perf_cs, "RunawayEarlyStopAfterSeconds"))
+    set_shape_match = re.search(r"void SetStirrerShape\(WaxStirrerShape shape\)\s*\{([^}]*)\}", FLUID)
     wired = (
         STIRRER_MAX_STEP_DISPLACEMENT_SPACING == 1.0
-        and '"_StirrerMaxStepDisplacement"' in resources_cs
-        and "StirrerMaxStepDisplacementSpacing * ParticleSpacing" in resources_cs
+        and SPATULA_MAX_STEP_DISPLACEMENT_SPACING == 2.0
+        and SPATULA_MAX_STEP_DISPLACEMENT_SPACING > STIRRER_MAX_STEP_DISPLACEMENT_SPACING
+        and 'Shader.PropertyToID("_StirrerMaxStepDisplacement")' in FLUID
+        and "ActiveStirrerMaxStepDisplacementSpacing => StirrerShape == WaxStirrerShape.Spatula" in FLUID
+        and "? SpatulaMaxStepDisplacementSpacing : StirrerMaxStepDisplacementSpacing;" in FLUID
+        and "ActiveStirrerMaxStepDisplacement => ActiveStirrerMaxStepDisplacementSpacing * ParticleSpacing;" in FLUID
+        and set_shape_match is not None
+        and "solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);" in set_shape_match[1]
+        and "SetStirrerShape(StirrerShape);" in resources_cs
+        and "_StirrerMaxStepDisplacement" not in resources_cs
         and "float _StirrerMaxStepDisplacement;" in SHADER
         and "_StirrerMaxStepDisplacement / _Step" in SHADER
         and max_manual_speed == 240.0
@@ -1167,10 +1177,10 @@ def check_stirrer_grip_saturation():
         blend = float(np.clip(drag * STEP * influence, 0.0, 1.0))
         return velocity + (stirrer_velocity - velocity) * blend
 
-    def grip_step_sat(velocity, stirrer_velocity, drag, influence, spacing):
+    def grip_step_sat(velocity, stirrer_velocity, drag, influence, spacing, limit_spacing):
         if influence <= 0.0:
             return velocity.copy()
-        max_disp = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * spacing
+        max_disp = limit_spacing * spacing
         max_speed = max_disp / STEP
         stir_norm = float(np.linalg.norm(stirrer_velocity))
         if stir_norm > max_speed and stir_norm > 0.0:
@@ -1193,14 +1203,21 @@ def check_stirrer_grip_saturation():
     auto_speed = 2.25 * 8.0
     max_observed = {}
     for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
-        max_disp = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * spacing
-        max_speed = max_disp / STEP
-        peak_disp = 0.0
-        for shape, drag in (("Rod", ROD_STIRRER_DRAG), ("Spatula", SPATULA_STIRRER_DRAG)):
+        shape_peaks = {}
+        one_step_240 = {}
+        for shape, drag, limit_spacing in (
+            ("Rod", ROD_STIRRER_DRAG, STIRRER_MAX_STEP_DISPLACEMENT_SPACING),
+            ("Spatula", SPATULA_STIRRER_DRAG, SPATULA_MAX_STEP_DISPLACEMENT_SPACING),
+        ):
+            max_disp = limit_spacing * spacing
+            max_speed = max_disp / STEP
+            # 1ステップ変位が NeighborSupport (2 * spacing) を超えないこと（CFL <= 1セル）
+            passed &= max_disp <= 2.0 * spacing + 1e-12
+            peak_disp = 0.0
             # 静止（0 mm/s）: 非飽和式と一致し減速（非貫通維持）
             v_init = vec_x(20.0)
             v_unsat = grip_step_unsat(v_init, vec_x(0.0), drag, 1.0)
-            v_sat = grip_step_sat(v_init, vec_x(0.0), drag, 1.0, spacing)
+            v_sat = grip_step_sat(v_init, vec_x(0.0), drag, 1.0, spacing, limit_spacing)
             passed &= bool(np.allclose(v_sat, v_unsat, atol=1e-12, rtol=0.0))
             if shape == "Spatula":
                 passed &= bool(np.linalg.norm(v_sat) == 0.0)
@@ -1210,19 +1227,21 @@ def check_stirrer_grip_saturation():
                 for inf in (0.25, 0.5, 1.0):
                     v0 = vec_x(0.0)
                     vu = grip_step_unsat(v0, vec_x(speed), drag, inf)
-                    vs = grip_step_sat(v0, vec_x(speed), drag, inf, spacing)
+                    vs = grip_step_sat(v0, vec_x(speed), drag, inf, spacing, limit_spacing)
                     passed &= bool(np.allclose(vs, vu, atol=1e-12, rtol=0.0))
 
-            # 高速押し込み（120 / 180 / 240 mm/s）: 1ステップと60ステップ連続押し込みで 1.0*spacing 以下
+            # 高速押し込み（120 / 180 / 240 mm/s）: 1ステップと60ステップ連続押し込みで道具別上限以下
             for speed in (120.0, 180.0, 240.0):
-                v_one = grip_step_sat(vec_x(0.0), vec_x(speed), drag, 1.0, spacing)
+                v_one = grip_step_sat(vec_x(0.0), vec_x(speed), drag, 1.0, spacing, limit_spacing)
                 disp_one = float(np.linalg.norm(v_one)) * STEP
                 peak_disp = max(peak_disp, disp_one)
                 passed &= disp_one <= max_disp + 1e-12
+                if speed == 240.0:
+                    one_step_240[shape] = disp_one
 
                 v_cont = vec_x(0.0)
                 for _ in range(60):
-                    v_cont = grip_step_sat(v_cont, vec_x(speed), drag, 1.0, spacing)
+                    v_cont = grip_step_sat(v_cont, vec_x(speed), drag, 1.0, spacing, limit_spacing)
                     disp_cont = float(np.linalg.norm(v_cont)) * STEP
                     peak_disp = max(peak_disp, disp_cont)
                     passed &= disp_cont <= max_disp + 1e-12
@@ -1230,17 +1249,40 @@ def check_stirrer_grip_saturation():
 
             # 180°急反転（-max_speed -> +240 mm/s）
             v_prev = vec_x(-max_speed)
-            v_rev = grip_step_sat(v_prev, vec_x(240.0), drag, 1.0, spacing)
+            v_rev = grip_step_sat(v_prev, vec_x(240.0), drag, 1.0, spacing, limit_spacing)
             delta_disp = float(np.linalg.norm(v_rev - v_prev)) * STEP
             after_disp = float(np.linalg.norm(v_rev)) * STEP
             peak_disp = max(peak_disp, delta_disp, after_disp)
             passed &= delta_disp <= max_disp + 1e-12 and after_disp <= max_disp + 1e-12
-        max_observed[label] = peak_disp
+            shape_peaks[shape] = peak_disp
 
+        # 飽和上限ピークはへらが棒の2倍、240 mm/s・influence=1.0 の1ステップ目変位もへらが棒より大きい
+        # （棒は drag=80/s で blend=2/3 のため上限の 2/3、へらは drag=160/s で blend=1.0 のため上限そのもの → 比 3.0）。
+        rod_blend = float(np.clip(ROD_STIRRER_DRAG * STEP, 0.0, 1.0))
+        spatula_blend = float(np.clip(SPATULA_STIRRER_DRAG * STEP, 0.0, 1.0))
+        expected_one_step_ratio = (
+            (SPATULA_MAX_STEP_DISPLACEMENT_SPACING / STIRRER_MAX_STEP_DISPLACEMENT_SPACING)
+            * (spatula_blend / rod_blend)
+        )
+        passed &= (
+            shape_peaks["Spatula"] > shape_peaks["Rod"]
+            and bool(np.isclose(shape_peaks["Spatula"], 2.0 * shape_peaks["Rod"], atol=1e-12, rtol=0.0))
+            and one_step_240["Spatula"] > one_step_240["Rod"]
+            and bool(np.isclose(one_step_240["Spatula"], expected_one_step_ratio * one_step_240["Rod"], atol=1e-12, rtol=0.0))
+        )
+        max_observed[label] = shape_peaks
+
+    fine_rod_lim = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * 0.50
+    fine_spat_lim = SPATULA_MAX_STEP_DISPLACEMENT_SPACING * 0.50
+    std_rod_lim = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * SPACING
+    std_spat_lim = SPATULA_MAX_STEP_DISPLACEMENT_SPACING * SPACING
     print(
-        f"173 stirrer grip saturation: {'PASS' if passed else 'FAIL'} "
-        f"limit={STIRRER_MAX_STEP_DISPLACEMENT_SPACING:g}x spacing "
-        f"(Fine max={max_observed['Fine']:.4f}/0.5000mm, Standard max={max_observed['Standard']:.4f}/{SPACING:.4f}mm), "
+        f"173/177 stirrer grip saturation: {'PASS' if passed else 'FAIL'} "
+        f"limits(Rod={STIRRER_MAX_STEP_DISPLACEMENT_SPACING:g}x, Spatula={SPATULA_MAX_STEP_DISPLACEMENT_SPACING:g}x spacing) "
+        f"(Fine Rod max={max_observed['Fine']['Rod']:.4f}/{fine_rod_lim:.4f}mm, "
+        f"Spatula max={max_observed['Fine']['Spatula']:.4f}/{fine_spat_lim:.4f}mm; "
+        f"Standard Rod max={max_observed['Standard']['Rod']:.4f}/{std_rod_lim:.4f}mm, "
+        f"Spatula max={max_observed['Standard']['Spatula']:.4f}/{std_spat_lim:.4f}mm), "
         f"maxManualSpeed={max_manual_speed:g}mm/s, earlyStop={early_stop_after}s, wired={wired}"
     )
     return passed
