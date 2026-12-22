@@ -10,7 +10,8 @@ namespace Sealingwax.Prototype
     internal sealed class WaxWorkbenchStage : IDisposable
     {
         private const float DeskTopY = -2f;
-        private static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
+        internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
+        internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
         private readonly GameObject root;
         private readonly List<Material> ownedMaterials = new();
@@ -31,7 +32,7 @@ namespace Sealingwax.Prototype
         private Transform stampHandleRoot;
 
         private WaxBaseKind? displayedBaseKind;
-        private (WaxFurnace furnace, bool heating, bool underSpoon)? displayedFurnaceState;
+        private (WaxFurnace furnace, bool heating)? displayedFurnaceState;
 
         internal WaxWorkbenchStage(Transform parent, Shader litShader)
         {
@@ -66,6 +67,8 @@ namespace Sealingwax.Prototype
             // Furnace & candle assembly.
             furnaceRoot = new GameObject("炉").transform;
             furnaceRoot.SetParent(root.transform, false);
+            furnaceRoot.localPosition = FurnaceSidePosition;
+            furnaceRoot.localScale = new Vector3(1f, 1.85f, 1f);
 
             candleFurnaceGroup = BuildCandleFurnace(
                 furnaceRoot, furnaceWoodMaterial, furnaceBrassMaterial,
@@ -74,7 +77,7 @@ namespace Sealingwax.Prototype
             electricFurnaceGroup = BuildElectricFurnace(
                 furnaceRoot, electricBodyMaterial, electricPlateMaterial, electricIndicatorMaterial);
 
-            Update(WaxBaseKind.Marble, WaxFurnace.Candle, heating: false, furnaceUnderSpoon: false);
+            Update(WaxBaseKind.Marble, WaxFurnace.Candle, heating: false);
         }
 
         internal void AttachStampHandle(Transform stampTransform, Material brassMaterial)
@@ -114,7 +117,7 @@ namespace Sealingwax.Prototype
             pommel.transform.localScale = new Vector3(13.0f, 10.6f, 13.0f);
         }
 
-        internal void Update(WaxBaseKind baseKind, WaxFurnace furnace, bool heating, bool furnaceUnderSpoon)
+        internal void Update(WaxBaseKind baseKind, WaxFurnace furnace, bool heating)
         {
             if (displayedBaseKind != baseKind)
             {
@@ -137,16 +140,13 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            var furnaceState = (furnace, heating, furnaceUnderSpoon);
+            var furnaceState = (furnace, heating);
             if (displayedFurnaceState != furnaceState)
             {
                 displayedFurnaceState = furnaceState;
                 bool isCandle = furnace == WaxFurnace.Candle;
                 candleFurnaceGroup.SetActive(isCandle);
                 electricFurnaceGroup.SetActive(!isCandle);
-
-                furnaceRoot.localPosition = furnaceUnderSpoon ? Vector3.zero : FurnaceSidePosition;
-                furnaceRoot.localScale = furnaceUnderSpoon ? Vector3.one : new Vector3(1f, 1.85f, 1f);
 
                 if (isCandle)
                 {
@@ -178,9 +178,9 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal Vector3 FurnaceLabelPosition => displayedFurnaceState is { } state && state.underSpoon
-            ? root.transform.TransformPoint(new Vector3(-16f, 1.5f, -16f))
-            : root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
+        internal Vector3 FurnaceLabelPosition => root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
+
+        internal Vector3 FurnaceLocalPosition => furnaceRoot.localPosition;
 
         internal string FurnaceLabelText
         {
@@ -245,7 +245,7 @@ namespace Sealingwax.Prototype
             var group = new GameObject("ろうそく炉とキャンドル");
             group.transform.SetParent(parent, false);
 
-            // Height fits strictly within y = 0..6.0 mm at unit scale so it clears the spoon underside (y = 6.2 mm).
+            // The scaled furnace remains below the spoon's 12 mm underside at its station.
             GameObject baseDisc = CreateProp("炉の土台", PrimitiveType.Cylinder, woodMaterial, group.transform);
             baseDisc.transform.localPosition = new Vector3(0f, 0.5f, 0f);
             baseDisc.transform.localScale = new Vector3(25f, 0.5f, 25f);
@@ -360,6 +360,59 @@ namespace Sealingwax.Prototype
             prop.GetComponent<Collider>().enabled = false;
             prop.GetComponent<MeshRenderer>().sharedMaterial = material;
             return prop;
+        }
+    }
+
+    internal enum WaxSpoonStation { Work, Furnace }
+
+    // Only the pose offset moves; the solver's existing MoveSpoon kernel carries contained particles.
+    internal sealed class WaxSpoonStationMotion
+    {
+        internal const float Duration = 0.8f;
+        private const float Lift = 16f;
+        private float elapsed;
+        private Vector3 origin;
+        private Vector3 destination;
+
+        internal WaxSpoonStation Station { get; private set; } = WaxSpoonStation.Work;
+        internal bool IsMoving { get; private set; }
+        internal Vector3 Offset { get; private set; }
+        internal bool CanHeat => !IsMoving && Station == WaxSpoonStation.Furnace;
+
+        internal bool Start(WaxSpoonStation target, Vector3 localOffset = default)
+        {
+            if (IsMoving || Station == target) return false;
+            origin = Offset + localOffset;
+            destination = target == WaxSpoonStation.Furnace ? WaxWorkbenchStage.FurnaceSpoonOffset : Vector3.zero;
+            Offset = origin;
+            Station = target;
+            elapsed = 0f;
+            IsMoving = true;
+            return true;
+        }
+
+        internal void Advance(float seconds)
+        {
+            if (!IsMoving) return;
+            elapsed = Mathf.Min(Duration, elapsed + Mathf.Max(0f, seconds));
+            float t = elapsed / Duration;
+            float horizontal = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.25f) * 2f));
+            float rise = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t * 4f));
+            float fall = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((1f - t) * 4f));
+            Offset = Vector3.Lerp(origin, destination, horizontal) + Vector3.up * (Lift * Mathf.Min(rise, fall));
+            if (elapsed >= Duration)
+            {
+                Offset = destination;
+                IsMoving = false;
+            }
+        }
+
+        internal void Reset()
+        {
+            Station = WaxSpoonStation.Work;
+            IsMoving = false;
+            elapsed = 0f;
+            Offset = Vector3.zero;
         }
     }
 }

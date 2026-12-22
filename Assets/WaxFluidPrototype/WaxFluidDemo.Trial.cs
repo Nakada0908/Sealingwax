@@ -477,6 +477,7 @@ namespace Sealingwax.Prototype
 
         private void ToggleStirring()
         {
+            if (spoonStationMotion.IsMoving) return;
             stirring = !stirring;
             ResetMeasurements();
         }
@@ -511,6 +512,8 @@ namespace Sealingwax.Prototype
 
         private void AdjustSpoon(float tiltChange, float offsetChange, float offsetZChange = 0f)
         {
+            if (spoonStationMotion.IsMoving || spoonStationMotion.Station == WaxSpoonStation.Furnace
+                && (tiltChange != 0f || offsetChange != 0f || offsetZChange != 0f)) return;
             spoonTiltDegrees = Mathf.Clamp(spoonTiltDegrees + tiltChange, 0f, MaxSpoonTiltDegrees);
             pourOffset = Mathf.Clamp(pourOffset + offsetChange, -MaxPourOffset, MaxPourOffset);
             spoonOffsetZ = Mathf.Clamp(spoonOffsetZ + offsetZChange, -MaxSpoonOffsetZ, MaxSpoonOffsetZ);
@@ -524,13 +527,30 @@ namespace Sealingwax.Prototype
             {
                 pourScanOffset = WaxFluidSimulation.ComputePourScanOffset(spoonTiltDegrees, pourScanElapsed, fluid.PourScanEnabled);
             }
-            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y);
+            fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
+                spoonStationMotion.Offset);
             UpdateTrialPresentation();
             ResetMeasurements();
         }
 
-        private bool SpoonOverFurnace => meltingMode && spoonTiltDegrees == 0f
-            && pourOffset == 0f && spoonOffsetZ == 0f;
+        private bool SpoonOverFurnace => meltingMode && spoonStationMotion.CanHeat && spoonTiltDegrees == 0f;
+
+        private void MoveSpoonTo(WaxSpoonStation station)
+        {
+            if (!meltingMode || spoonTiltDegrees != 0f || !spoonStationMotion.Start(station,
+                new Vector3(pourOffset, 0f, spoonOffsetZ))) return;
+            StopSpoonHeating();
+            stirring = false;
+            manualStirring = false;
+            manualStirVelocity = Vector3.zero;
+            selectingDropPosition = false;
+            pourOffset = spoonOffsetZ = 0f;
+            pourScanElapsed = 0f;
+            pourScanOffset = Vector2.zero;
+            fluid.SetSpoonPose(0f, 0f, 0f, spoonStationMotion.Offset);
+            UpdateTrialPresentation();
+            ResetMeasurements();
+        }
 
         private void StopSpoonHeating()
         {
@@ -623,6 +643,7 @@ namespace Sealingwax.Prototype
             spoonTiltDegrees = 0f;
             pourOffset = 0f;
             spoonOffsetZ = 0f;
+            spoonStationMotion.Reset();
             pourScanElapsed = 0f;
             pourScanOffset = Vector2.zero;
             if (meltingMode)

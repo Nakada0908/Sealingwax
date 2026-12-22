@@ -189,7 +189,8 @@ namespace Sealingwax.Prototype
                 {
                     pourScanElapsed = 0f;
                     pourScanOffset = Vector2.zero;
-                    if (meltingMode) fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
+                    if (meltingMode) fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ,
+                        spoonStationMotion.Offset);
                 }
             }
             DrawPoolFilmControls();
@@ -214,12 +215,24 @@ namespace Sealingwax.Prototype
         {
             bool previousEnabled = GUI.enabled;
             GUILayout.BeginHorizontal();
+            GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
+                && spoonStationMotion.Station == WaxSpoonStation.Work && spoonTiltDegrees == 0f;
+            if (DrawButton("炉へ移動")) MoveSpoonTo(WaxSpoonStation.Furnace);
+            GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
+                && spoonStationMotion.Station == WaxSpoonStation.Furnace && spoonTiltDegrees == 0f;
+            if (DrawButton("作業場所へ移動")) MoveSpoonTo(WaxSpoonStation.Work);
+            GUI.enabled = previousEnabled;
+            GUILayout.EndHorizontal();
+            if (spoonStationMotion.IsMoving) DrawLabel("スプーン移動中");
+            GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving;
+            bool operationsEnabled = GUI.enabled;
+            GUILayout.BeginHorizontal();
             if (DrawButton(fluid.Furnace == WaxFurnace.Candle ? "ろうそく炉（選択中）" : "ろうそく炉"))
             {
                 furnace = WaxFurnace.Candle;
                 ApplyFurnaceSelection();
             }
-            GUI.enabled = previousEnabled && electricFurnaceUnlocked;
+            GUI.enabled = operationsEnabled && electricFurnaceUnlocked;
             string electricLabel = !electricFurnaceUnlocked ? "電気炉（未解放）"
                 : fluid.Furnace == WaxFurnace.Electric ? "電気炉（選択中）" : "電気炉";
             if (DrawButton(electricLabel))
@@ -227,7 +240,7 @@ namespace Sealingwax.Prototype
                 furnace = WaxFurnace.Electric;
                 ApplyFurnaceSelection();
             }
-            GUI.enabled = previousEnabled;
+            GUI.enabled = operationsEnabled;
             GUILayout.EndHorizontal();
             DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）。投入は最大8粒。");
             if (beadMelting.HasBatch && beadMelting.MixedColorUnits.HasValue)
@@ -246,7 +259,7 @@ namespace Sealingwax.Prototype
                 paletteTextBuilder.Append("（同じ物性）");
                 DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
             }
-            GUI.enabled = previousEnabled && !beadMelting.HasBatch;
+            GUI.enabled = operationsEnabled && !beadMelting.HasBatch;
             DrawDropPositionControls();
             DrawBeadCountControls();
             DrawLabel(addedGlitterAmountText.Get(addedGlitterGrams, static grams => $"追加ラメ（1回 {grams:F3} g）"));
@@ -256,20 +269,20 @@ namespace Sealingwax.Prototype
             DrawAddedGlitterChoice(WaxGlitterKind.Silver, "銀", "銀（選択中）");
             DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
             GUILayout.EndHorizontal();
-            GUI.enabled = previousEnabled && !beadMelting.HasBatch && SelectedBeadTotal > 0
+            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && SelectedBeadTotal > 0
                 && waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal);
             if (DrawButton($"ビーズを入れる（{SelectedBeadTotal}粒）") && PrepareBeadBatch())
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
-            GUI.enabled = previousEnabled && !beadMelting.HasBatch && thinSheetStock.CanPrepareMixedBatch;
+            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && thinSheetStock.CanPrepareMixedBatch;
             if (DrawButton("混合ストックから仕込む（1.5g）") && PrepareBeadBatch(useMixedStock: true))
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
-            GUI.enabled = previousEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
+            GUI.enabled = operationsEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
             if (DrawButton(beadMelting.Heating ? "加熱を止める" : "加熱する"))
             {
                 if (beadMelting.Heating)
@@ -282,7 +295,7 @@ namespace Sealingwax.Prototype
                 }
                 ResetMeasurements();
             }
-            GUI.enabled = previousEnabled;
+            GUI.enabled = operationsEnabled;
             DrawLabel("投入は1回分まで。入れ直すときはリセット。");
             DrawLabel(meltingElapsedText.Get((RoundDisplayTime(simulatedTime), paused),
                 static v => $"経過 {v.time:F1}秒{(v.paused ? "（一時停止中）" : "")}"));
@@ -307,6 +320,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F2} rad/s"));
             SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
+            GUI.enabled = operationsEnabled && spoonStationMotion.Station == WaxSpoonStation.Work;
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
             bool decrease = GUILayout.RepeatButton("Q 傾き－（長押し）");
@@ -327,9 +341,11 @@ namespace Sealingwax.Prototype
                 AdjustSpoon(0f, PourOffsetStep);
             }
             GUILayout.EndHorizontal();
+            GUI.enabled = operationsEnabled;
             DrawLabel("Q／E を離すと角度を保ちます。角度と時間で量を調整し、Z で水平に戻すと注ぎが止まります。", wrappedLabelStyle);
             DrawSpoonPeelControls();
             GUILayout.Space(4f);
+            GUI.enabled = previousEnabled;
         }
 
         private void DrawDropPositionControls()
