@@ -183,6 +183,8 @@ float _WettingSpread;
 float _SpoonWallAdhesion;
 float _ColorDiffusion;
 float _ColorStirring;
+float _StirMixScale;
+float _PourMixScale;
 float _GlitterDiffusion;
 float _GlitterStirring;
 
@@ -681,7 +683,9 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
         _Lambdas[id] = 0.0;
         return;
     }
-    float3 position = _Predicted[id].xyz;
+    float4 particle = _Predicted[id];
+    float3 position = particle.xyz;
+    bool contained = _SpoonActive && particle.w < 0.5;
     float density = 1.0;
     float3 ownGradient = 0.0;
     float gradientSquares = 0.0;
@@ -1306,7 +1310,9 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount || _ThermalState[id].z > 0.5)
         return;
-    float3 position = _Predicted[id].xyz;
+    float4 particle = _Predicted[id];
+    float3 position = particle.xyz;
+    bool contained = _SpoonActive && particle.w < 0.5;
     uint deltaIndex = id * ExchangeDeltasPerParticle;
     int3 color = 0;
     int3 glitter = 0;
@@ -1342,7 +1348,8 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                     neighbor = _Next[neighbor];
                     continue;
                 }
-                float3 offset = position - _Predicted[neighbor].xyz;
+                float4 neighborParticle = _Predicted[neighbor];
+                float3 offset = position - neighborParticle.xyz;
                 float weight = Weight(dot(offset, offset));
                 if (weight > 0.0)
                 {
@@ -1355,7 +1362,11 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                     // so each component stays within its initial range without clamping.
                     if (any(colorDifference))
                     {
-                        float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * _Step)
+                        bool neighborContained = _SpoonActive && neighborParticle.w < 0.5;
+                        float mixScale = contained == neighborContained
+                            ? (contained ? _StirMixScale : _PourMixScale)
+                            : min(_StirMixScale, _PourMixScale);
+                        float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * mixScale * _Step)
                             * weight / denominator;
                         int3 colorTransfer = (int3)(colorDifference * fraction);
                         if (colorTransfer.x != 0)

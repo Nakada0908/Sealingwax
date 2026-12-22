@@ -27,6 +27,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> spoonDampingText = new();
         private readonly PanelText<float> colorDiffusionText = new();
         private readonly PanelText<float> colorStirringExchangeText = new();
+        private readonly PanelText<float> stirMixScaleText = new();
+        private readonly PanelText<float> pourMixScaleText = new();
         private readonly PanelText<float> addedGlitterAmountText = new();
         private readonly PanelText<float> glitterBrightnessText = new();
         private readonly PanelText<float> glitterTransmissionDepthText = new();
@@ -753,6 +755,17 @@ namespace Sealingwax.Prototype
                 fluid.SetColorExchange(diffusion, stirring);
                 ResetMeasurements();
             }
+            float stirMixScale = SnapMixScale(DrawTuningSlider(stirMixScaleText.Get(fluid.StirMixScale,
+                static v => $"スプーン内混色倍率 {v:F2}倍"), fluid.StirMixScale,
+                WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale));
+            float pourMixScale = SnapMixScale(DrawTuningSlider(pourMixScaleText.Get(fluid.PourMixScale,
+                static v => $"注ぎ・池混色倍率 {v:F2}倍"), fluid.PourMixScale,
+                WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale));
+            if (stirMixScale != fluid.StirMixScale || pourMixScale != fluid.PourMixScale)
+            {
+                fluid.SetColorMixScales(stirMixScale, pourMixScale);
+                ResetMeasurements();
+            }
         }
 
         private void DrawCoolingControls()
@@ -812,6 +825,13 @@ namespace Sealingwax.Prototype
             value = GUILayout.HorizontalSlider(value, minimum, maximum);
             GUILayout.EndHorizontal();
             return value;
+        }
+
+        private static float SnapMixScale(float value)
+        {
+            float inverseStep = Mathf.Round(1f / WaxParticleColor.MixScaleStep);
+            return Mathf.Clamp(Mathf.Round(value * inverseStep) / inverseStep,
+                WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale);
         }
 
         private void DrawSolidificationControls()
