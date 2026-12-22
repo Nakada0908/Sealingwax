@@ -32,6 +32,7 @@ namespace Sealingwax.Prototype
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
                 meltingMode && beadMelting.Heating);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
+            if (closeView && meltingMode) PositionCamera();
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
@@ -220,7 +221,8 @@ namespace Sealingwax.Prototype
         private void PositionCamera()
         {
             demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
-            Vector3 focus = closeView ? new Vector3(meltingMode ? pourOffset : stampOffset, 0f, 0f)
+            Vector3 focus = closeView
+                ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(stampOffset, 0f, 0f)
                 : meltingMode ? new Vector3(-18f, 0f, 12f) : Vector3.zero;
             if (ShowingCutBuffers)
                 focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);

@@ -1813,6 +1813,42 @@ def check_long_solid_support():
     return passed
 
 
+def check_gui_product_separation():
+    # 項目191d: Unity の操作確認に先立ち、C# の入口と gate の配線を確認する。
+    sources = {path.name: path.read_text(encoding="utf-8") for path in ASSETS.glob("*.cs")}
+    demo = sources["WaxFluidDemo.cs"]
+    gui = sources["WaxFluidDemo.Gui.cs"]
+    coatings = sources["WaxFluidDemo.SurfaceCoatings.cs"]
+    tests_tab = re.search(r"case ControlTab.Tests:(.*?)case ControlTab.Tools:", gui, re.DOTALL)
+    powder_calls = sum(source.count("DrawPowderControls();") for source in sources.values())
+    powder_writers = [
+        name for name, source in sources.items() if not source.startswith("#if UNITY_EDITOR")
+        for value in re.findall(r"\bPowder\s*=(?!=)\s*([^;]+);", source) if value.strip() != "null"
+    ]
+    powder_controls = re.search(r"private void DrawPowderControls\(\)(.*?)private void DrawPenControls\(", coatings, re.DOTALL)
+    pen_controls = re.search(
+        r"private void DrawSurfaceCoatingControls\(\)\s*\{\s*"
+        r"DrawInstantCoolDebugControls\(\);\s*DrawPenControls\(\);\s*\}", coatings)
+    powder_ok = (tests_tab is not None and "if (!meltingMode) DrawPowderControls();" in tests_tab[1]
+                 and powder_calls == 1 and powder_writers == ["WaxFluidDemo.SurfaceCoatings.cs"]
+                 and powder_controls is not None and "densityRenderer.Powder =" in powder_controls[1]
+                 and pen_controls is not None and "DrawSurfaceCoatingControls();" in gui
+                 and "DrawSurfaceCoatingControls();" in sources["WaxFluidDemo.Gui.CloseView.cs"])
+    print(f"191d powder isolation: {'PASS' if powder_ok else 'FAIL'} "
+          f"runtime_gui_calls={powder_calls} writers={powder_writers}")
+
+    pause_gate = re.search(
+        r"HandleKeyboard\(\);\s*HandlePointer\(\);\s*bool advanced = false;\s*"
+        r"if \(!paused\)\s*\{\s*if \(spoonStationMotion.IsMoving\)\s*\{\s*"
+        r"spoonStationMotion.Advance\(Time.unscaledDeltaTime\);\s*"
+        r"fluid.SetSpoonPose\([^;]*spoonStationMotion.Offset\);", demo)
+    motion_calls = sum(source.count("spoonStationMotion.Advance(") for source in sources.values())
+    pause_ok = pause_gate is not None and motion_calls == 1
+    print(f"191d spoon station pause gate: {'PASS' if pause_ok else 'FAIL'} "
+          f"after_input_inside_unpaused={pause_gate is not None} advance_calls={motion_calls}")
+    return powder_ok and pause_ok
+
+
 def check_floating_solid_support(waxes):
     # 項目184: 空中静止粒子の修正（固化粒子の接地連結伝播・新規UAV/ComputeBufferなし）と前後比較CPUシミュレーション。
     resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
@@ -2083,7 +2119,8 @@ def main():
     mix_scale_pass = check_marble_mix_scale()
     floating_pass = check_floating_solid_support(waxes)
     long_support_pass = check_long_solid_support()
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass and long_support_pass else 1
+    gui_pass = check_gui_product_separation()
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass and long_support_pass and gui_pass else 1
 
 
 if __name__ == "__main__":

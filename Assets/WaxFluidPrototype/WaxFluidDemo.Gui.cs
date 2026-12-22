@@ -333,6 +333,7 @@ namespace Sealingwax.Prototype
                     DrawDebugTemperatureControls();
                     DrawSolidificationControls();
                     if (!meltingMode && !fluid.UsesPatternStamp) DrawTrappedAirControls(wrappedLabelStyle);
+                    if (!meltingMode) DrawPowderControls();
                     break;
                 case ControlTab.Tools:
                     DrawSpoonControls();

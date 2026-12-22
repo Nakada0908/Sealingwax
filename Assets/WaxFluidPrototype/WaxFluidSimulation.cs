@@ -7,8 +7,8 @@ namespace Sealingwax.Prototype
 {
     internal enum WaxParticleResolution
     {
-        [InspectorName("0.75 mm（既定）")] Standard,
-        [InspectorName("0.50 mm（実験用・暫定）")] Fine
+        [InspectorName("0.75 mm")] Standard,
+        [InspectorName("0.50 mm（デモ既定・実験用・暫定）")] Fine
     }
 
     internal enum WaxStampMode { Groove, SnowflakeTest, Product }

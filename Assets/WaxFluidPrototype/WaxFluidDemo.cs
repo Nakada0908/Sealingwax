@@ -70,9 +70,9 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(0f, 1f)] private float glitterBrightness = WaxGlitter.DefaultBrightness;
         [SerializeField, Range(0f, WaxGlitter.MaxTransmissionDepth)] private float glitterTransmissionDepth = WaxGlitter.DefaultTransmissionDepth;
         [SerializeField, Range(0f, 1f)] private float glitterAuroraShift = WaxGlitter.DefaultAuroraShift;
-        [Header("09-3 パウダー")]
-        [SerializeField] private WaxPowderColor powderColor = WaxPowderColor.Ivory;
-        [SerializeField, Range(WaxPowderCoating.MinRadius, WaxPowderCoating.MaxRadius)]
+        // 09-3: 検証タブでのみ変更・適用する。
+        [SerializeField, HideInInspector] private WaxPowderColor powderColor = WaxPowderColor.Ivory;
+        [SerializeField, HideInInspector]
         private float powderRadius = WaxPowderCoating.DefaultRadius;
         [Header("ペン")]
         [SerializeField] private WaxPenMode penMode = WaxPenMode.Freehand;
@@ -289,16 +289,16 @@ namespace Sealingwax.Prototype
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             ApplySpoonSelection();
-            if (spoonStationMotion.IsMoving)
-            {
-                spoonStationMotion.Advance(Time.unscaledDeltaTime);
-                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ, spoonStationMotion.Offset);
-            }
             HandleKeyboard();
             HandlePointer();
             bool advanced = false;
             if (!paused)
             {
+                if (spoonStationMotion.IsMoving)
+                {
+                    spoonStationMotion.Advance(Time.unscaledDeltaTime);
+                    fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ, spoonStationMotion.Offset);
+                }
                 if (cutResult != null) ClearCutResult();
                 accumulator = Mathf.Min(accumulator + Time.unscaledDeltaTime, MaxStepsPerFrame * WaxFluidSimulation.StepSeconds);
                 while (!paused && accumulator >= WaxFluidSimulation.StepSeconds)

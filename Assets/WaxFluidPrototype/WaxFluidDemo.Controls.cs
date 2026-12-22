@@ -116,7 +116,7 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
             float threshold = DrawTuningSlider(releaseThresholdText.Get(fluid.HeadReleaseSolidFraction,
-                static v => $"離型に必要な全体固化率 {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
+                static v => $"離型の目安（全体固化率） {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
             fluid.SetHeadReleaseSolidFraction(Mathf.Round(threshold * 100f) / 100f);
             GUI.enabled = enabled && !pressed && !releasing && fullPressAt >= 0f && fluid.CanReleaseHead;
             if (DrawButton("固まった刻印の凹凸を計測"))

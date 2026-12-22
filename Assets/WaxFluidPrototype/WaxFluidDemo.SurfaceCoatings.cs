@@ -36,7 +36,6 @@ namespace Sealingwax.Prototype
         private void DrawSurfaceCoatingControls()
         {
             DrawInstantCoolDebugControls();
-            DrawPowderControls();
             DrawPenControls();
         }
 
@@ -51,7 +50,7 @@ namespace Sealingwax.Prototype
 
         private void DrawPowderControls()
         {
-            DrawLabel("09-3 パウダー");
+            DrawLabel("09-3 パウダー（検証用）");
             GUILayout.BeginHorizontal();
             if (DrawButton(powderColor == WaxPowderColor.Ivory ? "象牙色（選択中）" : "象牙色")) powderColor = WaxPowderColor.Ivory;
             if (DrawButton(powderColor == WaxPowderColor.Gold ? "金（選択中）" : "金")) powderColor = WaxPowderColor.Gold;
