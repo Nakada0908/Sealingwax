@@ -14,13 +14,13 @@ namespace Sealingwax.Prototype
             var batch = new WaxBeadMelting();
             Require(batch.AddBatch(), "膜シート検証の仕込みに失敗しました。");
             DateTime created = new(2026, 12, 18, 0, 0, 0, DateTimeKind.Utc);
-            WaxSpoonFilm first = WaxSpoonFilm.TryCreate(batch, WaxKind.Runny, 1, 0f, 1f, 40f,
-                101, created, true);
-            WaxSpoonFilm second = WaxSpoonFilm.TryCreate(batch, WaxKind.Runny, 1, 0f, 1f, 50f,
-                102, created.AddSeconds(1), true);
+            WaxSpoonFilm first = WaxSpoonFilm.TryCreate(batch, WaxSpoonFilm.MediumSizeMinParticles,
+                101, created);
+            WaxSpoonFilm second = WaxSpoonFilm.TryCreate(batch, WaxSpoonFilm.LargeSizeMinParticles,
+                102, created.AddSeconds(1));
             var stock = new WaxSpoonFilmStock();
-            Require(first != null && second != null && stock.TryCollect(first, true)
-                && stock.TryCollect(second, true) && stock.Count == 2,
+            Require(first != null && second != null && stock.TryAdd(first)
+                && stock.TryAdd(second) && stock.Count == 2,
                 "検証用の膜シートを2枚在庫に入れられません。");
             Require(stock.TryTake(out WaxSpoonFilm taken) && ReferenceEquals(taken, first)
                 && stock.Count == 1 && ReferenceEquals(stock.Sheets[0], second),
@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
             foreach (WaxSpoonFilmColor part in taken.Colors)
                 expected += WaxParticleColor.ToColor(part.Units) * part.Fraction;
             Require(ReferenceEquals(sheet.Film, first) && sheet.Film.MarbleSeed == 101
-                && sheet.Film.Grade == first.Grade && sheet.Film.Colors == first.Colors
+                && sheet.Size == first.Size && sheet.Film.Colors == first.Colors
                 && Mathf.Approximately(sheet.SplitX, 0.25f)
                 && Mathf.Approximately(sheet.Thickness, WaxThinSheetPlacement.DefaultThickness)
                 && Vector4.Distance(sheet.ShaderColor, new Vector4(expected.r, expected.g, expected.b, 1f)) < 1e-6f

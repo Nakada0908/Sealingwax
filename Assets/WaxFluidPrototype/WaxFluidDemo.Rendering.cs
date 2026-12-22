@@ -350,6 +350,7 @@ namespace Sealingwax.Prototype
             Destroy(trayMaterial);
             Destroy(stampMaterial);
             Destroy(bubbleMaterial);
+            ReleaseInventoryResources();
         }
     }
 }

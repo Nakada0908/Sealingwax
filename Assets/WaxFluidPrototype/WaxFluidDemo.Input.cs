@@ -24,6 +24,16 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            if (keyboard.tabKey.wasPressedThisFrame)
+            {
+                ToggleInventory();
+                return;
+            }
+            if (inventoryOpen)
+            {
+                return;
+            }
+
             if (!meltingMode && keyboard.spaceKey.wasPressedThisFrame)
             {
                 TogglePress();
@@ -148,6 +158,15 @@ namespace Sealingwax.Prototype
 
         private void HandlePointer()
         {
+            if (inventoryOpen)
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
+                freehandPenDragging = false;
+                freehandSurfacePicker.Invalidate();
+                return;
+            }
             if (!meltingMode)
             {
                 manualStirring = false;

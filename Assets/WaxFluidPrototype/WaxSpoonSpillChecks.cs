@@ -399,11 +399,9 @@ namespace Sealingwax.Prototype
                 firstPourAt = simulatedTime;
                 spoonTempAtFirstPour = batch.SpoonTemperature;
             }
-            WaxSpoonFilm filmBeforePour = WaxSpoonFilm.TryCreate(batch, fluid.Kind, fluid.NormalPouredCount,
-                null, firstPourAt, spoonTempAtFirstPour, 147, DateTime.UtcNow, true);
             float spillTemperature = batch.SpoonTemperature;
             bool spillDidNotStartClock = spillCheckSpilled > 0 && spillCheckNormal == 0
-                && !firstPourAt.HasValue && !spoonTempAtFirstPour.HasValue && filmBeforePour == null;
+                && !firstPourAt.HasValue && !spoonTempAtFirstPour.HasValue;
 
             // 加熱を止めて水平で 1.0 秒冷却
             batch.Heating = false;
@@ -441,23 +439,23 @@ namespace Sealingwax.Prototype
             int finalTotal = fluid.ReadPouredCount();
             int finalNormal = fluid.NormalPouredCount;
             int finalSpilled = fluid.SpilledCount;
-            WaxSpoonFilm filmAfterPour = WaxSpoonFilm.TryCreate(batch, fluid.Kind, fluid.NormalPouredCount,
-                heatingStoppedAt, firstPourAt, spoonTempAtFirstPour, 147, DateTime.UtcNow, true);
+            int residueCount = Mathf.Max(0, fluid.Count - finalTotal);
+            WaxSpoonFilm filmAfterPour = WaxSpoonFilm.TryCreate(batch, residueCount, 147, DateTime.UtcNow);
 
             bool countsOk = finalNormal > 0 && finalSpilled > 0 && finalTotal == finalNormal + finalSpilled;
             bool clockOk = firstPourAt.HasValue && spoonTempAtFirstPour.HasValue
                 && firstPourAt.Value >= heatingStoppedAt + 1.0f - 0.05f
                 && spoonTempAtFirstPour.Value < spillTemperature - 1.0f;
-            bool filmOk = filmAfterPour != null
-                && Mathf.Approximately(filmAfterPour.HeatingStopToFirstPourSeconds, firstPourAt.Value - heatingStoppedAt)
-                && Mathf.Approximately(filmAfterPour.SpoonTemperatureAtFirstPour, spoonTempAtFirstPour.Value);
+            bool filmOk = residueCount >= WaxSpoonFilm.MinResidueParticles
+                ? filmAfterPour != null && filmAfterPour.ResidueParticleCount == residueCount
+                : filmAfterPour == null;
             bool passed = spillDidNotStartClock && countsOk && clockOk && filmOk;
 
             string firstPourText = firstPourAt.HasValue ? $"{firstPourAt.Value:F3}s" : "NA";
             string firstTempText = spoonTempAtFirstPour.HasValue ? $"{spoonTempAtFirstPour.Value:F2}℃" : "NA";
             done(Report(passed,
                 $"膜の時計分離: こぼれ時(total={spillCheckTotal},通常={spillCheckNormal},こぼれ={spillCheckSpilled},T={spillTemperature:F2}℃,時計未開始={spillDidNotStartClock})、"
-                + $"加熱停止={heatingStoppedAt:F3}s、本注ぎ後(total={finalTotal},通常={finalNormal},こぼれ={finalSpilled})、"
+                + $"加熱停止={heatingStoppedAt:F3}s、本注ぎ後(total={finalTotal},通常={finalNormal},こぼれ={finalSpilled},残量={residueCount})、"
                 + $"初回通常注ぎ={firstPourText}(T={firstTempText})、膜生成={filmAfterPour != null}",
                 onJudgmentLine));
         }

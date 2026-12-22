@@ -28,35 +28,44 @@ namespace Sealingwax.Prototype
         private bool CanReturnPoolFilm => densityRenderer.PoolFilmSheet != null
             && !densityRenderer.PoolFilmSheet.Consumed && !pressed && pressBeganAt < 0f;
 
-        private void SetSheetSize(WaxSheetSize size)
+        private WaxSpoonFilm ActiveTargetSpoonFilm
         {
-            sheetSize = size;
-            bool changed = false;
-            if (densityRenderer.PoolFilmSheet is WaxPoolFilmPlacement pool && !pool.Consumed && pool.Size != size)
+            get
             {
-                pool.Size = size;
-                changed = true;
+                if (spoonFilmStock.Contains(selectedInventoryFilm)) return selectedInventoryFilm;
+                selectedInventoryFilm = spoonFilmStock.Count > 0 ? spoonFilmStock.Sheets[0] : null;
+                return selectedInventoryFilm;
             }
-            if (pressBeganAt < 0f)
+        }
+
+        private void SyncSelectedInventoryFilm()
+        {
+            if (!spoonFilmStock.Contains(selectedInventoryFilm))
+                selectedInventoryFilm = spoonFilmStock.Count > 0 ? spoonFilmStock.Sheets[0] : null;
+        }
+
+        private void ToggleInventory()
+        {
+            inventoryOpen = !inventoryOpen;
+            if (inventoryOpen)
             {
-                if (densityRenderer.SpoonFilmSheet is WaxSpoonFilmPlacement filmSheet && filmSheet.Size != size)
-                {
-                    filmSheet.Size = size;
-                    changed = true;
-                }
-                if (densityRenderer.ThinSheet is WaxThinSheetPlacement thin && thin.Size != size)
-                {
-                    thin.Size = size;
-                    changed = true;
-                }
+                SyncSelectedInventoryFilm();
+                if (selectedInventoryFilm == null && !selectedInventoryWaxKind.HasValue)
+                    selectedInventoryWaxKind = fluid.Kind;
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
+                freehandPenDragging = false;
+                freehandSurfacePicker.Invalidate();
             }
-            if (changed) ResetMeasurements();
         }
 
         private void PlaceThinSheet()
         {
             Vector2 centerXZ = fluid.ReadPouredCenterXZ();
             if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
+            selectedInventoryThinSheetPalette = null;
+            selectedInventoryThinSheetSlot = null;
             densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, centerXZ.x,
                 thinSheetThickness, embossHeatingSeconds, centerXZ.y, sheetSize, unchecked(++thinSheetSeed));
             ShowSurfaceCoatings();
@@ -65,24 +74,25 @@ namespace Sealingwax.Prototype
         private void PlaceSpoonFilmSheet()
         {
             if (!CanPlaceSpoonFilmSheet) return;
+            WaxSpoonFilm film = ActiveTargetSpoonFilm;
+            if (film == null) return;
             Vector2 centerXZ = fluid.ReadPouredCenterXZ();
-            if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
-            float thickness = film.Grade == WaxSpoonFilmGrade.Normal
-                ? thinSheetThickness
-                : Mathf.Min(thinSheetThickness, WaxPoolFilmPlacement.ThinThickness);
-            densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, centerXZ.x, thickness,
-                embossHeatingSeconds, centerXZ.y, sheetSize);
+            if (!spoonFilmStock.TryTake(film)) return;
+            SyncSelectedInventoryFilm();
+            densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, centerXZ.x, thinSheetThickness,
+                embossHeatingSeconds, centerXZ.y);
             ShowSurfaceCoatings();
         }
 
         private bool CanAddDebugSpoonFilmSheet => spoonFilmStock.Count < WaxSpoonFilmStock.Capacity;
 
-        private void AddDebugSpoonFilmSheet()
+        private void AddDebugSpoonFilmSheet(WaxSheetSize size)
         {
             if (!CanAddDebugSpoonFilmSheet) return;
             WaxSpoonFilm debugFilm = WaxSpoonFilm.CreateForDebug(
-                thinSheetColorIndex, unchecked(++spoonFilmSeed), System.DateTime.UtcNow);
-            spoonFilmStock.TryCollect(debugFilm, fluorineSpoon: true);
+                thinSheetColorIndex, unchecked(++spoonFilmSeed), System.DateTime.UtcNow, size);
+            if (spoonFilmStock.TryAdd(debugFilm) && selectedInventoryFilm == null)
+                selectedInventoryFilm = debugFilm;
         }
 
         private bool CanInstantEmbossHeatForDebug => densityRenderer.HasUnderlaySheet
@@ -103,9 +113,12 @@ namespace Sealingwax.Prototype
         private void PlacePoolFilm()
         {
             if (!CanPlacePoolFilm) return;
+            WaxSpoonFilm film = ActiveTargetSpoonFilm;
+            if (film == null) return;
             Vector2 centerXZ = fluid.ReadPouredCenterXZ();
-            if (!spoonFilmStock.TryTake(out WaxSpoonFilm film)) return;
-            densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film, centerXZ, sheetSize);
+            if (!spoonFilmStock.TryTake(film)) return;
+            SyncSelectedInventoryFilm();
+            densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film, centerXZ);
             ShowSurfaceCoatings();
         }
 
@@ -114,7 +127,8 @@ namespace Sealingwax.Prototype
             if (!CanReturnPoolFilm) return;
             WaxSpoonFilm film = densityRenderer.PoolFilmSheet.Film;
             densityRenderer.PoolFilmSheet = null;
-            spoonFilmStock.TryReturn(film);
+            if (spoonFilmStock.TryReturn(film))
+                selectedInventoryFilm = film;
             UpdateTrialPresentation();
             ResetMeasurements();
         }
@@ -124,12 +138,16 @@ namespace Sealingwax.Prototype
             WaxPoolFilmPlacement placed = densityRenderer.PoolFilmSheet;
             if (placed == null) return;
             if (returnIfUnconsumed && !placed.Consumed)
-                spoonFilmStock.TryReturn(placed.Film);
+            {
+                if (spoonFilmStock.TryReturn(placed.Film) && selectedInventoryFilm == null)
+                    selectedInventoryFilm = placed.Film;
+            }
             densityRenderer.PoolFilmSheet = null;
         }
 
         private void CollectSpoonPeel()
         {
+            CompleteSpoonFilm();
             if (!thinSheetStock.TryCollectSpoonPeel(fluid, out int portions))
             {
                 spoonPeelMessage = "スプーンに残った蝋がすべて固まり、混合ストックに収まると削り取れます。";
@@ -142,26 +160,39 @@ namespace Sealingwax.Prototype
 
         private void CompleteSpoonFilm()
         {
-            if (spoonFilm != null || spoonFilmCreatedForBatch) return;
-            spoonFilm = WaxSpoonFilm.TryCreate(beadMelting, fluid.Kind, fluid.NormalPouredCount,
-                spoonHeatingStoppedAt, firstPourAt, spoonTemperatureAtFirstPour,
-                unchecked(++spoonFilmSeed), System.DateTime.UtcNow, FluorineSpoonSelected);
-            if (spoonFilm != null)
+            if (spoonFilmCreatedForBatch || !beadMelting.HasBatch) return;
+            // Count particles still inside the spoon (w < 0.5) at pour completion, before CapturePouredWax.
+            int pouredCount = fluid.ReadPouredCount();
+            if (pouredCount <= 0) return;
+            int residueCount = Mathf.Max(0, fluid.Count - pouredCount);
+            lastSpoonFilmResidueCount = residueCount;
+            WaxSpoonFilm created = WaxSpoonFilm.TryCreate(
+                beadMelting, residueCount, unchecked(++spoonFilmSeed), System.DateTime.UtcNow);
+            if (created == null)
             {
+                lastSpoonFilmSize = null;
+                lastSpoonFilmAddedToStock = false;
+                lastSpoonFilmStockFull = false;
                 spoonFilmCreatedForBatch = true;
-                ApplySpoonFilmVisibility();
+                Debug.Log($"[185 シート生成] 残量={residueCount}粒子（下限 {WaxSpoonFilm.MinResidueParticles} 未満・暫定）→ 生成なし", this);
+                return;
             }
+
+            spoonFilm = created;
+            ApplySpoonFilmVisibility();
+            bool added = spoonFilmStock.TryAdd(created);
+            lastSpoonFilmSize = created.Size;
+            lastSpoonFilmAddedToStock = added;
+            lastSpoonFilmStockFull = !added;
+            spoonFilmCreatedForBatch = true;
+            if (added && selectedInventoryFilm == null)
+                selectedInventoryFilm = created;
+            Debug.Log($"[185 シート生成] 残量={residueCount}粒子 → {WaxSheetSizes.Label(created.Size)}({WaxSheetSizes.DiameterMm(created.Size):F0}mm) / 在庫追加={(added ? "済" : "上限のため不可")}({spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity})", this);
         }
 
         private void ApplySpoonFilmVisibility()
         {
             meltingStage.SetFilm(showSpoonFilm ? spoonFilm : null);
-        }
-
-        private void CollectSpoonFilm()
-        {
-            if (!spoonFilmStock.TryCollect(spoonFilm, FluorineSpoonSelected)) return;
-            ClearSpoonFilm();
         }
 
         private void ClearSpoonFilm()

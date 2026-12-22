@@ -1,0 +1,691 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    // Tab-toggled Minecraft-style grid inventory for sheets (1 slot per sheet, non-stackable)
+    // and owned wax (stacked by WaxKind with counts).
+    public sealed partial class WaxFluidDemo
+    {
+        private const int SheetIconResolution = 64;
+        private const int WaxIconResolution = 48;
+
+        private readonly Dictionary<WaxSpoonFilm, Texture2D> filmIconCache = new();
+        private readonly Dictionary<int, Texture2D> thinSheetIconCache = new();
+        private readonly Dictionary<int, Texture2D> waxKindIconCache = new();
+        private readonly List<WaxSpoonFilm> staleFilmIcons = new();
+        private Texture2D inventoryWhiteTexture;
+        private Vector2 inventoryScroll;
+        private GUIStyle inventorySlotLabelStyle;
+        private GUIStyle inventoryBadgeStyle;
+        private GUIStyle inventoryCountStyle;
+        private GUIStyle inventoryDetailTitleStyle;
+
+        private void EnsureInventoryResources()
+        {
+            if (inventoryWhiteTexture == null)
+            {
+                inventoryWhiteTexture = new Texture2D(1, 1, TextureFormat.RGBA32, mipChain: false, linear: false);
+                inventoryWhiteTexture.SetPixel(0, 0, Color.white);
+                inventoryWhiteTexture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+                inventoryWhiteTexture.hideFlags = HideFlags.HideAndDontSave;
+            }
+            if (inventorySlotLabelStyle == null)
+            {
+                inventorySlotLabelStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.UpperCenter,
+                    fontSize = 11,
+                    clipping = TextClipping.Clip
+                };
+                inventorySlotLabelStyle.normal.textColor = Color.white;
+            }
+            if (inventoryBadgeStyle == null)
+            {
+                inventoryBadgeStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.UpperLeft,
+                    fontSize = 11,
+                    fontStyle = FontStyle.Bold
+                };
+                inventoryBadgeStyle.normal.textColor = new Color(0.95f, 0.95f, 0.95f, 1f);
+            }
+            if (inventoryCountStyle == null)
+            {
+                inventoryCountStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.LowerRight,
+                    fontSize = 14,
+                    fontStyle = FontStyle.Bold
+                };
+                inventoryCountStyle.normal.textColor = Color.white;
+            }
+            if (inventoryDetailTitleStyle == null)
+            {
+                inventoryDetailTitleStyle = new GUIStyle(statusStyle)
+                {
+                    fontSize = 14
+                };
+            }
+        }
+
+        private void ReleaseInventoryResources()
+        {
+            foreach (Texture2D icon in filmIconCache.Values)
+            {
+                if (icon != null) Destroy(icon);
+            }
+            filmIconCache.Clear();
+
+            foreach (Texture2D icon in thinSheetIconCache.Values)
+            {
+                if (icon != null) Destroy(icon);
+            }
+            thinSheetIconCache.Clear();
+
+            foreach (Texture2D icon in waxKindIconCache.Values)
+            {
+                if (icon != null) Destroy(icon);
+            }
+            waxKindIconCache.Clear();
+
+            if (inventoryWhiteTexture != null)
+            {
+                Destroy(inventoryWhiteTexture);
+                inventoryWhiteTexture = null;
+            }
+        }
+
+        private void PruneFilmIconCache()
+        {
+            if (filmIconCache.Count == 0) return;
+            staleFilmIcons.Clear();
+            WaxSpoonFilm activePool = densityRenderer?.PoolFilmSheet?.Film;
+            WaxSpoonFilm activeUnderlay = densityRenderer?.SpoonFilmSheet?.Film;
+            foreach (WaxSpoonFilm cached in filmIconCache.Keys)
+            {
+                if (spoonFilmStock.Contains(cached)
+                    || ReferenceEquals(cached, spoonFilm)
+                    || ReferenceEquals(cached, activePool)
+                    || ReferenceEquals(cached, activeUnderlay))
+                    continue;
+                staleFilmIcons.Add(cached);
+            }
+            for (int i = 0; i < staleFilmIcons.Count; i++)
+            {
+                WaxSpoonFilm film = staleFilmIcons[i];
+                if (filmIconCache.TryGetValue(film, out Texture2D tex) && tex != null)
+                    Destroy(tex);
+                filmIconCache.Remove(film);
+            }
+            staleFilmIcons.Clear();
+        }
+
+        private Texture2D GetOrCreateFilmIcon(WaxSpoonFilm film)
+        {
+            if (film == null) return null;
+            if (filmIconCache.TryGetValue(film, out Texture2D existing) && existing != null)
+                return existing;
+
+            var texture = new Texture2D(SheetIconResolution, SheetIconResolution,
+                TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            float[] samples = film.Colors.Length > 1 ? WaxSpoonFilm.BuildMarbleSamples(film.MarbleSeed) : null;
+            float diskRadius = film.Size switch
+            {
+                WaxSheetSize.Small => 0.62f,
+                WaxSheetSize.Large => 0.90f,
+                _ => 0.76f
+            };
+            float edgeWidth = 2.2f / SheetIconResolution;
+            var pixels = new Color[SheetIconResolution * SheetIconResolution];
+
+            for (int y = 0; y < SheetIconResolution; y++)
+            for (int x = 0; x < SheetIconResolution; x++)
+            {
+                float nx = ((x + 0.5f) / SheetIconResolution) * 2f - 1f;
+                float nz = ((y + 0.5f) / SheetIconResolution) * 2f - 1f;
+                float dist = Mathf.Sqrt(nx * nx + nz * nz);
+                int pixelIndex = y * SheetIconResolution + x;
+                if (dist > diskRadius + edgeWidth)
+                {
+                    pixels[pixelIndex] = Color.clear;
+                    continue;
+                }
+
+                float u = nx / diskRadius;
+                float v = nz / diskRadius;
+                Color linear = WaxSpoonFilm.SampleMarbleLinearColor(film, u, v, samples);
+                // Subtle top-left highlight and rim darkening so the wax disk reads clearly on the slot.
+                float shade = 1f + Mathf.Clamp((-u * 0.10f + v * 0.12f), -0.12f, 0.14f);
+                float rimT = Mathf.Clamp01((dist - (diskRadius - 0.09f)) / 0.09f);
+                shade *= Mathf.Lerp(1f, 0.78f, rimT);
+                Color litLinear = new(
+                    Mathf.Clamp01(linear.r * shade),
+                    Mathf.Clamp01(linear.g * shade),
+                    Mathf.Clamp01(linear.b * shade),
+                    1f);
+                Color srgb = litLinear.gamma;
+                srgb.a = Mathf.Clamp01((diskRadius + edgeWidth - dist) / (2f * edgeWidth));
+                pixels[pixelIndex] = srgb;
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            filmIconCache[film] = texture;
+            return texture;
+        }
+
+        private Texture2D GetOrCreateWaxKindIcon(WaxKind kind)
+        {
+            int key = (int)kind;
+            if (waxKindIconCache.TryGetValue(key, out Texture2D existing) && existing != null)
+                return existing;
+
+            var texture = new Texture2D(WaxIconResolution, WaxIconResolution,
+                TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            Color baseLinear = kind switch
+            {
+                WaxKind.Runny => WaxParticleColor.Red,
+                WaxKind.Tenacious => new Color(0.45f, 0.12f, 0.32f),
+                WaxKind.GlitterTenacious => WaxParticleColor.Gold,
+                WaxKind.Sunflower => new Color(0.88f, 0.68f, 0.08f),
+                WaxKind.GlueGun => new Color(0.74f, 0.78f, 0.84f),
+                WaxKind.Transparent => new Color(0.68f, 0.84f, 0.90f),
+                _ => WaxParticleColor.Red
+            };
+            float baseAlpha = kind == WaxKind.Transparent ? 0.65f : 1f;
+            bool isStick = kind == WaxKind.GlueGun;
+            bool hasGlitter = kind == WaxKind.GlitterTenacious;
+            var pixels = new Color[WaxIconResolution * WaxIconResolution];
+
+            for (int y = 0; y < WaxIconResolution; y++)
+            for (int x = 0; x < WaxIconResolution; x++)
+            {
+                float nx = ((x + 0.5f) / WaxIconResolution) * 2f - 1f;
+                float ny = ((y + 0.5f) / WaxIconResolution) * 2f - 1f;
+                float sdf;
+                if (isStick)
+                {
+                    // Diagonal cylindrical glue stick silhouette.
+                    float rx = (nx + ny) * 0.7071f;
+                    float ry = (-nx + ny) * 0.7071f;
+                    sdf = Mathf.Max(Mathf.Abs(rx) - 0.62f, Mathf.Abs(ry) - 0.24f);
+                }
+                else
+                {
+                    // Hexagonal sealing-wax bead silhouette.
+                    float ax = Mathf.Abs(nx);
+                    float ay = Mathf.Abs(ny);
+                    sdf = Mathf.Max(ay * 0.866025f + ax * 0.5f, ax) - 0.68f;
+                }
+                float aa = 2.5f / WaxIconResolution;
+                int idx = y * WaxIconResolution + x;
+                if (sdf > aa)
+                {
+                    pixels[idx] = Color.clear;
+                    continue;
+                }
+
+                float shade = 1f + Mathf.Clamp(-nx * 0.14f + ny * 0.16f, -0.15f, 0.18f);
+                Color col = new(
+                    Mathf.Clamp01(baseLinear.r * shade),
+                    Mathf.Clamp01(baseLinear.g * shade),
+                    Mathf.Clamp01(baseLinear.b * shade),
+                    1f);
+                if (hasGlitter)
+                {
+                    int hash = (x * 73856093) ^ (y * 19349663);
+                    if ((hash & 31) == 0)
+                        col = Color.Lerp(col, Color.white, 0.85f);
+                }
+                Color srgb = col.gamma;
+                srgb.a = baseAlpha * Mathf.Clamp01((aa - sdf) / (2f * aa));
+                pixels[idx] = srgb;
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            waxKindIconCache[key] = texture;
+            return texture;
+        }
+
+        private Texture2D GetOrCreateThinSheetIcon(int paletteIndex)
+        {
+            int key = WaxParticleColor.ClampPaletteIndex(paletteIndex);
+            if (thinSheetIconCache.TryGetValue(key, out Texture2D existing) && existing != null)
+                return existing;
+
+            var texture = new Texture2D(SheetIconResolution, SheetIconResolution,
+                TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            Color baseColor = WaxParticleColor.PaletteColor(key);
+            var pixels = new Color[SheetIconResolution * SheetIconResolution];
+            for (int y = 0; y < SheetIconResolution; y++)
+            for (int x = 0; x < SheetIconResolution; x++)
+            {
+                float nx = (x + 0.5f) * 2f / SheetIconResolution - 1f;
+                float ny = (y + 0.5f) * 2f / SheetIconResolution - 1f;
+                float distance = Mathf.Sqrt(nx * nx + ny * ny);
+                Color color = baseColor.gamma;
+                color.a = Mathf.Clamp01((0.79f - distance) * SheetIconResolution / 2f);
+                pixels[y * SheetIconResolution + x] = color;
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            thinSheetIconCache[key] = texture;
+            return texture;
+        }
+
+        private static string WaxKindShortLabel(WaxKind kind) => kind switch
+        {
+            WaxKind.Runny => "サラサラ",
+            WaxKind.Tenacious => "粘り強い",
+            WaxKind.GlitterTenacious => "ラメ粘り",
+            WaxKind.Sunflower => "ヒマワリ",
+            WaxKind.GlueGun => "グルー",
+            WaxKind.Transparent => "透明",
+            _ => "蝋"
+        };
+
+        private static string ResolveColorChipName(Vector3Int units)
+        {
+            for (int i = 0; i < WaxParticleColor.PaletteCount; i++)
+            {
+                if (WaxParticleColor.PaletteUnits(i) == units)
+                    return WaxParticleColor.PaletteName(i);
+            }
+            return "混合色";
+        }
+
+        private void DrawSolidRect(Rect rect, Color color)
+        {
+            Color previous = GUI.color;
+            GUI.color = color;
+            GUI.DrawTexture(rect, inventoryWhiteTexture);
+            GUI.color = previous;
+        }
+
+        private void DrawSlotFrame(Rect rect, bool selected, bool activeBorder)
+        {
+            Color borderColor = selected
+                ? new Color(1f, 0.82f, 0.25f, 1f)
+                : activeBorder
+                    ? new Color(0.45f, 0.78f, 1f, 0.95f)
+                    : new Color(0.42f, 0.42f, 0.46f, 0.9f);
+            Color fillColor = selected
+                ? new Color(0.24f, 0.22f, 0.16f, 0.95f)
+                : new Color(0.14f, 0.14f, 0.16f, 0.92f);
+            float border = selected ? 3f : 1.5f;
+            DrawSolidRect(rect, borderColor);
+            DrawSolidRect(new Rect(rect.x + border, rect.y + border,
+                rect.width - border * 2f, rect.height - border * 2f), fillColor);
+        }
+
+        private void DrawInventoryOverlay()
+        {
+            EnsureInventoryResources();
+            PruneFilmIconCache();
+            SyncSelectedInventoryFilm();
+            if (selectedInventoryThinSheetPalette is int selectedPalette
+                && thinSheetStock.CountOf(selectedPalette) == 0)
+            {
+                selectedInventoryThinSheetPalette = null;
+                selectedInventoryThinSheetSlot = null;
+            }
+
+            const float width = 660f;
+            const float height = 580f;
+            float scale = Mathf.Min(1f, Mathf.Min(Screen.width / (width + 32f), Screen.height / (height + 32f)));
+            Matrix4x4 previousMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousMatrix;
+
+            float screenW = Screen.width / scale;
+            float screenH = Screen.height / scale;
+            DrawSolidRect(new Rect(0f, 0f, screenW, screenH), new Color(0f, 0f, 0f, 0.55f));
+
+            float x = (screenW - width) * 0.5f;
+            float y = (screenH - height) * 0.5f;
+            Rect windowRect = new(x, y, width, height);
+            if (activeGuiPanelCount < activeGuiPanelRects.Length)
+            {
+                activeGuiPanelRects[activeGuiPanelCount++] = new Rect(x * scale, y * scale, width * scale, height * scale);
+            }
+
+            GUI.Box(windowRect, GUIContent.none);
+            GUILayout.BeginArea(new Rect(x + 16f, y + 12f, width - 32f, height - 24f));
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("インベントリ（Tab で開閉）", inventoryDetailTitleStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("閉じる (Tab)", GUILayout.Width(110f), GUILayout.Height(24f)))
+                ToggleInventory();
+            GUILayout.EndHorizontal();
+
+            inventoryScroll = GUILayout.BeginScrollView(inventoryScroll, GUILayout.ExpandHeight(true));
+            const float contentWidth = width - 64f;
+            GUILayout.Space(6f);
+            GUILayout.Label($"注ぎのシート（{spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚・1枚＝1スロット）", statusStyle);
+            DrawSheetInventoryGrid(contentWidth);
+
+            GUILayout.Space(8f);
+            GUILayout.Label($"旧ペラペラ（{thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚・1枚＝1スロット）", statusStyle);
+            DrawThinSheetInventoryGrid(contentWidth);
+
+            GUILayout.Space(8f);
+            string mixedSuffix = thinSheetStock.MixedGrams > 0m
+                ? $"／混合ストック {thinSheetStock.MixedGrams:F2}g"
+                : "";
+            GUILayout.Label($"所持蝋（種類ごとにスタック・暫定初期所持数{mixedSuffix}）", statusStyle);
+            DrawWaxInventoryGrid(contentWidth);
+
+            GUILayout.Space(8f);
+            DrawInventoryDetailPanel(contentWidth);
+
+            GUILayout.EndScrollView();
+
+            GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
+        }
+
+        private void DrawSheetInventoryGrid(float contentWidth)
+        {
+            const int columns = 5;
+            const int rows = 2;
+            const float gap = 8f;
+            const float slotSize = 84f;
+            float gridWidth = columns * slotSize + (columns - 1) * gap;
+            float gridHeight = rows * slotSize + (rows - 1) * gap;
+            Rect areaRect = GUILayoutUtility.GetRect(contentWidth, gridHeight);
+            float startX = areaRect.x + Mathf.Max(0f, (contentWidth - gridWidth) * 0.5f);
+
+            IReadOnlyList<WaxSpoonFilm> sheets = spoonFilmStock.Sheets;
+            WaxSpoonFilm targetFilm = ActiveTargetSpoonFilm;
+
+            for (int slot = 0; slot < WaxSpoonFilmStock.Capacity; slot++)
+            {
+                int col = slot % columns;
+                int row = slot / columns;
+                Rect slotRect = new(
+                    startX + col * (slotSize + gap),
+                    areaRect.y + row * (slotSize + gap),
+                    slotSize,
+                    slotSize);
+
+                WaxSpoonFilm film = slot < sheets.Count ? sheets[slot] : null;
+                bool isSelected = film != null && ReferenceEquals(film, targetFilm)
+                    && !selectedInventoryWaxKind.HasValue && !selectedInventoryThinSheetPalette.HasValue;
+                bool isPlacementTarget = film != null && ReferenceEquals(film, targetFilm);
+                DrawSlotFrame(slotRect, isSelected, isPlacementTarget);
+
+                if (film != null)
+                {
+                    Texture2D icon = GetOrCreateFilmIcon(film);
+                    if (icon != null)
+                    {
+                        Rect iconRect = new(slotRect.x + 10f, slotRect.y + 10f, slotSize - 20f, slotSize - 20f);
+                        GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit, alphaBlend: true);
+                    }
+                    GUI.Label(new Rect(slotRect.x + 5f, slotRect.y + 3f, 24f, 18f),
+                        WaxSheetSizes.Label(film.Size), inventoryBadgeStyle);
+                    if (isPlacementTarget)
+                    {
+                        GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + slotSize - 20f, slotSize - 8f, 18f),
+                            "対象", inventoryCountStyle);
+                    }
+                    if (GUI.Button(slotRect, GUIContent.none, GUIStyle.none))
+                    {
+                        selectedInventoryFilm = film;
+                        selectedInventoryWaxKind = null;
+                        selectedInventoryThinSheetPalette = null;
+                        selectedInventoryThinSheetSlot = null;
+                    }
+                }
+            }
+        }
+
+        private void DrawThinSheetInventoryGrid(float contentWidth)
+        {
+            const int columns = 5;
+            const int rows = 2;
+            const float gap = 8f;
+            const float slotSize = 84f;
+            float gridWidth = columns * slotSize + (columns - 1) * gap;
+            float gridHeight = rows * slotSize + (rows - 1) * gap;
+            Rect areaRect = GUILayoutUtility.GetRect(contentWidth, gridHeight);
+            float startX = areaRect.x + Mathf.Max(0f, (contentWidth - gridWidth) * 0.5f);
+            int slot = 0;
+            for (int palette = 0; palette < WaxParticleColor.PaletteCount; palette++)
+            for (int copy = 0; copy < thinSheetStock.CountOf(palette); copy++)
+            {
+                int column = slot % columns;
+                int row = slot / columns;
+                Rect slotRect = new(startX + column * (slotSize + gap),
+                    areaRect.y + row * (slotSize + gap), slotSize, slotSize);
+                bool selected = selectedInventoryThinSheetSlot == slot
+                    && selectedInventoryThinSheetPalette == palette && !selectedInventoryWaxKind.HasValue;
+                DrawSlotFrame(slotRect, selected, false);
+                GUI.DrawTexture(new Rect(slotRect.x + 10f, slotRect.y + 10f, slotSize - 20f, slotSize - 20f),
+                    GetOrCreateThinSheetIcon(palette), ScaleMode.ScaleToFit, alphaBlend: true);
+                GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + slotSize - 20f, slotSize - 8f, 18f),
+                    "旧", inventoryCountStyle);
+                if (GUI.Button(slotRect, GUIContent.none, GUIStyle.none))
+                {
+                    thinSheetColorIndex = palette;
+                    selectedInventoryThinSheetPalette = palette;
+                    selectedInventoryThinSheetSlot = slot;
+                    selectedInventoryWaxKind = null;
+                }
+                slot++;
+            }
+            for (; slot < WaxThinSheetStock.Capacity; slot++)
+            {
+                int column = slot % columns;
+                int row = slot / columns;
+                Rect slotRect = new(startX + column * (slotSize + gap),
+                    areaRect.y + row * (slotSize + gap), slotSize, slotSize);
+                DrawSlotFrame(slotRect, false, false);
+            }
+        }
+
+        private void DrawWaxInventoryGrid(float contentWidth)
+        {
+            WaxKind[] kinds = WaxKindStock.AllKinds;
+            const float gap = 8f;
+            float slotWidth = Mathf.Floor((contentWidth - gap * (kinds.Length - 1)) / kinds.Length);
+            const float slotHeight = 76f;
+            Rect areaRect = GUILayoutUtility.GetRect(contentWidth, slotHeight);
+
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                WaxKind kind = kinds[i];
+                Rect slotRect = new(areaRect.x + i * (slotWidth + gap), areaRect.y, slotWidth, slotHeight);
+                bool isSelected = selectedInventoryWaxKind.HasValue && selectedInventoryWaxKind.Value == kind;
+                bool isActiveKind = fluid.Kind == kind;
+                DrawSlotFrame(slotRect, isSelected, isActiveKind);
+
+                Texture2D icon = GetOrCreateWaxKindIcon(kind);
+                if (icon != null)
+                {
+                    float iconSize = 40f;
+                    Rect iconRect = new(slotRect.x + (slotWidth - iconSize) * 0.5f, slotRect.y + 16f, iconSize, iconSize);
+                    GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit, alphaBlend: true);
+                }
+
+                GUI.Label(new Rect(slotRect.x + 3f, slotRect.y + 2f, slotWidth - 6f, 18f),
+                    WaxKindShortLabel(kind), inventorySlotLabelStyle);
+                GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + slotHeight - 22f, slotWidth - 8f, 20f),
+                    waxKindStock.CountOf(kind).ToString(), inventoryCountStyle);
+
+                if (GUI.Button(slotRect, GUIContent.none, GUIStyle.none))
+                {
+                    selectedInventoryWaxKind = kind;
+                }
+            }
+        }
+
+        private void DrawInventoryDetailPanel(float contentWidth)
+        {
+            Rect boxRect = GUILayoutUtility.GetRect(contentWidth, 168f);
+            DrawSolidRect(boxRect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
+            GUILayout.BeginArea(new Rect(boxRect.x + 12f, boxRect.y + 10f, boxRect.width - 24f, boxRect.height - 20f));
+
+            if (selectedInventoryWaxKind is WaxKind kind)
+            {
+                DrawSelectedWaxDetail(kind);
+            }
+            else if (selectedInventoryThinSheetPalette is int palette
+                && thinSheetStock.CountOf(palette) > 0)
+            {
+                DrawSelectedThinSheetDetail(palette);
+            }
+            else if (ActiveTargetSpoonFilm is WaxSpoonFilm film)
+            {
+                DrawSelectedFilmDetail(film);
+            }
+            else
+            {
+                GUILayout.Label("シート在庫が空です", inventoryDetailTitleStyle);
+                DrawLabel($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
+                DrawLabel($"暫定サイズ帯：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
+            }
+
+            GUILayout.EndArea();
+        }
+
+        private void DrawSelectedThinSheetDetail(int palette)
+        {
+            GUILayout.BeginHorizontal();
+            Texture2D icon = GetOrCreateThinSheetIcon(palette);
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
+            GUI.DrawTexture(new Rect(previewRect.x + 4f, previewRect.y + 4f, 80f, 80f),
+                icon, ScaleMode.ScaleToFit, alphaBlend: true);
+            GUILayout.Space(12f);
+            GUILayout.BeginVertical();
+            GUILayout.Label("選択中の旧ペラペラ（下地の配置対象）", inventoryDetailTitleStyle);
+            DrawLabel($"色：{WaxParticleColor.PaletteName(palette)} 100%／配置サイズ：{WaxSheetSizes.Label(sheetSize)}（{WaxSheetSizes.DiameterMm(sheetSize):F0}mm）");
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = CanPlaceThinSheet;
+            if (GUILayout.Button("下地に載せる（エンボス用）", GUILayout.Width(240f), GUILayout.Height(26f)))
+            {
+                PlaceThinSheet();
+                selectedInventoryThinSheetPalette = null;
+                selectedInventoryThinSheetSlot = null;
+                ToggleInventory();
+            }
+            GUI.enabled = previousEnabled;
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawSelectedFilmDetail(WaxSpoonFilm film)
+        {
+            GUILayout.BeginHorizontal();
+            Texture2D icon = GetOrCreateFilmIcon(film);
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
+            if (icon != null)
+            {
+                GUI.DrawTexture(new Rect(previewRect.x + 4f, previewRect.y + 4f, 80f, 80f),
+                    icon, ScaleMode.ScaleToFit, alphaBlend: true);
+            }
+
+            GUILayout.Space(12f);
+            GUILayout.BeginVertical();
+            GUILayout.Label("選択中のシート（配置対象）", inventoryDetailTitleStyle);
+            DrawLabel($"サイズ：{WaxSheetSizes.Label(film.Size)}（{WaxSheetSizes.DiameterMm(film.Size):F0}mm）／生成時残量：{film.ResidueParticleCount:N0} 粒子");
+
+            // Color chips + fraction percentages sorted by share descending.
+            var sorted = new WaxSpoonFilmColor[film.Colors.Length];
+            Array.Copy(film.Colors, sorted, sorted.Length);
+            Array.Sort(sorted, static (a, b) => b.Fraction.CompareTo(a.Fraction));
+
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                WaxSpoonFilmColor part = sorted[i];
+                Rect chipRect = GUILayoutUtility.GetRect(14f, 14f, GUILayout.Width(14f), GUILayout.Height(14f));
+                chipRect.y += 3f;
+                DrawSolidRect(new Rect(chipRect.x - 1f, chipRect.y - 1f, chipRect.width + 2f, chipRect.height + 2f),
+                    new Color(0.8f, 0.8f, 0.8f, 0.9f));
+                Color chipSrgb = WaxParticleColor.ToColor(part.Units).gamma;
+                chipSrgb.a = 1f;
+                DrawSolidRect(chipRect, chipSrgb);
+                GUILayout.Label($"{ResolveColorChipName(part.Units)} {part.Fraction:P0}", GUILayout.ExpandWidth(false));
+                if (i < sorted.Length - 1) GUILayout.Space(8f);
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6f);
+            GUILayout.BeginHorizontal();
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = CanPlacePoolFilm;
+            if (GUILayout.Button("池に載せる（全面）", GUILayout.Height(26f)))
+            {
+                PlacePoolFilm();
+                ToggleInventory();
+            }
+            GUI.enabled = CanPlaceSpoonFilmSheet;
+            if (GUILayout.Button("下地に載せる（エンボス用）", GUILayout.Height(26f)))
+            {
+                PlaceSpoonFilmSheet();
+                ToggleInventory();
+            }
+            GUI.enabled = previousEnabled;
+            GUILayout.EndHorizontal();
+
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawSelectedWaxDetail(WaxKind kind)
+        {
+            GUILayout.BeginHorizontal();
+            Texture2D icon = GetOrCreateWaxKindIcon(kind);
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
+            if (icon != null)
+            {
+                GUI.DrawTexture(new Rect(previewRect.x + 8f, previewRect.y + 8f, 72f, 72f),
+                    icon, ScaleMode.ScaleToFit, alphaBlend: true);
+            }
+
+            GUILayout.Space(12f);
+            GUILayout.BeginVertical();
+            GUILayout.Label($"{WaxKindLabel(kind)}（所持 {waxKindStock.CountOf(kind)} 粒）", inventoryDetailTitleStyle);
+            float melt = WaxThermalModel.MeltingTemperature(kind);
+            float solid = WaxThermalModel.SolidificationTemperature(kind);
+            float remelt = WaxThermalModel.RemeltingTemperature(kind);
+            DrawLabel($"融点 {melt:F0}℃／固化 {solid:F0}℃以下／再流動 {remelt:F0}℃以上");
+            GUILayout.Space(6f);
+            if (fluid.Kind == kind)
+            {
+                DrawLabel("現在この種類の蝋を選択しています。");
+            }
+            else if (GUILayout.Button("この種類の蝋を使う", GUILayout.Width(180f), GUILayout.Height(26f)))
+            {
+                SelectWaxKind(kind);
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+    }
+}

@@ -119,8 +119,18 @@ namespace Sealingwax.Prototype
         private WaxBeadMelting beadMelting;
         private WaxThinSheetStock thinSheetStock;
         private readonly WaxSpoonFilmStock spoonFilmStock = new();
+        private readonly WaxKindStock waxKindStock = new();
         private WaxSpoonFilm spoonFilm;
         private bool spoonFilmCreatedForBatch;
+        private int? lastSpoonFilmResidueCount;
+        private WaxSheetSize? lastSpoonFilmSize;
+        private bool lastSpoonFilmAddedToStock;
+        private bool lastSpoonFilmStockFull;
+        private bool inventoryOpen;
+        private WaxSpoonFilm selectedInventoryFilm;
+        private int? selectedInventoryThinSheetPalette;
+        private int? selectedInventoryThinSheetSlot;
+        private WaxKind? selectedInventoryWaxKind;
         private int spoonFilmSeed = Environment.TickCount;
         private int thinSheetSeed = Environment.TickCount;
         private WaxGlitterKind addedGlitterKind;
@@ -137,7 +147,7 @@ namespace Sealingwax.Prototype
         private readonly WaxFreehandSurfacePicker freehandSurfacePicker = new();
         private bool freehandPenDragging;
         private Vector2 freehandPenLastXZ;
-        private readonly Rect[] activeGuiPanelRects = new Rect[2];
+        private readonly Rect[] activeGuiPanelRects = new Rect[3];
         private int activeGuiPanelCount;
         private float spoonTiltDegrees;
         private int lastSpoonTiltFrame = -1;
