@@ -64,10 +64,13 @@ namespace Sealingwax.Prototype
         internal const float SpatulaInfluenceFlatRadius = 3.5f;
         internal const float SpatulaStirrerDrag = 160f;
         internal const float StirrerLength = 12f;
-        // 項目173／177: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率）。
-        // 棒は 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 2.0 倍（Fine 0.50mm で 1.00mm = 120mm/s = 1.0×NeighborSupport）。
+        // 項目173／177／179: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率、既定値・調整範囲）。
+        // 既定は棒 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 2.0 倍（Fine 0.50mm で 1.00mm = 120mm/s = 1.0×NeighborSupport）。
         internal const float StirrerMaxStepDisplacementSpacing = 1.0f;
         internal const float SpatulaMaxStepDisplacementSpacing = 2.0f;
+        internal const float MinStirrerGripScale = 0f;
+        internal const float MaxStirrerGripScale = 3f;
+        internal const float StirrerGripScaleStep = 0.05f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;
@@ -483,8 +486,10 @@ namespace Sealingwax.Prototype
         internal float StirrerSideRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaInfluenceSideRadius : StirrerRadius;
         internal float StirrerFlatRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaInfluenceFlatRadius : StirrerRadius;
         internal float ActiveStirrerDrag => StirrerShape == WaxStirrerShape.Spatula ? SpatulaStirrerDrag : StirrerDrag;
+        internal float RodGripScale { get; private set; } = StirrerMaxStepDisplacementSpacing;
+        internal float SpatulaGripScale { get; private set; } = SpatulaMaxStepDisplacementSpacing;
         internal float ActiveStirrerMaxStepDisplacementSpacing => StirrerShape == WaxStirrerShape.Spatula
-            ? SpatulaMaxStepDisplacementSpacing : StirrerMaxStepDisplacementSpacing;
+            ? SpatulaGripScale : RodGripScale;
         internal float ActiveStirrerMaxStepDisplacement => ActiveStirrerMaxStepDisplacementSpacing * ParticleSpacing;
         // 手動攪拌の到達半径クランプは物理的な見た目最大半径（棒 5.25 mm、へら半幅 5.5 mm）を維持する。
         internal float ActiveStirrerMaxRadius => StirrerShape == WaxStirrerShape.Spatula
@@ -740,6 +745,13 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.StirrerSideRadius, StirrerSideRadius);
             solver.SetFloat(ShaderId.StirrerFlatRadius, StirrerFlatRadius);
             solver.SetFloat(ShaderId.StirrerDrag, ActiveStirrerDrag);
+            solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);
+        }
+
+        internal void SetStirrerGripScales(float rodGripScale, float spatulaGripScale)
+        {
+            RodGripScale = Mathf.Clamp(rodGripScale, MinStirrerGripScale, MaxStirrerGripScale);
+            SpatulaGripScale = Mathf.Clamp(spatulaGripScale, MinStirrerGripScale, MaxStirrerGripScale);
             solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);
         }
 

@@ -1145,24 +1145,39 @@ def check_wetting_phase_split(waxes, hot):
 
 
 def check_stirrer_grip_saturation():
-    # 項目173／177: 攪拌道具別の1ステップ変位飽和（棒 1.0x spacing、へら 2.0x spacing）と、161系手動計測の早期終了配線。
+    # 項目173／177／179: 攪拌道具別の1ステップ変位飽和（既定 棒 1.0x / へら 2.0x spacing、GUIスライダー 0.0〜3.0 / 0.05刻み）と、161系手動計測の早期終了配線。
     resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
     demo_cs = (ASSETS / "WaxFluidDemo.cs").read_text(encoding="utf-8")
+    controls_cs = (ASSETS / "WaxFluidDemo.Controls.cs").read_text(encoding="utf-8")
     perf_cs = (ASSETS / "WaxCentreFlowPerfChecks.cs").read_text(encoding="utf-8")
 
+    min_grip = number(FLUID, "MinStirrerGripScale")
+    max_grip = number(FLUID, "MaxStirrerGripScale")
+    step_grip = number(FLUID, "StirrerGripScaleStep")
     max_manual_speed = number(demo_cs, "MaxManualStirSpeedMmPerSecond")
     early_stop_after = int(number(perf_cs, "RunawayEarlyStopAfterSeconds"))
     set_shape_match = re.search(r"void SetStirrerShape\(WaxStirrerShape shape\)\s*\{([^}]*)\}", FLUID)
+    set_grip_match = re.search(r"void SetStirrerGripScales\(float rodGripScale, float spatulaGripScale\)\s*\{([^}]*)\}", FLUID)
     wired = (
         STIRRER_MAX_STEP_DISPLACEMENT_SPACING == 1.0
         and SPATULA_MAX_STEP_DISPLACEMENT_SPACING == 2.0
         and SPATULA_MAX_STEP_DISPLACEMENT_SPACING > STIRRER_MAX_STEP_DISPLACEMENT_SPACING
+        and min_grip == 0.0
+        and max_grip == 3.0
+        and step_grip == 0.05
         and 'Shader.PropertyToID("_StirrerMaxStepDisplacement")' in FLUID
+        and "internal float RodGripScale { get; private set; } = StirrerMaxStepDisplacementSpacing;" in FLUID
+        and "internal float SpatulaGripScale { get; private set; } = SpatulaMaxStepDisplacementSpacing;" in FLUID
         and "ActiveStirrerMaxStepDisplacementSpacing => StirrerShape == WaxStirrerShape.Spatula" in FLUID
-        and "? SpatulaMaxStepDisplacementSpacing : StirrerMaxStepDisplacementSpacing;" in FLUID
+        and "? SpatulaGripScale : RodGripScale;" in FLUID
         and "ActiveStirrerMaxStepDisplacement => ActiveStirrerMaxStepDisplacementSpacing * ParticleSpacing;" in FLUID
         and set_shape_match is not None
         and "solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);" in set_shape_match[1]
+        and set_grip_match is not None
+        and "Mathf.Clamp(rodGripScale, MinStirrerGripScale, MaxStirrerGripScale)" in set_grip_match[1]
+        and "Mathf.Clamp(spatulaGripScale, MinStirrerGripScale, MaxStirrerGripScale)" in set_grip_match[1]
+        and "solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);" in set_grip_match[1]
+        and "SetStirrerGripScales" not in perf_cs
         and "SetStirrerShape(StirrerShape);" in resources_cs
         and "_StirrerMaxStepDisplacement" not in resources_cs
         and "float _StirrerMaxStepDisplacement;" in SHADER
@@ -1171,6 +1186,16 @@ def check_stirrer_grip_saturation():
         and early_stop_after == 5
         and "StirMode.ManualThrash" in perf_cs
         and "EarlyStopped" in perf_cs
+    )
+    gui_wired = (
+        "rodGripScaleText" in controls_cs
+        and "spatulaGripScaleText" in controls_cs
+        and "DrawTuningSlider(rodGripScaleText.Get(fluid.RodGripScale" in controls_cs
+        and "DrawTuningSlider(spatulaGripScaleText.Get(fluid.SpatulaGripScale" in controls_cs
+        and controls_cs.count("WaxFluidSimulation.MinStirrerGripScale, WaxFluidSimulation.MaxStirrerGripScale") >= 2
+        and "WaxFluidSimulation.StirrerGripScaleStep" in controls_cs
+        and "SnapStirrerGripScale(" in controls_cs
+        and "fluid.SetStirrerGripScales(rodGripScale, spatulaGripScale);" in controls_cs
     )
 
     def grip_step_unsat(velocity, stirrer_velocity, drag, influence):
@@ -1272,18 +1297,59 @@ def check_stirrer_grip_saturation():
         )
         max_observed[label] = shape_peaks
 
+    # 項目179: スライダー境界（0.0 / 3.0）と 0.05 刻みスナップのCPU確認
+    bounds_ok = True
+    for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
+        for shape, drag in (("Rod", ROD_STIRRER_DRAG), ("Spatula", SPATULA_STIRRER_DRAG)):
+            # limit_spacing = 0.0: 240 mm/s 押し込み・静止減速ともに速度変化ゼロかつ有限値
+            v_push0 = grip_step_sat(vec_x(0.0), vec_x(240.0), drag, 1.0, spacing, 0.0)
+            v_stop0 = grip_step_sat(vec_x(20.0), vec_x(0.0), drag, 1.0, spacing, 0.0)
+            bounds_ok &= (
+                bool(np.all(np.isfinite(v_push0)))
+                and bool(np.all(np.isfinite(v_stop0)))
+                and bool(np.allclose(v_push0, vec_x(0.0), atol=1e-12, rtol=0.0))
+                and bool(np.allclose(v_stop0, vec_x(20.0), atol=1e-12, rtol=0.0))
+            )
+
+            # limit_spacing = 3.0: 1ステップと60ステップ連続押し込み変位が 3.0 * spacing 以下
+            max_disp3 = max_grip * spacing
+            v_one3 = grip_step_sat(vec_x(0.0), vec_x(240.0), drag, 1.0, spacing, max_grip)
+            disp_one3 = float(np.linalg.norm(v_one3)) * STEP
+            bounds_ok &= disp_one3 <= max_disp3 + 1e-12
+            v_cont3 = vec_x(0.0)
+            for _ in range(60):
+                v_cont3 = grip_step_sat(v_cont3, vec_x(240.0), drag, 1.0, spacing, max_grip)
+                disp_cont3 = float(np.linalg.norm(v_cont3)) * STEP
+                bounds_ok &= disp_cont3 <= max_disp3 + 1e-12
+                v_cont3 = v_cont3 * visc_damping
+            if label == "Fine" and shape == "Spatula":
+                fine_spat_def = SPATULA_MAX_STEP_DISPLACEMENT_SPACING * 0.50
+                bounds_ok &= (
+                    disp_one3 > fine_spat_def
+                    and bool(np.isclose(disp_one3, max_disp3, atol=1e-12, rtol=0.0))
+                )
+
+    inv_grip_step = np.float32(round(1.0 / step_grip))
+    snap_ok = True
+    for i in range(61):
+        v = np.float32(i) / inv_grip_step
+        snapped = np.float32(np.clip(np.round(v * inv_grip_step) / inv_grip_step, np.float32(min_grip), np.float32(max_grip)))
+        snap_ok &= bool(snapped == v)
+
+    passed &= gui_wired and bounds_ok and snap_ok
     fine_rod_lim = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * 0.50
     fine_spat_lim = SPATULA_MAX_STEP_DISPLACEMENT_SPACING * 0.50
     std_rod_lim = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * SPACING
     std_spat_lim = SPATULA_MAX_STEP_DISPLACEMENT_SPACING * SPACING
     print(
-        f"173/177 stirrer grip saturation: {'PASS' if passed else 'FAIL'} "
-        f"limits(Rod={STIRRER_MAX_STEP_DISPLACEMENT_SPACING:g}x, Spatula={SPATULA_MAX_STEP_DISPLACEMENT_SPACING:g}x spacing) "
+        f"173/177/179 stirrer grip saturation: {'PASS' if passed else 'FAIL'} "
+        f"limits(Rod={STIRRER_MAX_STEP_DISPLACEMENT_SPACING:g}x, Spatula={SPATULA_MAX_STEP_DISPLACEMENT_SPACING:g}x spacing, range={min_grip:g}..{max_grip:g} step={step_grip:g}) "
         f"(Fine Rod max={max_observed['Fine']['Rod']:.4f}/{fine_rod_lim:.4f}mm, "
         f"Spatula max={max_observed['Fine']['Spatula']:.4f}/{fine_spat_lim:.4f}mm; "
         f"Standard Rod max={max_observed['Standard']['Rod']:.4f}/{std_rod_lim:.4f}mm, "
         f"Spatula max={max_observed['Standard']['Spatula']:.4f}/{std_spat_lim:.4f}mm), "
-        f"maxManualSpeed={max_manual_speed:g}mm/s, earlyStop={early_stop_after}s, wired={wired}"
+        f"maxManualSpeed={max_manual_speed:g}mm/s, earlyStop={early_stop_after}s, "
+        f"wired={wired}, gui={gui_wired}, bounds={bounds_ok}, snap={snap_ok}"
     )
     return passed
 
@@ -1419,7 +1485,7 @@ def check_marble_mix_scale():
     color_units = 1 << 24
 
     constants_ok = (
-        default_stir == 1.5
+        default_stir == 1.0
         and default_pour == 0.5
         and min_scale == 0.0
         and max_scale == 3.0
@@ -1481,7 +1547,7 @@ def check_marble_mix_scale():
         frac = float(np.clip((diff_rate + stir_rate * agitation) * mix_scale * STEP, 0.0, 1.0)) * weight / denom
         return int(np.trunc((c_b - c_a) * frac))
 
-    # 1) 場所判定とペア倍率選択（既定 1.5/0.5 および反転 0.4/2.0、_SpoonActive=False 時含む）
+    # 1) 場所判定とペア倍率選択（既定 1.0/0.5 および反転 0.4/2.0、_SpoonActive=False 時含む）
     loc_ok = True
     for stir_s, pour_s in ((default_stir, default_pour), (0.4, 2.0)):
         min_s = min(stir_s, pour_s)
@@ -1505,14 +1571,15 @@ def check_marble_mix_scale():
             t_old = color_transfer(default_diff, default_stirring, ag, 1.0, 0.8, 1.5, c_red, c_gold)
             equiv_ok &= (t_new == t_old)
 
-    # 3) 既定値 (1.5 / 0.5) での実効交換比（撹拌中スプーン内 > 従来 > 注ぎ/池、境界は小さい方）
+    # 3) 既定値 (1.0 / 0.5) での実効交換比（撹拌中スプーン内は従来一致、1.5倍設定時は増加、注ぎ/池は低下、境界は小さい方）
     t_stir_def = color_transfer(default_diff, default_stirring, 1.0, pair_scale(True, 0.0, 0.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
     t_stir_old = color_transfer(default_diff, default_stirring, 1.0, 1.0, 0.8, 1.5, c_red, c_gold)
+    t_stir_boost = color_transfer(default_diff, default_stirring, 1.0, 1.5, 0.8, 1.5, c_red, c_gold)
     t_pour_def = color_transfer(default_diff, 0.0, 0.0, pair_scale(True, 1.0, 1.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
     t_pour_old = color_transfer(default_diff, 0.0, 0.0, 1.0, 0.8, 1.5, c_red, c_gold)
     t_cross_def = color_transfer(default_diff, default_stirring, 1.0, pair_scale(True, 0.0, 1.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
     t_cross_same_pour = color_transfer(default_diff, default_stirring, 1.0, default_pour, 0.8, 1.5, c_red, c_gold)
-    ratio_ok = (t_stir_def > t_stir_old > 0 and 0 < t_pour_def < t_pour_old and t_cross_def == t_cross_same_pour)
+    ratio_ok = (t_stir_def == t_stir_old > 0 and t_stir_boost > t_stir_old and 0 < t_pour_def < t_pour_old and t_cross_def == t_cross_same_pour)
 
     # 4) 0.0/0.0 で交換ゼロ、3.0/3.0 最大撹拌 (12/s) で総量保存と [0, 2^24] 範囲維持
     t_zero = color_transfer(0.10, 12.0, 1.0, pair_scale(True, 0.0, 0.0, 0.0, 0.0), 1.0, 1.0, c_red, c_gold)
