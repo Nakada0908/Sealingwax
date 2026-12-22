@@ -39,7 +39,7 @@ namespace Sealingwax.Prototype
                 && Mathf.Approximately(sheet.SplitX, 0.25f)
                 && Mathf.Approximately(sheet.Thickness, WaxThinSheetPlacement.DefaultThickness)
                 && Vector4.Distance(sheet.ShaderColor, new Vector4(expected.r, expected.g, expected.b, 1f)) < 1e-6f
-                && !sheet.IsHeating && !sheet.ReadyToPress && sheet.ShaderShape.w == 0f,
+                && !sheet.IsHeating && !sheet.ReadyToPress && sheet.ShaderShape.z == 1f && sheet.ShaderShape.w == 0f,
                 "膜シートの元データ、位置、厚さ、代表色を配置に保持できません。");
 
             Require(SystemInfo.supportsComputeShaders, "膜シートの加熱検証には Compute Shader が必要です。");

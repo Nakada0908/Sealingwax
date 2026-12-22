@@ -53,35 +53,12 @@ namespace Sealingwax.Prototype
             if (changed) ResetMeasurements();
         }
 
-        private void SetSheetPlacementMode(WaxSheetPlacementMode mode)
-        {
-            sheetPlacementMode = mode;
-            bool changed = false;
-            if (pressBeganAt < 0f && !pressed && !releasing)
-            {
-                if (densityRenderer.SpoonFilmSheet is WaxSpoonFilmPlacement filmSheet
-                    && !filmSheet.IsHeating && !filmSheet.ReadyToPress && filmSheet.PlacementMode != mode)
-                {
-                    filmSheet.PlacementMode = mode;
-                    changed = true;
-                }
-                if (densityRenderer.ThinSheet is WaxThinSheetPlacement thin
-                    && !thin.IsHeating && !thin.ReadyToPress && thin.PlacementMode != mode)
-                {
-                    thin.PlacementMode = mode;
-                    changed = true;
-                }
-            }
-            if (changed) ResetMeasurements();
-        }
-
         private void PlaceThinSheet()
         {
             Vector2 centerXZ = fluid.ReadPouredCenterXZ();
             if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
             densityRenderer.ThinSheet = new WaxThinSheetPlacement(thinSheetColorIndex, centerXZ.x,
-                thinSheetThickness, embossHeatingSeconds, centerXZ.y, sheetSize, unchecked(++thinSheetSeed),
-                sheetPlacementMode);
+                thinSheetThickness, embossHeatingSeconds, centerXZ.y, sheetSize, unchecked(++thinSheetSeed));
             ShowSurfaceCoatings();
         }
 
@@ -94,7 +71,7 @@ namespace Sealingwax.Prototype
                 ? thinSheetThickness
                 : Mathf.Min(thinSheetThickness, WaxPoolFilmPlacement.ThinThickness);
             densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, centerXZ.x, thickness,
-                embossHeatingSeconds, centerXZ.y, sheetSize, sheetPlacementMode);
+                embossHeatingSeconds, centerXZ.y, sheetSize);
             ShowSurfaceCoatings();
         }
 

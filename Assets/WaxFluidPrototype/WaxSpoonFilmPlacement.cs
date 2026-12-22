@@ -15,7 +15,6 @@ namespace Sealingwax.Prototype
         internal float SplitX => heating.SplitX;
         internal float CenterZ { get; }
         internal WaxSheetSize Size { get; set; }
-        internal WaxSheetPlacementMode PlacementMode { get => heating.PlacementMode; set => heating.PlacementMode = value; }
         internal float Thickness => heating.Thickness;
         internal float HeatingSeconds => heating.HeatingSeconds;
         internal float ElapsedSeconds => heating.ElapsedSeconds;
@@ -28,12 +27,11 @@ namespace Sealingwax.Prototype
             get
             {
                 bool thin = Film.Grade == WaxSpoonFilmGrade.Thin;
-                float halfSign = PlacementMode == WaxSheetPlacementMode.LeftHalf ? -1f : 0f;
                 var contour = new Vector4(SplitX, CenterZ, WaxSheetSizes.RadiusMm(Size),
                     WaxSheetSizes.NormalizeSeed(Film.MarbleSeed));
                 var style = new Vector4(
                     thin ? WaxPoolFilmPlacement.ThinCoverage : WaxPoolFilmPlacement.NormalCoverage,
-                    thin ? 1f : 0f, halfSign, 0f);
+                    thin ? 1f : 0f, 0f, 0f);
                 return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style,
                     marbleA, marbleB, marbleC);
             }
@@ -73,14 +71,13 @@ namespace Sealingwax.Prototype
         }
 
         internal WaxSpoonFilmPlacement(WaxSpoonFilm film, float splitX, float thickness, float heatingSeconds,
-            float centerZ = 0f, WaxSheetSize size = WaxSheetSize.Medium,
-            WaxSheetPlacementMode placementMode = WaxSheetPlacementMode.RightHalf)
+            float centerZ = 0f, WaxSheetSize size = WaxSheetSize.Medium)
         {
             Film = film;
             CenterZ = centerZ;
             Size = size;
             heating = new WaxThinSheetPlacement(WaxParticleColor.RedIndex, splitX, thickness, heatingSeconds,
-                centerZ, size, film.MarbleSeed, placementMode);
+                centerZ, size, film.MarbleSeed);
             Color mean = MeanLinearColor(film);
             ShaderColor = new Vector4(mean.r, mean.g, mean.b, 1f);
             BuildMarbleColors(film, out marbleA, out marbleB, out marbleC);

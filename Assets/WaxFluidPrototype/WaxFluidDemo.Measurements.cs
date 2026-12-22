@@ -297,14 +297,14 @@ namespace Sealingwax.Prototype
             {
                 penSettings += " pen_applied=none";
             }
-            string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={WaxParticleColor.PaletteName(thinSheetColorIndex)} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2} sheet_size={sheetSize} sheet_placement_mode={sheetPlacementMode}");
+            string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={WaxParticleColor.PaletteName(thinSheetColorIndex)} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2} sheet_size={sheetSize}");
             sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_rgb=({thinSheetStock.MixedR:F4},{thinSheetStock.MixedG:F4},{thinSheetStock.MixedB:F4}) thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
             string lastMelt = lastSealMeltReturnGrams is decimal returned
                 ? FormattableString.Invariant($"{returned:F3}") : "none";
             string reuseSettings = FormattableString.Invariant($"mixed_stock_cap_g={WaxThinSheetStock.MixedCapacityGrams:F1} mixed_stock_rgb=({thinSheetStock.MixedR:F9},{thinSheetStock.MixedG:F9},{thinSheetStock.MixedB:F9}) fluorine_spoon_unlocked={fluorineSpoonUnlocked} fluorine_spoon_selected={FluorineSpoonSelected} normal_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(false):F3} fluorine_spoon_melt_return_g={WaxThinSheetStock.SealReturnGrams(true):F3} last_seal_melt_return_g={lastMelt} reuse_batch={beadMelting.MixedColorUnits.HasValue}");
             if (densityRenderer.ThinSheet is WaxThinSheetPlacement sheet)
             {
-                sheetSettings += FormattableString.Invariant($" thin_sheet_placed={WaxParticleColor.PaletteName(sheet.PaletteIndex)} thin_sheet_visible={coatingsVisible} thin_sheet_split_x_mm={sheet.SplitX:F2} thin_sheet_mode={sheet.PlacementMode} thin_sheet_thickness_mm={sheet.Thickness:F2} emboss_duration_s={sheet.HeatingSeconds:F2} emboss_elapsed_s={sheet.ElapsedSeconds:F2} emboss_heating={sheet.IsHeating} emboss_ready={sheet.ReadyToPress}");
+                sheetSettings += FormattableString.Invariant($" thin_sheet_placed={WaxParticleColor.PaletteName(sheet.PaletteIndex)} thin_sheet_visible={coatingsVisible} thin_sheet_split_x_mm={sheet.SplitX:F2} thin_sheet_thickness_mm={sheet.Thickness:F2} emboss_duration_s={sheet.HeatingSeconds:F2} emboss_elapsed_s={sheet.ElapsedSeconds:F2} emboss_heating={sheet.IsHeating} emboss_ready={sheet.ReadyToPress}");
             }
             else
             {

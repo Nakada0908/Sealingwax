@@ -250,7 +250,7 @@ namespace Sealingwax.Prototype
 
         private static void ObserveHeaterEdge(WaxFluidSimulation fluid, float lambda)
         {
-            // 薄膜照射の境界を挟む2粒。連続した蝋では伝導で非照射側にも熱が逃げる。
+            // 片面再加熱の境界を挟む2粒。連続した蝋では伝導で非照射側にも熱が逃げる。
             fluid.ResetMelting();
             fluid.SetWaxKind(WaxKind.GlueGun);
             fluid.SetBaseKind(WaxBaseKind.Marble);
@@ -258,18 +258,18 @@ namespace Sealingwax.Prototype
             const float half = 0.5f * WaxFluidSimulation.Spacing;
             var pair = new[] { new Vector4(-half, Radius, 0f, 1f), new Vector4(half, Radius, 0f, 1f) };
             Require(fluid.TryAppendParticles(pair, pair.Length, temperature: WaxThermalModel.AmbientTemperature),
-                "薄膜照射の境界を準備できません。");
+                "片面再加熱の境界を準備できません。");
             var cold = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 1f);
             var states = new[] { cold, cold };
             fluid.ThermalState.SetData(states);
             Require(fluid.CapturePouredWax(), "境界の2粒を引き継げません。");
             fluid.Reset();
-            fluid.SetEmbossHeating(true);
+            fluid.SetReheating(1);
             for (int i = 0; i < Mathf.RoundToInt(1f / Dt); i++) fluid.Step(false, Raised, 0f);
             fluid.ThermalState.GetData(states, 0, 0, states.Length);
             Debug.Log($"[15] GlueGun 大理石・境界1秒 λ={lambda:F1}/秒、非照射/照射 {states[0].x:F2}/{states[1].x:F2}℃、"
                 + $"照射側の再流動={states[1].z < 0.5f}（診断のみ）");
-            fluid.SetEmbossHeating(false);
+            fluid.SetReheating(0);
         }
 
         [MenuItem("シーリングワックス/検証/過去の検証/15 注ぎから離型までの比較（大理石）")]

@@ -120,7 +120,7 @@ float _SolidificationTemperature;
 float _RemeltingTemperature;
 int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 が境界)。
 float _ReheatExchange;
-float4 _EmbossHeat; // x = enabled, y = split X in world mm, z = zone (0 = right half, >0.5 = full, <-0.5 = left half).
+float4 _EmbossHeat; // x = enabled (heats the entire wax surface), yzw = unused.
 float4 _RimHeaterZone; // x = enabled, y = center X (mm), z = inner radius (mm), w = outer radius (mm).
 float4 _RimHeaterParams; // x = heat exchange (/s), y = overheat temp (C), z = boil bubble rate, w = elapsed (s).
 float _StampRadius;
@@ -1042,10 +1042,8 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     }
     else
     {
-        bool embossZone = _EmbossHeat.z > 0.5
-            || (_EmbossHeat.z < -0.5 ? position.x <= _EmbossHeat.y : position.x >= _EmbossHeat.y);
         bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
-            || (_EmbossHeat.x > 0.0 && embossZone);
+            || _EmbossHeat.x > 0.0;
         bool rimHeating = InRimHeaterZone(position.xz);
         // Use the current solids' stop height for heat transfer. Recheck the new phase before Predict.
         float height = _CheckSolidStampHeight ? max(_StampHeight, _SolidStampHeight[0]) : _StampHeight;
