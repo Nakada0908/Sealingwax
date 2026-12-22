@@ -29,6 +29,8 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> colorStirringExchangeText = new();
         private readonly PanelText<float> stirMixScaleText = new();
         private readonly PanelText<float> pourMixScaleText = new();
+        private readonly PanelText<float> rodGripScaleText = new();
+        private readonly PanelText<float> spatulaGripScaleText = new();
         private readonly PanelText<float> addedGlitterAmountText = new();
         private readonly PanelText<float> glitterBrightnessText = new();
         private readonly PanelText<float> glitterTransmissionDepthText = new();
@@ -766,6 +768,17 @@ namespace Sealingwax.Prototype
                 fluid.SetColorMixScales(stirMixScale, pourMixScale);
                 ResetMeasurements();
             }
+            float rodGripScale = SnapStirrerGripScale(DrawTuningSlider(rodGripScaleText.Get(fluid.RodGripScale,
+                static v => $"棒の掴み倍率 {v:F2}倍"), fluid.RodGripScale,
+                WaxFluidSimulation.MinStirrerGripScale, WaxFluidSimulation.MaxStirrerGripScale));
+            float spatulaGripScale = SnapStirrerGripScale(DrawTuningSlider(spatulaGripScaleText.Get(fluid.SpatulaGripScale,
+                static v => $"へらの掴み倍率 {v:F2}倍"), fluid.SpatulaGripScale,
+                WaxFluidSimulation.MinStirrerGripScale, WaxFluidSimulation.MaxStirrerGripScale));
+            if (rodGripScale != fluid.RodGripScale || spatulaGripScale != fluid.SpatulaGripScale)
+            {
+                fluid.SetStirrerGripScales(rodGripScale, spatulaGripScale);
+                ResetMeasurements();
+            }
         }
 
         private void DrawCoolingControls()
@@ -832,6 +845,13 @@ namespace Sealingwax.Prototype
             float inverseStep = Mathf.Round(1f / WaxParticleColor.MixScaleStep);
             return Mathf.Clamp(Mathf.Round(value * inverseStep) / inverseStep,
                 WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale);
+        }
+
+        private static float SnapStirrerGripScale(float value)
+        {
+            float inverseStep = Mathf.Round(1f / WaxFluidSimulation.StirrerGripScaleStep);
+            return Mathf.Clamp(Mathf.Round(value * inverseStep) / inverseStep,
+                WaxFluidSimulation.MinStirrerGripScale, WaxFluidSimulation.MaxStirrerGripScale);
         }
 
         private void DrawSolidificationControls()
