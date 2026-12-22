@@ -14,10 +14,11 @@ using Debug = UnityEngine.Debug;
 
 namespace Sealingwax.Prototype
 {
-    // 項目166：注ぎ→押印の冷却と成形の計測（計測のみ・挙動変更なし）。
+    // 項目166／169：注ぎ→押印の冷却と成形の計測（計測のみ・挙動変更なし）。
     // 標準条件（5粒、Fine 0.50mm、Tenacious、Marble、ろうそく炉 100℃、注ぎ走査 OFF、壁 OFF）で
-    // 溶かして注いだ直後を捕捉し、待ち時間 {0, 3, 6, 10} 秒の4条件で押印（目標 gap 1.1mm）を実行して
-    // 注ぎ完了直後／押印開始直前の温度・上層温度・固化割合、成形結果、押印 step 数と実 gap を記録する。
+    // 溶かして注いだ直後を捕捉し、待ち時間 {0, 3, 6, 10, 15, 20, 30} 秒の7条件で押印（目標 gap 1.1mm）を実行して
+    // 注ぎ完了直後／押印開始直前の温度・上層温度・固化割合、成形結果、押印 step 数、目標 gap 到達可否と実 gap、
+    // および成形が崩れ始める待ち時間のまとめを記録する。
     // ソルバ・熱定数・デモ・既定値は一切変更しない。新規 UAV なし。
     public static class WaxPourPressCoolingChecks
     {
@@ -46,7 +47,12 @@ namespace Sealingwax.Prototype
         private const float ViewHalfHeight = 18f;
         private const int RenderTargetSize = 1024;
 
-        private static readonly float[] WaitSecondsList = { 0f, 3f, 6f, 10f };
+        private static readonly float[] WaitSecondsList = { 0f, 3f, 6f, 10f, 15f, 20f, 30f };
+
+        // まとめ行での成形崩れ判定基準（wait=0s 基準からの有意な低下を検出する目安）
+        private const double CoverageDropThreshold = 0.05; // 被覆率 -5.0pt 以上
+        private const double DepthDropRatioThreshold = 0.10; // 深さ（0s 比）-10.0% 以上
+        private const double BranchContinuityDropThreshold = 0.05; // 枝中心線連続率 -5.0pt 以上
 
         private static IEnumerator<object> activeRun;
 
@@ -403,7 +409,7 @@ namespace Sealingwax.Prototype
                 yield return null;
                 tickWatch.Restart();
 
-                // --- フェーズ3：注ぎ完了状態を捕捉（全4条件で完全同一の初期状態から再生） ---
+                // --- フェーズ3：注ぎ完了状態を捕捉（全条件で完全同一の初期状態から再生） ---
                 Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しませんでした。");
                 fluid.Reset();
                 fluid.SetSpoonPose(0f, 0f, 0f);
@@ -416,7 +422,7 @@ namespace Sealingwax.Prototype
                     targetParticleCount, meltSteps, meltedSpoonTemp, meltedWaxTemp, meltedSolidFraction,
                     pourSteps, beads.SpoonTemperature, fluid, capturedPourEnd);
 
-                // --- フェーズ4：4条件（0s / 3s / 6s / 10s） ---
+                // --- フェーズ4：7条件（0s / 3s / 6s / 10s / 15s / 20s / 30s） ---
                 var results = new List<ConditionResult>(WaitSecondsList.Length);
                 for (int c = 0; c < WaitSecondsList.Length; c++)
                 {
@@ -886,6 +892,10 @@ namespace Sealingwax.Prototype
         private static void LogConditionDetail(ConditionResult r)
         {
             string status = r.ReachedTarget ? "到達" : "停止";
+            string reachedText = r.ReachedTarget ? "YES" : "NO";
+            string gapDiffText = float.IsFinite(r.ActualGapMm)
+                ? (r.ActualGapMm - TargetGap).ToString("+0.0000;-0.0000;0.0000", CultureInfo.InvariantCulture)
+                : "NA";
             string firstStopText = r.FirstStopStep.HasValue ? r.FirstStopStep.Value.ToString(CultureInfo.InvariantCulture) : "NA";
             string balanceText = r.VolumeBalance.HasValue
                 ? $"Ω={F(r.VolumeBalance.Value.formed, "F2")}mm³ 肩={F(r.VolumeBalance.Value.shoulder, "F2")}mm³ 残差={F(r.VolumeBalance.Value.residual, "F2")}mm³ 最大シフト={F(r.VolumeBalance.Value.maxShift, "F3")}mm"
@@ -900,8 +910,8 @@ namespace Sealingwax.Prototype
             sb.AppendLine(
                 $"[{Tag} 待{F(r.WaitSeconds, "F0")}s] {FormatThermalSnapshot("押印直前", r.PressStart)}");
             sb.AppendLine(
-                $"[{Tag} 待{F(r.WaitSeconds, "F0")}s] 押印={status} steps={r.PressSteps}(boost={r.PressBoostSteps}) "
-                + $"実gap={F(r.ActualGapMm, "F4")}mm (目標={F(TargetGap, "F2")}mm, 開始PreviewLimit={F(r.PressStartPreviewLimitMm, "F4")}mm, 初回停止step={firstStopText})");
+                $"[{Tag} 待{F(r.WaitSeconds, "F0")}s] 押印={status} 目標gap到達={reachedText} steps={r.PressSteps}(boost={r.PressBoostSteps}) "
+                + $"実gap={F(r.ActualGapMm, "F4")}mm (目標={F(TargetGap, "F2")}mm, 差={gapDiffText}mm, 開始PreviewLimit={F(r.PressStartPreviewLimitMm, "F4")}mm, 初回停止step={firstStopText})");
             sb.AppendLine(r.FinalBreakdown.FormatLine($"[{Tag} 待{F(r.WaitSeconds, "F0")}s 停止内訳]"));
             sb.AppendLine(
                 $"[{Tag} 待{F(r.WaitSeconds, "F0")}s 成形] outcome={r.FormingOutcome} ({r.FormingDetail}) / "
@@ -919,31 +929,145 @@ namespace Sealingwax.Prototype
         private static void LogSummary(
             List<ConditionResult> results, int targetParticleCount, int pouredCount, int meltSteps, int pourSteps)
         {
-            var sb = new StringBuilder(2048);
+            ConditionResult base0 = results.Count > 0 ? results[0] : null;
+            double baseCoverage = base0 != null ? base0.Rendered.Coverage : double.NaN;
+            double baseDepthCov0 = base0 != null ? base0.Rendered.ReliefZeroImputedMeanMm : double.NaN;
+            double baseDepthMean = base0 != null ? base0.Rendered.ReliefMeanMm : double.NaN;
+            double baseBranchCont = base0 != null ? base0.Rendered.BranchContinuity : double.NaN;
+
+            var sb = new StringBuilder(4096);
             sb.AppendLine(
                 $"[{Tag} まとめ] 条件: 5粒 / Fine 0.50mm / Tenacious / Marble / ろうそく炉100℃ / 注ぎ走査OFF / 壁OFF / "
                 + $"捕捉={pouredCount}/{targetParticleCount}粒 / 溶融={meltSteps}step / 注ぎ={pourSteps}step / 目標gap={F(TargetGap, "F2")}mm / "
                 + $"上層=列topから1粒子間隔(0.50mm)以内 / LocalFill=FormedStamp.LocalFill(対象depth>={F(RecessDepthThreshold, "F2")}mm) / 描画被覆・深さ=深度キャプチャ(1024x1024, Blend=1.0)");
             sb.AppendLine(
                 "wait_s | pour_mean(C) | pour_top(C) | pour_solid(%) | pre_mean(C) | pre_top(C) | pre_solid(%) | pre_top_solid(%) | "
-                + "press_steps | actual_gap(mm) | status | outcome | local_fill(%) | depth_mean(mm) | depth_cov0(mm) | coverage(%) | branch_cont(%) | recess_n");
+                + "press_steps | actual_gap(mm) | reached_1.1mm | status | outcome | local_fill(%) | depth_mean(mm) | depth_cov0(mm) | depth_ratio0(%) | coverage(%) | cov_diff0(pt) | branch_cont(%) | recess_n");
             for (int i = 0; i < results.Count; i++)
             {
                 ConditionResult r = results[i];
                 string status = r.ReachedTarget ? "到達" : "停止";
+                string reached = r.ReachedTarget ? "YES" : "NO";
                 string localFillPct = r.LocalFill.HasLocalFill ? F(r.LocalFill.FilledRatio * 100.0, "F1") : "NA";
+                string depthRatio0Pct = double.IsFinite(baseDepthCov0) && baseDepthCov0 > 1e-6 && double.IsFinite(r.Rendered.ReliefZeroImputedMeanMm)
+                    ? F((r.Rendered.ReliefZeroImputedMeanMm / baseDepthCov0) * 100.0, "F1")
+                    : "NA";
+                string covDiff0Pt = double.IsFinite(baseCoverage) && double.IsFinite(r.Rendered.Coverage)
+                    ? ((r.Rendered.Coverage - baseCoverage) * 100.0).ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture)
+                    : "NA";
                 sb.AppendLine(
                     $"{F(r.WaitSeconds, "F0"),6} | {F(r.PourEnd.Pool.MeanTempC, "F2"),12} | {F(r.PourEnd.UpperLayer.MeanTempC, "F2"),11} | "
                     + $"{F(r.PourEnd.Pool.SolidFraction * 100.0, "F1"),13} | {F(r.PressStart.Pool.MeanTempC, "F2"),11} | "
                     + $"{F(r.PressStart.UpperLayer.MeanTempC, "F2"),10} | {F(r.PressStart.Pool.SolidFraction * 100.0, "F1"),12} | "
                     + $"{F(r.PressStart.UpperLayer.SolidFraction * 100.0, "F1"),16} | {r.PressSteps,11} | "
-                    + $"{F(r.ActualGapMm, "F4"),14} | {status,-4} | {r.FormingOutcome,-17} | "
+                    + $"{F(r.ActualGapMm, "F4"),14} | {reached,13} | {status,-4} | {r.FormingOutcome,-17} | "
                     + $"{localFillPct,13} | {F(r.Rendered.ReliefMeanMm, "F3"),14} | {F(r.Rendered.ReliefZeroImputedMeanMm, "F3"),14} | "
-                    + $"{F(r.Rendered.Coverage * 100.0, "F1"),11} | {F(r.Rendered.BranchContinuity * 100.0, "F1"),14} | "
-                    + $"{r.ParticleMetrics.RecessReachCount,8}");
+                    + $"{depthRatio0Pct,15} | {F(r.Rendered.Coverage * 100.0, "F1"),11} | {covDiff0Pt,13} | "
+                    + $"{F(r.Rendered.BranchContinuity * 100.0, "F1"),14} | {r.ParticleMetrics.RecessReachCount,8}");
             }
+
+            if (results.Count > 0)
+            {
+                int reachedCount = 0;
+                var gapList = new StringBuilder();
+                var progression = new StringBuilder();
+                for (int i = 0; i < results.Count; i++)
+                {
+                    ConditionResult r = results[i];
+                    if (r.ReachedTarget) reachedCount++;
+                    string reached = r.ReachedTarget ? "YES" : "NO";
+                    if (i > 0)
+                    {
+                        gapList.Append(", ");
+                        progression.Append(" | ");
+                    }
+                    gapList.Append($"{F(r.WaitSeconds, "F0")}s={F(r.ActualGapMm, "F4")}mm({reached})");
+                    string covText = double.IsFinite(r.Rendered.Coverage) ? F(r.Rendered.Coverage * 100.0, "F1") + "%" : "NA";
+                    progression.Append(
+                        $"{F(r.WaitSeconds, "F0")}s:gap={F(r.ActualGapMm, "F3")}mm({reached})/cov={covText}/d0={F(r.Rendered.ReliefZeroImputedMeanMm, "F3")}mm/dm={F(r.Rendered.ReliefMeanMm, "F3")}mm");
+                }
+                sb.AppendLine(
+                    $"[{Tag} まとめ 押印到達] 目標gap={F(TargetGap, "F2")}mm 到達={reachedCount}/{results.Count}条件 / 実gap一覧: {gapList}");
+
+                ConditionResult firstCoverageDrop = null;
+                ConditionResult firstDepthCov0Drop = null;
+                ConditionResult firstDepthMeanDrop = null;
+                ConditionResult firstBranchDrop = null;
+                ConditionResult firstFormingDegrade = null;
+                var degradeReasons = new List<string>(3);
+
+                for (int i = 1; i < results.Count; i++)
+                {
+                    ConditionResult r = results[i];
+                    bool missingRendered = r.Rendered.TotalTargetTexels > 0 && r.Rendered.ValidTexels == 0;
+                    bool missingBranch = r.Rendered.BranchPoints > 0 && r.Rendered.BranchMissing == r.Rendered.BranchPoints;
+
+                    bool coverageDropped = IsFractionDrop(baseCoverage, r.Rendered.Coverage, false, CoverageDropThreshold);
+                    bool depthCov0Dropped = IsRelativeDepthDrop(baseDepthCov0, r.Rendered.ReliefZeroImputedMeanMm, missingRendered, DepthDropRatioThreshold);
+                    bool depthMeanDropped = IsRelativeDepthDrop(baseDepthMean, r.Rendered.ReliefMeanMm, missingRendered, DepthDropRatioThreshold);
+                    bool branchDropped = IsFractionDrop(baseBranchCont, r.Rendered.BranchContinuity, missingBranch, BranchContinuityDropThreshold);
+
+                    if (firstCoverageDrop == null && coverageDropped) firstCoverageDrop = r;
+                    if (firstDepthCov0Drop == null && depthCov0Dropped) firstDepthCov0Drop = r;
+                    if (firstDepthMeanDrop == null && depthMeanDropped) firstDepthMeanDrop = r;
+                    if (firstBranchDrop == null && branchDropped) firstBranchDrop = r;
+                    if (firstFormingDegrade == null && (coverageDropped || depthCov0Dropped || depthMeanDropped))
+                    {
+                        firstFormingDegrade = r;
+                        if (coverageDropped) degradeReasons.Add("被覆率");
+                        if (depthCov0Dropped) degradeReasons.Add("欠測0換算深さ");
+                        if (depthMeanDropped) degradeReasons.Add("有効深さ");
+                    }
+                }
+
+                double lastWait = results[results.Count - 1].WaitSeconds;
+                bool hasCovBaseline = double.IsFinite(baseCoverage);
+                bool hasDepth0Baseline = double.IsFinite(baseDepthCov0) && baseDepthCov0 > 1e-6;
+                bool hasDepthMeanBaseline = double.IsFinite(baseDepthMean) && baseDepthMean > 1e-6;
+                bool hasBranchBaseline = double.IsFinite(baseBranchCont);
+                bool hasAnyFormingBaseline = hasCovBaseline || hasDepth0Baseline || hasDepthMeanBaseline;
+
+                string overallText = !hasAnyFormingBaseline
+                    ? "NA(基準なし)"
+                    : firstFormingDegrade != null
+                        ? $"待{F(firstFormingDegrade.WaitSeconds, "F0")}s (要因={string.Join("/", degradeReasons)})"
+                        : $"なし(待{F(lastWait, "F0")}sまで維持)";
+                string covDropText = FormatDropOnset(hasCovBaseline, firstCoverageDrop, lastWait);
+                string d0DropText = FormatDropOnset(hasDepth0Baseline, firstDepthCov0Drop, lastWait);
+                string dmDropText = FormatDropOnset(hasDepthMeanBaseline, firstDepthMeanDrop, lastWait);
+                string branchDropText = FormatDropOnset(hasBranchBaseline, firstBranchDrop, lastWait);
+
+                sb.AppendLine(
+                    $"[{Tag} まとめ 成形限界] 基準=待{F(base0.WaitSeconds, "F0")}s(被覆={Pct(baseCoverage)}, 欠測0換算深さ={F(baseDepthCov0, "F3")}mm, 有効深さ={F(baseDepthMean, "F3")}mm, 枝連続={Pct(baseBranchCont)}) / "
+                    + $"判定基準: 被覆率-{F(CoverageDropThreshold * 100.0, "F1")}pt以上 または 深さ-{F(DepthDropRatioThreshold * 100.0, "F1")}%以上");
+                sb.AppendLine(
+                    $"[{Tag} まとめ 成形限界] 崩れ開始={overallText} | 初回低下水準: 被覆率={covDropText} / 欠測0換算深さ={d0DropText} / 有効深さ={dmDropText} / 枝連続率={branchDropText}");
+                sb.AppendLine($"[{Tag} まとめ 推移] {progression}");
+            }
+
             sb.AppendLine($"[{Tag} まとめ] 環境: GPU={SystemInfo.graphicsDeviceName} / API={SystemInfo.graphicsDeviceType} / Unity={Application.unityVersion}");
             Debug.Log(sb.ToString().TrimEnd());
+        }
+
+        private static bool IsFractionDrop(double baseline, double current, bool missingNow, double threshold)
+        {
+            if (!double.IsFinite(baseline)) return false;
+            if (missingNow) return true;
+            return double.IsFinite(current) && (baseline - current) >= threshold;
+        }
+
+        private static bool IsRelativeDepthDrop(double baseline, double current, bool missingNow, double dropRatio)
+        {
+            if (!double.IsFinite(baseline) || baseline <= 1e-6) return false;
+            if (missingNow) return true;
+            return double.IsFinite(current) && current <= baseline * (1.0 - dropRatio);
+        }
+
+        private static string FormatDropOnset(bool hasBaseline, ConditionResult firstDrop, double lastWait)
+        {
+            if (!hasBaseline) return "NA(基準なし)";
+            if (firstDrop == null) return $"なし(待{F(lastWait, "F0")}sまで維持)";
+            return $"待{F(firstDrop.WaitSeconds, "F0")}s";
         }
 
         private static string FormatThermalSnapshot(string label, PoolThermalSnapshot s)
