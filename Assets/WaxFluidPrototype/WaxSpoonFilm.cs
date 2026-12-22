@@ -4,8 +4,6 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxSpoonFilmGrade { Thin, Normal }
-
     internal readonly struct WaxSpoonFilmColor
     {
         internal readonly Vector3Int Units;
@@ -18,41 +16,54 @@ namespace Sealingwax.Prototype
         }
     }
 
-    // One completed pour makes one spoon-sized sheet, independently of the fluid particles.
+    // One completed pour generates one sheet directly from the spoon residue particle count.
+    // Sheet thickness is uniform (WaxSpoonFilmGrade abolished in item 185).
     internal sealed class WaxSpoonFilm
     {
-        // 仮置き: 実物での固まり方を見て調整する、凝固点からの等級判定の余裕 (℃)。ここだけを変更する。
-        internal const float NormalGradeSolidificationMarginCelsius = 5f;
+        // 暫定値（項目185）: 1バッチ＝5ビーズ×1000粒子（Standard）に対し、
+        // 膜状に残る量は数十〜数百粒子のオーダーという見積もり。
+        // 実プレイで残量デバッグ表示を確認しながら調整する。
+        internal const int MinResidueParticles = 40;
+        internal const int MediumSizeMinParticles = 150;
+        internal const int LargeSizeMinParticles = 400;
 
         internal readonly WaxSpoonFilmColor[] Colors;
         internal readonly int MarbleSeed;
-        internal readonly WaxSpoonFilmGrade Grade;
+        internal readonly WaxSheetSize Size;
+        internal readonly int ResidueParticleCount;
         internal readonly DateTime CreatedAtUtc;
-        internal readonly float SpoonTemperatureAtFirstPour;
-        internal readonly float HeatingStopToFirstPourSeconds;
-        internal readonly bool FluorineSpoon;
 
-        private WaxSpoonFilm(WaxSpoonFilmColor[] colors, int marbleSeed, WaxSpoonFilmGrade grade,
-            DateTime createdAtUtc, float temperature, float delay, bool fluorineSpoon)
+        private WaxSpoonFilm(WaxSpoonFilmColor[] colors, int marbleSeed, WaxSheetSize size,
+            int residueParticleCount, DateTime createdAtUtc)
         {
             Colors = colors;
             MarbleSeed = marbleSeed;
-            Grade = grade;
+            Size = size;
+            ResidueParticleCount = residueParticleCount;
             CreatedAtUtc = createdAtUtc;
-            SpoonTemperatureAtFirstPour = temperature;
-            HeatingStopToFirstPourSeconds = delay;
-            FluorineSpoon = fluorineSpoon;
         }
 
-        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, WaxKind kind, int pouredCount,
-            float? heatingStoppedAt, float? firstPourAt, float? spoonTemperatureAtFirstPour,
-            int marbleSeed, DateTime createdAtUtc, bool fluorineSpoon)
+        internal static bool TryResolveSize(int residueParticleCount, out WaxSheetSize size)
         {
-            if (!batch.HasBatch || batch.Heating || pouredCount <= 0 || !heatingStoppedAt.HasValue
-                || !firstPourAt.HasValue || !spoonTemperatureAtFirstPour.HasValue
-                || firstPourAt.Value < heatingStoppedAt.Value
-                || float.IsNaN(spoonTemperatureAtFirstPour.Value)
-                || float.IsInfinity(spoonTemperatureAtFirstPour.Value)) return null;
+            if (residueParticleCount < MinResidueParticles)
+            {
+                size = WaxSheetSize.Small;
+                return false;
+            }
+            if (residueParticleCount >= LargeSizeMinParticles)
+                size = WaxSheetSize.Large;
+            else if (residueParticleCount >= MediumSizeMinParticles)
+                size = WaxSheetSize.Medium;
+            else
+                size = WaxSheetSize.Small;
+            return true;
+        }
+
+        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, int residueParticleCount,
+            int marbleSeed, DateTime createdAtUtc)
+        {
+            if (batch == null || !batch.HasBatch) return null;
+            if (!TryResolveSize(residueParticleCount, out WaxSheetSize size)) return null;
 
             var counts = new Dictionary<Vector3Int, int>();
             for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
@@ -67,22 +78,67 @@ namespace Sealingwax.Prototype
                 colors[index++] = new WaxSpoonFilmColor(color.Key,
                     color.Value / (float)batch.ActiveBeadCount);
 
-            float delay = firstPourAt.Value - heatingStoppedAt.Value;
-            float normalGradeTemperature = WaxThermalModel.SolidificationTemperature(kind)
-                + NormalGradeSolidificationMarginCelsius;
-            // 初回注ぎ時の温度で、加熱停止後に凝固点近くまで冷えたかを判定する。
-            WaxSpoonFilmGrade grade = spoonTemperatureAtFirstPour.Value < normalGradeTemperature
-                ? WaxSpoonFilmGrade.Normal : WaxSpoonFilmGrade.Thin;
-            return new WaxSpoonFilm(colors, marbleSeed, grade, createdAtUtc,
-                spoonTemperatureAtFirstPour.Value, delay, fluorineSpoon);
+            return new WaxSpoonFilm(colors, marbleSeed, size, residueParticleCount, createdAtUtc);
         }
 
         internal static WaxSpoonFilm CreateForDebug(int paletteIndex, int marbleSeed, DateTime createdAtUtc,
-            WaxSpoonFilmGrade grade = WaxSpoonFilmGrade.Normal)
+            WaxSheetSize size = WaxSheetSize.Medium)
         {
             int index = WaxParticleColor.ClampPaletteIndex(paletteIndex);
             var colors = new[] { new WaxSpoonFilmColor(WaxParticleColor.PaletteUnits(index), 1f) };
-            return new WaxSpoonFilm(colors, marbleSeed, grade, createdAtUtc, 0f, 0f, fluorineSpoon: true);
+            int sampleResidue = size switch
+            {
+                WaxSheetSize.Small => MinResidueParticles,
+                WaxSheetSize.Large => LargeSizeMinParticles,
+                _ => MediumSizeMinParticles
+            };
+            return new WaxSpoonFilm(colors, marbleSeed, size, sampleResidue, createdAtUtc);
+        }
+
+        internal static float MarbleValue(float x, float z, float phase)
+        {
+            float warp = 0.18f * Mathf.Sin(7f * z + phase)
+                + 0.07f * Mathf.Sin(11f * z - 3f * x + 1.7f * phase);
+            return Mathf.Sin(8f * (x + warp) + phase)
+                + 0.22f * Mathf.Sin(5f * z + 4f * x - 0.6f * phase);
+        }
+
+        internal static float[] BuildMarbleSamples(int seed)
+        {
+            const int grid = 64;
+            float phase = unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+            var samples = new List<float>();
+            for (int row = 0; row < grid; row++)
+            for (int column = 0; column < grid; column++)
+            {
+                float x = (column + 0.5f) * 2f / grid - 1f;
+                float z = (row + 0.5f) * 2f / grid - 1f;
+                if (x * x + z * z <= 1f) samples.Add(MarbleValue(x, z, phase));
+            }
+            samples.Sort();
+            return samples.ToArray();
+        }
+
+        internal static Color SampleMarbleLinearColor(WaxSpoonFilm film, float x, float z, float[] samples)
+        {
+            if (film == null || film.Colors == null || film.Colors.Length == 0) return Color.black;
+            Color color = WaxParticleColor.ToColor(film.Colors[0].Units);
+            if (samples == null || film.Colors.Length <= 1) return color;
+            float phase = unchecked((uint)film.MarbleSeed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+            float value = MarbleValue(x, z, phase);
+            int rank = Array.BinarySearch(samples, value);
+            if (rank < 0) rank = ~rank;
+            float fraction = rank / (float)samples.Length;
+            float boundary = 0f;
+            const float blendHalfWidth = 0.015f;
+            for (int i = 0; i < film.Colors.Length - 1; i++)
+            {
+                boundary += film.Colors[i].Fraction;
+                float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
+                float blend = t * t * (3f - 2f * t);
+                color = Color.Lerp(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), blend);
+            }
+            return color;
         }
     }
 
@@ -94,9 +150,11 @@ namespace Sealingwax.Prototype
         internal int Count => sheets.Count;
         internal IReadOnlyList<WaxSpoonFilm> Sheets => sheets;
 
-        internal bool TryCollect(WaxSpoonFilm film, bool fluorineSpoon)
+        internal bool Contains(WaxSpoonFilm film) => film != null && sheets.Contains(film);
+
+        internal bool TryAdd(WaxSpoonFilm film)
         {
-            if (!fluorineSpoon || film == null || !film.FluorineSpoon || sheets.Count >= Capacity) return false;
+            if (film == null || sheets.Count >= Capacity) return false;
             sheets.Add(film);
             return true;
         }
@@ -113,11 +171,66 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal bool TryTake(WaxSpoonFilm target)
+        {
+            if (target == null) return false;
+            return sheets.Remove(target);
+        }
+
         internal bool TryReturn(WaxSpoonFilm film)
         {
             if (film == null || sheets.Count >= Capacity) return false;
             sheets.Insert(0, film);
             return true;
+        }
+    }
+
+    // Stacked inventory of owned wax beads by WaxKind (provisional initial counts for prototype).
+    internal sealed class WaxKindStock
+    {
+        // 暫定初期所持数（項目185）: 試作段階のインベントリ表示用。購入・消費バランスは未確定。
+        internal const int DefaultInitialBeadsPerKind = 50;
+
+        internal static readonly WaxKind[] AllKinds =
+        {
+            WaxKind.Runny,
+            WaxKind.Tenacious,
+            WaxKind.GlitterTenacious,
+            WaxKind.Sunflower,
+            WaxKind.GlueGun,
+            WaxKind.Transparent,
+        };
+
+        private readonly int[] counts = new int[AllKinds.Length];
+
+        internal WaxKindStock(int initialBeadsPerKind = DefaultInitialBeadsPerKind)
+        {
+            int clamped = Math.Max(0, initialBeadsPerKind);
+            for (int i = 0; i < counts.Length; i++) counts[i] = clamped;
+        }
+
+        private static int IndexOf(WaxKind kind)
+        {
+            int index = (int)kind;
+            return index >= 0 && index < AllKinds.Length ? index : 0;
+        }
+
+        internal int CountOf(WaxKind kind) => counts[IndexOf(kind)];
+
+        internal bool CanConsume(WaxKind kind, int beads) => beads > 0 && CountOf(kind) >= beads;
+
+        internal void Consume(WaxKind kind, int beads)
+        {
+            if (beads <= 0) return;
+            int index = IndexOf(kind);
+            counts[index] = Math.Max(0, counts[index] - beads);
+        }
+
+        internal void Add(WaxKind kind, int beads)
+        {
+            if (beads <= 0) return;
+            int index = IndexOf(kind);
+            counts[index] += beads;
         }
     }
 }

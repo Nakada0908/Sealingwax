@@ -165,7 +165,11 @@ namespace Sealingwax.Prototype
             UpdateFpsReadout();
             if (closeView && startupError == null && fluid != null)
             {
+                bool previousCloseEnabled = GUI.enabled;
+                if (inventoryOpen) GUI.enabled = false;
                 DrawCloseViewControls();
+                GUI.enabled = previousCloseEnabled;
+                if (inventoryOpen) DrawInventoryOverlay();
                 return;
             }
             const float margin = 16f;
@@ -186,6 +190,8 @@ namespace Sealingwax.Prototype
             }
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
+            bool previousGuiEnabled = GUI.enabled;
+            if (inventoryOpen) GUI.enabled = false;
 
             activeGuiPanelRects[0] = new Rect(margin * panelScale, margin * panelScale,
                 controlPanelWidth * panelScale, controlPanelHeight * panelScale);
@@ -217,6 +223,8 @@ namespace Sealingwax.Prototype
                 DrawLabel(FpsText, statusStyle);
                 DrawMeasurementSummary();
                 GUILayout.Label(SheetPlacementStatusText, statusStyle);
+                if (SpoonFilmResidueDebugText is string residueDebug)
+                    DrawLabel(residueDebug, wrappedLabelStyle);
                 measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
                 DrawThermalStatus(wrappedLabelStyle);
                 GUILayout.Space(8f);
@@ -253,7 +261,12 @@ namespace Sealingwax.Prototype
                 GUILayout.EndArea();
             }
 
+            GUI.enabled = previousGuiEnabled;
             GUI.matrix = previousGuiMatrix;
+            if (inventoryOpen && startupError == null && fluid != null)
+            {
+                DrawInventoryOverlay();
+            }
         }
 
         private void DrawControlHeader()
