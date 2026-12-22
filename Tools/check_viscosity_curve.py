@@ -91,6 +91,7 @@ FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
 FRESH_RETENTION = number(FLUID, "DefaultFreshFloorRetention")
 WETTING_SPREAD = number(FLUID, "DefaultWettingSpread")
 PRE_PRESS_WETTING_SPREAD = number(FLUID, "PrePressWettingSpread")
+PRESS_WINDOW_COOLING_SCALE = number(FLUID, "PressWindowCoolingScale")
 STIRRER_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "StirrerMaxStepDisplacementSpacing")
 ROD_STIRRER_DRAG = number(FLUID, "StirrerDrag")
 SPATULA_STIRRER_DRAG = number(FLUID, "SpatulaStirrerDrag")
@@ -1245,6 +1246,121 @@ def check_stirrer_grip_saturation():
     return passed
 
 
+def check_press_window_cooling_hold(waxes):
+    # 項目174: 注ぎ完了〜押印完了の冷却ホールド（PressWindowCoolingScale = 0.25）の配線、
+    # 項目167（pressWindowOpened）との独立性、UAV数維持、および ΔT スケーリングと熱収支のCPU検証。
+    state_cs = (ASSETS / "WaxFluidSimulation.State.cs").read_text(encoding="utf-8")
+    resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+
+    bind_match = re.search(r"updateTemperature = Bind\((.*?)\);", resources_cs, re.DOTALL)
+    uav_count = len(re.findall(r'\("_', bind_match[1])) if bind_match else -1
+
+    hold_expr = re.search(r"bool coolingHoldActive =([^;]+);", FLUID)
+    independent_of_167 = hold_expr is not None and "pressWindowOpened" not in hold_expr[1]
+
+    wired = (
+        PRESS_WINDOW_COOLING_SCALE == 0.25
+        and 'Shader.PropertyToID("_CoolingScale")' in FLUID
+        and "ApplyEffectiveCoolingScale" in FLUID
+        and "ResetCoolingHoldState" in FLUID
+        and "ResetCoolingHoldState" in state_cs
+        and "pressCoolingHoldStartedPress" in FLUID
+        and "pressCoolingHoldCompleted" in FLUID
+        and "pouredPoolCaptured" in FLUID
+        and "pouredPoolCaptured" in state_cs
+        and "embossHeatingActive" in FLUID
+        and "RimEmbossHeaterActive" in FLUID
+        and independent_of_167
+        and "float _CoolingScale;" in SHADER
+        and "float thermalStep = _Step * coolingScale;" in SHADER
+        and "exp(-rate * thermalStep)" in SHADER
+        and "float x = rate * thermalStep;" in SHADER
+        and "trayRate * thermalStep" in SHADER
+        and "_TemperatureDeltas[id] * coolingScale" in SHADER
+        and uav_count == 8
+    )
+
+    def scaled_step(t, base, external, contact, scale, cooling=BASE_COOLING):
+        rate = external + contact
+        target = AMBIENT + (base - AMBIENT) * contact / rate
+        thermal_step = STEP * scale
+        x = rate * thermal_step
+        after = np.minimum(LIMIT, target + (t - target) * np.exp(-x))
+        mean = t + (target - t) * x * (0.5 - x * (1 / 6 - x / 24))
+        units = np.rint((mean - base) * contact * thermal_step * HEAT_SCALE)
+        total = np.clip(units, -HEAT_LIMIT, HEAT_LIMIT).sum(dtype=np.int64)
+        base += total / (HEAT_SCALE * BATCH * BASE_RATIO)
+        base = AMBIENT + (base - AMBIENT) * np.exp(-cooling * STEP)
+        return after, np.clip(base, AMBIENT, LIMIT)
+
+    # 1) 1ステップ ΔT 比（外気のみ／大理石／シリコン／ヘッド接触）
+    tenacious = waxes["Tenacious"]
+    ratios = {}
+    for label, ext, contact in (
+        ("air", AIR, 0.),
+        ("marble", AIR, MARBLE),
+        ("silicone", AIR, SILICONE),
+        ("head", AIR + HEAD, 0.),
+    ):
+        t0 = np.array([80.])
+        t_full, _ = scaled_step(t0, BASE_INITIAL, ext, contact, 1.0)
+        t_hold, _ = scaled_step(t0, BASE_INITIAL, ext, contact, PRESS_WINDOW_COOLING_SCALE)
+        ratios[label] = float((t_hold[0] - 80.) / (t_full[0] - 80.))
+    ratio_ok = all(abs(r - PRESS_WINDOW_COOLING_SCALE) <= 0.005 for r in ratios.values())
+
+    # 2) 熱収支（scale = 0.25 でも蝋 + 台の残差 < 1 / HEAT_SCALE）
+    t_old = np.array([45., 52., 61.])
+    t_after, b_after = scaled_step(t_old, BASE_INITIAL, BULK, MARBLE, PRESS_WINDOW_COOLING_SCALE, cooling=0.)
+    rate = BULK + MARBLE
+    target = (BULK * AMBIENT + MARBLE * BASE_INITIAL) / rate
+    thermal_step = STEP * PRESS_WINDOW_COOLING_SCALE
+    mean = target + (t_old - target) * -expm1(-rate * thermal_step) / (rate * thermal_step)
+    air_loss = BULK * thermal_step * (mean - AMBIENT).sum()
+    residual = float((t_after - t_old).sum() + BATCH * BASE_RATIO * (b_after - BASE_INITIAL) + air_loss)
+    balance_ok = abs(residual) < len(t_old) / HEAT_SCALE
+
+    # 3) 1.5秒押印降下（大理石＋終盤0.4秒ヘッド接触）での温度低下比較と窓終了後の通常復帰
+    def simulate_press(hold_enabled):
+        t = np.array([84.])
+        base = BASE_INITIAL
+        total_steps = round(1.5 / STEP)
+        head_start = total_steps - round(0.4 / STEP)
+        for s in range(total_steps):
+            ext = AIR + (HEAD if s >= head_start else 0.)
+            scale = PRESS_WINDOW_COOLING_SCALE if hold_enabled else 1.0
+            t, base = scaled_step(t, base, ext, MARBLE, scale)
+        at_press_end = float(t[0])
+        # 押印完了後は scale = 1.0 で通常冷却へ戻る
+        t_after_step, _ = scaled_step(t, base, AIR, MARBLE, 1.0)
+        return at_press_end, float(t_after_step[0] - t[0])
+
+    end_normal, post_normal = simulate_press(False)
+    end_hold, post_hold = simulate_press(True)
+    drop_normal = 84. - end_normal
+    drop_hold = 84. - end_hold
+    press_ratio = drop_hold / drop_normal
+    log_ratio = float(np.log((end_hold - AMBIENT) / (84. - AMBIENT))
+                      / np.log((end_normal - AMBIENT) / (84. - AMBIENT)))
+    press_ok = (abs(log_ratio - PRESS_WINDOW_COOLING_SCALE) <= 0.005
+                and end_hold > tenacious.solid > AMBIENT
+                and end_hold > end_normal > AMBIENT
+                and post_hold < post_normal < 0.)
+
+    # 4) スプーン内の加熱・冷却はスケール対象外（contained は常に 1.0）
+    spoon_ok = "(!contained && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5)" in SHADER
+
+    passed = wired and ratio_ok and balance_ok and press_ok and spoon_ok
+    print(
+        f"174 press window cooling hold: {'PASS' if passed else 'FAIL'} "
+        f"scale={PRESS_WINDOW_COOLING_SCALE:g}, uav={uav_count}, independent167={independent_of_167}, "
+        f"dtRatio(air/marble/silicone/head)={ratios['air']:.4f}/{ratios['marble']:.4f}/{ratios['silicone']:.4f}/{ratios['head']:.4f}, "
+        f"balanceResidual={residual:.8f}, "
+        f"press1.5s(84C→normal/hold)={end_normal:.2f}/{end_hold:.2f}C (drop {drop_normal:.2f}→{drop_hold:.2f}C, ratio={press_ratio:.3f}, logRatio={log_ratio:.4f}), "
+        f"spoonExcluded={spoon_ok}, wired={wired}"
+    )
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -1318,7 +1434,8 @@ def main():
     balance_pass = check_balance(waxes, hot)
     wetting_pass = check_wetting_phase_split(waxes, hot)
     stirrer_pass = check_stirrer_grip_saturation()
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass else 1
+    cooling_hold_pass = check_press_window_cooling_hold(waxes)
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and cooling_hold_pass else 1
 
 
 if __name__ == "__main__":
