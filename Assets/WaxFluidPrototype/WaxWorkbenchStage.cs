@@ -1,0 +1,365 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Sealingwax.Prototype
+{
+    // Visual-only placeholder workbench props (desk, marble, silicone mat, furnace/candle, stamp handle).
+    // All colliders are disabled and nothing here participates in fluid simulation or support checks.
+    internal sealed class WaxWorkbenchStage : IDisposable
+    {
+        private const float DeskTopY = -2f;
+        private static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
+
+        private readonly GameObject root;
+        private readonly List<Material> ownedMaterials = new();
+
+        private readonly Transform marbleSlab;
+        private readonly Transform siliconeMat;
+        private readonly Transform furnaceRoot;
+        private readonly GameObject candleFurnaceGroup;
+        private readonly GameObject electricFurnaceGroup;
+        private readonly Transform candleFlameRoot;
+
+        private readonly Material flameOuterMaterial;
+        private readonly Material flameInnerMaterial;
+        private readonly Material electricPlateMaterial;
+        private readonly Material electricIndicatorMaterial;
+        private readonly Material stampWoodMaterial;
+
+        private Transform stampHandleRoot;
+
+        private WaxBaseKind? displayedBaseKind;
+        private (WaxFurnace furnace, bool heating, bool underSpoon)? displayedFurnaceState;
+
+        internal WaxWorkbenchStage(Transform parent, Shader litShader)
+        {
+            root = new GameObject("作業台の仮モデル");
+            root.transform.SetParent(parent, false);
+
+            Material deskMaterial = CreateLitMaterial(litShader, new Color(0.26f, 0.17f, 0.11f), 0.22f, 0.0f);
+            Material marbleMaterial = CreateLitMaterial(litShader, new Color(0.76f, 0.77f, 0.75f), 0.55f, 0.03f);
+            Material siliconeMaterial = CreateLitMaterial(litShader, new Color(0.20f, 0.44f, 0.44f), 0.15f, 0.0f);
+            Material furnaceWoodMaterial = CreateLitMaterial(litShader, new Color(0.44f, 0.28f, 0.16f), 0.30f, 0.0f);
+            Material furnaceBrassMaterial = CreateLitMaterial(litShader, new Color(0.78f, 0.56f, 0.24f), 0.55f, 0.55f);
+            Material candleCupMaterial = CreateLitMaterial(litShader, new Color(0.72f, 0.75f, 0.78f), 0.65f, 0.75f);
+            Material candleWaxMaterial = CreateLitMaterial(litShader, new Color(0.93f, 0.89f, 0.78f), 0.25f, 0.0f);
+            Material wickMaterial = CreateLitMaterial(litShader, new Color(0.12f, 0.11f, 0.10f), 0.10f, 0.0f);
+            flameOuterMaterial = CreateLitMaterial(litShader, new Color(1.00f, 0.52f, 0.12f), 0.20f, 0.0f, enableEmission: true);
+            flameInnerMaterial = CreateLitMaterial(litShader, new Color(1.00f, 0.92f, 0.55f), 0.20f, 0.0f, enableEmission: true);
+
+            Material electricBodyMaterial = CreateLitMaterial(litShader, new Color(0.18f, 0.20f, 0.23f), 0.35f, 0.25f);
+            electricPlateMaterial = CreateLitMaterial(litShader, new Color(0.24f, 0.23f, 0.23f), 0.35f, 0.35f, enableEmission: true);
+            electricIndicatorMaterial = CreateLitMaterial(litShader, new Color(0.32f, 0.34f, 0.36f), 0.40f, 0.10f, enableEmission: true);
+            stampWoodMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.17f, 0.11f), 0.45f, 0.0f);
+
+            // Desk slab underneath all work surfaces (top at y = -2 mm).
+            GameObject desk = CreateProp("作業台（天板）", PrimitiveType.Cube, deskMaterial, root.transform);
+            desk.transform.localPosition = new Vector3(0f, DeskTopY - 2f, 12f);
+            desk.transform.localScale = new Vector3(156f, 4f, 146f);
+
+            // Work surfaces: active surface top is always maintained at exact y = 0 mm.
+            siliconeMat = CreateProp("シリコンマット", PrimitiveType.Cube, siliconeMaterial, root.transform).transform;
+            marbleSlab = CreateProp("大理石", PrimitiveType.Cube, marbleMaterial, root.transform).transform;
+
+            // Furnace & candle assembly.
+            furnaceRoot = new GameObject("炉").transform;
+            furnaceRoot.SetParent(root.transform, false);
+
+            candleFurnaceGroup = BuildCandleFurnace(
+                furnaceRoot, furnaceWoodMaterial, furnaceBrassMaterial,
+                candleCupMaterial, candleWaxMaterial, wickMaterial,
+                out candleFlameRoot);
+            electricFurnaceGroup = BuildElectricFurnace(
+                furnaceRoot, electricBodyMaterial, electricPlateMaterial, electricIndicatorMaterial);
+
+            Update(WaxBaseKind.Marble, WaxFurnace.Candle, heating: false, furnaceUnderSpoon: false);
+        }
+
+        internal void AttachStampHandle(Transform stampTransform, Material brassMaterial)
+        {
+            if (stampTransform == null || stampHandleRoot != null) return;
+
+            Vector3 parentScale = stampTransform.localScale;
+            var handleObject = new GameObject("スタンプのハンドル");
+            stampHandleRoot = handleObject.transform;
+            stampHandleRoot.SetParent(stampTransform, false);
+            // PrimitiveType.Cylinder has height 2 in local space, so local y = +1 sits flush on top of the brass head.
+            stampHandleRoot.localPosition = new Vector3(0f, 1f, 0f);
+            stampHandleRoot.localScale = new Vector3(
+                1f / Mathf.Max(1e-4f, parentScale.x),
+                1f / Mathf.Max(1e-4f, parentScale.y),
+                1f / Mathf.Max(1e-4f, parentScale.z));
+
+            // Dimensions are in mm above the top face of the brass stamp head.
+            GameObject flange = CreateProp("ハンドル座金", PrimitiveType.Cylinder, brassMaterial, stampHandleRoot);
+            flange.transform.localPosition = new Vector3(0f, 0.5f, 0f);
+            flange.transform.localScale = new Vector3(10.2f, 0.5f, 10.2f);
+
+            GameObject ferrule = CreateProp("ハンドル口金", PrimitiveType.Cylinder, brassMaterial, stampHandleRoot);
+            ferrule.transform.localPosition = new Vector3(0f, 1.8f, 0f);
+            ferrule.transform.localScale = new Vector3(8.4f, 1.8f, 8.4f);
+
+            GameObject neck = CreateProp("ハンドル首", PrimitiveType.Cylinder, stampWoodMaterial, stampHandleRoot);
+            neck.transform.localPosition = new Vector3(0f, 7.1f, 0f);
+            neck.transform.localScale = new Vector3(6.6f, 3.5f, 6.6f);
+
+            GameObject grip = CreateProp("ハンドル握り", PrimitiveType.Cylinder, stampWoodMaterial, stampHandleRoot);
+            grip.transform.localPosition = new Vector3(0f, 17.6f, 0f);
+            grip.transform.localScale = new Vector3(11.8f, 7.0f, 11.8f);
+
+            GameObject pommel = CreateProp("ハンドル頭部", PrimitiveType.Sphere, stampWoodMaterial, stampHandleRoot);
+            pommel.transform.localPosition = new Vector3(0f, 26.2f, 0f);
+            pommel.transform.localScale = new Vector3(13.0f, 10.6f, 13.0f);
+        }
+
+        internal void Update(WaxBaseKind baseKind, WaxFurnace furnace, bool heating, bool furnaceUnderSpoon)
+        {
+            if (displayedBaseKind != baseKind)
+            {
+                displayedBaseKind = baseKind;
+                if (baseKind == WaxBaseKind.Marble)
+                {
+                    // Active marble top = y 0.0 mm; silicone mat sits directly beneath as desk underlay.
+                    marbleSlab.localPosition = new Vector3(0f, -0.5f, 0f);
+                    marbleSlab.localScale = new Vector3(62f, 1.0f, 62f);
+                    siliconeMat.localPosition = new Vector3(0f, -1.5f, 0f);
+                    siliconeMat.localScale = new Vector3(72f, 1.0f, 70f);
+                }
+                else
+                {
+                    // Active silicone mat top = y 0.0 mm; marble slab rests behind the mat outside the wax domain.
+                    siliconeMat.localPosition = new Vector3(0f, -1.0f, 0f);
+                    siliconeMat.localScale = new Vector3(72f, 2.0f, 70f);
+                    marbleSlab.localPosition = new Vector3(-14f, -1.5f, 60f);
+                    marbleSlab.localScale = new Vector3(44f, 1.0f, 44f);
+                }
+            }
+
+            var furnaceState = (furnace, heating, furnaceUnderSpoon);
+            if (displayedFurnaceState != furnaceState)
+            {
+                displayedFurnaceState = furnaceState;
+                bool isCandle = furnace == WaxFurnace.Candle;
+                candleFurnaceGroup.SetActive(isCandle);
+                electricFurnaceGroup.SetActive(!isCandle);
+
+                furnaceRoot.localPosition = furnaceUnderSpoon ? Vector3.zero : FurnaceSidePosition;
+                furnaceRoot.localScale = furnaceUnderSpoon ? Vector3.one : new Vector3(1f, 1.85f, 1f);
+
+                if (isCandle)
+                {
+                    candleFlameRoot.localScale = heating
+                        ? Vector3.one
+                        : new Vector3(0.58f, 0.55f, 0.58f);
+                    flameOuterMaterial.SetColor("_EmissionColor", heating
+                        ? new Color(1.8f, 0.72f, 0.08f)
+                        : new Color(0.75f, 0.30f, 0.04f));
+                    flameInnerMaterial.SetColor("_EmissionColor", heating
+                        ? new Color(2.2f, 1.85f, 0.75f)
+                        : new Color(0.95f, 0.80f, 0.30f));
+                }
+                else
+                {
+                    electricPlateMaterial.SetColor("_BaseColor", heating
+                        ? new Color(0.92f, 0.30f, 0.10f)
+                        : new Color(0.24f, 0.23f, 0.23f));
+                    electricPlateMaterial.SetColor("_EmissionColor", heating
+                        ? new Color(1.5f, 0.40f, 0.08f)
+                        : Color.black);
+                    electricIndicatorMaterial.SetColor("_BaseColor", heating
+                        ? new Color(1.0f, 0.36f, 0.12f)
+                        : new Color(0.32f, 0.34f, 0.36f));
+                    electricIndicatorMaterial.SetColor("_EmissionColor", heating
+                        ? new Color(1.4f, 0.35f, 0.05f)
+                        : Color.black);
+                }
+            }
+        }
+
+        internal Vector3 FurnaceLabelPosition => displayedFurnaceState is { } state && state.underSpoon
+            ? root.transform.TransformPoint(new Vector3(-16f, 1.5f, -16f))
+            : root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
+
+        internal string FurnaceLabelText
+        {
+            get
+            {
+                if (displayedFurnaceState is not { } state) return "ろうそく炉・キャンドル（100℃）";
+                if (state.furnace == WaxFurnace.Candle)
+                    return state.heating ? "ろうそく炉・キャンドル（加熱中 100℃）" : "ろうそく炉・キャンドル（100℃）";
+                return state.heating ? "電気炉（加熱中）" : "電気炉";
+            }
+        }
+
+        internal Vector3 ActiveSurfaceLabelPosition => root.transform.TransformPoint(new Vector3(26f, 0.5f, -14f));
+
+        internal string ActiveSurfaceLabelText => displayedBaseKind == WaxBaseKind.SiliconeMat
+            ? "シリコンマット（作業面）"
+            : "大理石（作業面）";
+
+        internal Vector3 SecondarySurfaceLabelPosition => displayedBaseKind == WaxBaseKind.SiliconeMat
+            ? root.transform.TransformPoint(new Vector3(-14f, -0.5f, 44f))
+            : root.transform.TransformPoint(new Vector3(16f, -0.8f, -32.5f));
+
+        internal string SecondarySurfaceLabelText => displayedBaseKind == WaxBaseKind.SiliconeMat
+            ? "大理石（待機）"
+            : "シリコンマット（下敷き）";
+
+        internal bool TryGetStampHandleLabelPosition(out Vector3 worldPosition)
+        {
+            if (stampHandleRoot == null)
+            {
+                worldPosition = default;
+                return false;
+            }
+            worldPosition = stampHandleRoot.TransformPoint(new Vector3(0f, 6f, 0f));
+            return true;
+        }
+
+        public void Dispose()
+        {
+            if (stampHandleRoot != null)
+            {
+                CoreUtils.Destroy(stampHandleRoot.gameObject);
+                stampHandleRoot = null;
+            }
+            CoreUtils.Destroy(root);
+            foreach (Material material in ownedMaterials)
+            {
+                CoreUtils.Destroy(material);
+            }
+            ownedMaterials.Clear();
+        }
+
+        private GameObject BuildCandleFurnace(
+            Transform parent,
+            Material woodMaterial,
+            Material brassMaterial,
+            Material cupMaterial,
+            Material waxMaterial,
+            Material wickMaterial,
+            out Transform flameRoot)
+        {
+            var group = new GameObject("ろうそく炉とキャンドル");
+            group.transform.SetParent(parent, false);
+
+            // Height fits strictly within y = 0..6.0 mm at unit scale so it clears the spoon underside (y = 6.2 mm).
+            GameObject baseDisc = CreateProp("炉の土台", PrimitiveType.Cylinder, woodMaterial, group.transform);
+            baseDisc.transform.localPosition = new Vector3(0f, 0.5f, 0f);
+            baseDisc.transform.localScale = new Vector3(25f, 0.5f, 25f);
+
+            const float pillarOffset = 8.4f;
+            Vector2[] pillarXZ =
+            {
+                new(pillarOffset, pillarOffset),
+                new(-pillarOffset, pillarOffset),
+                new(pillarOffset, -pillarOffset),
+                new(-pillarOffset, -pillarOffset)
+            };
+            for (int i = 0; i < pillarXZ.Length; i++)
+            {
+                GameObject pillar = CreateProp($"炉の支柱 {i + 1}", PrimitiveType.Cube, woodMaterial, group.transform);
+                pillar.transform.localPosition = new Vector3(pillarXZ[i].x, 2.9f, pillarXZ[i].y);
+                pillar.transform.localScale = new Vector3(2.2f, 4.2f, 2.2f);
+            }
+
+            // Open four-bar brass collar leaves the center open above the candle flame.
+            const float rimOffset = 9.2f;
+            const float rimSpan = 20.6f;
+            GameObject rimNorth = CreateProp("炉の受け枠（奥）", PrimitiveType.Cube, brassMaterial, group.transform);
+            rimNorth.transform.localPosition = new Vector3(0f, 5.2f, rimOffset);
+            rimNorth.transform.localScale = new Vector3(rimSpan, 0.8f, 2.0f);
+
+            GameObject rimSouth = CreateProp("炉の受け枠（手前）", PrimitiveType.Cube, brassMaterial, group.transform);
+            rimSouth.transform.localPosition = new Vector3(0f, 5.2f, -rimOffset);
+            rimSouth.transform.localScale = new Vector3(rimSpan, 0.8f, 2.0f);
+
+            GameObject rimEast = CreateProp("炉の受け枠（右）", PrimitiveType.Cube, brassMaterial, group.transform);
+            rimEast.transform.localPosition = new Vector3(rimOffset, 5.2f, 0f);
+            rimEast.transform.localScale = new Vector3(2.0f, 0.8f, rimSpan - 4.0f);
+
+            GameObject rimWest = CreateProp("炉の受け枠（左）", PrimitiveType.Cube, brassMaterial, group.transform);
+            rimWest.transform.localPosition = new Vector3(-rimOffset, 5.2f, 0f);
+            rimWest.transform.localScale = new Vector3(2.0f, 0.8f, rimSpan - 4.0f);
+
+            // Tealight candle inside the furnace.
+            GameObject cup = CreateProp("キャンドルカップ", PrimitiveType.Cylinder, cupMaterial, group.transform);
+            cup.transform.localPosition = new Vector3(0f, 2.1f, 0f);
+            cup.transform.localScale = new Vector3(13.0f, 1.1f, 13.0f);
+
+            GameObject candleWax = CreateProp("キャンドル本体", PrimitiveType.Cylinder, waxMaterial, group.transform);
+            candleWax.transform.localPosition = new Vector3(0f, 2.25f, 0f);
+            candleWax.transform.localScale = new Vector3(11.6f, 1.05f, 11.6f);
+
+            GameObject wick = CreateProp("キャンドルの芯", PrimitiveType.Cylinder, wickMaterial, group.transform);
+            wick.transform.localPosition = new Vector3(0f, 3.55f, 0f);
+            wick.transform.localScale = new Vector3(0.6f, 0.35f, 0.6f);
+
+            flameRoot = new GameObject("キャンドルの炎").transform;
+            flameRoot.SetParent(group.transform, false);
+            flameRoot.localPosition = new Vector3(0f, 3.85f, 0f);
+
+            GameObject flameOuter = CreateProp("炎（外側）", PrimitiveType.Sphere, flameOuterMaterial, flameRoot);
+            flameOuter.transform.localPosition = new Vector3(0f, 1.05f, 0f);
+            flameOuter.transform.localScale = new Vector3(1.8f, 2.2f, 1.8f);
+
+            GameObject flameInner = CreateProp("炎（芯側）", PrimitiveType.Sphere, flameInnerMaterial, flameRoot);
+            flameInner.transform.localPosition = new Vector3(0f, 0.72f, 0f);
+            flameInner.transform.localScale = new Vector3(1.0f, 1.3f, 1.0f);
+
+            return group;
+        }
+
+        private GameObject BuildElectricFurnace(
+            Transform parent,
+            Material bodyMaterial,
+            Material plateMaterial,
+            Material indicatorMaterial)
+        {
+            var group = new GameObject("電気炉");
+            group.transform.SetParent(parent, false);
+
+            GameObject body = CreateProp("電気炉本体", PrimitiveType.Cylinder, bodyMaterial, group.transform);
+            body.transform.localPosition = new Vector3(0f, 2.2f, 0f);
+            body.transform.localScale = new Vector3(25.0f, 2.2f, 25.0f);
+
+            GameObject plate = CreateProp("加熱プレート", PrimitiveType.Cylinder, plateMaterial, group.transform);
+            plate.transform.localPosition = new Vector3(0f, 4.75f, 0f);
+            plate.transform.localScale = new Vector3(17.5f, 0.35f, 17.5f);
+
+            GameObject indicator = CreateProp("通電ランプ", PrimitiveType.Cube, indicatorMaterial, group.transform);
+            indicator.transform.localPosition = new Vector3(8.5f, 2.2f, -9.8f);
+            indicator.transform.localScale = new Vector3(2.2f, 1.0f, 1.2f);
+
+            return group;
+        }
+
+        private Material CreateLitMaterial(Shader litShader, Color color, float smoothness, float metallic,
+            bool enableEmission = false)
+        {
+            var material = new Material(litShader);
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_Smoothness", smoothness);
+            material.SetFloat("_Metallic", metallic);
+            if (enableEmission)
+            {
+                material.EnableKeyword("_EMISSION");
+                material.SetColor("_EmissionColor", Color.black);
+            }
+            ownedMaterials.Add(material);
+            return material;
+        }
+
+        private static GameObject CreateProp(string name, PrimitiveType primitive, Material material, Transform parent)
+        {
+            GameObject prop = GameObject.CreatePrimitive(primitive);
+            prop.name = name;
+            prop.transform.SetParent(parent, false);
+            prop.GetComponent<Collider>().enabled = false;
+            prop.GetComponent<MeshRenderer>().sharedMaterial = material;
+            return prop;
+        }
+    }
+}
