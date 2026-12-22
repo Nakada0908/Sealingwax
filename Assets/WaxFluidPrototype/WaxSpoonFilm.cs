@@ -43,16 +43,19 @@ namespace Sealingwax.Prototype
             CreatedAtUtc = createdAtUtc;
         }
 
-        internal static bool TryResolveSize(int residueParticleCount, out WaxSheetSize size)
+        internal static bool TryResolveSize(int residueParticleCount, int portionsPerBead, out WaxSheetSize size)
         {
-            if (residueParticleCount < MinResidueParticles)
+            // Compare exact Standard-equivalent mass using integer products, without
+            // rounding one Fine particle across a size boundary.
+            long standardUnits = (long)residueParticleCount * WaxBeadMelting.ParticlesPerBead;
+            if (standardUnits < (long)MinResidueParticles * portionsPerBead)
             {
                 size = WaxSheetSize.Small;
                 return false;
             }
-            if (residueParticleCount >= LargeSizeMinParticles)
+            if (standardUnits >= (long)LargeSizeMinParticles * portionsPerBead)
                 size = WaxSheetSize.Large;
-            else if (residueParticleCount >= MediumSizeMinParticles)
+            else if (standardUnits >= (long)MediumSizeMinParticles * portionsPerBead)
                 size = WaxSheetSize.Medium;
             else
                 size = WaxSheetSize.Small;
@@ -63,7 +66,7 @@ namespace Sealingwax.Prototype
             int marbleSeed, DateTime createdAtUtc)
         {
             if (batch == null || !batch.HasBatch) return null;
-            if (!TryResolveSize(residueParticleCount, out WaxSheetSize size)) return null;
+            if (!TryResolveSize(residueParticleCount, batch.PortionsPerBead, out WaxSheetSize size)) return null;
 
             var counts = new Dictionary<Vector3Int, int>();
             for (int bead = 0; bead < batch.ActiveBeadCount; bead++)

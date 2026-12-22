@@ -41,6 +41,28 @@ namespace Sealingwax.Prototype
                 && large.ResidueParticleCount == WaxSpoonFilm.LargeSizeMinParticles,
                 "大サイズ下限の判定が一致しません。");
 
+            // 8 Standard 粒子 = 27 Fine 粒子で同質量。全サイズ帯と境界の両側を確認する。
+            var fineBatch = new WaxBeadMelting(WaxBeadMelting.FineParticlesPerBead);
+            Require(fineBatch.AddBatch(), "Fine の膜検証の仕込みに失敗しました。");
+            foreach (int standardCount in new[] { 32, 40, 144, 152, 392, 400 })
+            {
+                int fineCount = standardCount * fineBatch.PortionsPerBead / batch.PortionsPerBead;
+                WaxSpoonFilm standardFilm = WaxSpoonFilm.TryCreate(batch, standardCount, 51, created);
+                WaxSpoonFilm fineFilm = WaxSpoonFilm.TryCreate(fineBatch, fineCount, 51, created);
+                Require(standardFilm?.Size == fineFilm?.Size,
+                    $"同質量の Standard {standardCount} 粒子と Fine {fineCount} 粒子でサイズが異なります。");
+            }
+
+            // Fine の中サイズ下限は Standard 150 粒子と等価な粒数を切り上げた 507。
+            // 丸めで閾値をまたがないことも確認する。
+            Require(WaxSpoonFilm.TryCreate(fineBatch, 134, 52, created) == null
+                && WaxSpoonFilm.TryCreate(fineBatch, 135, 52, created)?.Size == WaxSheetSize.Small
+                && WaxSpoonFilm.TryCreate(fineBatch, 506, 52, created)?.Size == WaxSheetSize.Small
+                && WaxSpoonFilm.TryCreate(fineBatch, 507, 52, created)?.Size == WaxSheetSize.Medium
+                && WaxSpoonFilm.TryCreate(fineBatch, 1349, 52, created)?.Size == WaxSheetSize.Medium
+                && WaxSpoonFilm.TryCreate(fineBatch, 1350, 52, created)?.Size == WaxSheetSize.Large,
+                "Fine で残量閾値の直前・直後が一致しません。");
+
             Require(smallLow.CreatedAtUtc == created, "膜の生成時刻が一致しません。");
             Require(smallLow.MarbleSeed == 43, "膜のシードが一致しません。");
 

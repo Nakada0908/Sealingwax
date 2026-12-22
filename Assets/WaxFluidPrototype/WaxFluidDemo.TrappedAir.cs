@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
 
         private void StartTrappedAirTrial(bool closed)
         {
+            if (SheetReturnBlocked) return;
             meltingMode = false;
             lowAmount = false;
             freeParticleCount = null;
@@ -86,7 +87,7 @@ namespace Sealingwax.Prototype
         private void DrawTrappedAirControls(GUIStyle wrappedLabelStyle)
         {
             DrawLabel("06-1 溝の空気（仮）");
-            if (DrawButton(fluid.ClosedGrooveEnds ? "空気の逃げ道：閉塞（切替・リセット）" : "空気の逃げ道：開放（切替・リセット）"))
+            if (DrawButton(fluid.ClosedGrooveEnds ? "空気の逃げ道：閉塞（切替・リセット）" : "空気の逃げ道：開放（切替・リセット）") && !SheetReturnBlocked)
             {
                 fluid.SetClosedGrooveEnds(!fluid.ClosedGrooveEnds);
                 ResetTrial();

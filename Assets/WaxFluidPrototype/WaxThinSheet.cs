@@ -70,6 +70,13 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal bool TryReturn(int paletteIndex)
+        {
+            if (Count >= Capacity) return false;
+            sheets[WaxParticleColor.ClampPaletteIndex(paletteIndex)]++;
+            return true;
+        }
+
         internal bool TryCollectSpoonPeel(WaxFluidSimulation fluid, out int portions)
         {
             return fluid.TryCaptureSpoonPeel(out portions, out WaxColorTotals colorUnits, MixedCapacityPortions - mixedPortions)
