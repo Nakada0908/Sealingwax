@@ -166,6 +166,7 @@ namespace Sealingwax.Prototype
             internal static readonly int MountedPartShift = Shader.PropertyToID("_MountedPartShift");
             internal static readonly int StampStickShift = Shader.PropertyToID("_StampStickShift");
             internal static readonly int SupportGridValid = Shader.PropertyToID("_SupportGridValid");
+            internal static readonly int SupportPass = Shader.PropertyToID("_SupportPass");
             internal static readonly int ExchangeEnabled = Shader.PropertyToID("_ExchangeEnabled");
             internal static readonly int ColorExchangeEnabled = Shader.PropertyToID("_ColorExchangeEnabled");
             internal static readonly int GlitterExchangeEnabled = Shader.PropertyToID("_GlitterExchangeEnabled");
@@ -207,6 +208,7 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
         // 既定の PBF 反復回数（Tools/check_viscosity_curve.py が参照する基準定数）。
         internal const int Iterations = 3;
+        internal const int SolidSupportPropagationPasses = 16;
         // 項目150（B1 暫定値）: 押印ウィンドウ限定ブースト（隙間 ≤ 6mm の降下中のみ反復回数と粘度補正下限を引き上げる）。
         internal const bool DefaultPressWindowBoostEnabled = true;
         internal const float PressWindowGapThresholdMm = 6.0f;
@@ -246,6 +248,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_UseStampHeightfield", texture != null ? 1 : 0);
             Texture2D boundHeightfield = texture != null ? texture : Texture2D.blackTexture;
             solver.SetTexture(predict, ShaderId.StampHeightfield, boundHeightfield);
+            solver.SetTexture(initSolidSupport, ShaderId.StampHeightfield, boundHeightfield);
             solver.SetTexture(findSolidStampHeight, ShaderId.StampHeightfield, boundHeightfield);
             solver.SetTexture(calculateCorrection, ShaderId.StampHeightfield, boundHeightfield);
             solver.SetTexture(applyCorrection, ShaderId.StampHeightfield, boundHeightfield);
@@ -427,6 +430,8 @@ namespace Sealingwax.Prototype
         private bool supportGridValid;
         private bool surfaceAnisotropyCurrent;
         private int predict;
+        private int initSolidSupport;
+        private int propagateSolidSupport;
         private int clearGrid;
         private int fillGrid;
         private int calculateLambda;
@@ -1087,6 +1092,16 @@ namespace Sealingwax.Prototype
 #if UNITY_EDITOR
             if (profilePasses) passWatch.Restart();
 #endif
+            if (supportGridValid)
+            {
+                if (!surfaceGridCurrent) EnsureSurfaceGrid();
+                solver.Dispatch(initSolidSupport, particleGroups, 1, 1);
+                for (int pass = 0; pass < SolidSupportPropagationPasses; pass++)
+                {
+                    solver.SetInt(ShaderId.SupportPass, pass & 1);
+                    solver.Dispatch(propagateSolidSupport, particleGroups, 1, 1);
+                }
+            }
             solver.Dispatch(predict, particleGroups, 1, 1);
 #if UNITY_EDITOR
             if (profilePasses)

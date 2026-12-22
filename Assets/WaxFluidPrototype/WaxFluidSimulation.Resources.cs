@@ -124,11 +124,18 @@ namespace Sealingwax.Prototype
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetColorMixScales(StirMixScale, PourMixScale);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
+            initSolidSupport = Bind("InitSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
+                ("_Lambdas", lambdas));
+            propagateSolidSupport = Bind("PropagateSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
+                ("_Lambdas", lambdas), ("_Scratch", scratch));
+            solver.SetBuffer(propagateSolidSupport, "_PredictCellHeads", cellHeads);
+            solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
             // These aliases are read-only SRVs. Predict does not add a grid UAV.
             solver.SetBuffer(predict, "_PredictCellHeads", cellHeads);
             solver.SetBuffer(predict, "_PredictNext", next);
+            solver.SetBuffer(predict, "_PredictSupport", lambdas);
             clearGrid = Bind("ClearGrid", ("_CellHeads", cellHeads), ("_Next", next));
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));

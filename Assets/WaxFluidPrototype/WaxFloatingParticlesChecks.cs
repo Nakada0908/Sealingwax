@@ -1,0 +1,468 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    // 項目184: 注ぎ後に宙に静止する蝋粒子が残らないことを Tick 駆動で検証する。
+    public static class WaxFloatingParticlesChecks
+    {
+        private const string Menu = "シーリングワックス/検証/184 空中静止粒子";
+        private const string Tag = "184 空中静止粒子";
+        private const float Step = WaxFluidSimulation.StepSeconds;
+        private const int ChunkSteps = 12;
+        private const float StaticSpeedThreshold = 0.5f; // mm/s
+        private static IEnumerator<object> trials;
+
+        internal static bool IsRunning => trials != null;
+
+        [MenuItem(Menu)]
+        public static void Run()
+        {
+            if (!CanRun()) return;
+            Require(SystemInfo.supportsComputeShaders, $"[{Tag}] Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+            trials = RunTrials(shader, lit).GetEnumerator();
+            EditorApplication.update += Tick;
+            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        }
+
+        internal static IEnumerable<object> RunCore(
+            Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, $"[{Tag}] Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+            foreach (object frame in RunTrials(shader, lit, onJudgmentLine, reportProgress))
+                yield return frame;
+        }
+
+        [MenuItem(Menu, true)]
+        private static bool CanRun() =>
+            trials == null
+            && !WaxConsolidatedChecks.IsRunning
+            && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        private static void Tick()
+        {
+            try
+            {
+                if (!trials.MoveNext()) Stop();
+            }
+            catch (Exception error)
+            {
+                Stop();
+                Debug.LogException(error);
+            }
+        }
+
+        private static void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode) Stop();
+        }
+
+        private static void Stop()
+        {
+            EditorApplication.update -= Tick;
+            AssemblyReloadEvents.beforeAssemblyReload -= Stop;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            trials?.Dispose();
+            trials = null;
+        }
+
+        private static IEnumerable<object> RunTrials(
+            ComputeShader shader, Shader lit,
+            Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            ComputeShader solver = UnityEngine.Object.Instantiate(shader);
+            var parent = new GameObject($"{Tag} 検証用") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                using var fluid = new WaxFluidSimulation();
+                fluid.Initialize(solver);
+                using var stage = new WaxMeltingStage(parent.transform, lit, fluid);
+
+                if (reportProgress != null && reportProgress("冷却中の空中液滴を検証中", 0.05f)) yield break;
+                bool dropletPassed = false;
+                foreach (object frame in CheckCoolingMidAirDroplet(fluid, stage, ok => dropletPassed = ok, onJudgmentLine))
+                {
+                    if (reportProgress != null && reportProgress("冷却中の空中液滴を検証中", 0.15f)) yield break;
+                    yield return frame;
+                }
+
+                if (reportProgress != null && reportProgress("固化池上の複数空中滴を検証中", 0.30f)) yield break;
+                bool multiPassed = false;
+                foreach (object frame in CheckMultiDropletAboveSolidPool(fluid, ok => multiPassed = ok, onJudgmentLine))
+                {
+                    if (reportProgress != null && reportProgress("固化池上の複数空中滴を検証中", 0.45f)) yield break;
+                    yield return frame;
+                }
+
+                if (reportProgress != null && reportProgress("冷却注ぎ通しを検証中", 0.55f)) yield break;
+                bool fullPourPassed = false;
+                foreach (object frame in CheckFullCoolingPour(fluid, stage, ok => fullPourPassed = ok, onJudgmentLine))
+                {
+                    if (reportProgress != null && reportProgress("冷却注ぎ通しを検証中", 0.75f)) yield break;
+                    yield return frame;
+                }
+
+                if (reportProgress != null && reportProgress("接地固化・スプーン回帰を検証中", 0.85f)) yield break;
+                bool regressionPassed = false;
+                foreach (object frame in CheckGroundedAndSpoonRegression(fluid, ok => regressionPassed = ok, onJudgmentLine))
+                {
+                    if (reportProgress != null && reportProgress("接地固化・スプーン回帰を検証中", 0.95f)) yield break;
+                    yield return frame;
+                }
+
+                bool allPassed = dropletPassed && multiPassed && fullPourPassed && regressionPassed;
+                if (!allPassed)
+                {
+                    string failLine = $"{Tag} FAIL。各測定値はコンソールを参照してください。";
+                    onJudgmentLine?.Invoke(failLine);
+                    Require(false, failLine);
+                }
+                string passLine = $"{Tag} PASS";
+                onJudgmentLine?.Invoke(passLine);
+                Debug.Log(passLine);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+                UnityEngine.Object.DestroyImmediate(solver);
+            }
+        }
+
+        private static IEnumerable<object> CheckCoolingMidAirDroplet(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done, Action<string> onJudgmentLine)
+        {
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            stage.ResetTools();
+            fluid.SetSpoonTemperature(52f);
+            fluid.SetSpoonPose(75f, 0f);
+
+            float spacing = fluid.ParticleSpacing;
+            var drop = BuildDroplet(new Vector3(0f, 10f, 0f), spacing, w: 1f);
+            float startTemp = fluid.SolidificationTemperature + 0.2f;
+            Require(fluid.TryAppendParticles(drop, drop.Length, null, startTemp),
+                $"[{Tag}] 空中液滴を準備できません。");
+
+            for (int step = 1; step <= 360; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+            fluid.SetSpoonPose(0f, 0f);
+            for (int step = 1; step <= 120; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+
+            int totalFloating = CountFloatingStaticParticles(fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY);
+            Vector4[] positions = Positions(fluid);
+            float maxY = float.NegativeInfinity;
+            int solidCount = 0;
+            Vector4[] thermal = Thermal(fluid);
+            for (int i = 0; i < positions.Length; i++)
+            {
+                maxY = Mathf.Max(maxY, positions[i].y);
+                if (thermal[i].z > 0.5f) solidCount++;
+            }
+            bool landedNearTray = maxY <= WaxFluidSimulation.DomainMin.y + fluid.CollisionRadius + 3f * spacing;
+            bool passed = pouredFloating == 0 && totalFloating == 0 && landedNearTray;
+            done(Report(passed,
+                $"冷却空中液滴(12粒子, {startTemp:F1}℃): 空中静止粒子数={totalFloating}(池={pouredFloating},スプーン={spoonFloating}), "
+                + $"maxY={maxY:F2}mm, maxFloatingY={maxFloatingY:F2}mm, solid={solidCount}/{positions.Length}",
+                onJudgmentLine));
+        }
+
+        private static IEnumerable<object> CheckMultiDropletAboveSolidPool(
+            WaxFluidSimulation fluid, Action<bool> done, Action<string> onJudgmentLine)
+        {
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            float spacing = fluid.ParticleSpacing;
+            float radius = fluid.CollisionRadius;
+
+            var particles = new List<Vector4>();
+            for (int layer = 0; layer < 2; layer++)
+            for (int z = -2; z <= 2; z++)
+            for (int x = -2; x <= 2; x++)
+                particles.Add(new Vector4(x * spacing, WaxFluidSimulation.DomainMin.y + radius + layer * spacing, z * spacing, 1f));
+            int poolCount = particles.Count;
+
+            particles.Add(new Vector4(-4f, 6f, 0f, 1f));
+            particles.Add(new Vector4(-4f + spacing, 6f, 0f, 1f));
+            particles.Add(new Vector4(4f, 8f, 0f, 1f));
+            particles.Add(new Vector4(4f + spacing, 8f, 0f, 1f));
+            particles.AddRange(BuildDroplet(new Vector3(0f, 12f, 0f), spacing, w: 1f));
+
+            Vector4[] initial = particles.ToArray();
+            Require(fluid.TryAppendParticles(initial, initial.Length, null, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), $"[{Tag}] 固化池＋複数空中滴を準備できません。");
+            fluid.Reset();
+
+            for (int step = 1; step <= 360; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+
+            int totalFloating = CountFloatingStaticParticles(fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY);
+            Vector4[] finalPos = Positions(fluid);
+            float poolMaxDrift = 0f;
+            for (int i = 0; i < poolCount; i++)
+                poolMaxDrift = Mathf.Max(poolMaxDrift, Vector3.Distance(initial[i], finalPos[i]));
+            bool passed = pouredFloating == 0 && totalFloating == 0 && poolMaxDrift <= 0.001f;
+            done(Report(passed,
+                $"固化池上の複数空中滴(2粒子×2＋12粒子): 空中静止粒子数={totalFloating}(池={pouredFloating},スプーン={spoonFloating}), "
+                + $"maxFloatingY={maxFloatingY:F2}mm, 池最大移動={poolMaxDrift:F5}mm",
+                onJudgmentLine));
+        }
+
+        private static IEnumerable<object> CheckFullCoolingPour(
+            WaxFluidSimulation fluid, WaxMeltingStage stage, Action<bool> done, Action<string> onJudgmentLine)
+        {
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            stage.ResetTools();
+            float spoonTemp = fluid.TemperatureLimit;
+            float waxTemp = WaxThermalModel.SpoonEquilibrium(spoonTemp);
+            fluid.SetSpoonTemperature(spoonTemp);
+            for (int bead = 0; bead < WaxBeadMelting.BeadsPerBatch; bead++)
+                Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, waxTemp),
+                    $"[{Tag}] 注ぎ通し用のビーズ {bead + 1} を生成できません。");
+
+            // 冷却しながら注ぐ（スプーンは 0.2/s で冷え、約4.69秒で壁際が固化温度に到達する）
+            fluid.SetSpoonPose(75f, 0f);
+            for (int step = 1; step <= 600; step++)
+            {
+                spoonTemp = WaxThermalModel.AmbientTemperature
+                    + (spoonTemp - WaxThermalModel.AmbientTemperature) * Mathf.Exp(-WaxThermalModel.SpoonCoolingExchange * Step);
+                fluid.SetSpoonTemperature(spoonTemp);
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+            fluid.SetSpoonPose(0f, 0f);
+            for (int step = 1; step <= 300; step++)
+            {
+                spoonTemp = WaxThermalModel.AmbientTemperature
+                    + (spoonTemp - WaxThermalModel.AmbientTemperature) * Mathf.Exp(-WaxThermalModel.SpoonCoolingExchange * Step);
+                fluid.SetSpoonTemperature(spoonTemp);
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+
+            int poured = fluid.ReadPouredCount();
+            int totalFloating = CountFloatingStaticParticles(fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY);
+            bool passed = poured > 0 && pouredFloating == 0 && spoonFloating == 0 && totalFloating == 0;
+            done(Report(passed,
+                $"冷却注ぎ通し(5ビーズ, 75°×5s→0°×2.5s): 流出={poured}/{fluid.Count}, "
+                + $"空中静止粒子数={totalFloating}(池={pouredFloating},スプーン={spoonFloating}), "
+                + $"maxFloatingY={maxFloatingY:F2}mm, 終スプーン温度={spoonTemp:F1}℃",
+                onJudgmentLine));
+        }
+
+        private static IEnumerable<object> CheckGroundedAndSpoonRegression(
+            WaxFluidSimulation fluid, Action<bool> done, Action<string> onJudgmentLine)
+        {
+            float spacing = fluid.ParticleSpacing;
+            float radius = fluid.CollisionRadius;
+
+            // 1) 接地6層ブロック＋張り出しは完全不動
+            var blockList = new List<Vector4>();
+            for (int y = 0; y < 6; y++)
+            for (int z = 0; z <= 1; z++)
+            for (int x = 0; x <= 1; x++)
+                blockList.Add(new Vector4(x * spacing, WaxFluidSimulation.DomainMin.y + radius + y * spacing, z * spacing, 1f));
+            blockList.Add(new Vector4(2f * spacing, WaxFluidSimulation.DomainMin.y + radius + spacing, 0f, 1f));
+            Vector4[] blockInitial = blockList.ToArray();
+
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            Require(fluid.TryAppendParticles(blockInitial, blockInitial.Length, null, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), $"[{Tag}] 接地ブロックを準備できません。");
+            fluid.Reset();
+            for (int step = 1; step <= 120; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+            Vector4[] blockAfter = Positions(fluid);
+            float blockMaxDrift = 0f;
+            for (int i = 0; i < blockInitial.Length; i++)
+                blockMaxDrift = Mathf.Max(blockMaxDrift, Vector3.Distance(blockInitial[i], blockAfter[i]));
+
+            // 2) スプーン底に接する固化粒子は剛体追従し、ボウル上方3mmの固化粒子はボウル底へ落下する
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            fluid.SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
+            Vector3 attachedLocal = new(4f, SpoonFloorLocal(4f, 0f, radius), 0f);
+            Vector3 detachedLocal = new(0f, SpoonFloorLocal(0f, 0f, radius) + 3f, 0f);
+            Vector3 attachedWorld = fluid.SpoonToWorld.MultiplyPoint3x4(attachedLocal);
+            Vector3 detachedWorld = fluid.SpoonToWorld.MultiplyPoint3x4(detachedLocal);
+            Require(fluid.TryAppendParticles(new[]
+            {
+                new Vector4(attachedWorld.x, attachedWorld.y, attachedWorld.z, 0f),
+                new Vector4(detachedWorld.x, detachedWorld.y, detachedWorld.z, 0f)
+            }, 2, null, WaxThermalModel.AmbientTemperature), $"[{Tag}] スプーン内固化テスト粒子を準備できません。");
+
+            fluid.SetSpoonPose(30f, 2f);
+            Vector3 expectedAttached = fluid.SpoonToWorld.MultiplyPoint3x4(attachedLocal);
+            Vector4[] moved = Positions(fluid);
+            float rigidError = Vector3.Distance(expectedAttached, moved[0]);
+            for (int step = 1; step <= 120; step++)
+            {
+                fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step % ChunkSteps == 0) yield return null;
+            }
+            Vector4[] afterSpoon = Positions(fluid);
+            float holdError = Vector3.Distance(expectedAttached, afterSpoon[0]);
+            int spoonFloatingTotal = CountFloatingStaticParticles(fluid, out int spoonPouredFloating, out int spoonContainedFloating, out _);
+            int spoonPouredCount = fluid.ReadPouredCount();
+            bool passed = blockMaxDrift == 0f
+                && rigidError < 0.001f && holdError < 0.001f
+                && spoonFloatingTotal == 0 && spoonPouredFloating == 0 && spoonContainedFloating == 0
+                && spoonPouredCount == 0 && afterSpoon[1].w < 0.5f;
+            done(Report(passed,
+                $"接地・スプーン回帰: 接地ブロック最大移動={blockMaxDrift:F6}mm, 剛体追従誤差={rigidError:F5}mm, 保持誤差={holdError:F5}mm, "
+                + $"スプーン空中静止粒子数={spoonFloatingTotal}(池={spoonPouredFloating},スプーン={spoonContainedFloating}), 誤流出={spoonPouredCount}",
+                onJudgmentLine));
+        }
+
+        private static Vector4[] BuildDroplet(Vector3 origin, float spacing, float w)
+        {
+            var list = new List<Vector4>(12);
+            for (int ix = 0; ix < 2; ix++)
+            for (int iy = 0; iy < 2; iy++)
+            for (int iz = -1; iz <= 1; iz++)
+                list.Add(new Vector4(origin.x + ix * spacing, origin.y + iy * spacing, origin.z + iz * spacing, w));
+            return list.ToArray();
+        }
+
+        private static float SpoonFloorLocal(float x, float z, float radius)
+        {
+            float r2 = x * x + z * z;
+            float k = WaxFluidSimulation.SpoonCurvature;
+            return WaxMeltingStage.Floor(x, z) + radius * Mathf.Sqrt(1f + 4f * k * k * r2);
+        }
+
+        private static int CountFloatingStaticParticles(
+            WaxFluidSimulation fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY)
+        {
+            pouredFloating = 0;
+            spoonFloating = 0;
+            maxFloatingY = 0f;
+            int count = fluid.Count;
+            if (count == 0) return 0;
+
+            var positions = new Vector4[count];
+            var velocities = new Vector4[count];
+            var thermal = new Vector4[count];
+            fluid.Positions.GetData(positions, 0, 0, count);
+            fluid.Velocities.GetData(velocities, 0, 0, count);
+            fluid.ThermalState.GetData(thermal, 0, 0, count);
+
+            bool spoonActive = fluid.SpoonActive;
+            Matrix4x4 worldToSpoon = fluid.SpoonToWorld.inverse;
+            float radius = fluid.CollisionRadius;
+            float spacing = fluid.ParticleSpacing;
+            float supportSq = fluid.NeighborSupport * fluid.NeighborSupport;
+            float floorY = WaxFluidSimulation.DomainMin.y + radius;
+            float rimLimit = WaxFluidSimulation.SpoonRadius - radius;
+
+            var supported = new bool[count];
+            var contained = new bool[count];
+            var localY = new float[count];
+            var spoonFloorY = new float[count];
+            var queue = new Queue<int>();
+
+            for (int i = 0; i < count; i++)
+            {
+                bool inSpoon = spoonActive && positions[i].w < 0.5f;
+                contained[i] = inSpoon;
+                if (inSpoon)
+                {
+                    Vector3 local = worldToSpoon.MultiplyPoint3x4(positions[i]);
+                    localY[i] = local.y;
+                    spoonFloorY[i] = SpoonFloorLocal(local.x, local.z, radius);
+                    if (thermal[i].z > 0.5f && new Vector2(local.x, local.z).magnitude <= rimLimit + 0.01f
+                        && local.y <= spoonFloorY[i] + 0.25f * spacing)
+                    {
+                        supported[i] = true;
+                        queue.Enqueue(i);
+                    }
+                }
+                else if (thermal[i].z > 0.5f && positions[i].y <= floorY + 0.001f)
+                {
+                    supported[i] = true;
+                    queue.Enqueue(i);
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                int current = queue.Dequeue();
+                Vector3 curPos = positions[current];
+                bool curContained = contained[current];
+                for (int next = 0; next < count; next++)
+                {
+                    if (supported[next] || thermal[next].z <= 0.5f || contained[next] != curContained) continue;
+                    Vector3 delta = (Vector3)positions[next] - curPos;
+                    if (delta.sqrMagnitude < supportSq)
+                    {
+                        supported[next] = true;
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                float speed = new Vector3(velocities[i].x, velocities[i].y, velocities[i].z).magnitude;
+                if (speed >= StaticSpeedThreshold || supported[i]) continue;
+                if (contained[i])
+                {
+                    if (localY[i] > spoonFloorY[i] + 2f * spacing)
+                    {
+                        spoonFloating++;
+                        maxFloatingY = Mathf.Max(maxFloatingY, positions[i].y);
+                    }
+                }
+                else if (positions[i].y > floorY + 2f * spacing)
+                {
+                    pouredFloating++;
+                    maxFloatingY = Mathf.Max(maxFloatingY, positions[i].y);
+                }
+            }
+            return pouredFloating + spoonFloating;
+        }
+
+        private static Vector4[] Thermal(WaxFluidSimulation fluid)
+        {
+            var data = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(data, 0, 0, data.Length);
+            return data;
+        }
+
+        private static bool Report(bool passed, string detail, Action<string> onJudgmentLine)
+        {
+            string line = $"[{Tag}] {(passed ? "PASS" : "FAIL")} {detail}";
+            onJudgmentLine?.Invoke(line);
+            if (passed) Debug.Log(line);
+            else Debug.LogError(line);
+            return passed;
+        }
+    }
+}
+#endif
