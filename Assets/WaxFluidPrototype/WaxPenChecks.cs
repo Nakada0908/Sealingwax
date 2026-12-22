@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -25,6 +26,7 @@ namespace Sealingwax.Prototype
         [MenuItem("シーリングワックス/検証/過去の検証/09-4 ペンのなぞり")]
         public static void Run()
         {
+            CheckLayerOrder();
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
                 && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
                 "検証には Compute Shader と GPU 読み戻しが必要です。");
@@ -131,6 +133,24 @@ namespace Sealingwax.Prototype
             Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
             Debug.Log("09-6 ふち／柄／両方／なしの各設定で、選んだ対象にだけペンの色が付くことを確認しました。");
             Debug.Log("09-6 柄ヘッド（雪の結晶）でも、選んだ対象にだけペンの色が付くことを確認しました。");
+        }
+
+        private static void CheckLayerOrder()
+        {
+            using var layer = new WaxFreehandPenLayer();
+            layer.SetOrigin(Vector2.zero);
+            layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
+            using var trace = new NativeArray<Color32>(
+                WaxFreehandPenLayer.Resolution * WaxFreehandPenLayer.Resolution, Allocator.Temp);
+            int center = (WaxFreehandPenLayer.Resolution / 2) * WaxFreehandPenLayer.Resolution
+                + WaxFreehandPenLayer.Resolution / 2;
+            trace[center] = new Color32(250, 173, 61, 255);
+            Require(layer.CompositeTrace(trace), "自動なぞりを自由描きレイヤーへ合成できません。");
+            Color32 afterTrace = layer.Texture.GetRawTextureData<Color32>()[center];
+            Require(afterTrace.r > 240 && afterTrace.b < 80, "後から描いた自動なぞりが上になりません。");
+            layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
+            Color32 afterFreehand = layer.Texture.GetRawTextureData<Color32>()[center];
+            Require(afterFreehand.b > 220 && afterFreehand.r < 80, "後から描いた自由描きが上になりません。");
         }
 
         private static void LoadImprint(WaxFluidSimulation fluid, bool forTargets = false)

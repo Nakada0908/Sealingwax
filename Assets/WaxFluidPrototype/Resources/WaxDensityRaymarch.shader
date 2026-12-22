@@ -54,6 +54,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _PowderTint;
         float4 _PenTrace; // Stamp offset, slope, minimum height and half groove width (zero width disables the pattern).
         float4 _PenTint; // Ink RGB and squared stamp radius (negative enables the rim, zero disables all ink).
+        float4 _PenBakeBounds; // Seal center XZ and coating span for the planar trace capture.
         Texture2D<float> _PenHeightfield;
         SamplerState sampler_PenHeightfield;
         float _PenPatternMode; // 0 = groove strip, 1 = heightfield.
@@ -92,6 +93,18 @@ Shader "Sealingwax/Prototype Density Raymarch"
             RayVaryings output;
             output.positionCS = float4(clamp(centerCS + signs * extentCS, -1.0, 1.0), UNITY_NEAR_CLIP_VALUE, 1.0);
             output.originWS = ComputeWorldSpacePosition(output.positionCS, UNITY_MATRIX_I_VP);
+            return output;
+        }
+
+        RayVaryings PenBakeVertex(uint id : SV_VertexID)
+        {
+            uint corner = id < 3u ? id : 6u - id;
+            float2 signs = 2.0 * float2(corner & 1u, corner >> 1u) - 1.0;
+            RayVaryings output;
+            output.positionCS = float4(signs, UNITY_NEAR_CLIP_VALUE, 1.0);
+            output.originWS = float3(_PenBakeBounds.x + signs.x * _PenBakeBounds.z * 0.5,
+                _WaxGrid[0].y + _WaxGrid[1].y * _WaxGrid[0].w + 1.0,
+                _PenBakeBounds.y + signs.y * _PenBakeBounds.z * 0.5);
             return output;
         }
 
@@ -571,7 +584,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             confidence = smoothstep(0.05, 0.6, det) * smoothstep(0.5, 0.85, dot(depthNormal, normal));
         }
 
-        half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth, bool allowDebug)
+        half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth, bool allowDebug, bool bakePen)
         {
             float4 grid = _WaxGrid[0];
             float4 composition = _WaxGrid[2]; // meanRGB, contrast.
@@ -585,8 +598,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #endif
             float3 size = _WaxGrid[1].xyz;
             float3 origin = (input.originWS - grid.xyz) / grid.w;
-            float3 direction = -UNITY_MATRIX_V[2].xyz;
-            float clipRange = _ProjectionParams.z - _ProjectionParams.y;
+            float3 direction = bakePen ? float3(0.0, -1.0, 0.0) : -UNITY_MATRIX_V[2].xyz;
+            float clipRange = bakePen ? size.y * grid.w + 2.0 : _ProjectionParams.z - _ProjectionParams.y;
             float2 interval = RayInterval(origin, direction, size, clipRange / grid.w);
             if (interval.x > interval.y) discard;
 
@@ -1010,6 +1023,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     glitter *= sheen;
                 }
             }
+            float penInk = 0.0;
             [branch]
             if (_PenTint.w != 0.0)
             {
@@ -1065,7 +1079,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     color = lerp(color, _PenTint.rgb, ink);
                     glitter *= 1.0 - ink;
                 }
+                penInk = ink;
             }
+            if (bakePen) return half4(_PenTint.rgb * penInk, penInk);
             [branch]
             if (_FreehandPenBounds.w > 0.5)
             {
@@ -1098,7 +1114,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
             half4 RayFragment(RayVaryings input, out float depth : SV_Depth) : SV_Target
             {
                 float eyeDepth;
-                return Raymarch(input, eyeDepth, depth, true);
+                return Raymarch(input, eyeDepth, depth, true, false);
             }
             ENDHLSL
         }
@@ -1116,9 +1132,27 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 out float2 captured : SV_Target1) : SV_Target0
             {
                 float eyeDepth;
-                half4 color = Raymarch(input, eyeDepth, depth, false);
+                half4 color = Raymarch(input, eyeDepth, depth, false, false);
                 captured = float2(eyeDepth, _WaxGrid[3].y);
                 return color;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "BakePenTrace"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma multi_compile_local_fragment _ WAX_SPOON_CONTACT
+            #pragma vertex PenBakeVertex
+            #pragma fragment PenBakeFragment
+
+            half4 PenBakeFragment(RayVaryings input) : SV_Target
+            {
+                float eyeDepth;
+                float depth;
+                return Raymarch(input, eyeDepth, depth, false, true);
             }
             ENDHLSL
         }
