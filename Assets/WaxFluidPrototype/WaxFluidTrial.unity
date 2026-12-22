@@ -38,12 +38,12 @@ RenderSettings:
   m_ReflectionIntensity: 1
   m_CustomReflection: {fileID: 0}
   m_Sun: {fileID: 0}
-  m_IndirectSpecularColor: {r: 0.18028378, g: 0.22571412, b: 0.30692285, a: 1}
   m_UseRadianceAmbientProbe: 0
 --- !u!157 &3
 LightmapSettings:
   m_ObjectHideFlags: 0
-  serializedVersion: 12
+  serializedVersion: 13
+  m_BakeOnSceneLoad: 0
   m_GISettings:
     serializedVersion: 2
     m_BounceScale: 1
@@ -161,11 +161,46 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 9aa201edb40e41d892082a39c6908c4f, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
+  m_Name: 
+  m_EditorClassIdentifier: 
   fluidShader: {fileID: 7200000, guid: bbcb7e4bc4d94258a4282a8872ed1883, type: 3}
   particleShader: {fileID: 4800000, guid: e563ec8db5c041ea89eea3c9b0bed7ea, type: 3}
   litShader: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
+  particleResolution: 1
+  runnyGlitter:
+    kind: 0
+    percent: 0
+  tenaciousGlitter:
+    kind: 0
+    percent: 0
+  glitterTenaciousBlend:
+    kind: 1
+    percent: 1
+  addedGlitterGrams: 0.015
+  glitterDiffusion: 0.1
+  glitterStirringExchange: 8
+  glitterBrightness: 0.18
+  glitterTransmissionDepth: 2.4
+  glitterAuroraShift: 1
+  powderColor: 0
+  powderRadius: 8
+  penColor: 0
+  penPattern: 0
+  penTarget: 0
+  penHeightTolerance: 0.4
+  thinSheetKitUnlocked: 1
+  thinSheetColorIndex: 1
+  thinSheetBeads: 5
+  thinSheetThickness: 0.2
+  embossHeatingSeconds: 1
+  electricFurnaceUnlocked: 1
+  furnace: 0
+  fluorineSpoonUnlocked: 1
+  useFluorineSpoon: 0
+  spoonWallAdhesionEnabled: 1
+  escapePitChance: 0.08
+  matteRim: 1
+  logRimDiagnostics: 1
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -115,6 +115,9 @@ InitTestScene*.unity*
 
 #ignore追加
 
+# Unityの復旧シーン（クラッシュ時に自動生成される）
+/Assets/_Recovery*
+
 /[Aa]ssets/TextMesh Pro/
 /[Aa]ssets/TextMesh Pro.meta
 
