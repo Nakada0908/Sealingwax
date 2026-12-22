@@ -64,8 +64,10 @@ namespace Sealingwax.Prototype
         internal const float SpatulaInfluenceFlatRadius = 3.5f;
         internal const float SpatulaStirrerDrag = 160f;
         internal const float StirrerLength = 12f;
-        // 項目173: 攪拌道具（棒・へら共通）から粒子が1ステップで受け取る変位の上限（粒子間隔倍率、Fine 0.50mm で 0.50mm = 60mm/s）。
+        // 項目173／177: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率）。
+        // 棒は 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 2.0 倍（Fine 0.50mm で 1.00mm = 120mm/s = 1.0×NeighborSupport）。
         internal const float StirrerMaxStepDisplacementSpacing = 1.0f;
+        internal const float SpatulaMaxStepDisplacementSpacing = 2.0f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;
@@ -176,6 +178,7 @@ namespace Sealingwax.Prototype
             internal static readonly int StirrerSideRadius = Shader.PropertyToID("_StirrerSideRadius");
             internal static readonly int StirrerFlatRadius = Shader.PropertyToID("_StirrerFlatRadius");
             internal static readonly int StirrerDrag = Shader.PropertyToID("_StirrerDrag");
+            internal static readonly int StirrerMaxStepDisplacement = Shader.PropertyToID("_StirrerMaxStepDisplacement");
             internal static readonly int StampHeightfield = Shader.PropertyToID("_StampHeightfield");
             internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
             internal static readonly int ViscosityCorrectionFloor = Shader.PropertyToID("_ViscosityCorrectionFloor");
@@ -480,6 +483,9 @@ namespace Sealingwax.Prototype
         internal float StirrerSideRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaInfluenceSideRadius : StirrerRadius;
         internal float StirrerFlatRadius => StirrerShape == WaxStirrerShape.Spatula ? SpatulaInfluenceFlatRadius : StirrerRadius;
         internal float ActiveStirrerDrag => StirrerShape == WaxStirrerShape.Spatula ? SpatulaStirrerDrag : StirrerDrag;
+        internal float ActiveStirrerMaxStepDisplacementSpacing => StirrerShape == WaxStirrerShape.Spatula
+            ? SpatulaMaxStepDisplacementSpacing : StirrerMaxStepDisplacementSpacing;
+        internal float ActiveStirrerMaxStepDisplacement => ActiveStirrerMaxStepDisplacementSpacing * ParticleSpacing;
         // 手動攪拌の到達半径クランプは物理的な見た目最大半径（棒 5.25 mm、へら半幅 5.5 mm）を維持する。
         internal float ActiveStirrerMaxRadius => StirrerShape == WaxStirrerShape.Spatula
             ? Mathf.Max(SpatulaSideRadius, SpatulaFlatRadius) : StirrerRadius;
@@ -734,6 +740,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.StirrerSideRadius, StirrerSideRadius);
             solver.SetFloat(ShaderId.StirrerFlatRadius, StirrerFlatRadius);
             solver.SetFloat(ShaderId.StirrerDrag, ActiveStirrerDrag);
+            solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);
         }
 
         internal void SetSpoonWallAdhesionEnabled(bool enabled)
