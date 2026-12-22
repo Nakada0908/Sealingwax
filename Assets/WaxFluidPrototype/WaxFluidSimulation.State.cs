@@ -288,6 +288,7 @@ namespace Sealingwax.Prototype
             float trayBandTop = DomainMin.y + CollisionRadius + ParticleSpacing;
             for (int i = 0; i < Count; i++)
             {
+                if (positions[i].w >= OutsideTrayParticle) continue;
                 if (positions[i].w < 0.5f)
                 {
                     if (peelSpoon)
@@ -415,6 +416,7 @@ namespace Sealingwax.Prototype
             PouredCount = 0;
             NormalPouredCount = 0;
             SpilledCount = 0;
+            OutsideTrayCount = DiscardedCount = 0;
             Array.Clear(countReadback, 0, countReadback.Length);
             pourCount.SetData(countReadback);
             nextPourReadbackTime = 0f;
@@ -469,7 +471,7 @@ namespace Sealingwax.Prototype
                 TrackUniformColor(color);
             }
             ExpectedColorUnits += new WaxColorTotals(addR, addG, addB);
-            SetActiveCount(Count + count);
+            SetActiveCount(Count + count, append: true);
             HasGlitter |= containsGlitter;
             return true;
         }
@@ -496,8 +498,9 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private void SetActiveCount(int count)
+        private void SetActiveCount(int count, bool append = false)
         {
+            gridAppendPending = append && (surfaceGridCurrent || gridAppendPending);
             Count = count;
             particleGroups = (count + ThreadsPerGroup - 1) / ThreadsPerGroup;
             solver.SetInt("_ParticleCount", count);

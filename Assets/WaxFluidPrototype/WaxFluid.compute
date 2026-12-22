@@ -46,7 +46,7 @@ static const uint ExchangeDeltasPerParticle = 6; // Paired with exchangeDeltasPe
 RWStructuredBuffer<int> _ExchangeDeltas;
 RWStructuredBuffer<float> _ColorWeights;
 RWStructuredBuffer<int3> _GlitterUnits;
-// x = 温度、y = 注いだ印、z = 固化 (0/1)、w = 外気への露出 (0～1)。
+// x = 温度、y = 注いだ印 (トレイ外落下=-1、廃棄=-2)、z = 固化 (0/1)、w = 外気への露出 (0～1)。
 RWStructuredBuffer<float4> _ThermalState;
 RWStructuredBuffer<float> _Viscosity;
 RWStructuredBuffer<float2> _ThermalNeighbors; // x = old temperature, y = same-region weight sum
@@ -71,6 +71,7 @@ int _ParticleCount;
 int _CellCount;
 int _ParticleCapacity;
 int _PreviousGridCount;
+int _GridStartIndex;
 int _SupportGridValid;
 int _SupportPass;
 int _ExchangeEnabled;
@@ -79,6 +80,7 @@ int _GlitterExchangeEnabled;
 int3 _GridSize;
 float3 _DomainMin;
 float3 _DomainMax;
+float _DeskTopY;
 float _Spacing;
 float _Radius;
 float _Support;
@@ -203,6 +205,7 @@ static const float NearSolidCorrectionFloor = 0.30;
 // -----------------------------------------------------------------------------
 // Shared helpers: neighbor grid, PBF weights and tool/container boundaries.
 // -----------------------------------------------------------------------------
+#include "WaxParticleState.hlsl"
 float StirrerInfluence(float3 position)
 {
     float3 offset = position - _StirrerPosition;
@@ -332,7 +335,7 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
     float limit = _StampRadius + _Radius;
     for (uint id = (uint)_MountedPartCount + lane; id < (uint)_ParticleCount; id += 128u)
     {
-        if (_ThermalState[id].z <= 0.5) continue;
+        if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray) continue;
         float3 position = _Positions[id].xyz;
         float2 xz = position.xz - float2(_StampOffset, 0.0);
         if (dot(xz, xz) < limit * limit)
@@ -466,7 +469,8 @@ float StirrerGripDensityFade(uint id, float3 position)
     return lerp(1.0, _StirrerGripFadeFloor, t);
 }
 
-// w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
+// w = 0: contained liquid, w = 1: poured liquid. Outside-tray releases
+// keep their own motion state until the desk is reached.
 float4 ProjectToContainer(uint id, float4 particle)
 {
     float3 position = particle.xyz;
@@ -565,6 +569,13 @@ float4 ProjectToContainer(uint id, float4 particle)
         }
         position = mul(_SpoonToWorld, float4(local, 1.0)).xyz;
     }
+    // Classify only the rim-crossing transition, before the tray clamp.
+    // Once released outside the domain, even a drop travelling back towards
+    // the tray remains a discarded spill.
+    if (_SpoonActive && particle.w == 1.0 && _Positions[id].w < 0.5
+        && (any(position < _DomainMin) || any(position > _DomainMax)))
+        return float4(position, position.y <= _DeskTopY ? WaxDiscarded : WaxOutsideTray);
+
     float stampLimit = _StampRadius + _Radius;
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
     if (_StampActive && dot(stampXZ, stampXZ) < stampLimit * stampLimit)
@@ -583,7 +594,7 @@ float4 ProjectToContainer(uint id, float4 particle)
 void InitSolidSupport(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
-    if (_ThermalState[id].z <= 0.5)
+    if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray)
     {
         _Lambdas[id] = 0.0;
         return;
@@ -596,7 +607,7 @@ void PropagateSolidSupport(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
     bool readLambda = (_SupportPass == 0);
-    if (_ThermalState[id].z <= 0.5)
+    if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray)
     {
         if (readLambda) _Scratch[id] = 0.0;
         else _Lambdas[id] = 0.0;
@@ -663,9 +674,21 @@ void Predict(uint id : SV_DispatchThreadID)
         return;
     }
 
+    float4 previous = _Positions[id];
+    if (previous.w >= WaxOutsideTray)
+    {
+        if (previous.w == WaxOutsideTray)
+        {
+            previous.xyz += _Step * (_Velocities[id].xyz + float3(0.0, -_Gravity * _Step, 0.0));
+            if (previous.y <= _DeskTopY) previous.w = WaxDiscarded;
+        }
+        _Predicted[id] = previous;
+        return;
+    }
+
     if (_ThermalState[id].z > 0.5)
     {
-        float4 fixedWax = _Positions[id];
+        float4 fixedWax = previous;
         if (id < (uint)_MountedPartCount)
         {
             fixedWax.y += _MountedPartShift;
@@ -686,7 +709,6 @@ void Predict(uint id : SV_DispatchThreadID)
             return;
         }
     }
-    float4 previous = _Positions[id];
     float3 velocity = _Velocities[id].xyz;
     if (_SpoonActive && _StirrerActive && previous.w < 0.5)
     {
@@ -740,7 +762,7 @@ void Predict(uint id : SV_DispatchThreadID)
         }
     }
     float4 predicted = ProjectToContainer(id, float4(previous.xyz + _Step * velocity, previous.w));
-    if (_ThermalState[id].z > 0.5) predicted.w = predicted.w < 0.5 ? -1.0 : 2.0;
+    if (predicted.w < WaxOutsideTray && _ThermalState[id].z > 0.5) predicted.w = predicted.w < 0.5 ? -1.0 : 2.0;
     _Predicted[id] = predicted;
     if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
     {
@@ -770,7 +792,7 @@ void ClearOccupiedCell(uint id)
     // Each occupied cell has exactly one tail. Its negative link encodes the
     // cell to clear, including on the first step after a reset or count change.
     int link = _Next[id];
-    if (link < 0)
+    if (link < 0 && link >= -_CellCount)
     {
         int cell = -1 - link;
         _CellHeads[cell] = -1;
@@ -787,13 +809,22 @@ void ClearGrid(uint id : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void FillGrid(uint id : SV_DispatchThreadID)
 {
+    id += (uint)_GridStartIndex;
     if (id >= (uint)_ParticleCount)
     {
         return;
     }
 
+    float4 particle = _Predicted[id];
+    if (particle.w >= WaxOutsideTray)
+    {
+        // No list membership. This sentinel must not be treated as a cell tail.
+        _Next[id] = -1 - _CellCount;
+        return;
+    }
+
     int previousHead;
-    int cell = Flatten(CellOf(_Predicted[id].xyz));
+    int cell = Flatten(CellOf(particle.xyz));
     InterlockedExchange(_CellHeads[cell], (int)id, previousHead);
     _Next[id] = previousHead >= 0 ? previousHead : -1 - cell;
     if (_ThermalState[id].z > 0.5)
@@ -813,7 +844,7 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
         return;
     }
 
-    if (_ThermalState[id].z > 0.5 && !MobileSolid(id))
+    if (_Predicted[id].w >= WaxOutsideTray || (_ThermalState[id].z > 0.5 && !MobileSolid(id)))
     {
         _Lambdas[id] = 0.0;
         return;
@@ -863,7 +894,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         return;
     }
 
-    if (_ThermalState[id].z > 0.5 && !MobileSolid(id))
+    if (_Predicted[id].w >= WaxOutsideTray || (_ThermalState[id].z > 0.5 && !MobileSolid(id)))
     {
         _Scratch[id] = 0.0;
         return;
@@ -1039,7 +1070,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
     // CalculateCorrection finished all neighbor reads in the preceding dispatch.
     // Retire every list (including solid-only cells) before the next FillGrid.
     ClearOccupiedCell(id);
-    if (_ThermalState[id].z < 0.5 || MobileSolid(id))
+    if (_Predicted[id].w < WaxOutsideTray && (_ThermalState[id].z < 0.5 || MobileSolid(id)))
     {
         float4 particle = _Predicted[id];
         particle.xyz += _Scratch[id].xyz;
@@ -1047,7 +1078,7 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
         if (_TrappedAirStrength > 0.0)
             particle.y -= TrappedAirDisplacement(particle.xyz);
         particle = ProjectToContainer(id, particle);
-        if (_ThermalState[id].z > 0.5) particle.w = particle.w < 0.5 ? -1.0 : 2.0;
+        if (particle.w < WaxOutsideTray && _ThermalState[id].z > 0.5) particle.w = particle.w < 0.5 ? -1.0 : 2.0;
         _Predicted[id] = particle;
     }
 }
@@ -1074,6 +1105,17 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
         float4 previous = _Positions[id];
         float4 predicted = _Predicted[id];
         float3 velocity = 0.0;
+        if (predicted.w >= WaxOutsideTray)
+        {
+            // Separate the lost mass from tray outflow, once at release and
+            // once at desk contact. Keep the slot stable until batch reset.
+            if (previous.w < WaxOutsideTray) InterlockedAdd(_PourCount[3], 1);
+            if (previous.w < WaxDiscarded && predicted.w == WaxDiscarded)
+                InterlockedAdd(_PourCount[4], 1);
+            if (predicted.w == WaxOutsideTray) velocity = (predicted.xyz - previous.xyz) / _Step;
+            _Scratch[id] = float4(velocity, 0.0);
+            return;
+        }
         if (_ThermalState[id].z < 0.5 || MobileSolid(id))
         {
             velocity = (predicted.xyz - previous.xyz) / _Step;
@@ -1083,7 +1125,7 @@ void CalculateVelocity(uint id : SV_DispatchThreadID)
         }
         _Scratch[id] = float4(velocity, 0.0);
         // 最終補正後・位置確定前のこのパスで注ぎ遷移を1回だけ数える。
-        // [0] = 全流出数（残量・押印引き継ぎ用）、[1] = 通常注ぎ数（膜の時計用）、[2] = こぼれ数。
+        // [0] = トレイへの全流出数、[1] = 通常注ぎ数（膜の時計用）、[2] = トレイ内こぼれ数。
         if (_SpoonActive && previous.w < 0.5 && predicted.w >= 0.5)
         {
             InterlockedAdd(_PourCount[0], 1);
@@ -1113,6 +1155,11 @@ void SampleThermalNeighbors(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
     float4 particle = _Positions[id];
+    if (particle.w >= WaxOutsideTray)
+    {
+        _ThermalNeighbors[id] = float2(_ThermalState[id].x, 0.0);
+        return;
+    }
     int3 center = CellOf(particle.xyz);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -1136,6 +1183,11 @@ void ConductHeat(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
     float4 particle = _Positions[id];
+    if (particle.w >= WaxOutsideTray)
+    {
+        _TemperatureDeltas[id] = 0.0;
+        return;
+    }
     float2 self = _ThermalNeighbors[id];
     int3 center = CellOf(particle.xyz);
     int3 first = max(0, center - 1);
@@ -1174,8 +1226,10 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
     // 力学計算の前に熱と相を確定し、この固定ステップの全パスで同じ相を参照する。
-    float3 position = _Positions[id].xyz;
-    bool contained = _SpoonActive && _Positions[id].w < 0.5;
+    float4 particle = _Positions[id];
+    if (particle.w >= WaxOutsideTray) return;
+    float3 position = particle.xyz;
+    bool contained = _SpoonActive && particle.w < 0.5;
     float4 thermal = _ThermalState[id];
     // 項目174: 注ぎ完了〜押印完了の冷却ホールド倍率（窓外・スプーン内・加熱中は 1.0）。
     float coolingScale = (!contained && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5)
@@ -1292,7 +1346,16 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         return;
     }
 
+    float4 particle = _Predicted[id];
     float4 thermal = _ThermalState[id];
+    if (particle.w >= WaxOutsideTray)
+    {
+        _Velocities[id] = float4(_Scratch[id].xyz, 0.0);
+        // Thermal summaries use y=-1 for falling wax and y=-2 for discarded slots.
+        thermal.y = particle.w == WaxDiscarded ? -2.0 : -1.0;
+        _ThermalState[id] = thermal;
+        return;
+    }
     if (thermal.z > 0.5)
     {
         float3 velocity = MobileSolid(id) ? _Scratch[id].xyz : 0.0;
@@ -1300,7 +1363,6 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         _Velocities[id] = float4(velocity, 0.0);
         return;
     }
-    float4 particle = _Predicted[id];
     float3 position = particle.xyz;
     float3 velocity = _Scratch[id].xyz;
     float3 exchange = 0.0;
@@ -1448,6 +1510,7 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
     if (id >= (uint)_ParticleCount || _ThermalState[id].z > 0.5)
         return;
     float4 particle = _Predicted[id];
+    if (particle.w >= WaxOutsideTray) return;
     float3 position = particle.xyz;
     bool contained = _SpoonActive && particle.w < 0.5;
     uint deltaIndex = id * ExchangeDeltasPerParticle;
@@ -1570,7 +1633,7 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         }
         // The bubble pass has already seen both old and final positions.
         float4 particle = _Predicted[id];
-        if (particle.w > 1.5) particle.w = 1.0;
+        if (particle.w > 1.5 && particle.w < WaxOutsideTray) particle.w = 1.0;
         else if (particle.w < -0.5) particle.w = 0.0;
         _Positions[id] = particle;
     }
@@ -1608,7 +1671,13 @@ void CalculateSurfaceAnisotropy(uint id : SV_DispatchThreadID)
 {
     if (id >= (uint)_ParticleCount) return;
 
-    float3 position = _Positions[id].xyz;
+    float4 particle = _Positions[id];
+    if (particle.w >= WaxOutsideTray)
+    {
+        _SurfaceAnisotropy[id] = (SurfaceSplat)0;
+        return;
+    }
+    float3 position = particle.xyz;
     int3 cell = CellOf(position);
     int3 first = max(0, cell - 1);
     int3 last = min(_GridSize - 1, cell + 1);

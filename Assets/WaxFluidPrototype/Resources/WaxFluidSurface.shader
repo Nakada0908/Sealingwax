@@ -77,6 +77,7 @@ Shader "Sealingwax/Prototype Surface"
             #pragma vertex DepthVertex
             #pragma fragment DepthFragment
 
+            #include "../WaxParticleState.hlsl"
             StructuredBuffer<float4> _WaxPositions;
             StructuredBuffer<int3> _WaxColorUnits;
             struct SurfaceSplat
@@ -105,6 +106,13 @@ Shader "Sealingwax/Prototype Surface"
                     float2(-1, -1), float2(1, 1), float2(1, -1)
                 };
                 DepthVaryings output;
+                float4 particle = _WaxPositions[instanceID];
+                if (particle.w >= WaxDiscarded)
+                {
+                    output = (DepthVaryings)0;
+                    output.positionCS = float4(2.0, 2.0, 2.0, 1.0);
+                    return output;
+                }
                 output.disk = corners[vertexID];
                 float2 offset = output.disk * _WaxDepthRadius;
                 output.cap = float4(0.0, 0.0, _WaxDepthRadius, _WaxDepthRadius - _VisualRadius);
@@ -139,7 +147,7 @@ Shader "Sealingwax/Prototype Surface"
                         output.cap = float4(slope, halfChord, depthRadius - _VisualRadius);
                     }
                 }
-                float3 centerVS = TransformWorldToView(_WaxPositions[instanceID].xyz);
+                float3 centerVS = TransformWorldToView(particle.xyz);
                 output.positionCS = mul(UNITY_MATRIX_P, float4(centerVS + float3(offset, 0.0), 1.0));
                 output.centerDepthAndColor = float4(-centerVS.z, saturate(_WaxColorUnits[instanceID] * _WaxColorUnitInverse));
                 return output;

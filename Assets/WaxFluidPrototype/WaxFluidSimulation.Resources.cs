@@ -58,6 +58,8 @@ namespace Sealingwax.Prototype
             solver.SetInts("_GridSize", GridSize.x, GridSize.y, GridSize.z);
             solver.SetVector("_DomainMin", DomainMin);
             solver.SetVector("_DomainMax", DomainMax);
+            solver.SetFloat("_DeskTopY", WaxWorkbenchStage.DeskTopY);
+            solver.SetInt("_GridStartIndex", 0);
             solver.SetFloat("_Spacing", ParticleSpacing);
             solver.SetFloat("_Radius", CollisionRadius);
             solver.SetFloat("_Support", NeighborSupport);

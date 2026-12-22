@@ -325,7 +325,7 @@ namespace Sealingwax.Prototype
                     beads[bead].SetPropertyBlock(beadProperties[bead]);
                 }
             }
-            int contained = fluid.Count - fluid.PouredCount;
+            int contained = fluid.SpoonParticleCount;
             float level = PoolSurfaceY(contained, fluid.ParticleSpacing);
             for (int bead = 0; bead < beads.Length; bead++)
             {
@@ -595,7 +595,7 @@ namespace Sealingwax.Prototype
             {
                 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
             }
-            int contained = fluid.Count - fluid.PouredCount;
+            int contained = fluid.SpoonParticleCount;
             bool levelSpoon = fluid.SpoonRotation == Quaternion.identity;
             for (int i = 0; i < count; i++)
             {

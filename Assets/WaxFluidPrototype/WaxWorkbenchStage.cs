@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
     // All colliders are disabled and nothing here participates in fluid simulation or support checks.
     internal sealed class WaxWorkbenchStage : IDisposable
     {
-        private const float DeskTopY = -2f;
+        internal const float DeskTopY = -2f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
         internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
@@ -394,7 +394,12 @@ namespace Sealingwax.Prototype
         internal void Advance(float seconds)
         {
             if (!IsMoving) return;
-            elapsed = Mathf.Min(Duration, elapsed + Mathf.Max(0f, seconds));
+            float advance = Mathf.Max(0f, seconds);
+            float remaining = Duration - elapsed;
+            // Sequential frame additions can undershoot the final time by a few ULPs.
+            // Snap only on a positive step that consumes the remaining time to float precision.
+            elapsed = advance > 0f && advance >= remaining - Duration * 1e-6f
+                ? Duration : elapsed + advance;
             float t = elapsed / Duration;
             float horizontal = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.25f) * 2f));
             float rise = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t * 4f));

@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
         private float fpsSmoothed;
         private float frameMsSmoothed;
         private string FpsText => fpsSmoothed > 0f
-            ? $"FPS {fpsSmoothed:F0}（{frameMsSmoothed:F1}ms）粒子 {fluid.Count}"
+            ? $"FPS {fpsSmoothed:F0}（{frameMsSmoothed:F1}ms）粒子 {fluid.ActiveCount}"
             : "FPS --";
 
         private void UpdateFpsReadout()
