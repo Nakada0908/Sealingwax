@@ -41,7 +41,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<int> thinSheetBeadsText = new();
         private readonly PanelText<double> embossElapsedText = new();
         private readonly PanelText<double> rimHeaterElapsedText = new();
-        private readonly PanelText<(WaxSheetPlacementMode mode, int kind, WaxSheetSize size, bool consumed)> sheetPlacementStatusText = new();
+        private readonly PanelText<(int kind, WaxSheetSize size, bool consumed)> sheetPlacementStatusText = new();
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
@@ -389,27 +389,27 @@ namespace Sealingwax.Prototype
             {
                 if (densityRenderer?.PoolFilmSheet is WaxPoolFilmPlacement pool)
                 {
-                    return sheetPlacementStatusText.Get((WaxSheetPlacementMode.Full, 3, pool.Size, pool.Consumed), static v =>
+                    return sheetPlacementStatusText.Get((3, pool.Size, pool.Consumed), static v =>
                         v.consumed
-                            ? "シート配置モード：全面（池の上の膜・押印済み）"
-                            : $"シート配置モード：全面（池の上の膜・{WaxSheetSizes.Label(v.size)}）");
+                            ? $"シート配置：押印済み（池の上の膜・{WaxSheetSizes.Label(v.size)}）"
+                            : $"シート配置：配置中（池の上の膜・{WaxSheetSizes.Label(v.size)}）");
                 }
                 if (densityRenderer?.SpoonFilmSheet is WaxSpoonFilmPlacement filmSheet)
                 {
-                    return sheetPlacementStatusText.Get((filmSheet.PlacementMode, 2, filmSheet.Size, false), static v =>
-                        $"シート配置モード：{WaxSheetPlacementModes.Label(v.mode)}（配置中：注ぎの膜シート・{WaxSheetSizes.Label(v.size)}）");
+                    return sheetPlacementStatusText.Get((2, filmSheet.Size, false), static v =>
+                        $"シート配置：配置中（注ぎの膜シート・{WaxSheetSizes.Label(v.size)}）");
                 }
                 if (densityRenderer?.ThinSheet is WaxThinSheetPlacement thin)
                 {
                     bool hasSize = thin.Size.HasValue;
                     WaxSheetSize activeSize = thin.Size ?? sheetSize;
-                    return sheetPlacementStatusText.Get((thin.PlacementMode, hasSize ? 1 : 4, activeSize, false), static v =>
+                    return sheetPlacementStatusText.Get((hasSize ? 1 : 4, activeSize, false), static v =>
                         v.kind == 1
-                            ? $"シート配置モード：{WaxSheetPlacementModes.Label(v.mode)}（配置中：ペラペラ・{WaxSheetSizes.Label(v.size)}）"
-                            : $"シート配置モード：{WaxSheetPlacementModes.Label(v.mode)}（配置中：ペラペラ）");
+                            ? $"シート配置：配置中（ペラペラ・{WaxSheetSizes.Label(v.size)}）"
+                            : "シート配置：配置中（ペラペラ）");
                 }
-                return sheetPlacementStatusText.Get((sheetPlacementMode, 0, sheetSize, false), static v =>
-                    $"シート配置モード：{WaxSheetPlacementModes.Label(v.mode)}（未配置／サイズ：{WaxSheetSizes.Label(v.size)}）");
+                return sheetPlacementStatusText.Get((0, sheetSize, false), static v =>
+                    $"シート配置：未配置（サイズ：{WaxSheetSizes.Label(v.size)}）");
             }
         }
 
@@ -428,22 +428,6 @@ namespace Sealingwax.Prototype
                 }
                 GUILayout.EndHorizontal();
             }
-        }
-
-        private void DrawSheetPlacementModeControls(bool editable)
-        {
-            bool previousEnabled = GUI.enabled;
-            GUI.enabled = previousEnabled && editable;
-            DrawLabel($"配置モード（現在：{WaxSheetPlacementModes.Label(sheetPlacementMode)}）");
-            GUILayout.BeginHorizontal();
-            if (DrawButton(sheetPlacementMode == WaxSheetPlacementMode.Full ? "全面（選択中）" : "全面"))
-                SetSheetPlacementMode(WaxSheetPlacementMode.Full);
-            if (DrawButton(sheetPlacementMode == WaxSheetPlacementMode.LeftHalf ? "左半分（選択中）" : "左半分"))
-                SetSheetPlacementMode(WaxSheetPlacementMode.LeftHalf);
-            if (DrawButton(sheetPlacementMode == WaxSheetPlacementMode.RightHalf ? "右半分（選択中）" : "右半分"))
-                SetSheetPlacementMode(WaxSheetPlacementMode.RightHalf);
-            GUILayout.EndHorizontal();
-            GUI.enabled = previousEnabled;
         }
 
         private void DrawSheetSizeControls(bool editable)
@@ -535,15 +519,13 @@ namespace Sealingwax.Prototype
             bool readyToPress = sheet?.ReadyToPress ?? filmSheet?.ReadyToPress ?? false;
             float elapsedSeconds = sheet?.ElapsedSeconds ?? filmSheet?.ElapsedSeconds ?? 0f;
             bool hasUnderlay = densityRenderer.HasUnderlaySheet;
-            DrawSheetPlacementModeControls(pressBeganAt < 0f && !isHeating && !readyToPress && !densityRenderer.HasPoolFilm);
-            string modeLabel = WaxSheetPlacementModes.Label(sheetPlacementMode);
             if (thinSheetKitUnlocked)
             {
                 GUI.enabled = enabled && CanPlaceThinSheet;
-                if (DrawButton($"下地の{modeLabel}にペラペラを載せる")) PlaceThinSheet();
+                if (DrawButton("下地にペラペラを載せる（全面）")) PlaceThinSheet();
             }
             GUI.enabled = enabled && CanPlaceSpoonFilmSheet;
-            if (DrawButton($"注ぎの膜シートを下地の{modeLabel}に載せる")) PlaceSpoonFilmSheet();
+            if (DrawButton("注ぎの膜シートを下地に載せる（全面）")) PlaceSpoonFilmSheet();
             GUI.enabled = enabled && hasUnderlay && !isHeating && !readyToPress;
             if (DrawButton("エンボスヒーターで照射する")
                 && (sheet?.TryStartHeating(fluid) ?? filmSheet?.TryStartHeating(fluid)) == true)

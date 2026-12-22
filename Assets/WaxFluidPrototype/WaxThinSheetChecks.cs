@@ -33,8 +33,8 @@ namespace Sealingwax.Prototype
             var sheet = new WaxThinSheetPlacement(WaxParticleColor.GoldIndex, fluid.ReadPouredMidpointX(),
                 WaxThinSheetPlacement.DefaultThickness, WaxThinSheetPlacement.DefaultHeatingSeconds);
             CheckRenderAndPress(fluid, sheet);
-            Debug.Log("09-5 赤い下地の右半分に厚みと直線の境目を持つ金の膜が残り、下地の粒子色は赤を保持。"
-                + "片面照射から押印、ビーズ数−1枚、スプーン残りと剥がした蝋の混合、10枚上限を確認しました。");
+            Debug.Log("09-5 赤い下地の全面に厚みを持つ金の膜が残り、下地の粒子色は赤を保持。"
+                + "全面照射から押印、ビーズ数−1枚、スプーン残りと剥がした蝋の混合、10枚上限を確認しました。");
         }
 
         private static WaxThinSheetStock CheckStock(WaxFluidSimulation fluid)
@@ -176,23 +176,18 @@ namespace Sealingwax.Prototype
             Require(sheet.ReadyToPress && !sheet.IsHeating, "照射から押印へ移れません。");
             var thermal = new Vector4[fluid.Count];
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
-            int warmed = 0, cool = 0, hottest = 0;
+            int warmedLeft = 0, warmedRight = 0, hottest = 0;
             for (int i = 0; i < thermal.Length; i++)
             {
-                if (before[i].x < sheet.SplitX)
+                if (thermal[i].x > thermal[hottest].x) hottest = i;
+                if (thermal[i].x >= fluid.RemeltingTemperature)
                 {
-                    Require(thermal[i].x < fluid.SolidificationTemperature && thermal[i].z > 0.5f,
-                        "膜が載っていない側まで加熱しました。");
-                    cool++;
-                }
-                else if (thermal[i].x >= fluid.RemeltingTemperature)
-                {
-                    warmed++;
-                    if (thermal[i].x > thermal[hottest].x) hottest = i;
+                    if (before[i].x < sheet.SplitX) warmedLeft++;
+                    else warmedRight++;
                 }
             }
-            Require(warmed > 100 && cool > 100 && thermal[hottest].x <= fluid.TemperatureLimit,
-                "金の膜側の蝋を上限内で温められません。");
+            Require(warmedLeft > 100 && warmedRight > 100 && thermal[hottest].x <= fluid.TemperatureLimit,
+                "全面の蝋を上限内で温められません。");
 
             fluid.Step(false, RaisedHeight, 0f);
             var after = new Vector4[1];
@@ -215,36 +210,31 @@ namespace Sealingwax.Prototype
             (Vector4[] Color, Vector2[] Depth) layered)
         {
             const float pixelSize = 2f * HalfSize / Size;
-            int gold = 0, red = 0, goldAtEdge = 0, redAtEdge = 0;
+            int goldLeft = 0, goldRight = 0;
             for (int z = 0; z < Size; z++)
             for (int x = 0; x < Size; x++)
             {
                 int index = z * Size + x;
                 float worldX = (x + 0.5f) * pixelSize - HalfSize;
                 float absZ = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
-                float fromEdge = worldX - sheet.SplitX;
+                float fromCenter = worldX - sheet.SplitX;
                 bool hasWax = bare.Depth[index].x > 0f;
                 float lift = bare.Depth[index].x - layered.Depth[index].x;
                 Vector3 delta = layered.Color[index] - bare.Color[index];
-                if (!hasWax || fromEdge < 0f)
+                if (!hasWax)
                 {
                     Require(Mathf.Abs(lift) < 0.001f && delta.sqrMagnitude < 0.000009f,
-                        "膜が左半分または蝋のない箇所に付きました。");
-                    if (hasWax && absZ < 2f && fromEdge > -4f && bare.Color[index].x > bare.Color[index].y + 0.025f)
-                    {
-                        red++;
-                        if (fromEdge > -0.25f) redAtEdge++;
-                    }
+                        "膜が蝋のない箇所に付きました。");
                 }
-                else if (absZ < 2f && fromEdge < 4f && lift > sheet.Thickness * 0.75f
+                else if (absZ < 2f && Mathf.Abs(fromCenter) < 4f && lift > sheet.Thickness * 0.75f
                     && Mathf.Abs(lift - sheet.Thickness) < 0.06f && delta.y > 0.05f)
                 {
-                    gold++;
-                    if (fromEdge < 0.25f) goldAtEdge++;
+                    if (fromCenter < 0f) goldLeft++;
+                    else goldRight++;
                 }
             }
-            Require(gold > 600 && red > 600 && goldAtEdge > 25 && redAtEdge > 25,
-                $"独立した金の膜と直線の境目が見えません。金 {gold}／赤 {red}／境目の金 {goldAtEdge}／境目の赤 {redAtEdge}");
+            Require(goldLeft > 600 && goldRight > 600,
+                $"全面の金の膜が見えません。左の金 {goldLeft}／右の金 {goldRight}");
         }
     }
 }

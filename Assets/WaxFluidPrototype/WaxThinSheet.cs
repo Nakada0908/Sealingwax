@@ -145,25 +145,6 @@ namespace Sealingwax.Prototype
             => unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 100f;
     }
 
-    internal enum WaxSheetPlacementMode { Full, LeftHalf, RightHalf }
-
-    internal static class WaxSheetPlacementModes
-    {
-        internal static string Label(WaxSheetPlacementMode mode) => mode switch
-        {
-            WaxSheetPlacementMode.Full => "全面",
-            WaxSheetPlacementMode.LeftHalf => "左半分",
-            _ => "右半分"
-        };
-
-        internal static float EmbossZoneCode(WaxSheetPlacementMode mode) => mode switch
-        {
-            WaxSheetPlacementMode.Full => 1f,
-            WaxSheetPlacementMode.LeftHalf => -1f,
-            _ => 0f
-        };
-    }
-
     internal readonly struct WaxThinSheetShaderData : IEquatable<WaxThinSheetShaderData>
     {
         internal readonly Vector4 Shape;
@@ -219,7 +200,6 @@ namespace Sealingwax.Prototype
         internal float CenterZ { get; }
         internal WaxSheetSize? Size { get; set; }
         internal int Seed { get; }
-        internal WaxSheetPlacementMode PlacementMode { get; set; }
         internal float Thickness { get; }
         internal float HeatingSeconds { get; }
         internal float ElapsedSeconds => heatingSteps * WaxFluidSimulation.StepSeconds;
@@ -227,20 +207,18 @@ namespace Sealingwax.Prototype
         internal bool ReadyToPress => heatingSteps >= requiredHeatingSteps;
 
         internal WaxThinSheetPlacement(int paletteIndex, float splitX, float thickness, float heatingSeconds)
-            : this(paletteIndex, splitX, thickness, heatingSeconds, 0f, null, 0, WaxSheetPlacementMode.RightHalf)
+            : this(paletteIndex, splitX, thickness, heatingSeconds, 0f, null, 0)
         {
         }
 
         internal WaxThinSheetPlacement(int paletteIndex, float splitX, float thickness, float heatingSeconds,
-            float centerZ, WaxSheetSize? size, int seed,
-            WaxSheetPlacementMode placementMode = WaxSheetPlacementMode.RightHalf)
+            float centerZ, WaxSheetSize? size, int seed)
         {
             PaletteIndex = WaxParticleColor.ClampPaletteIndex(paletteIndex);
             SplitX = splitX;
             CenterZ = centerZ;
             Size = size;
             Seed = seed;
-            PlacementMode = placementMode;
             Thickness = Mathf.Clamp(thickness, MinThickness, MaxThickness);
             HeatingSeconds = Mathf.Clamp(heatingSeconds, MinHeatingSeconds, MaxHeatingSeconds);
             requiredHeatingSteps = Mathf.CeilToInt(HeatingSeconds / WaxFluidSimulation.StepSeconds);
@@ -249,14 +227,14 @@ namespace Sealingwax.Prototype
         internal bool TryStartHeating(WaxFluidSimulation fluid)
         {
             if (IsHeating || ReadyToPress) return false;
-            fluid.SetEmbossHeating(true, SplitX, PlacementMode);
+            fluid.SetEmbossHeating(true);
             IsHeating = true;
             return true;
         }
 
         internal void CompleteHeatingInstantlyForDebug(WaxFluidSimulation fluid)
         {
-            fluid.InstantEmbossMeltForDebug(SplitX, PlacementMode);
+            fluid.InstantEmbossMeltForDebug();
             heatingSteps = requiredHeatingSteps;
             IsHeating = false;
         }
@@ -269,24 +247,22 @@ namespace Sealingwax.Prototype
             IsHeating = false;
         }
 
-        internal Vector4 ShaderShape => new(SplitX, Thickness,
-            PlacementMode == WaxSheetPlacementMode.Full ? 1f : 0f, ReadyToPress ? 1f : 0f);
+        internal Vector4 ShaderShape => new(SplitX, Thickness, 1f, ReadyToPress ? 1f : 0f);
         internal Vector4 ShaderColor => new(LinearColor.r, LinearColor.g, LinearColor.b, 1f);
         internal WaxThinSheetShaderData ShaderData
         {
             get
             {
-                float halfSign = PlacementMode == WaxSheetPlacementMode.LeftHalf ? -1f : 0f;
                 if (Size is WaxSheetSize activeSize)
                 {
                     var contour = new Vector4(SplitX, CenterZ, WaxSheetSizes.RadiusMm(activeSize),
                         WaxSheetSizes.NormalizeSeed(Seed));
-                    var style = new Vector4(WaxPoolFilmPlacement.NormalCoverage, 0f, halfSign, 0f);
+                    var style = new Vector4(WaxPoolFilmPlacement.NormalCoverage, 0f, 0f, 0f);
                     return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style,
                         Vector4.zero, Vector4.zero, Vector4.zero);
                 }
                 return new WaxThinSheetShaderData(ShaderShape, ShaderColor, Vector4.zero,
-                    new Vector4(1f, 0f, halfSign, 0f), Vector4.zero, Vector4.zero, Vector4.zero);
+                    new Vector4(1f, 0f, 0f, 0f), Vector4.zero, Vector4.zero, Vector4.zero);
             }
         }
     }
