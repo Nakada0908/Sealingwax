@@ -1361,6 +1361,143 @@ def check_press_window_cooling_hold(waxes):
     return passed
 
 
+def check_marble_mix_scale():
+    # 項目176: マーブル混ざり具合の分離調整（スプーン内倍率／注ぎ・池倍率＋GUIスライダー）の配線とCPU確認。
+    color_cs = (ASSETS / "WaxParticleColor.cs").read_text(encoding="utf-8")
+    resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+    controls_cs = (ASSETS / "WaxFluidDemo.Controls.cs").read_text(encoding="utf-8")
+
+    default_stir = number(color_cs, "DefaultStirMixScale")
+    default_pour = number(color_cs, "DefaultPourMixScale")
+    min_scale = number(color_cs, "MinMixScale")
+    max_scale = number(color_cs, "MaxMixScale")
+    step_scale = number(color_cs, "MixScaleStep")
+    default_diff = number(color_cs, "DefaultDiffusion")
+    default_stirring = number(color_cs, "DefaultStirringExchange")
+    color_units = 1 << 24
+
+    constants_ok = (
+        default_stir == 1.5
+        and default_pour == 0.5
+        and min_scale == 0.0
+        and max_scale == 3.0
+        and step_scale == 0.05
+    )
+
+    bind_match = re.search(r"exchangeColors = Bind\((.*?)\);", resources_cs, re.DOTALL)
+    uav_count = len(re.findall(r'\("_', bind_match[1])) if bind_match else -1
+
+    sim_wired = (
+        'Shader.PropertyToID("_StirMixScale")' in FLUID
+        and 'Shader.PropertyToID("_PourMixScale")' in FLUID
+        and "internal float StirMixScale { get; private set; } = WaxParticleColor.DefaultStirMixScale;" in FLUID
+        and "internal float PourMixScale { get; private set; } = WaxParticleColor.DefaultPourMixScale;" in FLUID
+        and "internal void SetColorMixScales(float stirMixScale, float pourMixScale)" in FLUID
+        and "solver.SetFloat(ShaderId.StirMixScale, StirMixScale);" in FLUID
+        and "solver.SetFloat(ShaderId.PourMixScale, PourMixScale);" in FLUID
+        and "SetColorMixScales(StirMixScale, PourMixScale);" in resources_cs
+        and "bool mixScaleActive = spoonActive ? (StirMixScale > 0f || PourMixScale > 0f) : PourMixScale > 0f;" in FLUID
+        and uav_count == 8
+    )
+
+    exchange_match = re.search(r"void ExchangeColors\b.*?\n\}", SHADER, re.DOTALL)
+    exchange_body = exchange_match[0] if exchange_match else ""
+    glitter_match = re.search(r"if \(any\(glitterDifference\)\)(.*?)\n                    \}", exchange_body, re.DOTALL)
+    glitter_body = glitter_match[1] if glitter_match else ""
+
+    shader_wired = (
+        "float _StirMixScale;" in SHADER
+        and "float _PourMixScale;" in SHADER
+        and "bool contained = _SpoonActive && particle.w < 0.5;" in exchange_body
+        and "bool neighborContained = _SpoonActive && neighborParticle.w < 0.5;" in exchange_body
+        and "float mixScale = contained == neighborContained" in exchange_body
+        and "? (contained ? _StirMixScale : _PourMixScale)" in exchange_body
+        and ": min(_StirMixScale, _PourMixScale);" in exchange_body
+        and "float fraction = saturate((_ColorDiffusion + _ColorStirring * agitation) * mixScale * _Step)" in exchange_body
+        and "mixScale" not in glitter_body
+    )
+
+    gui_wired = (
+        "stirMixScaleText" in controls_cs
+        and "pourMixScaleText" in controls_cs
+        and "DrawTuningSlider(stirMixScaleText.Get(fluid.StirMixScale" in controls_cs
+        and "DrawTuningSlider(pourMixScaleText.Get(fluid.PourMixScale" in controls_cs
+        and controls_cs.count("WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale") >= 2
+        and "WaxParticleColor.MixScaleStep" in controls_cs
+        and "SnapMixScale(" in controls_cs
+        and "fluid.SetColorMixScales(stirMixScale, pourMixScale);" in controls_cs
+    )
+
+    def pair_scale(spoon_active, w_a, w_b, stir_scale, pour_scale):
+        contained_a = spoon_active and (w_a < 0.5)
+        contained_b = spoon_active and (w_b < 0.5)
+        if contained_a == contained_b:
+            return stir_scale if contained_a else pour_scale
+        return min(stir_scale, pour_scale)
+
+    def color_transfer(diff_rate, stir_rate, agitation, mix_scale, weight, denom, c_a, c_b):
+        frac = float(np.clip((diff_rate + stir_rate * agitation) * mix_scale * STEP, 0.0, 1.0)) * weight / denom
+        return int(np.trunc((c_b - c_a) * frac))
+
+    # 1) 場所判定とペア倍率選択（既定 1.5/0.5 および反転 0.4/2.0、_SpoonActive=False 時含む）
+    loc_ok = True
+    for stir_s, pour_s in ((default_stir, default_pour), (0.4, 2.0)):
+        min_s = min(stir_s, pour_s)
+        loc_ok &= (
+            pair_scale(True, 0.0, 0.0, stir_s, pour_s) == stir_s
+            and pair_scale(True, 1.0, 1.0, stir_s, pour_s) == pour_s
+            and pair_scale(True, 0.0, 1.0, stir_s, pour_s) == min_s
+            and pair_scale(True, 1.0, 0.0, stir_s, pour_s) == min_s
+            and pair_scale(False, 0.0, 0.0, stir_s, pour_s) == pour_s
+            and pair_scale(False, 0.0, 1.0, stir_s, pour_s) == pour_s
+        )
+
+    # 2) 1.0/1.0 のとき全4パターン（静止・撹拌）で従来式と厳密一致
+    c_red = int(round(0.55 * color_units))
+    c_gold = int(round(0.83 * color_units))
+    equiv_ok = True
+    for w_a, w_b in ((0.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1.0, 0.0)):
+        for ag in (0.0, 0.5, 1.0):
+            s = pair_scale(True, w_a, w_b, 1.0, 1.0)
+            t_new = color_transfer(default_diff, default_stirring, ag, s, 0.8, 1.5, c_red, c_gold)
+            t_old = color_transfer(default_diff, default_stirring, ag, 1.0, 0.8, 1.5, c_red, c_gold)
+            equiv_ok &= (t_new == t_old)
+
+    # 3) 既定値 (1.5 / 0.5) での実効交換比（撹拌中スプーン内 > 従来 > 注ぎ/池、境界は小さい方）
+    t_stir_def = color_transfer(default_diff, default_stirring, 1.0, pair_scale(True, 0.0, 0.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
+    t_stir_old = color_transfer(default_diff, default_stirring, 1.0, 1.0, 0.8, 1.5, c_red, c_gold)
+    t_pour_def = color_transfer(default_diff, 0.0, 0.0, pair_scale(True, 1.0, 1.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
+    t_pour_old = color_transfer(default_diff, 0.0, 0.0, 1.0, 0.8, 1.5, c_red, c_gold)
+    t_cross_def = color_transfer(default_diff, default_stirring, 1.0, pair_scale(True, 0.0, 1.0, default_stir, default_pour), 0.8, 1.5, c_red, c_gold)
+    t_cross_same_pour = color_transfer(default_diff, default_stirring, 1.0, default_pour, 0.8, 1.5, c_red, c_gold)
+    ratio_ok = (t_stir_def > t_stir_old > 0 and 0 < t_pour_def < t_pour_old and t_cross_def == t_cross_same_pour)
+
+    # 4) 0.0/0.0 で交換ゼロ、3.0/3.0 最大撹拌 (12/s) で総量保存と [0, 2^24] 範囲維持
+    t_zero = color_transfer(0.10, 12.0, 1.0, pair_scale(True, 0.0, 0.0, 0.0, 0.0), 1.0, 1.0, c_red, c_gold)
+    t_max = color_transfer(0.10, 12.0, 1.0, pair_scale(True, 0.0, 0.0, max_scale, max_scale), 1.0, 1.0, 0, color_units)
+    a_after = 0 + t_max
+    b_after = color_units - t_max
+    bounds_ok = (t_zero == 0 and a_after + b_after == color_units and 0 <= a_after <= color_units and 0 <= b_after <= color_units)
+
+    # 5) 0.05 刻みスナップ（float32 で 0.00〜3.00 の全61段階が完全一致）
+    inv_step = np.float32(round(1.0 / step_scale))
+    snap_ok = True
+    for i in range(61):
+        v = np.float32(i) / inv_step
+        snapped = np.float32(np.clip(np.round(v * inv_step) / inv_step, np.float32(min_scale), np.float32(max_scale)))
+        snap_ok &= bool(snapped == v)
+
+    passed = constants_ok and sim_wired and shader_wired and gui_wired and loc_ok and equiv_ok and ratio_ok and bounds_ok and snap_ok
+    print(
+        f"176 marble mix scale: {'PASS' if passed else 'FAIL'} "
+        f"defaults={default_stir:g}/{default_pour:g} range={min_scale:g}..{max_scale:g} step={step_scale:g} "
+        f"uav={uav_count} stir={t_stir_def}(old {t_stir_old}) pour={t_pour_def}(old {t_pour_old}) cross={t_cross_def} "
+        f"wired(sim/shader/gui)={sim_wired}/{shader_wired}/{gui_wired} "
+        f"checks(const/loc/equiv/ratio/bounds/snap)={constants_ok}/{loc_ok}/{equiv_ok}/{ratio_ok}/{bounds_ok}/{snap_ok}"
+    )
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -1435,7 +1572,8 @@ def main():
     wetting_pass = check_wetting_phase_split(waxes, hot)
     stirrer_pass = check_stirrer_grip_saturation()
     cooling_hold_pass = check_press_window_cooling_hold(waxes)
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and cooling_hold_pass else 1
+    mix_scale_pass = check_marble_mix_scale()
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and cooling_hold_pass and mix_scale_pass else 1
 
 
 if __name__ == "__main__":

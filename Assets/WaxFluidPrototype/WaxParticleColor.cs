@@ -82,6 +82,12 @@ namespace Sealingwax.Prototype
         // 仮: 静止時の拡散と、棒の付近で加算する交換速度 (/秒)。
         internal const float DefaultDiffusion = 0.005f;
         internal const float DefaultStirringExchange = 6f;
+        // 項目176: マーブル混ざり具合の分離調整倍率（スプーン内／注ぎ・池）。
+        internal const float DefaultStirMixScale = 1.5f;
+        internal const float DefaultPourMixScale = 0.5f;
+        internal const float MinMixScale = 0f;
+        internal const float MaxMixScale = 3f;
+        internal const float MixScaleStep = 0.05f;
         // 仮: 表示・検証の許容差 (g)。交換自体は整数の加減算で総量を厳密に保存する。
         internal const decimal ToleranceGrams = 0.000001m;
 

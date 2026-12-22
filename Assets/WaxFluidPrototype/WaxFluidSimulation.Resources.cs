@@ -120,6 +120,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_SpillRimHeightMargin", SpillRimHeightMargin);
             SetContainerWallEnabled(ContainerWallEnabled);
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
+            SetColorMixScales(StirMixScale, PourMixScale);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));

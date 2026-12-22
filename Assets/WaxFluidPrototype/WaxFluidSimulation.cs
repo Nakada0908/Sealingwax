@@ -158,6 +158,8 @@ namespace Sealingwax.Prototype
             internal static readonly int ExchangeEnabled = Shader.PropertyToID("_ExchangeEnabled");
             internal static readonly int ColorExchangeEnabled = Shader.PropertyToID("_ColorExchangeEnabled");
             internal static readonly int GlitterExchangeEnabled = Shader.PropertyToID("_GlitterExchangeEnabled");
+            internal static readonly int StirMixScale = Shader.PropertyToID("_StirMixScale");
+            internal static readonly int PourMixScale = Shader.PropertyToID("_PourMixScale");
             internal static readonly int PreviousGridCount = Shader.PropertyToID("_PreviousGridCount");
             internal static readonly int Predicted = Shader.PropertyToID("_Predicted");
             internal static readonly int SpoonTemperature = Shader.PropertyToID("_SpoonTemperature");
@@ -489,6 +491,8 @@ namespace Sealingwax.Prototype
             ? NormalSpoonWallAdhesion : FluorineSpoonWallAdhesion;
         internal float ColorDiffusion { get; private set; } = WaxParticleColor.DefaultDiffusion;
         internal float ColorStirringExchange { get; private set; } = WaxParticleColor.DefaultStirringExchange;
+        internal float StirMixScale { get; private set; } = WaxParticleColor.DefaultStirMixScale;
+        internal float PourMixScale { get; private set; } = WaxParticleColor.DefaultPourMixScale;
         private float glitterDiffusion = WaxGlitter.DefaultDiffusion;
         private float glitterStirringExchange = WaxGlitter.DefaultStirringExchange;
         internal float Temperature { get; private set; } = WaxThermalModel.InitialWaxTemperature;
@@ -769,6 +773,14 @@ namespace Sealingwax.Prototype
             ColorStirringExchange = Mathf.Max(0f, stirring);
             solver.SetFloat("_ColorDiffusion", ColorDiffusion);
             solver.SetFloat("_ColorStirring", ColorStirringExchange);
+        }
+
+        internal void SetColorMixScales(float stirMixScale, float pourMixScale)
+        {
+            StirMixScale = Mathf.Clamp(stirMixScale, WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale);
+            PourMixScale = Mathf.Clamp(pourMixScale, WaxParticleColor.MinMixScale, WaxParticleColor.MaxMixScale);
+            solver.SetFloat(ShaderId.StirMixScale, StirMixScale);
+            solver.SetFloat(ShaderId.PourMixScale, PourMixScale);
         }
 
         internal void SetGlitterExchange(float diffusion, float stirring)
@@ -1109,8 +1121,9 @@ namespace Sealingwax.Prototype
             using var finishScope = FinishMarker.Auto();
             // Skip color/glitter exchange when uniform or when both diffusion and stirring are inactive.
             bool stirringExchangeActive = DisableS4Optimizations || (spoonActive && stirrerActive && stirrerSpeedSq > 0f);
+            bool mixScaleActive = spoonActive ? (StirMixScale > 0f || PourMixScale > 0f) : PourMixScale > 0f;
             bool colorExchangeEnabled = (ColorDiffusion > 0f || (ColorStirringExchange > 0f && stirringExchangeActive))
-                && !colorIsUniform;
+                && (DisableS4Optimizations || mixScaleActive) && !colorIsUniform;
             bool glitterExchangeEnabled = HasGlitter
                 && (glitterDiffusion > 0f || (glitterStirringExchange > 0f && stirringExchangeActive));
             bool exchangeEnabled = colorExchangeEnabled || glitterExchangeEnabled;
