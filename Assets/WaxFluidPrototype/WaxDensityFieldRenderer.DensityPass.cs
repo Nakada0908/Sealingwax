@@ -174,6 +174,7 @@ namespace Sealingwax.Prototype
             internal bool PenBakePending;
             internal bool PenBakeRecorded;
             internal RTHandle PenBakeTarget;
+            internal bool DisplayEnabled;
             private WaxFluidSimulation matteFluid;
             private Vector4 matteRim; // Width (zero disables), solidification temperature, spoon active, particle radius.
             private bool? hasCoatings;
@@ -907,7 +908,7 @@ namespace Sealingwax.Prototype
                             (Texture)capture.Source, (Texture)capture.Destination));
                 }
                 TextureHandle capture = default;
-                if (CaptureDepth)
+                if (CaptureDepth && DisplayEnabled)
                 {
                     // The validation camera uses a non-MSAA target at full resolution.
                     var color = graph.GetTextureDesc(resources.activeColorTexture);
@@ -956,6 +957,7 @@ namespace Sealingwax.Prototype
                     PenBakeRecorded = true;
                 }
 
+                if (!DisplayEnabled) return;
                 using (var builder = graph.AddRasterRenderPass<DrawData>("Wax density: raymarch and shade", out var data))
                 {
                     data.Material = material;

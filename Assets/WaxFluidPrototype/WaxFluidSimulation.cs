@@ -212,7 +212,10 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker SurfaceAnisotropyMarker = new("Wax surface: WPCA");
         // 既定の PBF 反復回数（Tools/check_viscosity_curve.py が参照する基準定数）。
         internal const int Iterations = 3;
-        internal const int SolidSupportPropagationPasses = 16;
+        // Guarantee the shortest solid path from any direct anchor up to 64 edges.
+        // At nominal lattice spacing this covers 32 mm in Fine and 48 mm in Standard.
+        // A winding path may be longer; do not infer graph distance from the end-to-end distance.
+        internal const int SolidSupportPropagationPasses = 64;
         // 項目150（B1 暫定値）: 押印ウィンドウ限定ブースト（隙間 ≤ 6mm の降下中のみ反復回数と粘度補正下限を引き上げる）。
         internal const bool DefaultPressWindowBoostEnabled = true;
         internal const float PressWindowGapThresholdMm = 6.0f;
@@ -1116,7 +1119,10 @@ namespace Sealingwax.Prototype
             {
                 if (!surfaceGridCurrent) EnsureSurfaceGrid();
                 solver.Dispatch(initSolidSupport, particleGroups, 1, 1);
-                for (int pass = 0; pass < SolidSupportPropagationPasses; pass++)
+                // A graph with Count vertices needs at most Count - 1 edges. Round
+                // up to an even pass count so Predict always reads the final _Lambdas.
+                int supportPasses = Mathf.Min(SolidSupportPropagationPasses, 2 * (Count / 2));
+                for (int pass = 0; pass < supportPasses; pass++)
                 {
                     solver.SetInt(ShaderId.SupportPass, pass & 1);
                     solver.Dispatch(propagateSolidSupport, particleGroups, 1, 1);

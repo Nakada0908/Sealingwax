@@ -123,7 +123,8 @@ namespace Sealingwax.Prototype
                     yield return frame;
                 }
 
-                bool allPassed = dropletPassed && multiPassed && fullPourPassed && regressionPassed;
+                bool longBranchPassed = CheckLongGroundedBranch(solver, onJudgmentLine);
+                bool allPassed = dropletPassed && multiPassed && fullPourPassed && regressionPassed && longBranchPassed;
                 if (!allPassed)
                 {
                     string failLine = $"{Tag} FAIL。各測定値はコンソールを参照してください。";
@@ -338,6 +339,56 @@ namespace Sealingwax.Prototype
                 $"接地・スプーン回帰: 接地ブロック最大移動={blockMaxDrift:F6}mm, 剛体追従誤差={rigidError:F5}mm, 保持誤差={holdError:F5}mm, "
                 + $"スプーン空中静止粒子数={spoonFloatingTotal}(池={spoonPouredFloating},スプーン={spoonContainedFloating}), 誤流出={spoonPouredCount}",
                 onJudgmentLine));
+        }
+
+        private static bool CheckLongGroundedBranch(ComputeShader shader, Action<string> onJudgmentLine)
+        {
+            using var fluid = new WaxFluidSimulation(WaxParticleResolution.Fine);
+            fluid.Initialize(shader);
+            fluid.ResetMelting();
+            fluid.SetWaxKind(WaxKind.Tenacious);
+            float radius = fluid.CollisionRadius;
+            float pitch = 0.75f * fluid.NeighborSupport;
+            // Each particle has only its immediate neighbors in range. The foot
+            // is the sole anchor, and the low branch is excluded by the floating-static check.
+            const int edges = 64;
+            var initial = new Vector4[edges + 1];
+            initial[0] = new Vector4(-24f, radius, 0f, 1f);
+            for (int i = 1; i <= edges; i++)
+                initial[i] = new Vector4(-24f + (i - 1) * pitch, radius + pitch, 0f, 1f);
+            Require(fluid.TryAppendParticles(initial, initial.Length, null, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), $"[{Tag}] Fine 長枝を準備できません。");
+            fluid.Reset();
+            fluid.SetThermalFrozenForMeasurement(true);
+
+            // The first Step after Reset rebuilds the support grid. The next Step
+            // must actually traverse the entire branch before predicting motion.
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            SameAll(initial, Positions(fluid), $"[{Tag}] Fine 長枝の初期状態が変化しました。");
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Vector4[] after = Positions(fluid);
+            float maxDrift = 0f;
+            for (int i = 0; i < initial.Length; i++)
+                maxDrift = Mathf.Max(maxDrift, Vector3.Distance(initial[i], after[i]));
+            float tipDrift = Vector3.Distance(initial[edges], after[edges]);
+
+            // Remelt one bridge particle, keeping the rest solid. Support must be
+            // computed afresh; the distal branch should fall while the foot stays fixed.
+            const int bridge = 8;
+            Vector4[] thermal = Thermal(fluid);
+            thermal[bridge].x = fluid.RemeltingTemperature + 1f;
+            thermal[bridge].z = 0f;
+            fluid.ThermalState.SetData(thermal, 0, 0, thermal.Length);
+            fluid.SetThermalFrozenForMeasurement(true);
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Vector4[] cut = Positions(fluid);
+            float rootDrift = 0f;
+            for (int i = 0; i < bridge; i++)
+                rootDrift = Mathf.Max(rootDrift, Vector3.Distance(after[i], cut[i]));
+            float cutTipDrop = after[edges].y - cut[edges].y;
+            return Report(maxDrift <= 0.001f && rootDrift <= 0.001f && cutTipDrop > 0.001f,
+                $"Fine 長枝({edges}辺): 最大移動={maxDrift:F6}mm, 末端移動={tipDrift:F6}mm, "
+                + $"橋の再加熱後 接地側移動={rootDrift:F6}mm, 末端落下={cutTipDrop:F6}mm", onJudgmentLine);
         }
 
         private static Vector4[] BuildDroplet(Vector3 origin, float spacing, float w)
