@@ -70,6 +70,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int PenRimWidth = Shader.PropertyToID("_PenRimWidth");
                 internal static readonly int PenTint = Shader.PropertyToID("_PenTint");
                 internal static readonly int PenTrace = Shader.PropertyToID("_PenTrace");
+                internal static readonly int PenBakeBounds = Shader.PropertyToID("_PenBakeBounds");
                 internal static readonly int FreehandPenTex = Shader.PropertyToID("_FreehandPenTex");
                 internal static readonly int FreehandPenBounds = Shader.PropertyToID("_FreehandPenBounds");
                 internal static readonly int PowderBrush = Shader.PropertyToID("_PowderBrush");
@@ -170,6 +171,9 @@ namespace Sealingwax.Prototype
             private float rimStrength;
             private float densityThreshold;
             private bool traceRim;
+            internal bool PenBakePending;
+            internal bool PenBakeRecorded;
+            internal RTHandle PenBakeTarget;
             private WaxFluidSimulation matteFluid;
             private Vector4 matteRim; // Width (zero disables), solidification temperature, spoon active, particle radius.
             private bool? hasCoatings;
@@ -347,6 +351,9 @@ namespace Sealingwax.Prototype
                 properties.SetFloat(Id.PenPatternMode, useHeightfield ? 1f : 0f);
                 properties.SetTexture(Id.FreehandPenTex, hasFreehand ? freehandPen.Texture : Texture2D.blackTexture);
                 properties.SetVector(Id.FreehandPenBounds, hasFreehand ? freehandPen.ShaderBounds : Vector4.zero);
+                if (freehandPen != null)
+                    properties.SetVector(Id.PenBakeBounds, new Vector4(freehandPen.Origin.x, freehandPen.Origin.y,
+                        WaxFreehandPenLayer.Extent, 0f));
                 traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
             }
 
@@ -915,6 +922,40 @@ namespace Sealingwax.Prototype
                         new ImportResourceParams { clearOnFirstUse = true, clearColor = Color.clear });
                 }
 #endif
+                if (PenBakePending)
+                {
+                    var bakeDesc = new TextureDesc(WaxFreehandPenLayer.Resolution, WaxFreehandPenLayer.Resolution)
+                    {
+                        colorFormat = GraphicsFormat.R8G8B8A8_UNorm,
+                        filterMode = FilterMode.Point,
+                        msaaSamples = MSAASamples.None
+                    };
+                    RenderingUtils.ReAllocateHandleIfNeeded(ref PenBakeTarget, bakeDesc, "Wax pen trace bake");
+                    TextureHandle bake = graph.ImportTexture(PenBakeTarget,
+                        new ImportResourceParams { clearOnFirstUse = true, clearColor = Color.clear });
+                    using var builder = graph.AddRasterRenderPass<DrawData>("Wax density: bake pen trace", out var data);
+                    data.Material = material;
+                    data.Properties = properties;
+                    data.Grid = grid;
+                    data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
+                    data.Volume = volume;
+                    data.ColorVolume = colorVolume;
+                    data.GlitterVolume = hasGlitter ? glitterVolume : volume;
+                    data.ShaderPass = 2;
+                    data.FormedStamp = FormedStamp;
+                    data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
+                    data.Bubbles = bubbles;
+                    data.BubbleCapacity = bubbleCapacity;
+                    builder.UseBuffer(grid, AccessFlags.Read);
+                    builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
+                    builder.UseTexture(volume, AccessFlags.Read);
+                    builder.UseTexture(colorVolume, AccessFlags.Read);
+                    if (hasGlitter) builder.UseTexture(glitterVolume, AccessFlags.Read);
+                    builder.SetRenderAttachment(bake, 0, AccessFlags.Write);
+                    builder.SetRenderFunc(static (draw, context) => DrawRaymarch(draw, context));
+                    PenBakeRecorded = true;
+                }
+
                 using (var builder = graph.AddRasterRenderPass<DrawData>("Wax density: raymarch and shade", out var data))
                 {
                     data.Material = material;
@@ -945,32 +986,34 @@ namespace Sealingwax.Prototype
                         data.ShaderPass = 1;
                     }
 #endif
-                    builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) =>
-                    {
-                        draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
-                        draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
-                        draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
-                        draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
-                        if (draw.Bubbles != null && draw.BubbleCapacity > 0)
-                        {
-                            draw.Properties.SetBuffer(Id.Bubbles, draw.Bubbles);
-                            draw.Properties.SetFloat(Id.BubbleCapacity, draw.BubbleCapacity);
-                        }
-                        else
-                        {
-                            draw.Properties.SetBuffer(Id.Bubbles, (GraphicsBuffer)draw.Grid);
-                            draw.Properties.SetFloat(Id.BubbleCapacity, 0f);
-                        }
-                        draw.Properties.SetFloat(Id.BubbleCarveMaxRadius, WaxFluidSimulation.BubbleCarveMaxRadius);
-                        draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
-                        draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
-                        draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);
-                        draw.Properties.SetTexture(Id.WaxColorVolume, (Texture)draw.ColorVolume);
-                        draw.Properties.SetTexture(Id.WaxGlitterVolume, (Texture)draw.GlitterVolume);
-                        context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, draw.ShaderPass,
-                            MeshTopology.Triangles, 6, 1, draw.Properties);
-                    });
+                    builder.SetRenderFunc(static (draw, context) => DrawRaymarch(draw, context));
                 }
+            }
+
+            private static void DrawRaymarch(DrawData draw, RasterGraphContext context)
+            {
+                draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
+                draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
+                draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
+                draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
+                if (draw.Bubbles != null && draw.BubbleCapacity > 0)
+                {
+                    draw.Properties.SetBuffer(Id.Bubbles, draw.Bubbles);
+                    draw.Properties.SetFloat(Id.BubbleCapacity, draw.BubbleCapacity);
+                }
+                else
+                {
+                    draw.Properties.SetBuffer(Id.Bubbles, (GraphicsBuffer)draw.Grid);
+                    draw.Properties.SetFloat(Id.BubbleCapacity, 0f);
+                }
+                draw.Properties.SetFloat(Id.BubbleCarveMaxRadius, WaxFluidSimulation.BubbleCarveMaxRadius);
+                draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
+                draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
+                draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);
+                draw.Properties.SetTexture(Id.WaxColorVolume, (Texture)draw.ColorVolume);
+                draw.Properties.SetTexture(Id.WaxGlitterVolume, (Texture)draw.GlitterVolume);
+                context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, draw.ShaderPass,
+                    MeshTopology.Triangles, 6, 1, draw.Properties);
             }
 
 #if UNITY_EDITOR

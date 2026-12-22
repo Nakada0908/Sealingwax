@@ -79,6 +79,8 @@ namespace Sealingwax.Prototype
         [SerializeField] private WaxPenColor penColor = WaxPenColor.Gold;
         [SerializeField, Range(WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius)]
         private float freehandPenRadius = WaxFreehandPenLayer.DefaultRadius;
+        [SerializeField] private bool freehandHeightFilter;
+        [SerializeField] private float freehandMinimumHeight;
         [SerializeField] private WaxPenPattern penPattern = WaxPenPattern.StraightGroove;
         [SerializeField] private WaxPenTarget penTarget = WaxPenTarget.Pattern;
         [SerializeField, Range(WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance)]

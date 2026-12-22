@@ -149,7 +149,7 @@ namespace Sealingwax.Prototype
         internal const float HalfExtent = 25f; // mm from seal origin (50 mm span; texel ~0.098 mm << 0.375 mm voxel).
         internal const float Extent = HalfExtent * 2f;
         internal const float TexelSize = Extent / Resolution;
-        internal const float MinRadius = 0.4f; // mm
+        internal const float MinRadius = 0.15f; // mm
         internal const float MaxRadius = 5.0f; // mm
         internal const float DefaultRadius = 1.2f; // mm
 
@@ -168,7 +168,8 @@ namespace Sealingwax.Prototype
             if (!HasStrokes) Origin = origin;
         }
 
-        internal void PaintSegment(Vector2 startWorldXZ, Vector2 endWorldXZ, float radius, WaxPenColor color)
+        internal void PaintSegment(Vector2 startWorldXZ, Vector2 endWorldXZ, float radius, WaxPenColor color,
+            WaxFreehandSurfacePicker surfacePicker = null, float minimumHeight = 0f)
         {
             float clampedRadius = Mathf.Clamp(radius, MinRadius, MaxRadius);
             Vector2 a = startWorldXZ - Origin;
@@ -212,6 +213,12 @@ namespace Sealingwax.Prototype
 
                     float dist = Mathf.Sqrt(distSq);
                     float srcA = dist <= innerRadius ? 1f : 1f - SmoothStep(innerRadius, clampedRadius, dist);
+                    if (surfacePicker != null)
+                    {
+                        float height = surfacePicker.SampleHeight(Origin.x + localX, Origin.y + localZ);
+                        if (height <= 0f) continue;
+                        srcA *= SmoothStep(minimumHeight - 0.05f, minimumHeight + 0.05f, height);
+                    }
                     if (srcA <= 0f) continue;
 
                     int index = rowOffset + ix;
@@ -233,6 +240,33 @@ namespace Sealingwax.Prototype
                 HasStrokes = true;
                 texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
             }
+        }
+
+        internal bool CompositeTrace(NativeArray<Color32> trace)
+        {
+            if (trace.Length != Resolution * Resolution) return false;
+            EnsureAllocated();
+            NativeArray<Color32> raw = texture.GetRawTextureData<Color32>();
+            bool modified = false;
+            for (int i = 0; i < trace.Length; i++)
+            {
+                Color32 src = trace[i];
+                if (src.a == 0) continue;
+                float alpha = src.a / 255f;
+                Color dst = pixels[i];
+                float inv = 1f - alpha;
+                float r = src.r / 255f + dst.r * inv;
+                float g = src.g / 255f + dst.g * inv;
+                float b = src.b / 255f + dst.b * inv;
+                float a = alpha + dst.a * inv;
+                pixels[i] = new Color(r, g, b, a);
+                raw[i] = new Color32(ToByte(r), ToByte(g), ToByte(b), ToByte(a));
+                modified = true;
+            }
+            if (!modified) return true;
+            HasStrokes = true;
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return true;
         }
 
         internal void Clear()
@@ -297,9 +331,11 @@ namespace Sealingwax.Prototype
         private Vector4[] readbackBuffer;
         private Vector2 origin;
         private float maxHeight;
+        private float highestSurfaceHeight;
         private float fallbackHeight;
 
         internal bool IsValid { get; private set; }
+        internal float MaximumSurfaceHeight => IsValid ? highestSurfaceHeight : 0f;
 
         internal void Invalidate() => IsValid = false;
 
@@ -324,7 +360,7 @@ namespace Sealingwax.Prototype
 
             float splatRadius = particleRadius * 1.2f;
             float splatRadiusSq = splatRadius * splatRadius;
-            float highest = referenceHeight;
+            float highest = 0f;
             for (int i = 0; i < count; i++)
             {
                 Vector4 p = readbackBuffer[i];
@@ -355,7 +391,8 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            maxHeight = highest + 0.5f;
+            highestSurfaceHeight = highest;
+            maxHeight = Mathf.Max(referenceHeight, highest) + 0.5f;
             IsValid = true;
         }
 
@@ -415,8 +452,9 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        private float SampleHeight(float worldX, float worldZ)
+        internal float SampleHeight(float worldX, float worldZ)
         {
+            if (!IsValid) return -1f;
             float fx = (worldX - origin.x + HalfExtent) / CellSize - 0.5f;
             float fz = (worldZ - origin.y + HalfExtent) / CellSize - 0.5f;
             if (fx < -0.5f || fx > GridSize - 0.5f || fz < -0.5f || fz > GridSize - 0.5f) return -1f;
