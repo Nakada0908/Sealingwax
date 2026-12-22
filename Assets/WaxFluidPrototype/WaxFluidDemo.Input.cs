@@ -99,6 +99,7 @@ namespace Sealingwax.Prototype
             }
             if (meltingMode)
             {
+                if (spoonStationMotion.IsMoving) return;
                 if (keyboard.cKey.wasPressedThisFrame)
                 {
                     ToggleStirring();
@@ -177,6 +178,13 @@ namespace Sealingwax.Prototype
             }
             freehandPenDragging = false;
             freehandSurfacePicker.Invalidate();
+            if (spoonStationMotion.IsMoving)
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
+                return;
+            }
             if (closeView)
             {
                 manualStirring = false;

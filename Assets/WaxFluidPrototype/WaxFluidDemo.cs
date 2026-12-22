@@ -155,6 +155,7 @@ namespace Sealingwax.Prototype
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;
         private float spoonOffsetZ;
+        private readonly WaxSpoonStationMotion spoonStationMotion = new();
         private float pourScanElapsed;
         private Vector2 pourScanOffset;
         private float? spoonHeatingStoppedAt;
@@ -288,6 +289,11 @@ namespace Sealingwax.Prototype
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             ApplySpoonSelection();
+            if (spoonStationMotion.IsMoving)
+            {
+                spoonStationMotion.Advance(Time.unscaledDeltaTime);
+                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ, spoonStationMotion.Offset);
+            }
             HandleKeyboard();
             HandlePointer();
             bool advanced = false;
@@ -392,20 +398,21 @@ namespace Sealingwax.Prototype
                 if (scan != pourScanOffset)
                 {
                     pourScanOffset = scan;
-                    fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + scan.x, spoonOffsetZ + scan.y);
+                    fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + scan.x, spoonOffsetZ + scan.y,
+                        spoonStationMotion.Offset);
                 }
             }
             else if (pourScanElapsed != 0f || pourScanOffset != Vector2.zero)
             {
                 pourScanElapsed = 0f;
                 pourScanOffset = Vector2.zero;
-                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ);
+                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset, spoonOffsetZ, spoonStationMotion.Offset);
             }
         }
 
         private void Advance()
         {
-            // The resting, level pose is over the furnace. Moving or tilting the spoon removes its heat input.
+            // Furnace heat is available only after the spoon reaches its station.
             if (!SpoonOverFurnace) StopSpoonHeating();
             beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
             if (meltingMode) meltingStage.StepBeadDrop(beadMelting, WaxFluidSimulation.StepSeconds);
@@ -414,13 +421,13 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 UpdatePourScanInStep();
-                if (manualStirring)
+                if (manualStirring && !spoonStationMotion.IsMoving)
                 {
                     meltingStage.StepManualStirrer(manualStirTarget, manualStirVelocity);
                 }
                 else
                 {
-                    meltingStage.StepStirrer(stirring, stirringSpeed);
+                    meltingStage.StepStirrer(stirring && !spoonStationMotion.IsMoving, stirringSpeed);
                 }
                 fluid.Step(false, RaisedStampHeight, 0f);
                 simulatedTime += WaxFluidSimulation.StepSeconds;

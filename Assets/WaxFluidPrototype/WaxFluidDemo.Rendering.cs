@@ -7,7 +7,7 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
-        private static readonly Bounds DefaultDrawBounds = new(new Vector3(0f, 21f, 0f), new Vector3(64f, 44f, 64f));
+        private static readonly Bounds DefaultDrawBounds = new(new Vector3(-21f, 26f, 12f), new Vector3(106f, 56f, 88f));
 
         private const float RimFadeStartGap = 3.5f;
         private const float RimFadeEndGap = 0.5f;
@@ -29,10 +29,8 @@ namespace Sealingwax.Prototype
         {
             bool stampVisible = !meltingMode && showHead;
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
-            bool hasPouredWax = firstPourAt.HasValue || fluid.PouredCount > 0;
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
-                meltingMode && beadMelting.Heating,
-                meltingMode && SpoonOverFurnace && !hasPouredWax);
+                meltingMode && beadMelting.Heating);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
@@ -221,8 +219,9 @@ namespace Sealingwax.Prototype
 
         private void PositionCamera()
         {
-            demoCamera.orthographicSize = closeView ? CloseViewSize : 32f;
-            Vector3 focus = closeView ? new Vector3(meltingMode ? pourOffset : stampOffset, 0f, 0f) : Vector3.zero;
+            demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
+            Vector3 focus = closeView ? new Vector3(meltingMode ? pourOffset : stampOffset, 0f, 0f)
+                : meltingMode ? new Vector3(-18f, 0f, 12f) : Vector3.zero;
             if (ShowingCutBuffers)
                 focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);
             Transform view = demoCamera.transform;

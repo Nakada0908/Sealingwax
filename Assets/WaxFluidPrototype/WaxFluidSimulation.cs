@@ -856,7 +856,8 @@ namespace Sealingwax.Prototype
             return new Vector2(radius * Mathf.Cos(theta), radius * Mathf.Sin(theta));
         }
 
-        internal void SetSpoonPose(float tiltDegrees, float offset, float offsetZ = 0f)
+        internal void SetSpoonPose(float tiltDegrees, float offset, float offsetZ = 0f,
+            Vector3 stationOffset = default)
         {
             Matrix4x4 previous = SpoonToWorld;
             SpoonRotation = Quaternion.Euler(0f, 0f, tiltDegrees);
@@ -876,6 +877,7 @@ namespace Sealingwax.Prototype
             float approach = Mathf.Max(0f, rimX - PourRimTargetX + NeighborSupport);
             float correction = approach < 2f * NeighborSupport ? approach * approach / (4f * NeighborSupport) : rimX - PourRimTargetX;
             Vector3 pivot = new(offset + lift - correction, SpoonBaseHeight + SpoonRestHeight + lift, offsetZ);
+            pivot += stationOffset;
             SpoonToWorld = Matrix4x4.TRS(pivot, SpoonRotation, Vector3.one)
                 * Matrix4x4.Translate(Vector3.down * SpoonBaseHeight);
             solver.SetMatrix(ShaderId.SpoonToWorld, SpoonToWorld);

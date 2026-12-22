@@ -485,7 +485,10 @@ float4 ProjectToContainer(uint id, float4 particle)
         position.xz = previous.xz + lateralStep * min(1.0, 0.25 * _Spacing / max(length(lateralStep), 0.0001));
         position.y = min(position.y, previous.y + 0.125 * _Spacing);
     }
-    position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    // The furnace is beyond the tray domain. Contained wax follows its spoon there;
+    // poured wax still uses the original tray boundary.
+    if (!(_SpoonActive && particle.w < 0.5))
+        position = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
     if (_SpoonActive && particle.w < 0.5)
     {
         float3 local = mul(_WorldToSpoon, float4(position, 1.0)).xyz;
@@ -568,7 +571,8 @@ float4 ProjectToContainer(uint id, float4 particle)
     {
         position.y = min(position.y, StampCeiling(position));
     }
-    particle.xyz = clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    particle.xyz = _SpoonActive && particle.w < 0.5
+        ? position : clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
     return particle;
 }
 

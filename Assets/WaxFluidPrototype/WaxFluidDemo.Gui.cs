@@ -308,7 +308,10 @@ namespace Sealingwax.Prototype
                     if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
                     if (meltingMode)
                     {
+                        bool spoonSettingsEnabled = GUI.enabled;
+                        GUI.enabled = spoonSettingsEnabled && !spoonStationMotion.IsMoving;
                         DrawSpoonControls();
+                        GUI.enabled = spoonSettingsEnabled;
                         DrawMeltingControls();
                     }
                     else
