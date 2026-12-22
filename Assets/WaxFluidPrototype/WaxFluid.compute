@@ -173,6 +173,7 @@ float _StirrerSideRadius;
 float _StirrerFlatRadius;
 float _StirrerLength;
 float _StirrerDrag;
+float _StirrerMaxStepDisplacement;
 float _SpoonCorrectionDamping;
 float _FreshFloorRetention;
 float _WettingSpread;
@@ -553,7 +554,21 @@ void Predict(uint id : SV_DispatchThreadID)
     if (_SpoonActive && _StirrerActive && previous.w < 0.5)
     {
         float influence = StirrerInfluence(previous.xyz);
-        velocity = lerp(velocity, _StirrerVelocity, saturate(_StirrerDrag * _Step * influence));
+        if (influence > 0.0)
+        {
+            // 項目173: 道具の掴み飽和。1ステップあたり粒子が受け取る変位を _StirrerMaxStepDisplacement (1.0 * _Spacing) 以内に抑え、超過分は滑らせる。
+            float maxGripSpeed = _StirrerMaxStepDisplacement / _Step;
+            float stirrerSpeed = length(_StirrerVelocity);
+            float3 gripVelocity = stirrerSpeed > maxGripSpeed && stirrerSpeed > 0.0
+                ? _StirrerVelocity * (maxGripSpeed / stirrerSpeed)
+                : _StirrerVelocity;
+            float3 targetVelocity = lerp(velocity, gripVelocity, saturate(_StirrerDrag * _Step * influence));
+            float3 deltaVelocity = targetVelocity - velocity;
+            float deltaSpeed = length(deltaVelocity);
+            if (deltaSpeed > maxGripSpeed && deltaSpeed > 0.0)
+                deltaVelocity *= maxGripSpeed / deltaSpeed;
+            velocity += deltaVelocity;
+        }
     }
     float3 gravityStep = float3(0.0, -_Gravity * _Step, 0.0);
     if (_SpoonActive && previous.w < 0.5 && _SpoonWallAdhesion > 0.0)

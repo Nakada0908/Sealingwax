@@ -14,7 +14,7 @@ using Debug = UnityEngine.Debug;
 namespace Sealingwax.Prototype
 {
     // 項目161／161b／161c：中心集中と melting 相カクつきの再現計測（Fine 0.50mm × 8粒 = 27,000粒子）。
-    // 計測専用。ソルバ・デモ・既定値は一切変更しない。新規 UAV なし。
+    // 計測専用。項目173 で手動条件の暴走時早期終了（近傍>200 かつ maxCell>100 記録の5秒後）を追加。新規 UAV なし。
     public static class WaxCentreFlowPerfChecks
     {
         private const string Menu = "シーリングワックス/検証/161 中心集中とカクつき計測";
@@ -29,6 +29,7 @@ namespace Sealingwax.Prototype
         private const float ManualSpeed240 = 240f;
         private const int RunawayNeighborThreshold = 200;
         private const int RunawayMaxCellThreshold = 100;
+        private const int RunawayEarlyStopAfterSeconds = 5;
 
         private const float Dt = WaxFluidSimulation.StepSeconds;
         private const int StepsPerSecond = 120;
@@ -615,6 +616,9 @@ namespace Sealingwax.Prototype
             public int PeakMaxCellSecond;
             public int? RunawayNeighborSecond;
             public int? RunawayMaxCellSecond;
+            public int MeasuredSeconds;
+            public bool EarlyStopped;
+            public int? EarlyStopTriggerSecond;
             public ProbeAccumulator Probes = new();
             public float EndSpoonTemp;
             public float EndWaxTemp;
@@ -639,7 +643,7 @@ namespace Sealingwax.Prototype
                 Tag161b,
                 "161b 中心集中とカクつき計測（手動＋デモ環境）",
                 Conditions161b,
-                $"[{Tag161b}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / 手動{F(WaxFluidDemo.MaxManualStirSpeedMmPerSecond, "F0")}mm/s(0.5s反転往復+円)×2 + デモ{DemoViewportWidth}x{DemoViewportHeight}・自動×2 各{StirDurationSeconds}s");
+                $"[{Tag161b}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / 手動{F(WaxFluidDemo.MaxManualStirSpeedMmPerSecond, "F0")}mm/s(0.5s反転往復+円)×2 + デモ{DemoViewportWidth}x{DemoViewportHeight}・自動×2 各{StirDurationSeconds}s / 手動暴走時は開始+{RunawayEarlyStopAfterSeconds}sで早期終了");
 
         [MenuItem(Menu161b, true)]
         private static bool CanRun161b() => CanRun();
@@ -650,7 +654,7 @@ namespace Sealingwax.Prototype
                 Tag161c,
                 "161c 攪拌速度しきい値計測（120・180・240）",
                 Conditions161c,
-                $"[{Tag161c}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / 手動 {F(ManualSpeed120, "F0")}・{F(ManualSpeed180, "F0")}・{F(ManualSpeed240, "F0")}mm/s(0.5s反転往復+円) × へら/棒 各{StirDurationSeconds}s / {ViewportWidth}x{ViewportHeight} / 暴走しきい値: 近傍>{RunawayNeighborThreshold}, maxCell>{RunawayMaxCellThreshold}");
+                $"[{Tag161c}] 計測開始: Fine 0.50mm / 8粒(27,000粒子) / Tenacious / Candle(100℃) / 手動 {F(ManualSpeed120, "F0")}・{F(ManualSpeed180, "F0")}・{F(ManualSpeed240, "F0")}mm/s(0.5s反転往復+円) × へら/棒 各{StirDurationSeconds}s / {ViewportWidth}x{ViewportHeight} / 暴走しきい値: 近傍>{RunawayNeighborThreshold}, maxCell>{RunawayMaxCellThreshold}（手動暴走時は開始+{RunawayEarlyStopAfterSeconds}sで早期終了）");
 
         [MenuItem(Menu161c, true)]
         private static bool CanRun161c() => CanRun();
@@ -992,6 +996,7 @@ namespace Sealingwax.Prototype
                             result.RunawayMaxCellSecond = sec;
                         }
                         result.EndSpatial = spatial;
+                        result.MeasuredSeconds = sec;
 
                         // 別 Tick で step 時間内訳プローブ（lastFrameWallSeconds と accumulator を汚染しない）
                         ProbeSample probe = RunPassProbe(
@@ -1009,6 +1014,24 @@ namespace Sealingwax.Prototype
                             + $"step(ms) 非分割={F(probe.UnsplitStepMs, "F2")} pass計={F(probe.PassSumMs, "F2")}"
                             + $"(PBF={F(probe.DensityPbfMs, "F2")} 粘度={F(probe.ViscosityMs, "F2")} 温度={F(probe.TemperatureMs, "F2")} 混色={F(probe.ColorExchangeMs, "F2")} 他={F(probe.OtherPhysicsMs, "F2")}) "
                             + $"描画={F(probe.RenderFrameMs, "F2")}");
+
+                        if (spec.Mode == StirMode.ManualThrash
+                            && result.RunawayNeighborSecond.HasValue
+                            && result.RunawayMaxCellSecond.HasValue)
+                        {
+                            int bothRunawaySecond = Math.Max(
+                                result.RunawayNeighborSecond.Value,
+                                result.RunawayMaxCellSecond.Value);
+                            if (sec >= bothRunawaySecond + RunawayEarlyStopAfterSeconds && sec < StirDurationSeconds)
+                            {
+                                result.EarlyStopped = true;
+                                result.EarlyStopTriggerSecond = bothRunawaySecond;
+                                Debug.Log(
+                                    $"[{tag} {label} t={sec:D2}s] 暴走開始(近傍>{RunawayNeighborThreshold}=t={result.RunawayNeighborSecond.Value:D2}s, "
+                                    + $"maxCell>{RunawayMaxCellThreshold}=t={result.RunawayMaxCellSecond.Value:D2}s)から{RunawayEarlyStopAfterSeconds}s経過したため条件を早期終了しました。");
+                                break;
+                            }
+                        }
 
                         if (UpdateProgress(
                             progressTitle,
@@ -1176,7 +1199,7 @@ namespace Sealingwax.Prototype
         private static void LogFinalSummary(string tag, List<ConditionResult> results)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"[{tag} まとめ] 条件: Fine 0.50mm / 8粒(27,000粒) / Tenacious / Candle(100℃) / 各{StirDurationSeconds}s / ortho={F(CameraOrthoSize, "F0")} / 近傍標本=均等抽出{SampleParticleCount}粒");
+            sb.AppendLine($"[{tag} まとめ] 条件: Fine 0.50mm / 8粒(27,000粒) / Tenacious / Candle(100℃) / 各{StirDurationSeconds}s / ortho={F(CameraOrthoSize, "F0")} / 近傍標本=均等抽出{SampleParticleCount}粒 / 手動暴走時は開始+{RunawayEarlyStopAfterSeconds}sで早期終了");
             for (int i = 0; i < results.Count; i++)
             {
                 ConditionResult r = results[i];
@@ -1187,10 +1210,13 @@ namespace Sealingwax.Prototype
                     ? $"自動{F(StirringSpeed, "F2")}rad/s"
                     : $"手動上限{F(r.ManualSpeedMmPerSec, "F0")}mm/s(0.5s反転往復+円)";
                 string demoDesc = r.IncludeDemoStageProps ? "デモprops+HDR" : "計測環境";
+                string earlyStopText = r.EarlyStopped
+                    ? $" / 早期終了(t={r.MeasuredSeconds:D2}s/{StirDurationSeconds}s, 暴走開始t={r.EarlyStopTriggerSecond.Value:D2}s+{RunawayEarlyStopAfterSeconds}s)"
+                    : string.Empty;
                 sb.AppendLine(
                     $"[{tag} まとめ] [{r.Label}] ({r.ViewportWidth}x{r.ViewportHeight}, {modeDesc}, {demoDesc}) FPS相当={F(l.AvgFps, "F1")}(frameAvg={F(l.FrameAvgMs, "F2")}ms, p95={F(l.FrameP95Ms, "F2")}ms, 最遅1s帯 t={r.SlowestSecond:D2}s:{F(r.SlowestSecondFps, "F1")}fps/p95={F(r.SlowestSecondP95Ms, "F2")}ms) / "
                     + $"steps/f avg={F(l.StepAvg, "F2")} max={l.StepMax}(cap{MaxStepsPerFrame}={l.CappedCount}/{l.Frames}) / frames={l.Frames} / "
-                    + $"道具実効速度(mm/s): avg={F(sp.AvgMmPerSec, "F1")} max={F(sp.MaxMmPerSec, "F1")}");
+                    + $"道具実効速度(mm/s): avg={F(sp.AvgMmPerSec, "F1")} max={F(sp.MaxMmPerSec, "F1")}{earlyStopText}");
                 sb.AppendLine(
                     $"[{tag} まとめ] [{r.Label}] 中心粒子比(r<={F(CentreRadiusMm, "F0")}mm): {F(r.StartSpatial.CentrePercent, "F1")}% → {F(r.EndSpatial.CentrePercent, "F1")}% (最大 {F(r.MaxCentrePercent, "F1")}% @t={r.MaxCentreSecond:D2}s) / "
                     + $"近傍数最大(標本{SampleParticleCount},h={F(r.NeighborSupportMm, "F2")}mm): {r.StartSpatial.NeighborMax} → {r.EndSpatial.NeighborMax} (ピーク {r.PeakNeighborMax} @t={r.PeakNeighborSecond:D2}s) / "
@@ -1202,18 +1228,19 @@ namespace Sealingwax.Prototype
                     + $"終了時状態: スプーン={F(r.EndSpoonTemp, "F1")}℃ 蝋平均={F(r.EndWaxTemp, "F1")}℃ 固化={F(r.EndSolidPercent, "F1")}%");
             }
             sb.AppendLine(
-                $"[{tag} まとめ一覧] 条件 | FPS相当 | frameAvg(ms) | frameP95(ms) | cap{MaxStepsPerFrame} | 道具実効avg/max(mm/s) | 近傍maxピーク | maxCellピーク | PBF平均(ms) | 暴走開始(近傍>{RunawayNeighborThreshold}) | 暴走開始(maxCell>{RunawayMaxCellThreshold})");
+                $"[{tag} まとめ一覧] 条件 | FPS相当 | frameAvg(ms) | frameP95(ms) | cap{MaxStepsPerFrame} | 道具実効avg/max(mm/s) | 近傍maxピーク | maxCellピーク | PBF平均(ms) | 暴走開始(近傍>{RunawayNeighborThreshold}) | 暴走開始(maxCell>{RunawayMaxCellThreshold}) | 計測時間");
             for (int i = 0; i < results.Count; i++)
             {
                 ConditionResult r = results[i];
                 LoadSummary l = r.TotalLoad;
                 SpeedSummary sp = r.TotalSpeed;
                 ProbeAccumulator p = r.Probes;
+                string durationText = r.EarlyStopped ? $"{r.MeasuredSeconds:D2}s(早期終了)" : $"{r.MeasuredSeconds:D2}s";
                 sb.AppendLine(
                     $"[{tag} まとめ一覧] {r.Label} | {F(l.AvgFps, "F1")} | {F(l.FrameAvgMs, "F2")} | {F(l.FrameP95Ms, "F2")} | "
                     + $"{l.CappedCount}/{l.Frames} | {F(sp.AvgMmPerSec, "F1")}/{F(sp.MaxMmPerSec, "F1")} | "
                     + $"{r.PeakNeighborMax}(@t={r.PeakNeighborSecond:D2}s) | {r.PeakMaxCell}(@t={r.PeakMaxCellSecond:D2}s) | "
-                    + $"{F(p.AvgDensityMs, "F2")} | {FormatOnsetSecond(r.RunawayNeighborSecond)} | {FormatOnsetSecond(r.RunawayMaxCellSecond)}");
+                    + $"{F(p.AvgDensityMs, "F2")} | {FormatOnsetSecond(r.RunawayNeighborSecond)} | {FormatOnsetSecond(r.RunawayMaxCellSecond)} | {durationText}");
             }
             sb.AppendLine($"[{tag} まとめ] 環境: GPU={SystemInfo.graphicsDeviceName} / API={SystemInfo.graphicsDeviceType} / Unity={Application.unityVersion}");
             Debug.Log(sb.ToString().TrimEnd());
