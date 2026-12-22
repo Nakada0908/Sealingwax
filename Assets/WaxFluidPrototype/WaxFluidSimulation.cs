@@ -297,6 +297,8 @@ namespace Sealingwax.Prototype
         private readonly float[] solidStampReadback = new float[1];
         private (float slope, float offset, float width, float height)? fixedPoolSurface;
         internal bool LastStepUsedFixedPoolSurface { get; private set; }
+        internal float LastSolidStampHeight => solidStampReadback[0];
+        internal bool LastStepCheckedSolidStampHeight { get; private set; }
         private Vector3Int[] colorReadback;
         private AsyncGPUReadbackRequest colorReadbackRequest;
         private bool colorReadbackPending;
@@ -356,6 +358,26 @@ namespace Sealingwax.Prototype
 
         internal bool ProfileStepPasses { get; set; }
         internal StepPassTiming LastStepPassTiming { get; private set; }
+
+        // 項目172 検証メニュー専用（既定 OFF・ビルド除外）。注ぎ完了後の冷却・熱交換のみを凍結する。
+        private bool freezeThermalForMeasurement;
+        internal bool FreezeThermalForMeasurement => freezeThermalForMeasurement;
+
+        internal void SetThermalFrozenForMeasurement(bool frozen)
+        {
+            freezeThermalForMeasurement = frozen;
+            if (frozen && Count > 0)
+            {
+                // Reset() は ThermalState のみを復元し viscosity バッファを更新しないため事前同期する。
+                ReadThermalSummary(false);
+                var frozenViscosity = new float[Count];
+                for (int i = 0; i < Count; i++)
+                {
+                    frozenViscosity[i] = WaxThermalModel.ViscosityAt(thermalReadback[i].x, Kind);
+                }
+                viscosity.SetData(frozenViscosity, 0, 0, Count);
+            }
+        }
 
         private static void SyncPassBuffer(ComputeBuffer buffer)
         {
@@ -866,6 +888,7 @@ namespace Sealingwax.Prototype
             InvalidateFormedPose(slope, stampOffset);
             simulationClockSeconds += StepSeconds;
             LastStepUsedFixedPoolSurface = false;
+            LastStepCheckedSolidStampHeight = false;
             if (fixedPoolSurface is { } surface && active)
             {
                 if (surface.slope == slope && surface.offset == stampOffset && surface.width == GrooveWidth)
@@ -897,18 +920,28 @@ namespace Sealingwax.Prototype
                 solver.SetFloat(ShaderId.StampHeight, stampHeight);
                 SetStampFootprint(slope, stampOffset);
                 solver.SetInt(ShaderId.CheckSolidStampHeight, checkHeight ? 1 : 0);
-                if (checkHeight) solver.Dispatch(findSolidStampHeight, 1, 1, 1);
-                if (HeatConduction > 0f)
+#if UNITY_EDITOR
+                if (!freezeThermalForMeasurement)
+#endif
                 {
-                    // 前ステップ末の全粒子リストを再利用。追加・リセット・器の移動後だけ再構築。
-                    EnsureSurfaceGrid();
-                    solver.Dispatch(sampleThermalNeighbors, particleGroups, 1, 1);
-                    solver.Dispatch(conductHeat, particleGroups, 1, 1);
+                    if (checkHeight) solver.Dispatch(findSolidStampHeight, 1, 1, 1);
+                    if (HeatConduction > 0f)
+                    {
+                        // 前ステップ末の全粒子リストを再利用。追加・リセット・器の移動後だけ再構築。
+                        EnsureSurfaceGrid();
+                        solver.Dispatch(sampleThermalNeighbors, particleGroups, 1, 1);
+                        solver.Dispatch(conductHeat, particleGroups, 1, 1);
+                    }
+                    solver.Dispatch(updateTemperature, particleGroups, 1, 1);
                 }
-                solver.Dispatch(updateTemperature, particleGroups, 1, 1);
             }
-            // A preheated empty base still loses heat between pours.
-            solver.Dispatch(updateBaseTemperature, 1, 1, 1);
+#if UNITY_EDITOR
+            if (!freezeThermalForMeasurement)
+#endif
+            {
+                // A preheated empty base still loses heat between pours.
+                solver.Dispatch(updateBaseTemperature, 1, 1, 1);
+            }
 #if UNITY_EDITOR
             if (profilePasses && Count > 0)
             {
@@ -920,6 +953,7 @@ namespace Sealingwax.Prototype
             if (checkHeight && Count > 0)
             {
                 // One current-step scalar, including newly frozen particles, before any motion.
+                LastStepCheckedSolidStampHeight = true;
                 stampHeight = ReadLimitedStampHeight(stampHeight);
                 solver.SetFloat(ShaderId.StampHeight, stampHeight);
             }
