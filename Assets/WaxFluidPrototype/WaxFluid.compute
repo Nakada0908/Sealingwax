@@ -175,6 +175,10 @@ float _StirrerFlatRadius;
 float _StirrerLength;
 float _StirrerDrag;
 float _StirrerMaxStepDisplacement;
+// 項目181: 掴みの密度フェード（局所近傍数が多いほど掴み上限を下げ、壁の圧縮暴走を防ぐ）。
+int _StirrerGripFadeStartNeighbors;
+int _StirrerGripFadeEndNeighbors;
+float _StirrerGripFadeFloor;
 float _SpoonCorrectionDamping;
 float _FreshFloorRetention;
 float _WettingSpread;
@@ -412,6 +416,47 @@ bool SolidHasSupport(uint id, float4 particle)
     return false;
 }
 
+// 項目181: 既存の確定グリッド（_PredictCellHeads/_PredictNext）から支持半径内の近傍数を数え、
+// 掴み上限に掛ける密度フェード係数を返す。新規 UAV なし。上限到達で早期終了する。
+float StirrerGripDensityFade(uint id, float3 position)
+{
+    if (_SupportGridValid == 0 || _StirrerGripFadeEndNeighbors <= _StirrerGripFadeStartNeighbors)
+        return 1.0;
+
+    float supportSq = _Support * _Support;
+    int3 center = CellOf(position);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    int neighborCount = 0;
+
+    for (int z = first.z; z <= last.z; z++)
+    for (int y = first.y; y <= last.y; y++)
+    for (int x = first.x; x <= last.x; x++)
+    {
+        int neighbor = _PredictCellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            if (neighbor != (int)id)
+            {
+                float3 offset = position - _Positions[neighbor].xyz;
+                if (dot(offset, offset) < supportSq)
+                {
+                    neighborCount++;
+                    if (neighborCount >= _StirrerGripFadeEndNeighbors)
+                        return _StirrerGripFadeFloor;
+                }
+            }
+            neighbor = _PredictNext[neighbor];
+        }
+    }
+
+    if (neighborCount <= _StirrerGripFadeStartNeighbors)
+        return 1.0;
+
+    float t = smoothstep((float)_StirrerGripFadeStartNeighbors, (float)_StirrerGripFadeEndNeighbors, (float)neighborCount);
+    return lerp(1.0, _StirrerGripFadeFloor, t);
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Once poured, it never returns to the spoon.
 float4 ProjectToContainer(uint id, float4 particle)
 {
@@ -559,8 +604,9 @@ void Predict(uint id : SV_DispatchThreadID)
         float influence = StirrerInfluence(previous.xyz);
         if (influence > 0.0)
         {
-            // 項目173／177: 道具の掴み飽和。1ステップあたり粒子が受け取る変位を道具別上限 _StirrerMaxStepDisplacement（棒 1.0 * _Spacing、へら 2.0 * _Spacing）以内に抑え、超過分は滑らせる。
-            float maxGripSpeed = _StirrerMaxStepDisplacement / _Step;
+            // 項目173／177／181: 道具の掴み飽和＋密度フェード。1ステップあたり粒子が受け取る変位を道具別上限 _StirrerMaxStepDisplacement（棒 1.0 * _Spacing、へら 2.0 * _Spacing、スライダー可変）× 局所近傍数フェード係数以内に抑え、超過分は滑らせる。
+            float densityFade = StirrerGripDensityFade(id, previous.xyz);
+            float maxGripSpeed = (_StirrerMaxStepDisplacement / _Step) * densityFade;
             float stirrerSpeed = length(_StirrerVelocity);
             float3 gripVelocity = stirrerSpeed > maxGripSpeed && stirrerSpeed > 0.0
                 ? _StirrerVelocity * (maxGripSpeed / stirrerSpeed)

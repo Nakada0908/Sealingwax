@@ -71,6 +71,12 @@ namespace Sealingwax.Prototype
         internal const float MinStirrerGripScale = 0f;
         internal const float MaxStirrerGripScale = 3f;
         internal const float StirrerGripScaleStep = 0.05f;
+        // 項目181: 掴みの密度フェード（局所近傍数が多いほど掴み上限を滑らかに下げ、壁の圧縮暴走を防ぐ）。
+        // 健全条件の近傍ピーク実績（最大約114）より十分上に開始閾値（150）を置き、
+        // 161c 暴走基準（近傍200）到達前に十分減衰して下限（0.25）で止める。
+        internal const int StirrerGripFadeStartNeighbors = 150;
+        internal const int StirrerGripFadeEndNeighbors = 230;
+        internal const float StirrerGripFadeFloor = 0.25f;
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;

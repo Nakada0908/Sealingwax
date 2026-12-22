@@ -94,6 +94,9 @@ PRE_PRESS_WETTING_SPREAD = number(FLUID, "PrePressWettingSpread")
 PRESS_WINDOW_COOLING_SCALE = number(FLUID, "PressWindowCoolingScale")
 STIRRER_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "StirrerMaxStepDisplacementSpacing")
 SPATULA_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "SpatulaMaxStepDisplacementSpacing")
+STIRRER_GRIP_FADE_START_NEIGHBORS = int(number(FLUID, "StirrerGripFadeStartNeighbors"))
+STIRRER_GRIP_FADE_END_NEIGHBORS = int(number(FLUID, "StirrerGripFadeEndNeighbors"))
+STIRRER_GRIP_FADE_FLOOR = number(FLUID, "StirrerGripFadeFloor")
 ROD_STIRRER_DRAG = number(FLUID, "StirrerDrag")
 SPATULA_STIRRER_DRAG = number(FLUID, "SpatulaStirrerDrag")
 RIM_TARGET = number(FLUID, "PourRimTargetX")
@@ -1354,6 +1357,174 @@ def check_stirrer_grip_saturation():
     return passed
 
 
+def check_stirrer_grip_density_fade():
+    # 項目181: 掴みの密度フェード（局所近傍数による掴み上限の滑らかな減衰・下限維持・上限/スライダーとの合成・新規UAVなし）。
+    resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+    perf_cs = (ASSETS / "WaxCentreFlowPerfChecks.cs").read_text(encoding="utf-8")
+
+    runaway_neighbor_threshold = int(number(perf_cs, "RunawayNeighborThreshold"))
+    start_n = STIRRER_GRIP_FADE_START_NEIGHBORS
+    end_n = STIRRER_GRIP_FADE_END_NEIGHBORS
+    floor_val = STIRRER_GRIP_FADE_FLOOR
+    constants_ok = (
+        start_n == 150
+        and start_n > 114
+        and end_n == 230
+        and end_n > start_n
+        and floor_val == 0.25
+        and 0.0 < floor_val < 1.0
+    )
+
+    predict_bind_match = re.search(r"predict = Bind\((.*?)\);", resources_cs, re.DOTALL)
+    predict_uav_count = len(re.findall(r'\("_', predict_bind_match[1])) if predict_bind_match else -1
+
+    resources_wired = (
+        'solver.SetInt("_StirrerGripFadeStartNeighbors", StirrerGripFadeStartNeighbors);' in resources_cs
+        and 'solver.SetInt("_StirrerGripFadeEndNeighbors", StirrerGripFadeEndNeighbors);' in resources_cs
+        and 'solver.SetFloat("_StirrerGripFadeFloor", StirrerGripFadeFloor);' in resources_cs
+        and predict_uav_count == 5
+        and 'solver.SetBuffer(predict, "_PredictCellHeads", cellHeads);' in resources_cs
+        and 'solver.SetBuffer(predict, "_PredictNext", next);' in resources_cs
+    )
+
+    fade_fn_match = re.search(r"float StirrerGripDensityFade\b.*?\n\}", SHADER, re.DOTALL)
+    fade_fn_body = fade_fn_match[0] if fade_fn_match else ""
+    predict_match = re.search(r"void Predict\b.*?\n\}", SHADER, re.DOTALL)
+    predict_body = predict_match[0] if predict_match else ""
+
+    shader_wired = (
+        "StructuredBuffer<int> _PredictCellHeads;" in SHADER
+        and "StructuredBuffer<int> _PredictNext;" in SHADER
+        and "int _StirrerGripFadeStartNeighbors;" in SHADER
+        and "int _StirrerGripFadeEndNeighbors;" in SHADER
+        and "float _StirrerGripFadeFloor;" in SHADER
+        and "_SupportGridValid == 0" in fade_fn_body
+        and "_PredictCellHeads[" in fade_fn_body
+        and "_PredictNext[" in fade_fn_body
+        and "neighborCount >= _StirrerGripFadeEndNeighbors" in fade_fn_body
+        and "return _StirrerGripFadeFloor;" in fade_fn_body
+        and "smoothstep((float)_StirrerGripFadeStartNeighbors, (float)_StirrerGripFadeEndNeighbors, (float)neighborCount)" in fade_fn_body
+        and "lerp(1.0, _StirrerGripFadeFloor, t)" in fade_fn_body
+        and "float densityFade = StirrerGripDensityFade(id, previous.xyz);" in predict_body
+        and "float maxGripSpeed = (_StirrerMaxStepDisplacement / _Step) * densityFade;" in predict_body
+    )
+
+    def density_fade(neighbor_count):
+        if neighbor_count <= start_n:
+            return 1.0
+        if neighbor_count >= end_n:
+            return floor_val
+        t = (neighbor_count - start_n) / (end_n - start_n)
+        s = t * t * (3.0 - 2.0 * t)
+        return 1.0 + (floor_val - 1.0) * s
+
+    def grip_step_faded(velocity, stirrer_velocity, drag, influence, spacing, limit_spacing, neighbor_count):
+        if influence <= 0.0:
+            return velocity.copy()
+        fade = density_fade(neighbor_count)
+        max_disp = limit_spacing * spacing * fade
+        max_speed = max_disp / STEP
+        stir_norm = float(np.linalg.norm(stirrer_velocity))
+        if stir_norm > max_speed and stir_norm > 0.0:
+            grip_velocity = stirrer_velocity * (max_speed / stir_norm)
+        else:
+            grip_velocity = stirrer_velocity
+        blend = float(np.clip(drag * STEP * influence, 0.0, 1.0))
+        target = velocity + (grip_velocity - velocity) * blend
+        delta = target - velocity
+        delta_norm = float(np.linalg.norm(delta))
+        if delta_norm > max_speed and delta_norm > 0.0:
+            delta = delta * (max_speed / delta_norm)
+        return velocity + delta
+
+    def vec_x(speed):
+        return np.array([speed, 0.0, 0.0], dtype=float)
+
+    # 1) 通常密度では厳密に 1.0、項目173/177/179の式とビット一致
+    normal_ok = all(density_fade(n) == 1.0 for n in range(0, start_n + 1))
+    auto_speed = 2.25 * 8.0
+    for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
+        for drag, limit_spacing in (
+            (ROD_STIRRER_DRAG, STIRRER_MAX_STEP_DISPLACEMENT_SPACING),
+            (SPATULA_STIRRER_DRAG, SPATULA_MAX_STEP_DISPLACEMENT_SPACING),
+        ):
+            for n in (0, 26, 34, 42, 114, start_n):
+                for speed in (0.0, auto_speed, 45.0, 120.0, 180.0, 240.0):
+                    v0 = vec_x(20.0) if speed == 0.0 else vec_x(0.0)
+                    v_base = grip_step_faded(v0, vec_x(speed), drag, 1.0, spacing, limit_spacing, 0)
+                    v_cur = grip_step_faded(v0, vec_x(speed), drag, 1.0, spacing, limit_spacing, n)
+                    normal_ok &= bool(np.array_equal(v_cur, v_base))
+
+    # 2) 単調非増加（start..end で狭義単調減少）かつ 161c 暴走基準 (200) で Fine へら上限が 60mm/s 未満
+    fades = [density_fade(n) for n in range(0, 401)]
+    monotone_ok = (
+        all(fades[n + 1] <= fades[n] for n in range(0, 400))
+        and all(fades[n + 1] < fades[n] for n in range(start_n, end_n))
+        and all(np.isfinite(f) and floor_val <= f <= 1.0 for f in fades)
+    )
+    fade_at_runaway = density_fade(runaway_neighbor_threshold)
+    fine_spatula_speed_at_runaway = (SPATULA_MAX_STEP_DISPLACEMENT_SPACING * 0.50 * fade_at_runaway) / STEP
+    rod_safe_speed = (STIRRER_MAX_STEP_DISPLACEMENT_SPACING * 0.50) / STEP
+    runaway_ok = fade_at_runaway < 0.50 and fine_spatula_speed_at_runaway < rod_safe_speed
+
+    # 3) 下限張り付き
+    floor_ok = all(
+        np.isfinite(density_fade(n)) and density_fade(n) == floor_val
+        for n in (end_n, end_n + 1, 300, 1000, 7578)
+    )
+
+    # 4) 道具別上限（棒 1.0 / へら 2.0）および項目179スライダー（0.0〜3.0）との合成
+    visc_damping = float(0.78 ** (0.387 / 0.42))
+    compose_ok = True
+    for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
+        for drag in (ROD_STIRRER_DRAG, SPATULA_STIRRER_DRAG):
+            for slider in (0.0, 0.5, STIRRER_MAX_STEP_DISPLACEMENT_SPACING, SPATULA_MAX_STEP_DISPLACEMENT_SPACING, 3.0):
+                for n in (40, 114, start_n, 190, runaway_neighbor_threshold, end_n, 500):
+                    expected_max_disp = slider * spacing * density_fade(n)
+                    if slider == 0.0:
+                        v_push0 = grip_step_faded(vec_x(0.0), vec_x(240.0), drag, 1.0, spacing, 0.0, n)
+                        v_stop0 = grip_step_faded(vec_x(20.0), vec_x(0.0), drag, 1.0, spacing, 0.0, n)
+                        compose_ok &= (
+                            bool(np.allclose(v_push0, vec_x(0.0), atol=1e-12, rtol=0.0))
+                            and bool(np.allclose(v_stop0, vec_x(20.0), atol=1e-12, rtol=0.0))
+                        )
+                        continue
+                    for speed in (120.0, 180.0, 240.0):
+                        v_one = grip_step_faded(vec_x(0.0), vec_x(speed), drag, 1.0, spacing, slider, n)
+                        disp_one = float(np.linalg.norm(v_one)) * STEP
+                        compose_ok &= bool(np.all(np.isfinite(v_one))) and disp_one <= expected_max_disp + 1e-12
+                        v_cont = vec_x(0.0)
+                        for _ in range(60):
+                            v_cont = grip_step_faded(v_cont, vec_x(speed), drag, 1.0, spacing, slider, n)
+                            disp_cont = float(np.linalg.norm(v_cont)) * STEP
+                            compose_ok &= bool(np.all(np.isfinite(v_cont))) and disp_cont <= expected_max_disp + 1e-12
+                            v_cont = v_cont * visc_damping
+
+    # Fine へら 120mm/s（既定 2.0 および最大スライダー 3.0）: 過密時は 120mm/s 未満で滑り、既に 120mm/s の粒子は減速
+    slip_ok = True
+    for slider, expected_floor_speed in ((SPATULA_MAX_STEP_DISPLACEMENT_SPACING, 30.0), (3.0, 45.0)):
+        v_from_rest = grip_step_faded(vec_x(0.0), vec_x(120.0), SPATULA_STIRRER_DRAG, 1.0, 0.50, slider, end_n)
+        carried_speed = float(np.linalg.norm(v_from_rest))
+        v_moving = grip_step_faded(vec_x(120.0), vec_x(120.0), SPATULA_STIRRER_DRAG, 1.0, 0.50, slider, end_n)
+        decel_speed = float(np.linalg.norm(v_moving))
+        slip_ok &= (
+            bool(np.isclose(carried_speed, expected_floor_speed, atol=1e-9, rtol=0.0))
+            and carried_speed < 120.0
+            and decel_speed < 120.0
+        )
+
+    passed = constants_ok and resources_wired and shader_wired and normal_ok and monotone_ok and runaway_ok and floor_ok and compose_ok and slip_ok
+    print(
+        f"181 stirrer grip density fade: {'PASS' if passed else 'FAIL'} "
+        f"start={start_n} end={end_n} floor={floor_val:g} "
+        f"fade@{runaway_neighbor_threshold}={fade_at_runaway:.3f} (FineSpatula={fine_spatula_speed_at_runaway:.1f}mm/s < {rod_safe_speed:.1f}mm/s) "
+        f"predictUAV={predict_uav_count} "
+        f"wired(res/shader)={resources_wired}/{shader_wired} "
+        f"checks(const/normal/mono/runaway/floor/compose/slip)={constants_ok}/{normal_ok}/{monotone_ok}/{runaway_ok}/{floor_ok}/{compose_ok}/{slip_ok}"
+    )
+    return passed
+
+
 def check_press_window_cooling_hold(waxes):
     # 項目174: 注ぎ完了〜押印完了の冷却ホールド（PressWindowCoolingScale = 0.25）の配線、
     # 項目167（pressWindowOpened）との独立性、UAV数維持、および ΔT スケーリングと熱収支のCPU検証。
@@ -1680,9 +1851,10 @@ def main():
     balance_pass = check_balance(waxes, hot)
     wetting_pass = check_wetting_phase_split(waxes, hot)
     stirrer_pass = check_stirrer_grip_saturation()
+    stirrer_fade_pass = check_stirrer_grip_density_fade()
     cooling_hold_pass = check_press_window_cooling_hold(waxes)
     mix_scale_pass = check_marble_mix_scale()
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and cooling_hold_pass and mix_scale_pass else 1
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass else 1
 
 
 if __name__ == "__main__":
