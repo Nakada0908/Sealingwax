@@ -148,7 +148,17 @@ namespace Sealingwax.Prototype
 
         private void HandlePointer()
         {
-            if (!meltingMode || closeView)
+            if (!meltingMode)
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
+                HandleFreehandPenPointer();
+                return;
+            }
+            freehandPenDragging = false;
+            freehandSurfacePicker.Invalidate();
+            if (closeView)
             {
                 manualStirring = false;
                 manualStirVelocity = Vector3.zero;
