@@ -1778,6 +1778,41 @@ def check_marble_mix_scale():
     return passed
 
 
+def check_long_solid_support():
+    # Fine: a grounded foot, then a 0.75 mm pitch horizontal branch, with
+    # exactly one neighbor edge per link (support radius = 1 mm).
+    spacing = 0.5
+    radius = spacing * (0.53 / 1.12)
+    support = 2 * spacing
+    positions = np.array([[-24.0, radius, 0.0]] + [
+        [-24.0 + (i - 1) * 0.75, radius + 0.75, 0.0] for i in range(1, 65)
+    ])
+    offset = positions[:, None] - positions[None, :]
+    adjacency = np.sum(offset * offset, axis=2) < support * support
+    np.fill_diagonal(adjacency, False)
+    expected_edges = np.abs(np.arange(len(positions))[:, None] - np.arange(len(positions))[None, :]) == 1
+    passes = int(number(FLUID, "SolidSupportPropagationPasses"))
+
+    def propagate(solid, pass_count):
+        supported = solid & (positions[:, 1] <= radius + 0.001)
+        for _ in range(pass_count):
+            supported |= solid & (adjacency @ supported)
+        return supported
+
+    solid = np.ones(len(positions), dtype=bool)
+    supported = propagate(solid, passes)
+    # Predict begins from rest. A mobile solid gets gravity and is above the floor.
+    predict_drift = np.where(supported, 0.0, 180.0 * STEP * STEP)
+    solid[8] = False  # Remelt one bridge particle and sever the support path.
+    cut_support = propagate(solid, passes)
+    passed = (np.array_equal(adjacency, expected_edges) and np.all(supported)
+              and predict_drift.max() == 0.0 and np.all(cut_support[:8]) and not np.any(cut_support[8:]))
+    print(f"191c long solid support: {'PASS' if passed else 'FAIL'} "
+          f"edges={len(positions)-1} passes={passes} supported={supported.sum()}/{len(positions)} "
+          f"tip_predict_drift={predict_drift[-1]:.6f}mm cut_supported={cut_support.sum()}")
+    return passed
+
+
 def check_floating_solid_support(waxes):
     # 項目184: 空中静止粒子の修正（固化粒子の接地連結伝播・新規UAV/ComputeBufferなし）と前後比較CPUシミュレーション。
     resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
@@ -2047,7 +2082,8 @@ def main():
     cooling_hold_pass = check_press_window_cooling_hold(waxes)
     mix_scale_pass = check_marble_mix_scale()
     floating_pass = check_floating_solid_support(waxes)
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass else 1
+    long_support_pass = check_long_solid_support()
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass and long_support_pass else 1
 
 
 if __name__ == "__main__":

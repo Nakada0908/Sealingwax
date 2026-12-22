@@ -115,7 +115,7 @@ namespace Sealingwax.Prototype
                 }
                 if (ShowingCutBuffers) DrawLabel("ペンで塗るには「切り出し前」に戻してください。");
                 else if (densityRenderer.PenBakeBusy) DrawLabel("自動なぞりを描画レイヤーへ反映しています。");
-                else if (densityRenderer.PenBakeError != null) DrawLabel(densityRenderer.PenBakeError, wrappedLabelStyle);
+                else if (densityRenderer.PenBakeError != null) DrawLabel(densityRenderer.PenBakeError + " 自由描きは続けられます。", wrappedLabelStyle);
                 else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
                 else if (!CanApplySurfaceCoating) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとドラッグで塗れます。");
                 else DrawLabel("シール表面を左ドラッグして今のペンの色で自由に塗れます（消しゴムなし）。", wrappedLabelStyle);
@@ -151,8 +151,10 @@ namespace Sealingwax.Prototype
             bool enabled = GUI.enabled;
             bool erase = penTarget == WaxPenTarget.None;
             bool hasPen = densityRenderer.Pen.HasValue || densityRenderer.FreehandPen.HasStrokes;
-            GUI.enabled = enabled && ready && (erase ? hasPen : densityRenderer.PenBakeError == null);
-            if (DrawButton(erase ? "ペンの色を消す" : hasPen ? "ペンでなぞり直す" : "ペンでなぞる"))
+            GUI.enabled = enabled && ready && (!erase || hasPen);
+            string traceButton = hasPen ? "ペンでなぞり直す" : "ペンでなぞる";
+            if (densityRenderer.PenBakeError != null) traceButton = "自動なぞりを再試行";
+            if (DrawButton(erase ? "ペンの色を消す" : traceButton))
             {
                 if (ConfirmSurfaceCoatingReady() && cutImprintHeight is float height)
                 {
@@ -187,8 +189,7 @@ namespace Sealingwax.Prototype
 
         private void HandleFreehandPenPointer()
         {
-            if (densityRenderer == null || !CanApplySurfaceCoating || densityRenderer.PenBakeBusy
-                || densityRenderer.PenBakeError != null)
+            if (densityRenderer == null || !CanApplySurfaceCoating || densityRenderer.PenBakeBusy)
             {
                 freehandPenDragging = false;
                 freehandSurfacePicker.Invalidate();

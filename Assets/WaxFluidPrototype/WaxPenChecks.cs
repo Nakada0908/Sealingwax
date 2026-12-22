@@ -22,6 +22,202 @@ namespace Sealingwax.Prototype
         private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
+        private const string BakeMenu = "シーリングワックス/検証/188 ペン焼き込みの完了と再試行";
+        private static IEnumerator<object> bakeTrial;
+
+        [MenuItem(BakeMenu)]
+        public static void RunBakeLifecycle()
+        {
+            if (!CanRunBakeLifecycle()) return;
+            bakeTrial = CheckBakeLifecycle().GetEnumerator();
+            EditorApplication.update += TickBakeLifecycle;
+            AssemblyReloadEvents.beforeAssemblyReload += StopBakeLifecycle;
+            EditorApplication.playModeStateChanged += OnBakePlayModeChanged;
+        }
+
+        [MenuItem(BakeMenu, true)]
+        private static bool CanRunBakeLifecycle() => bakeTrial == null && !WaxConsolidatedChecks.IsRunning
+            && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        private static void TickBakeLifecycle()
+        {
+            try
+            {
+                if (!bakeTrial.MoveNext()) StopBakeLifecycle();
+            }
+            catch (Exception error)
+            {
+                StopBakeLifecycle();
+                Debug.LogException(error);
+            }
+        }
+
+        private static void OnBakePlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode) StopBakeLifecycle();
+        }
+
+        private static void StopBakeLifecycle()
+        {
+            EditorApplication.update -= TickBakeLifecycle;
+            AssemblyReloadEvents.beforeAssemblyReload -= StopBakeLifecycle;
+            EditorApplication.playModeStateChanged -= OnBakePlayModeChanged;
+            bakeTrial?.Dispose();
+            bakeTrial = null;
+        }
+
+        private static IEnumerable<object> CheckBakeLifecycle()
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
+                "188 検証には Compute Shader と GPU 読み戻しが必要です。");
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "188 流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            LoadImprint(fluid);
+            var cameraObject = new GameObject("188 ペン焼き込み検証", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            try
+            {
+                var camera = ConfigureCheckCamera(cameraObject, target);
+                using var renderer = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
+                Require(renderer.Error == null, renderer.Error);
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "188 URP の検証カメラを描画できません。");
+                var origin = new Vector2(StampOffset, 0f);
+                float stampHeight = Top + WaxFluidSimulation.Spacing + WaxFluidSimulation.ParticleRadius - WaxFluidSimulation.GrooveDepth;
+                var pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
+                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
+                var gold = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Gold, WaxPenPattern.StraightGroove,
+                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
+                var stalePen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
+                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance, WaxPenTarget.Both);
+                var oldPoint = origin + new Vector2(5f, 0f); // Wax at the side of the raised stripe.
+                var extraPoint = origin + new Vector2(-5f, 0f);
+                int oldIndex = TexelIndex(oldPoint);
+                int extraIndex = TexelIndex(extraPoint);
+
+                int TexelIndex(Vector2 point)
+                {
+                    Vector2 texel = (point - origin + Vector2.one * WaxFreehandPenLayer.HalfExtent) / WaxFreehandPenLayer.TexelSize;
+                    return Mathf.FloorToInt(texel.y) * WaxFreehandPenLayer.Resolution + Mathf.FloorToInt(texel.x);
+                }
+
+                Color32[] SeedOldStroke()
+                {
+                    renderer.PaintFreehandPen(origin, oldPoint, oldPoint, 1f, WaxPenColor.Ivory);
+                    return Pixels();
+                }
+
+                Color32[] Pixels() => renderer.FreehandPen.Texture.GetRawTextureData<Color32>().ToArray();
+
+                Color32[] original = SeedOldStroke();
+                Require(original[oldIndex].a == 255, "188 旧線の検証位置が塗られていません。");
+
+                // F toggles Enabled. Stop rendering entirely after the readback is issued.
+                renderer.TracePen(origin, pen);
+                Require(renderer.PenBakeBusy, "188 なぞり要求が受理されません。");
+                renderer.TracePen(origin, gold);
+                Require(renderer.Pen?.Color == WaxPenColor.Blue, "188 Busy 中の連打でなぞりが置き換わりました。");
+                renderer.PaintFreehandPen(origin, origin, origin, 1f, WaxPenColor.Gold);
+                Require(SamePixels(original, Pixels()), "188 Busy 中に自由描きが合成されました。");
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                renderer.Enabled = false;
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Color32[] blueBaked = Pixels();
+                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && renderer.FreehandPen.HasStrokes
+                    && HasBlueInk(blueBaked) && blueBaked[oldIndex].Equals(original[oldIndex]),
+                    "188 表示無効中に焼き込み結果が回収されません。");
+
+                // Toggle before even the first render. Rendering the bake must not draw the surface.
+                renderer.ClearPenCoatings();
+                original = SeedOldStroke();
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                Vector4[] disabledDisplay = ReadPixels<Vector4>(target);
+                renderer.Enabled = true;
+                renderer.TracePen(origin, gold);
+                renderer.Enabled = false;
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                Vector4[] bakeDisplay = ReadPixels<Vector4>(target);
+                for (int i = 0; i < bakeDisplay.Length; i++)
+                    Require(!ColorChanged(disabledDisplay[i], bakeDisplay[i]),
+                        "188 表示無効中の焼き込みが画面に蝋を描画しました。");
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Color32[] goldReference = Pixels();
+                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && renderer.FreehandPen.HasStrokes
+                    && !SamePixels(original, goldReference) && goldReference[oldIndex].Equals(original[oldIndex]),
+                    "188 表示無効中に要求された焼き込みが完了しません。");
+
+                // ResetTrial clears the coatings. A readback issued before that clear
+                // must never write into the next drawing, even if a new bake starts immediately.
+                renderer.TracePen(origin, stalePen);
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                Require(renderer.PenBakeBusy, "188 Reset 前の GPU 読み戻しが待機状態になりません。");
+                renderer.ClearSurfaceCoatings();
+                Require(!renderer.PenBakeBusy && !renderer.FreehandPen.HasStrokes && !renderer.Pen.HasValue,
+                    "188 Reset でペンの状態が初期化されません。");
+                LoadImprint(fluid);
+                SeedOldStroke();
+                renderer.TracePen(origin, gold);
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                // Both requests use the same GPU queue; leave the editor time to deliver any stale callback.
+                for (int i = 0; i < 4; i++) yield return null;
+                Color32[] afterReset = Pixels();
+                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && !HasBlueInk(afterReset)
+                    && !SamePixels(original, afterReset) && afterReset[oldIndex].Equals(original[oldIndex]),
+                    "188 Reset 前のなぞりが新しい描画へ混入しました。");
+
+                // Inject a readback failure after the real RenderGraph and GPU work.
+                renderer.FailNextPenBakeForChecks = true;
+                renderer.TracePen(origin, pen);
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Require(renderer.PenBakeError != null && !renderer.Pen.HasValue && SamePixels(afterReset, Pixels()),
+                    "188 読み戻し失敗で成功済みの描画が変化しました。");
+                renderer.PaintFreehandPen(origin, extraPoint, extraPoint, 1f, WaxPenColor.Ivory);
+                Color32[] beforeRetry = Pixels();
+                Require(beforeRetry[extraIndex].a == 255 && !SamePixels(afterReset, beforeRetry),
+                    "188 読み戻し失敗後に自由描きを再開できません。");
+                renderer.TracePen(origin, pen);
+                Require(renderer.PenBakeError == null && renderer.PenBakeBusy, "188 失敗後に新線を再試行できません。");
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Color32[] retried = Pixels();
+                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && HasBlueInk(retried)
+                    && retried[oldIndex].Equals(original[oldIndex]) && retried[extraIndex].Equals(beforeRetry[extraIndex]),
+                    "188 再試行した線と旧線を同じレイヤーに保持できません。");
+
+                renderer.Enabled = true;
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                Require(SamePixels(retried, Pixels()), "188 表示復帰で自動なぞりが二重合成されました。");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+            Debug.Log("188 ペン焼き込み PASS");
+        }
+
+        private static IEnumerable<object> WaitForBake(WaxDensityFieldRenderer renderer)
+        {
+            double deadline = EditorApplication.timeSinceStartup + 10.0;
+            while (renderer.PenBakeBusy && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Require(!renderer.PenBakeBusy, "188 焼き込みの Busy が解除されません（10秒）。");
+        }
+
+        private static bool SamePixels(Color32[] a, Color32[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (!a[i].Equals(b[i])) return false;
+            return true;
+        }
+
+        private static bool HasBlueInk(Color32[] pixels) => Array.Exists(pixels, pixel => pixel.a > 20 && pixel.b > pixel.r + 10);
 
         [MenuItem("シーリングワックス/検証/過去の検証/09-4 ペンのなぞり")]
         public static void Run()
@@ -41,20 +237,7 @@ namespace Sealingwax.Prototype
             WaxStampHead generated = null;
             try
             {
-                var camera = cameraObject.GetComponent<Camera>();
-                camera.enabled = false;
-                camera.orthographic = true;
-                camera.orthographicSize = HalfSize;
-                camera.nearClipPlane = 0.1f;
-                camera.farClipPlane = 100f;
-                camera.cullingMask = 0;
-                camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.backgroundColor = Color.black;
-                camera.allowMSAA = false;
-                camera.targetTexture = target;
-                camera.transform.SetPositionAndRotation(new Vector3(StampOffset, CameraY, 0f), Quaternion.Euler(90f, 0f, 0f));
-                camera.GetUniversalAdditionalCameraData();
-
+                var camera = ConfigureCheckCamera(cameraObject, target);
                 using var renderer = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
                 Require(renderer.Error == null, renderer.Error);
                 renderer.EnableDepthCapture();
@@ -133,6 +316,24 @@ namespace Sealingwax.Prototype
             Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
             Debug.Log("09-6 ふち／柄／両方／なしの各設定で、選んだ対象にだけペンの色が付くことを確認しました。");
             Debug.Log("09-6 柄ヘッド（雪の結晶）でも、選んだ対象にだけペンの色が付くことを確認しました。");
+        }
+
+        private static Camera ConfigureCheckCamera(GameObject cameraObject, RenderTexture target)
+        {
+            var camera = cameraObject.GetComponent<Camera>();
+            camera.enabled = false;
+            camera.orthographic = true;
+            camera.orthographicSize = HalfSize;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 100f;
+            camera.cullingMask = 0;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            camera.allowMSAA = false;
+            camera.targetTexture = target;
+            camera.transform.SetPositionAndRotation(new Vector3(StampOffset, CameraY, 0f), Quaternion.Euler(90f, 0f, 0f));
+            camera.GetUniversalAdditionalCameraData();
+            return camera;
         }
 
         private static void CheckLayerOrder()
