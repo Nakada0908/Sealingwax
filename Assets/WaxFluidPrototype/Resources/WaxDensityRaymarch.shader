@@ -443,6 +443,131 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return col;
         }
 
+        float SampleShoulderDensity(float3 position, float3 size, float4 grid, float particleContact,
+            BubbleCarveList formedBubbles, bool useRawField)
+        {
+            return useRawField
+                ? ReadField(position, size).r
+                : ReadSurfaceField(position, size, grid, particleContact, formedBubbles).r;
+        }
+
+        bool FindIsoSurfaceOffset(float3 basePos, float3 normal, float3 size, float4 grid, float particleContact,
+            BubbleCarveList formedBubbles, bool useRawField, out float offset)
+        {
+            const float SearchStep = 0.8;
+            float v0 = SampleShoulderDensity(basePos, size, grid, particleContact, formedBubbles, useRawField);
+            float sgn = v0 >= _DensityThreshold ? 1.0 : -1.0;
+            float sPrev = 0.0;
+            float vPrev = v0;
+            bool found = false;
+            float sCur = 0.0;
+            float vCur = v0;
+            [loop]
+            for (int m = 1; m <= 3; m++)
+            {
+                sCur = sgn * (float)m * SearchStep;
+                vCur = SampleShoulderDensity(basePos + sCur * normal, size, grid, particleContact, formedBubbles, useRawField);
+                if ((vCur - _DensityThreshold) * (vPrev - _DensityThreshold) <= 0.0)
+                {
+                    found = true;
+                    break;
+                }
+                sPrev = sCur;
+                vPrev = vCur;
+            }
+            if (!found)
+            {
+                offset = 0.0;
+                return false;
+            }
+            float denom = vCur - vPrev;
+            float t = abs(denom) > 1e-8 ? saturate((_DensityThreshold - vPrev) / denom) : 0.5;
+            float sMid = lerp(sPrev, sCur, t);
+            float vMid = SampleShoulderDensity(basePos + sMid * normal, size, grid, particleContact, formedBubbles, useRawField);
+            if ((vMid - _DensityThreshold) * (vPrev - _DensityThreshold) <= 0.0)
+            {
+                float d2 = vMid - vPrev;
+                float t2 = abs(d2) > 1e-8 ? saturate((_DensityThreshold - vPrev) / d2) : 0.5;
+                offset = lerp(sPrev, sMid, t2);
+            }
+            else
+            {
+                float d2 = vCur - vMid;
+                float t2 = abs(d2) > 1e-8 ? saturate((_DensityThreshold - vMid) / d2) : 0.5;
+                offset = lerp(sMid, sCur, t2);
+            }
+            return true;
+        }
+
+        void AccumulateIsoPair(float3 hit, float3 normal, float3 dir, float2 uv, float tapStep, float invSpan,
+            float3 size, float4 grid, float particleContact, BubbleCarveList formedBubbles, bool useRawField,
+            inout float m00, inout float m01, inout float m11, inout float b0, inout float b1)
+        {
+            const float MaxOffset = 2.4;
+            float sPos, sNeg;
+            if (FindIsoSurfaceOffset(hit + tapStep * dir, normal, size, grid, particleContact, formedBubbles, useRawField, sPos)
+                && FindIsoSurfaceOffset(hit - tapStep * dir, normal, size, grid, particleContact, formedBubbles, useRawField, sNeg))
+            {
+                float wp = (1.0 - smoothstep(0.65 * MaxOffset, MaxOffset, abs(sPos)))
+                    * (1.0 - smoothstep(0.65 * MaxOffset, MaxOffset, abs(sNeg)));
+                if (wp > 0.0)
+                {
+                    float g = (sPos - sNeg) * invSpan;
+                    m00 += wp * uv.x * uv.x;
+                    m01 += wp * uv.x * uv.y;
+                    m11 += wp * uv.y * uv.y;
+                    b0 += wp * g * uv.x;
+                    b1 += wp * g * uv.y;
+                }
+            }
+        }
+
+        void ComputeIsoDepthNormal(float3 hit, float3 normal, float tapStep,
+            float3 size, float4 grid, float particleContact, BubbleCarveList formedBubbles, bool useRawField,
+            out float3 depthNormal, out float confidence)
+        {
+            float inv = rcp(1.0 + max(0.0, normal.y));
+            float3 t1 = float3(1.0 - normal.x * normal.x * inv, -normal.x, -normal.x * normal.z * inv);
+            float3 t2 = float3(-normal.x * normal.z * inv, -normal.z, 1.0 - normal.z * normal.z * inv);
+            float invSpan = rcp(2.0 * max(tapStep, 1e-4));
+            const float InvSqrt2 = 0.70710678118;
+
+            float m00 = 0.0;
+            float m01 = 0.0;
+            float m11 = 0.0;
+            float b0 = 0.0;
+            float b1 = 0.0;
+
+            AccumulateIsoPair(hit, normal, t1, float2(1.0, 0.0), tapStep, invSpan,
+                size, grid, particleContact, formedBubbles, useRawField, m00, m01, m11, b0, b1);
+            AccumulateIsoPair(hit, normal, t2, float2(0.0, 1.0), tapStep, invSpan,
+                size, grid, particleContact, formedBubbles, useRawField, m00, m01, m11, b0, b1);
+            AccumulateIsoPair(hit, normal, (t1 + t2) * InvSqrt2, float2(InvSqrt2, InvSqrt2), tapStep, invSpan,
+                size, grid, particleContact, formedBubbles, useRawField, m00, m01, m11, b0, b1);
+            AccumulateIsoPair(hit, normal, (-t1 + t2) * InvSqrt2, float2(-InvSqrt2, InvSqrt2), tapStep, invSpan,
+                size, grid, particleContact, formedBubbles, useRawField, m00, m01, m11, b0, b1);
+
+            float det = m00 * m11 - m01 * m01;
+            if (det <= 1e-4)
+            {
+                depthNormal = normal;
+                confidence = 0.0;
+                return;
+            }
+            float invDet = rcp(det);
+            float gu = (m11 * b0 - m01 * b1) * invDet;
+            float gv = (-m01 * b0 + m00 * b1) * invDet;
+            float3 candidate = normal - gu * t1 - gv * t2;
+            if (dot(candidate, candidate) <= 1e-8)
+            {
+                depthNormal = normal;
+                confidence = 0.0;
+                return;
+            }
+            depthNormal = normalize(candidate);
+            confidence = smoothstep(0.05, 0.6, det) * smoothstep(0.5, 0.85, dot(depthNormal, normal));
+        }
+
         half4 Raymarch(RayVaryings input, out float eyeDepth, out float deviceDepth, bool allowDebug)
         {
             float4 grid = _WaxGrid[0];
@@ -608,8 +733,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
             float3 view = -direction;
             float3 normal = dot(outward, outward) > 1e-8 ? normalize(outward) : view;
+            float3 worldHit = grid.xyz + hit * grid.w;
             // Keep the original normal for thin-sheet depth and color sampling.
             float3 shadingNormal = normal;
+            float rimStabilizeWeight = 0.0;
             if (exactFormedHit)
             {
                 if (smoothFormedEdge)
@@ -629,47 +756,62 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     float3 blendedShading = lerp(densityNormal, shadingNormal, formedWeight);
                     shadingNormal = dot(blendedShading, blendedShading) > 1e-8 ? normalize(blendedShading) : normal;
                 }
+                else if (_ShoulderNormalSmoothing > 0.0)
+                {
+                    float2 local = FormedLocal(worldHit.xz);
+                    float localRadius = length(local);
+                    float radialMargin = smoothstep(_FormedPlane.w - 1.5, _FormedPlane.w - 0.3, localRadius);
+                    float planeY = _FormedPlane.y + _FormedPlane.z * local.x;
+                    float flatMargin = 1.0 - smoothstep(0.01, 0.05, abs(worldHit.y - planeY));
+                    float sideBand = smoothstep(_ShoulderNormalBand.x,
+                        max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y);
+                    float marginWeight = saturate(_ShoulderNormalSmoothing) * _FormedBlend * radialMargin * flatMargin * sideBand;
+                    [branch]
+                    if (marginWeight > 0.0)
+                    {
+                        float tapStep = min(max(1.0, _ShoulderNormalStep), max(1.0, 0.90 / max(grid.w, 1e-4)));
+                        float3 depthNormal;
+                        float confidence;
+                        ComputeIsoDepthNormal(hit, normal, tapStep, size, grid, particleContact, formedBubbles, true,
+                            depthNormal, confidence);
+                        float blend = marginWeight * confidence;
+                        if (blend > 0.0)
+                        {
+                            float3 blended = lerp(shadingNormal, depthNormal, blend);
+                            shadingNormal = dot(blended, blended) > 1e-8 ? normalize(blended) : shadingNormal;
+                            rimStabilizeWeight = blend;
+                        }
+                    }
+                }
             }
             else if (_ShoulderNormalSmoothing > 0.0)
             {
-                float shoulderBand = smoothstep(_ShoulderNormalBand.x,
-                        max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y)
-                    * (1.0 - smoothstep(_ShoulderNormalBand.z,
-                        max(_ShoulderNormalBand.z + 1e-4, _ShoulderNormalBand.w), normal.y));
+                float sideBand = smoothstep(_ShoulderNormalBand.x,
+                    max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y);
+                float upperBand = 1.0 - smoothstep(_ShoulderNormalBand.z,
+                    max(_ShoulderNormalBand.z + 1e-4, _ShoulderNormalBand.w), normal.y);
+                float formedRimMask = formedActive
+                    ? _FormedBlend * smoothstep(_FormedPlane.w - 1.5, _FormedPlane.w - 0.3, length(FormedLocal(worldHit.xz)))
+                    : 0.0;
+                float shoulderBand = sideBand * max(upperBand, formedRimMask);
                 float shoulderWeight = saturate(_ShoulderNormalSmoothing) * shoulderBand;
                 [branch]
                 if (shoulderWeight > 0.0)
                 {
-                    float3 wideAxis = float3(max(1.0, _ShoulderNormalStep), 0.0, 0.0);
-                    float3 shadingOutward;
-                    [branch]
-                    if (_FormedPlane.w > 0.0)
+                    float tapStep = min(max(1.0, _ShoulderNormalStep), max(1.0, 0.90 / max(grid.w, 1e-4)));
+                    bool useRawField = _FormedPlane.w > 0.0 || particleContact <= 0.0;
+                    float3 depthNormal;
+                    float confidence;
+                    ComputeIsoDepthNormal(hit, normal, tapStep, size, grid, particleContact, formedBubbles, useRawField,
+                        depthNormal, confidence);
+                    if (confidence > 0.0)
                     {
-                        shadingOutward = float3(
-                            ReadField(hit - wideAxis.xyy, size).r - ReadField(hit + wideAxis.xyy, size).r,
-                            ReadField(hit - wideAxis.yxy, size).r - ReadField(hit + wideAxis.yxy, size).r,
-                            ReadField(hit - wideAxis.yyx, size).r - ReadField(hit + wideAxis.yyx, size).r);
-                    }
-                    else
-                    {
-                        shadingOutward = float3(
-                            ReadSurfaceField(hit - wideAxis.xyy, size, grid, particleContact, formedBubbles).r
-                                - ReadSurfaceField(hit + wideAxis.xyy, size, grid, particleContact, formedBubbles).r,
-                            ReadSurfaceField(hit - wideAxis.yxy, size, grid, particleContact, formedBubbles).r
-                                - ReadSurfaceField(hit + wideAxis.yxy, size, grid, particleContact, formedBubbles).r,
-                            ReadSurfaceField(hit - wideAxis.yyx, size, grid, particleContact, formedBubbles).r
-                                - ReadSurfaceField(hit + wideAxis.yyx, size, grid, particleContact, formedBubbles).r);
-                    }
-                    if (dot(shadingOutward, shadingOutward) > 1e-8)
-                    {
-                        float3 wideNormal = normalize(shadingOutward);
-                        float align = smoothstep(0.0, 0.25, dot(wideNormal, normal));
-                        float3 blended = lerp(normal, wideNormal, shoulderWeight * align);
+                        float3 blended = lerp(normal, depthNormal, shoulderWeight * confidence);
                         shadingNormal = dot(blended, blended) > 1e-8 ? normalize(blended) : normal;
+                        rimStabilizeWeight = formedRimMask * sideBand * saturate(_ShoulderNormalSmoothing) * confidence;
                     }
                 }
             }
-            float3 worldHit = grid.xyz + hit * grid.w;
             float sheetDepth = 0.0;
             float sheetAlpha = 0.0;
             float3 sheetNormal = shadingNormal;
@@ -734,7 +876,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             const float3 fill = normalize(float3(0.44, 0.82, 0.36));
             float diffuse = saturate(dot(lightingNormal, light));
             float3 reflected = reflect(-view, lightingNormal);
-            float streak = pow(saturate(dot(reflected, light)), 12.0);
+            float streakExponent = lerp(12.0, 8.0, rimStabilizeWeight);
+            float streak = pow(saturate(dot(reflected, light)), streakExponent) * lerp(1.0, 0.85, rimStabilizeWeight);
             float softReflection = pow(saturate(dot(reflected, fill)), 5.0);
             [branch]
             if (_MatteRim.x > 0.0 && (organicSheet ? sheetAlpha < 0.99 : sheetDepth <= 0.0) && normal.y > 0.0)
