@@ -90,6 +90,7 @@ POURED_RETENTION = number(SHADER, "PouredHorizontalRetention")
 FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
 FRESH_RETENTION = number(FLUID, "DefaultFreshFloorRetention")
 WETTING_SPREAD = number(FLUID, "DefaultWettingSpread")
+PRE_PRESS_WETTING_SPREAD = number(FLUID, "PrePressWettingSpread")
 RIM_TARGET = number(FLUID, "PourRimTargetX")
 TILT = radians(75)
 ROTATION = np.array([[cos(TILT), sin(TILT), 0], [-sin(TILT), cos(TILT), 0], [0, 0, 1]])
@@ -243,12 +244,13 @@ def conduct(temperatures, links, conduction):
 
 
 class PourProbe:
-    def __init__(self, wax, tray_rate, timed=True, conduction=0.):
+    def __init__(self, wax, tray_rate, timed=True, conduction=0., wetting_spread=None):
         self.wax = wax
         self.tray_rate = tray_rate
         self.base = BASE_INITIAL
         self.timed = timed
         self.conduction = conduction
+        self.wetting_spread = WETTING_SPREAD if wetting_spread is None else wetting_spread
         self.positions = np.empty((0, 3))
         self.velocities = np.empty((0, 3))
         self.temperatures = np.empty(0)
@@ -342,7 +344,7 @@ class PourProbe:
             cohesion = strength * SPACING**2 * np.clip((distance / SPACING - 0.95) / 0.45, 0, 1)
             pressure = lambdas[:, None] + lambdas + repulsion + cohesion
             correction = (pressure[:, :, None] * gradient).sum(axis=1)
-            correction[:, ::2] += WETTING_SPREAD * ((wetting * weight)[:, :, None] * offset[:, :, ::2]).sum(axis=1)
+            correction[:, ::2] += self.wetting_spread * ((wetting * weight)[:, :, None] * offset[:, :, ::2]).sum(axis=1)
             correction *= np.minimum(1, 0.4 * SPACING / np.maximum(np.linalg.norm(correction, axis=1), 0.0001))[:, None]
             correction[self.contained] *= 1 - 0.75 * SPOON_DAMPING
             candidate = predicted[liquid] + correction[liquid]
@@ -1083,6 +1085,60 @@ def check_spoon_wall_adhesion(wax, hot):
     return passed
 
 
+def check_wetting_phase_split(waxes, hot):
+    # 項目167: 濡れ広がりの段階分割（注ぎ完了後から押印窓まで 0.18、押印窓以降 0.06）の定数配線と
+    # Runny 自由落下スパン gate (< 18 mm) の確認。
+    wired = (WETTING_SPREAD == 0.06
+             and PRE_PRESS_WETTING_SPREAD == 0.18
+             and "PrePressWettingSpread" in FLUID
+             and "pressWindowOpened" in FLUID
+             and "ResetWettingPhaseState" in FLUID)
+    runny = waxes["Runny"]
+
+    def run_split(tray, mode):
+        initial_spread = PRE_PRESS_WETTING_SPREAD if mode == "from_pour" else WETTING_SPREAD
+        probe = PourProbe(runny, tray, timed=True, conduction=0., wetting_spread=initial_spread)
+        probe.emit(0., hot)
+        boost_start = 0.0 if mode == "from_pour" else None
+        press_return = None
+        for step in range(1, round(80 / STEP) + 1):
+            if mode in ("post_pour", "post_pour_then_press") and press_return is None:
+                if boost_start is None and not probe.contained.any() and np.all(probe.remaining <= 0):
+                    boost_start = (step - 1) * STEP
+                    probe.wetting_spread = PRE_PRESS_WETTING_SPREAD
+                elif mode == "post_pour_then_press" and boost_start is not None:
+                    if (step - 1) * STEP - boost_start >= 1.0:
+                        press_return = (step - 1) * STEP
+                        probe.wetting_spread = WETTING_SPREAD
+            probe.step()
+            if probe.solid.all():
+                span = np.ptp(probe.positions[:, ::2], axis=0)
+                return span, boost_start, press_return, probe.wetting_spread
+        raise ValueError(f"Wetting phase split drop ({mode}) did not freeze within 80 s")
+
+    passed = wired
+    for substrate, tray in (("marble", MARBLE), ("silicone", SILICONE)):
+        span_pour, start_pour, _, final_pour = run_split(tray, "from_pour")
+        rejected_ok = bool(np.any(span_pour >= 18.))
+        passed &= rejected_ok
+        print(f"167 wetting phase split {substrate} from_pour (rejected): {'PASS' if rejected_ok else 'FAIL'} "
+              f"boost={start_pour:.3f}s→∞ finalSpread={final_pour:.2f} spanXZ={span_pour[0]:.3f}/{span_pour[1]:.3f}mm (expect >=18mm)")
+
+        span_post, start_post, _, final_post = run_split(tray, "post_pour")
+        post_ok = bool(np.all(span_post < 18.) and final_post == PRE_PRESS_WETTING_SPREAD)
+        passed &= post_ok
+        print(f"167 wetting phase split {substrate} post_pour (adopted): {'PASS' if post_ok else 'FAIL'} "
+              f"boost={start_post:.3f}s→∞ finalSpread={final_post:.2f} spanXZ={span_post[0]:.3f}/{span_post[1]:.3f}mm (<18mm gate)")
+
+        span_press, start_press, ret_press, final_press = run_split(tray, "post_pour_then_press")
+        press_ok = bool(np.all(span_press < 18.) and ret_press is not None and final_press == WETTING_SPREAD)
+        passed &= press_ok
+        print(f"167 wetting phase split {substrate} post_pour_then_press: {'PASS' if press_ok else 'FAIL'} "
+              f"boost={start_press:.3f}s→{ret_press:.3f}s finalSpread={final_press:.2f} spanXZ={span_press[0]:.3f}/{span_press[1]:.3f}mm (<18mm gate)")
+    print(f"167 wetting phase split CPU check: {'PASS' if passed else 'FAIL'} (wired={wired})")
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -1154,7 +1210,8 @@ def main():
           f"all drops landed liquid={all_land_liquid}, all merged={all_merge}, "
           f"longer warm travel={new_travel > old_travel})")
     balance_pass = check_balance(waxes, hot)
-    return 0 if passed and bubble_pass and balance_pass else 1
+    wetting_pass = check_wetting_phase_split(waxes, hot)
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass else 1
 
 
 if __name__ == "__main__":

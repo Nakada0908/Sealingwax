@@ -67,6 +67,8 @@ namespace Sealingwax.Prototype
         private const float DefaultSpoonCorrectionDamping = 0.45f;
         internal const float DefaultFreshFloorRetention = 0.98f;
         internal const float DefaultWettingSpread = 0.06f;
+        // 項目167: 注ぎ完了後（!spoonActive）から押印窓が開く前までの濡れ広がり（既定本採用）。
+        internal const float PrePressWettingSpread = 0.18f;
         // 項目153: B-5b C1。μ_ref を約 0.30 へ戻す（80℃ Runny の μ80=0.18 × 5/3 = 0.30）。
         internal static readonly float DefaultViscosityCorrectionReference =
             WaxThermalModel.ViscosityAt(WaxThermalModel.ReferenceTemperature, WaxKind.Runny) * (5f / 3f);
@@ -171,6 +173,7 @@ namespace Sealingwax.Prototype
             internal static readonly int StampHeightfield = Shader.PropertyToID("_StampHeightfield");
             internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
             internal static readonly int ViscosityCorrectionFloor = Shader.PropertyToID("_ViscosityCorrectionFloor");
+            internal static readonly int WettingSpread = Shader.PropertyToID("_WettingSpread");
             internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
             internal static readonly int TrappedAirStrength = Shader.PropertyToID("_TrappedAirStrength");
             internal static readonly int TrappedAirSections = Shader.PropertyToID("_TrappedAirSections");
@@ -427,6 +430,9 @@ namespace Sealingwax.Prototype
         internal float SpoonCorrectionDamping { get; private set; } = DefaultSpoonCorrectionDamping;
         internal float FreshFloorRetention { get; private set; } = DefaultFreshFloorRetention;
         internal float WettingSpread { get; private set; } = DefaultWettingSpread;
+        private float lastShaderWettingSpread = float.NaN;
+        private bool pressWindowOpened;
+        internal float LastStepWettingSpread { get; private set; } = DefaultWettingSpread;
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         private float lastShaderViscosityCorrectionFloor = float.NaN;
@@ -607,12 +613,26 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.ViscosityCorrectionFloor, effectiveFloor);
         }
 
+        private void ApplyEffectiveWettingSpread(float effectiveSpread)
+        {
+            if (solver == null || lastShaderWettingSpread == effectiveSpread) return;
+            lastShaderWettingSpread = effectiveSpread;
+            solver.SetFloat(ShaderId.WettingSpread, effectiveSpread);
+        }
+
         private void ResetPressWindowBoostState()
         {
             PressWindowBoostActive = false;
             LastStepIterations = Iterations;
             LastStepViscosityCorrectionFloor = ViscosityCorrectionFloor;
             ApplyEffectiveViscosityCorrectionFloor(ViscosityCorrectionFloor);
+        }
+
+        private void ResetWettingPhaseState()
+        {
+            pressWindowOpened = false;
+            LastStepWettingSpread = WettingSpread;
+            ApplyEffectiveWettingSpread(WettingSpread);
         }
 
         internal void SetPressWindowBoostEnabled(bool enabled)
@@ -630,9 +650,11 @@ namespace Sealingwax.Prototype
 
         private bool IsPressWindowActive(
             bool active, bool releasing, bool hadPreviousStamp,
-            float stampHeight, float previousHeight, float slope)
+            float stampHeight, float previousHeight, float slope,
+            bool requireBoostEnabled = true)
         {
-            if (!PressWindowBoostEnabled || !active || releasing || MountedPartCount != 0 || LastStepUsedFixedPoolSurface)
+            if ((requireBoostEnabled && !PressWindowBoostEnabled)
+                || !active || releasing || MountedPartCount != 0 || LastStepUsedFixedPoolSurface)
                 return false;
             if (!hadPreviousStamp || !(stampHeight < previousHeight))
                 return false;
@@ -643,7 +665,9 @@ namespace Sealingwax.Prototype
         internal void SetWettingSpread(float spread)
         {
             WettingSpread = Mathf.Max(0f, spread);
-            solver.SetFloat("_WettingSpread", WettingSpread);
+            if (spoonActive || MountedPartCount != 0 || pressWindowOpened)
+                LastStepWettingSpread = WettingSpread;
+            ApplyEffectiveWettingSpread(WettingSpread);
         }
 
         internal void SetFluorineSpoon(bool fluorine)
@@ -909,8 +933,11 @@ namespace Sealingwax.Prototype
             // The first active step establishes contact at its initial offset.
             float stickShift = previousStampActive ? stampOffset - previousStampOffset : 0f;
             bool nearSolidWait = active && previousStampActive && !releasing && !(stampHeight < previousStampHeight);
-            bool pressWindowActive = IsPressWindowActive(
-                active, releasing, previousStampActive, stampHeight, previousStampHeight, slope);
+            bool inPressWindow = IsPressWindowActive(
+                active, releasing, previousStampActive, stampHeight, previousStampHeight, slope,
+                requireBoostEnabled: false);
+            bool pressWindowActive = PressWindowBoostEnabled && inPressWindow;
+            if (inPressWindow) pressWindowOpened = true;
             previousStampHeight = stampHeight;
             previousStampSlope = slope;
             previousStampOffset = stampOffset;
@@ -920,6 +947,7 @@ namespace Sealingwax.Prototype
             if (Count == 0)
             {
                 ResetPressWindowBoostState();
+                ResetWettingPhaseState();
 #if UNITY_EDITOR
                 if (profilePasses) LastStepPassTiming = default;
 #endif
@@ -951,10 +979,16 @@ namespace Sealingwax.Prototype
             float effectiveViscosityFloor = pressWindowActive
                 ? Mathf.Max(ViscosityCorrectionFloor, PressWindowViscosityCorrectionFloor)
                 : ViscosityCorrectionFloor;
+            bool prePressWettingActive = !spoonActive && MountedPartCount == 0 && !pressWindowOpened;
+            float effectiveWettingSpread = prePressWettingActive
+                ? Mathf.Max(WettingSpread, PrePressWettingSpread)
+                : WettingSpread;
             PressWindowBoostActive = pressWindowActive;
             LastStepIterations = stepIterations;
             LastStepViscosityCorrectionFloor = effectiveViscosityFloor;
+            LastStepWettingSpread = effectiveWettingSpread;
             ApplyEffectiveViscosityCorrectionFloor(effectiveViscosityFloor);
+            ApplyEffectiveWettingSpread(effectiveWettingSpread);
 
             try
             {
@@ -975,6 +1009,8 @@ namespace Sealingwax.Prototype
             {
                 if (pressWindowActive)
                     ApplyEffectiveViscosityCorrectionFloor(ViscosityCorrectionFloor);
+                if (prePressWettingActive)
+                    ApplyEffectiveWettingSpread(WettingSpread);
             }
 #if UNITY_EDITOR
             if (profilePasses)
