@@ -123,11 +123,11 @@ namespace Sealingwax.Prototype
         private readonly WaxSpoonFilmStock spoonFilmStock = new();
         private readonly WaxKindStock waxKindStock = new();
         private WaxSpoonFilm spoonFilm;
-        private bool spoonFilmCreatedForBatch;
+        private enum SpoonResidueDestination { None, Sheet, MixedStock, Discarded }
+        private SpoonResidueDestination lastSpoonResidueDestination;
         private int? lastSpoonFilmResidueCount;
         private WaxSheetSize? lastSpoonFilmSize;
-        private bool lastSpoonFilmAddedToStock;
-        private bool lastSpoonFilmStockFull;
+        private int lastSpoonNormalPouredCount;
         private bool inventoryOpen;
         private WaxSpoonFilm selectedInventoryFilm;
         private int? selectedInventoryThinSheetPalette;

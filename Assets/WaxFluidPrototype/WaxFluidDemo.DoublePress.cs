@@ -51,6 +51,7 @@ namespace Sealingwax.Prototype
 
         private void MountCutPart()
         {
+            if (SheetReturnBlocked) return;
             float center = cutImprintOffset ?? stampOffset;
             // 仮: 押し切った型の姿勢を再使用する。押し跡の記録がなければ水平なヘッドに合わせる。
             float tilt = cutImprintHeight.HasValue ? cutImprintTilt : 0f;
@@ -70,8 +71,7 @@ namespace Sealingwax.Prototype
             if (!fluid.TryMountPart(cutResult, RaisedStampHeight, target)) return;
 
             densityRenderer.ClearSurfaceCoatings();
-            densityRenderer.ThinSheet = null;
-            densityRenderer.SpoonFilmSheet = null;
+            ClearUnderlay();
             ClearPoolFilm();
             secondPressHeight = target;
             InvalidateSurfaceDetails();

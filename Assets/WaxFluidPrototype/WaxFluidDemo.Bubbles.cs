@@ -129,7 +129,7 @@ namespace Sealingwax.Prototype
             DrawLabel("泡は蝋と一緒に移動し、液体中で浮上します。表面で抜けるか、固化して同じ位置に残ります。温め直すと再び動きます。", wrappedStyle);
             DrawLabel(bubbleHistoryText.Get((fluid.BornBubbleCount, fluid.BubbleSeed), static v =>
                 $"発生記録 {v.born}／{WaxFluidSimulation.BubbleCapacity}件、乱数 {v.seed}。上限後は新規発生を停止、抜けた泡の番号もリセットまで保持。"), wrappedStyle);
-            if (DrawButton("乱数を替えて最初から（溶かす試験）"))
+            if (DrawButton("乱数を替えて最初から（溶かす試験）") && !SheetReturnBlocked)
             {
                 fluid.SetBubbleSeed(unchecked(fluid.BubbleSeed + 1));
                 meltingMode = true;

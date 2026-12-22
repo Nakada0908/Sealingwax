@@ -562,8 +562,8 @@ namespace Sealingwax.Prototype
             else
             {
                 GUILayout.Label("シート在庫が空です", inventoryDetailTitleStyle);
-                DrawLabel($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
-                DrawLabel($"暫定サイズ帯：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
+                DrawLabel($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
+                DrawLabel($"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
             }
 
             GUILayout.EndArea();
@@ -680,9 +680,14 @@ namespace Sealingwax.Prototype
             {
                 DrawLabel("現在この種類の蝋を選択しています。");
             }
-            else if (GUILayout.Button("この種類の蝋を使う", GUILayout.Width(180f), GUILayout.Height(26f)))
+            else
             {
-                SelectWaxKind(kind);
+                bool previousEnabled = GUI.enabled;
+                GUI.enabled = previousEnabled && CanSelectWaxKind;
+                if (GUILayout.Button("この種類の蝋を使う", GUILayout.Width(180f), GUILayout.Height(26f)))
+                    SelectWaxKind(kind);
+                GUI.enabled = previousEnabled;
+                if (!CanSelectWaxKind) DrawLabel("仕込み中は種類を変更できません。");
             }
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();

@@ -150,6 +150,7 @@ namespace Sealingwax.Prototype
             new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
             new CheckStep("184", "184 空中静止粒子", WaxFloatingParticlesChecks.RunCore),
             new CheckStep("189", "189 ステーション移動", WaxSpoonStationChecks.RunCore),
+            new CheckStep("191a", "191a 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
         };
 
         private static IEnumerator<object> activeRun;

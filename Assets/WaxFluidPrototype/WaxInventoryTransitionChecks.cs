@@ -1,0 +1,364 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    public sealed partial class WaxFluidDemo
+    {
+        [MenuItem("シーリングワックス/検証/191a 在庫と状態遷移")]
+        public static void CheckInventoryTransitions()
+        {
+            foreach (object _ in RunInventoryTransitionChecks(line => Debug.Log(line))) { }
+        }
+
+        internal static IEnumerable<object> RunInventoryTransitionChecks(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, "191a: Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(
+                "Assets/WaxFluidPrototype/WaxFluid.compute");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(shader != null && lit != null, "191a: 検証用シェーダーが見つかりません。");
+
+            var checks = new (string name, Action<WaxFluidDemo> check)[]
+            {
+                ("剥取りの失敗と再試行・残量の二重消費防止", demo => demo.CheckResidueTransactions()),
+                ("手動確定と切替・こぼれのみ・残量下限・在庫満杯", demo => demo.CheckPourCompletion()),
+                ("旧ペラペラ製造の所持0・上限・混合満杯", demo => demo.CheckThinSheetManufacturing()),
+                ("仕込み中の蝋種選択", demo => demo.CheckWaxKindSelection()),
+                ("池膜の返却・Reset・押印消費", demo => demo.CheckPoolFilmReturns()),
+                ("未接地の配置禁止と接地後の配置", demo => demo.CheckGroundedPlacement()),
+                ("下地の返却・満杯・加熱消費", demo => demo.CheckUnderlayReturns()),
+            };
+
+            int completed = 0;
+            foreach (var (name, check) in checks)
+            {
+                if (reportProgress?.Invoke(name, completed / (float)(checks.Length + 1)) == true)
+                    yield break;
+                var host = new GameObject("191a " + name) { hideFlags = HideFlags.HideAndDontSave };
+                host.SetActive(false);
+                var demo = host.AddComponent<WaxFluidDemo>();
+                try
+                {
+                    using var simulation = new WaxFluidSimulation();
+                    simulation.Initialize(shader);
+                    demo.fluid = simulation;
+                    demo.beadMelting = new WaxBeadMelting(simulation.PortionsPerBead);
+                    demo.thinSheetStock = new WaxThinSheetStock(simulation.PortionsPerBead);
+                    demo.demoCamera = host.AddComponent<Camera>();
+                    demo.stamp = new GameObject("stamp");
+                    demo.stamp.transform.SetParent(host.transform, false);
+                    using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);
+                    using var density = new WaxDensityFieldRenderer(demo.demoCamera, simulation);
+                    using var stage = new WaxMeltingStage(host.transform, lit, simulation);
+                    Require(density.Error == null, density.Error);
+                    demo.surfaceRenderer = surface;
+                    demo.densityRenderer = density;
+                    demo.meltingStage = stage;
+                    check(demo);
+                    onJudgmentLine?.Invoke("PASS " + name);
+                }
+                finally
+                {
+                    // The using declarations own the test resources.
+                    demo.fluid = null;
+                    demo.surfaceRenderer = null;
+                    demo.densityRenderer = null;
+                    demo.meltingStage = null;
+                    UnityEngine.Object.DestroyImmediate(host);
+                }
+                completed++;
+                yield return null;
+            }
+            if (reportProgress?.Invoke("Standard/Fine 残量サイズ", completed / (float)(checks.Length + 1)) == true)
+                yield break;
+            WaxSpoonFilmChecks.Run();
+            onJudgmentLine?.Invoke("PASS Standard/Fine 同質量の残量サイズと在庫境界");
+        }
+
+        private void PrepareInventoryCheckPour(int residue, int normal, int spilled = 0,
+            bool solid = true, bool grounded = true)
+        {
+            meltingMode = true;
+            ResetTrial();
+            selectedBeads.Clear();
+            Array.Clear(selectedBeadCounts, 0, selectedBeadCounts.Length);
+            AddSelectedBead(WaxParticleColor.RedIndex);
+            Require(PrepareBeadBatch(), "検証用の仕込みができません。");
+            Require(residue + normal + spilled == beadMelting.BatchParticleCount,
+                "検証用粒子数が投入量と一致しません。");
+            beadMelting.Heating = true;
+            for (int i = 0; i < 60 && beadMelting.SolidGrams > 0m; i++)
+                beadMelting.Step(1f, fluid.Kind, (_, _, _) => true);
+            beadMelting.Heating = false;
+            Require(beadMelting.SolidGrams == 0m, "検証用ビーズが融解しません。");
+
+            var particles = new Vector4[residue + normal + spilled];
+            Array.Fill(particles, new Vector4(0f, WaxFluidSimulation.SpoonBaseHeight + 1f, 0f, 0f), 0, residue);
+            Array.Fill(particles, new Vector4(2f, grounded ? fluid.CollisionRadius : 10f, 0f, 1f),
+                residue, normal + spilled);
+            Require(fluid.TryAppendParticles(particles, particles.Length, temperature:
+                solid ? WaxThermalModel.AmbientTemperature : WaxThermalModel.InitialWaxTemperature),
+                "検証用の残量と流出蝋を準備できません。");
+            fluid.SetInventoryCheckPourCounts(normal, spilled);
+        }
+
+        private void CheckResidueTransactions()
+        {
+            PrepareInventoryCheckPour(400, 599, 1, solid: false);
+            int count = fluid.Count;
+            CollectSpoonPeel();
+            Require(spoonFilmStock.Count == 0 && thinSheetStock.MixedGrams == 0m
+                && lastSpoonResidueDestination == SpoonResidueDestination.None
+                && meltingMode && beadMelting.HasBatch && fluid.Count == count && !fluid.HasPouredInitialState,
+                "未固化の剥取り失敗で在庫または注ぎ確定状態が変化しました。");
+
+            fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
+            WaxColorTotals fullColor = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits,
+                WaxBeadMelting.DefaultBatchParticles);
+            for (int i = 0; i < 10; i++) thinSheetStock.MeltUnsoldSeal(fullColor, true);
+            CollectSpoonPeel();
+            Require(spoonFilmStock.Count == 0 && thinSheetStock.MixedGrams == WaxThinSheetStock.MixedCapacityGrams
+                && lastSpoonResidueDestination == SpoonResidueDestination.None
+                && meltingMode && beadMelting.HasBatch && fluid.Count == count && !fluid.HasPouredInitialState,
+                "混合満杯で剥取り失敗した際に在庫または注ぎ確定状態が変化しました。");
+
+            // Free space through the stock's real consumption method, then retry the same residue.
+            var mixed = new WaxBeadMelting();
+            Require(thinSheetStock.TryPrepareMixedBatch(mixed), "混合在庫を空けられません。");
+            decimal before = thinSheetStock.MixedGrams;
+            CollectSpoonPeel();
+            Require(!meltingMode && !beadMelting.HasBatch && fluid.Count == 600
+                && lastSpoonResidueDestination == SpoonResidueDestination.MixedStock
+                && spoonFilmStock.Count == 0 && thinSheetStock.MixedGrams - before == 0.12m,
+                "剥取り成功で混合在庫だけを増やし、注ぎを終了できません。");
+            CompleteSpoonFilm();
+            CollectSpoonPeel();
+            Require(spoonFilmStock.Count == 0 && thinSheetStock.MixedGrams - before == 0.12m,
+                "消費済みの残量から再生成または再回収しました。");
+            PrepareInventoryCheckPour(1000, 0);
+            before = thinSheetStock.MixedGrams;
+            CollectSpoonPeel();
+            Require(meltingMode && !beadMelting.HasBatch && fluid.Count == 0
+                && lastSpoonResidueDestination == SpoonResidueDestination.MixedStock
+                && thinSheetStock.MixedGrams - before == 0.3m && spoonFilmStock.Count == 0,
+                "一滴も注いでいない固化蝋を回収して空のスプーンに戻れません。");
+        }
+
+        private void CheckPourCompletion()
+        {
+            PrepareInventoryCheckPour(400, 1, 599);
+            CompleteSpoonFilm();
+            Require(!meltingMode && !beadMelting.HasBatch && fluid.Count == 600
+                && spoonFilmStock.Count == 1 && lastSpoonResidueDestination == SpoonResidueDestination.Sheet,
+                "手動の注ぎ完了がシート生成と押印への引継ぎを同時に確定しません。");
+            CompleteSpoonFilm();
+            CollectSpoonPeel();
+            SelectTrialMode(false);
+            Require(spoonFilmStock.Count == 1 && thinSheetStock.MixedGrams == 0m
+                && spoonFilmStock.Sheets[0].ResidueParticleCount == 400,
+                "シート化した残量を再生成・混合回収したか、こぼれを残量に含めました。");
+
+            PrepareInventoryCheckPour(400, 0, 600);
+            SelectTrialMode(false);
+            Require(!meltingMode && spoonFilmStock.Count == 1
+                && lastSpoonResidueDestination == SpoonResidueDestination.Discarded,
+                "こぼれのみでシートを作成しました。");
+            PrepareInventoryCheckPour(39, 961);
+            CompleteSpoonFilm();
+            Require(!meltingMode && spoonFilmStock.Count == 1
+                && lastSpoonResidueDestination == SpoonResidueDestination.Discarded,
+                "残量下限未満で在庫が増えたか、注ぎが終了しません。");
+
+            FillInventoryCheckFilmStock();
+            PrepareInventoryCheckPour(400, 600);
+            CompleteSpoonFilm();
+            Require(!meltingMode && !beadMelting.HasBatch && fluid.Count == 600
+                && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity
+                && lastSpoonResidueDestination == SpoonResidueDestination.Discarded,
+                "在庫満杯での手動の注ぎ確定が不正です。");
+            Require(spoonFilmStock.TryTake(out _), "新しい生成用の空き枠を作れません。");
+            PrepareInventoryCheckPour(400, 600);
+            SelectTrialMode(false);
+            Require(!meltingMode && !beadMelting.HasBatch && fluid.Count == 600
+                && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity
+                && lastSpoonResidueDestination == SpoonResidueDestination.Sheet,
+                "押印モード切替で同じ注ぎ確定・シート生成ができません。");
+        }
+
+        private void CheckThinSheetManufacturing()
+        {
+            WaxKind kind = fluid.Kind;
+            waxKindStock.Consume(kind, waxKindStock.CountOf(kind));
+            thinSheetBeads = 1;
+            Require(!TryMakeThinSheet() && thinSheetStock.Count == 0 && thinSheetStock.MixedGrams == 0m,
+                "所持0で旧ペラペラの残量が増えました。");
+            thinSheetBeads = WaxThinSheetStock.MaxBeads;
+            waxKindStock.Add(kind, thinSheetBeads - 1);
+            Require(!TryMakeThinSheet() && thinSheetStock.Count == 0 && thinSheetStock.MixedGrams == 0m
+                && waxKindStock.CountOf(kind) == thinSheetBeads - 1, "所持が1粒不足しても製造できました。");
+            waxKindStock.Add(kind, 2);
+            Require(TryMakeThinSheet() && thinSheetStock.Count == WaxThinSheetStock.Capacity
+                && thinSheetStock.MixedGrams == 0.3m && waxKindStock.CountOf(kind) == 1,
+                "旧ペラペラの上限製造で投入分が消費されません。");
+            thinSheetBeads = 2;
+            waxKindStock.Add(kind, 1);
+            Require(!TryMakeThinSheet() && waxKindStock.CountOf(kind) == 2 && thinSheetStock.MixedGrams == 0.3m,
+                "シート満杯で生成または所持蝋消費が起きました。");
+            thinSheetStock = new WaxThinSheetStock();
+            for (int i = 0; i < 10; i++)
+                thinSheetStock.MeltUnsoldSeal(WaxParticleColor.BatchColorUnits, true);
+            thinSheetBeads = 1;
+            Require(!TryMakeThinSheet() && waxKindStock.CountOf(kind) == 2
+                && thinSheetStock.Count == 0 && thinSheetStock.MixedGrams == 15m,
+                "混合満杯で投入分を失いました。");
+        }
+
+        private void CheckWaxKindSelection()
+        {
+            SelectWaxKind(WaxKind.Runny);
+            Require(fluid.Kind == WaxKind.Runny && CanSelectWaxKind, "仕込み前の種類選択ができません。");
+            meltingMode = true;
+            Require(beadMelting.AddBatch(), "検証用ビーズを仕込めません。");
+            float melt = fluid.MeltingTemperature;
+            Require(!CanSelectWaxKind, "仕込み中に共通の種類選択 gate が開いています。");
+            SelectWaxKind(WaxKind.Tenacious);
+            Require(fluid.Kind == WaxKind.Runny && fluid.MeltingTemperature == melt,
+                "仕込み中のユーザー選択で物性が変更されました。");
+            beadMelting.Reset();
+            SelectWaxKind(WaxKind.Tenacious);
+            Require(fluid.Kind == WaxKind.Tenacious, "仕込み終了後に種類選択が復帰しません。");
+        }
+
+        private void FillInventoryCheckFilmStock()
+        {
+            while (spoonFilmStock.Count < WaxSpoonFilmStock.Capacity)
+                Require(spoonFilmStock.TryAdd(WaxSpoonFilm.CreateForDebug(WaxParticleColor.RedIndex,
+                    spoonFilmStock.Count, DateTime.UtcNow)), "検証用の満杯在庫を作れません。");
+        }
+
+        private void CheckPoolFilmReturns()
+        {
+            PrepareInventoryCheckPour(400, 600);
+            CompleteSpoonFilm();
+            WaxSpoonFilm film = spoonFilmStock.Sheets[0];
+            PlacePoolFilm();
+            Require(densityRenderer.PoolFilmSheet?.Film == film && spoonFilmStock.Count == 0,
+                "池膜の配置で1枚を消費できません。");
+            FillInventoryCheckFilmStock();
+            ReturnPoolFilm();
+            Require(densityRenderer.PoolFilmSheet?.Film == film && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity,
+                "満杯で膜を戻すと配置が消えました。");
+            ResetTrial(); // R と両方のリセットボタンが呼ぶ共通処理
+            Require(densityRenderer.PoolFilmSheet?.Film == film && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity
+                && SheetPlacementStatusText.Contains("満杯"), "満杯で R/Reset すると配置が消えたか、状態が表示されません。");
+            SelectTrialMode(true);
+            Require(!meltingMode && densityRenderer.PoolFilmSheet?.Film == film,
+                "満杯でモードを変えると配置が消えました。");
+            Require(spoonFilmStock.TryTake(out _), "返却用の空き枠を作れません。");
+            ResetTrial();
+            Require(densityRenderer.PoolFilmSheet == null && spoonFilmStock.Contains(film)
+                && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity, "未消費の Reset で返却できません。");
+            selectedInventoryFilm = film;
+            PlacePoolFilm();
+            ReturnPoolFilm();
+            Require(densityRenderer.PoolFilmSheet == null && spoonFilmStock.Contains(film),
+                "空き枠への膜のキャンセル返却に失敗しました。");
+            selectedInventoryFilm = film;
+            PlacePoolFilm();
+            TogglePress();
+            Require(densityRenderer.PoolFilmSheet?.Consumed == true, "押印開始で池膜が消費されません。");
+            FillInventoryCheckFilmStock();
+            ResetTrial();
+            Require(densityRenderer.PoolFilmSheet == null && !spoonFilmStock.Contains(film)
+                && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity, "消費済み池膜を Reset で返却しました。");
+        }
+
+        private void CheckGroundedPlacement()
+        {
+            PrepareInventoryCheckPour(999, 1, grounded: false);
+            CompleteSpoonFilm();
+            Require(fluid.HasPouredInitialState && spoonFilmStock.Count == 1,
+                "空中滴のみの検証状態を作れません。");
+            Require(thinSheetStock.TryMake(thinSheetColorIndex, 2), "旧ペラペラの検証在庫を作れません。");
+            Require(!CanPlacePoolFilm && !CanPlaceSpoonFilmSheet && !CanPlaceThinSheet, "未接地の配置 gate が開いています。");
+            PlacePoolFilm();
+            PlaceSpoonFilmSheet();
+            PlaceThinSheet();
+            Require(!densityRenderer.HasPlacedSheet && spoonFilmStock.Count == 1 && thinSheetStock.Count == 1,
+                "未接地の配置操作で在庫が消費されました。");
+            for (int i = 0; i < 600 && !CanPlacePoolFilm; i++)
+                fluid.Step(false, RaisedStampHeight, 0f);
+            Require(CanPlacePoolFilm && CanPlaceSpoonFilmSheet && CanPlaceThinSheet, "接地後も配置 gate が開きません。");
+            PlacePoolFilm();
+            Require(densityRenderer.HasPoolFilm && spoonFilmStock.Count == 0, "接地後に配置できません。");
+        }
+
+        private void CheckUnderlayReturns()
+        {
+            PrepareInventoryCheckPour(400, 600);
+            CompleteSpoonFilm();
+            WaxSpoonFilm film = spoonFilmStock.Sheets[0];
+            PlaceSpoonFilmSheet();
+            FillInventoryCheckFilmStock();
+            ReturnUnderlay();
+            Require(densityRenderer.SpoonFilmSheet?.Film == film && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity,
+                "満杯で下地を戻すと配置が消えました。");
+            ResetTrial();
+            Require(densityRenderer.SpoonFilmSheet?.Film == film && spoonFilmStock.Count == WaxSpoonFilmStock.Capacity,
+                "満杯で未加熱の下地シートが消えました。");
+            Require(spoonFilmStock.TryTake(out _), "下地返却用の空き枠を作れません。");
+            ResetTrial();
+            Require(!densityRenderer.HasUnderlaySheet && spoonFilmStock.Contains(film),
+                "未加熱の下地を Reset で返却できません。");
+            selectedInventoryFilm = film;
+            PlaceSpoonFilmSheet();
+            ReturnUnderlay();
+            Require(!densityRenderer.HasUnderlaySheet && spoonFilmStock.Contains(film),
+                "未加熱の下地をキャンセル返却できません。");
+            selectedInventoryFilm = film;
+            PlaceSpoonFilmSheet();
+            Require(densityRenderer.SpoonFilmSheet.TryStartHeating(fluid), "下地を加熱できません。");
+            ResetTrial();
+            Require(!densityRenderer.HasUnderlaySheet && !spoonFilmStock.Contains(film),
+                "加熱開始済みの下地が返却されました。");
+
+            Require(thinSheetStock.TryMake(WaxParticleColor.GoldIndex, WaxThinSheetStock.MaxBeads),
+                "旧ペラペラの検証在庫を作れません。");
+            thinSheetColorIndex = WaxParticleColor.GoldIndex;
+            PlaceThinSheet();
+            Require(thinSheetStock.TryMake(WaxParticleColor.RedIndex, 2), "旧ペラペラ在庫を満杯にできません。");
+            ResetTrial();
+            Require(densityRenderer.ThinSheet != null && thinSheetStock.Count == WaxThinSheetStock.Capacity,
+                "満杯で旧ペラペラ下地が消えました。");
+            Require(thinSheetStock.TryTake(WaxParticleColor.RedIndex), "旧ペラペラの空き枠を作れません。");
+            ResetTrial();
+            Require(!densityRenderer.HasUnderlaySheet && thinSheetStock.Count == WaxThinSheetStock.Capacity
+                && thinSheetStock.CountOf(WaxParticleColor.GoldIndex) == WaxThinSheetStock.Capacity,
+                "未加熱の旧ペラペラが元の色の在庫に戻りません。");
+            PlaceThinSheet();
+            InstantEmbossHeatForDebug();
+            TogglePress();
+            ResetTrial();
+            Require(!densityRenderer.HasUnderlaySheet && thinSheetStock.Count == WaxThinSheetStock.Capacity - 1,
+                "押印消費済みの旧ペラペラを返却しました。");
+        }
+    }
+
+    internal sealed partial class WaxFluidSimulation
+    {
+        // The fixture installs both the captured particle positions and the corresponding GPU
+        // transition counts, without needing a physical pour to reach each exact boundary.
+        internal void SetInventoryCheckPourCounts(int normal, int spilled)
+        {
+            pourCount.SetData(new[] { normal + spilled, normal, spilled });
+            ReadPouredCount();
+        }
+    }
+}
+#endif

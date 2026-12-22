@@ -45,7 +45,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<double> embossElapsedText = new();
         private readonly PanelText<double> rimHeaterElapsedText = new();
         private readonly PanelText<(int kind, int size, bool consumed)> sheetPlacementStatusText = new();
-        private readonly PanelText<(int residue, int size, bool added, bool stockFull)> spoonFilmResidueDebugText = new();
+        private readonly PanelText<(int residue, int size, int destination, int normal)> spoonFilmResidueDebugText = new();
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
@@ -393,16 +393,21 @@ namespace Sealingwax.Prototype
                 if (!lastSpoonFilmResidueCount.HasValue) return null;
                 int sizeKey = lastSpoonFilmSize.HasValue ? (int)lastSpoonFilmSize.Value : -1;
                 return spoonFilmResidueDebugText.Get(
-                    (lastSpoonFilmResidueCount.Value, sizeKey, lastSpoonFilmAddedToStock, lastSpoonFilmStockFull),
+                    (lastSpoonFilmResidueCount.Value, sizeKey, (int)lastSpoonResidueDestination, lastSpoonNormalPouredCount),
                     static v =>
                     {
+                        string residue = $"【残量デバッグ】注ぎ完了時残量 {v.residue:N0} 粒子";
+                        if (v.destination == (int)SpoonResidueDestination.MixedStock)
+                            return $"{residue} → 混合ストックへ回収";
+                        if (v.normal <= 0)
+                            return $"{residue} → 通常注ぎなしのため生成なし";
                         if (v.size < 0)
-                            return $"【残量デバッグ】注ぎ完了時残量 {v.residue:N0} 粒子 → 下限({WaxSpoonFilm.MinResidueParticles}・暫定)未満のため生成なし";
+                            return $"{residue} → 下限（Standard換算 {WaxSpoonFilm.MinResidueParticles}粒子・暫定）未満のため生成なし";
                         var resolved = (WaxSheetSize)v.size;
                         string sizeLabel = $"{WaxSheetSizes.Label(resolved)}({WaxSheetSizes.DiameterMm(resolved):F0}mm)";
-                        return v.added
-                            ? $"【残量デバッグ】注ぎ完了時残量 {v.residue:N0} 粒子 → シート生成：{sizeLabel}（在庫へ追加）"
-                            : $"【残量デバッグ】注ぎ完了時残量 {v.residue:N0} 粒子 → {sizeLabel}（在庫上限 {WaxSpoonFilmStock.Capacity}枚のため追加せず）";
+                        return v.destination == (int)SpoonResidueDestination.Sheet
+                            ? $"{residue} → シート生成：{sizeLabel}（在庫へ追加）"
+                            : $"{residue} → {sizeLabel}（在庫上限 {WaxSpoonFilmStock.Capacity}枚のため追加せず）";
                     });
             }
         }
@@ -410,14 +415,14 @@ namespace Sealingwax.Prototype
         private void DrawSpoonPeelControls()
         {
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && !spoonFilmCreatedForBatch && beadMelting.HasBatch && fluid.PouredCount > 0;
+            GUI.enabled = enabled && CanCompleteSpoonFilm;
             if (DrawButton("注ぎ完了（残量からシート生成）")) CompleteSpoonFilm();
             GUI.enabled = enabled;
             if (SpoonFilmResidueDebugText is string residueDebug)
                 DrawLabel(residueDebug, wrappedLabelStyle);
             if (DrawButton($"Tab インベントリを開く（シート {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚）"))
                 ToggleInventory();
-            GUI.enabled = enabled && beadMelting.HasBatch && beadMelting.SolidGrams == 0m && !beadMelting.Heating;
+            GUI.enabled = enabled && CanCollectSpoonPeel;
             if (DrawButton("道具でスプーンの固化蝋を削り取って混合へ")) CollectSpoonPeel();
             GUI.enabled = enabled;
         }
@@ -426,6 +431,8 @@ namespace Sealingwax.Prototype
         {
             get
             {
+                if (SheetReturnBlocked)
+                    return "シート配置：配置中（在庫満杯のため返却できません）";
                 if (densityRenderer?.PoolFilmSheet is WaxPoolFilmPlacement pool)
                 {
                     return sheetPlacementStatusText.Get((3, (int)pool.Size, pool.Consumed), static v =>
@@ -484,8 +491,8 @@ namespace Sealingwax.Prototype
         {
             if (meltingMode) return;
             WaxPoolFilmPlacement placed = densityRenderer.PoolFilmSheet;
-            bool canOfferPlace = HasUnpressedPouredPool && spoonFilmStock.Count > 0;
-            if (placed == null && !canOfferPlace) return;
+            if (placed == null && (spoonFilmStock.Count == 0 || fluid.IsSolidificationTrial
+                || !HasUnpressedPouredPool)) return;
 
             bool enabled = GUI.enabled;
             if (placed == null)
@@ -535,8 +542,8 @@ namespace Sealingwax.Prototype
                 DrawSheetColorControls();
                 thinSheetBeads = Mathf.RoundToInt(DrawTuningSlider(thinSheetBeadsText.Get(thinSheetBeads,
                     static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
-                GUI.enabled = enabled && thinSheetStock.CanMake(thinSheetBeads);
-                if (DrawButton("フッ素加工面でペラペラを作る")) thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads);
+                GUI.enabled = enabled && CanMakeThinSheet;
+                if (DrawButton("フッ素加工面でペラペラを作る")) TryMakeThinSheet();
                 GUI.enabled = enabled;
             }
             GUI.enabled = enabled && CanAddDebugSpoonFilmSheet;
@@ -560,7 +567,9 @@ namespace Sealingwax.Prototype
             }
             GUI.enabled = enabled && CanPlaceSpoonFilmSheet;
             if (DrawButton("注ぎの膜シートを下地に載せる（全面）")) PlaceSpoonFilmSheet();
-            GUI.enabled = enabled && hasUnderlay && !isHeating && !readyToPress;
+            GUI.enabled = enabled && CanReturnUnderlay;
+            if (DrawButton("下地シートを戻す")) ReturnUnderlay();
+            GUI.enabled = enabled && densityRenderer.HasUnderlaySheet && !isHeating && !readyToPress;
             if (DrawButton("エンボスヒーターで照射する")
                 && (sheet?.TryStartHeating(fluid) ?? filmSheet?.TryStartHeating(fluid)) == true)
             {
@@ -667,6 +676,16 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private bool CanMakeThinSheet => thinSheetKitUnlocked && thinSheetStock.CanMake(thinSheetBeads)
+            && waxKindStock.CanConsume(fluid.Kind, thinSheetBeads);
+
+        private bool TryMakeThinSheet()
+        {
+            if (!CanMakeThinSheet || !thinSheetStock.TryMake(thinSheetColorIndex, thinSheetBeads)) return false;
+            waxKindStock.Consume(fluid.Kind, thinSheetBeads);
+            return true;
+        }
+
         private bool PrepareBeadBatch(bool useMixedStock = false)
         {
             if (!useMixedStock && !waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal)) return false;
@@ -690,6 +709,7 @@ namespace Sealingwax.Prototype
                     paletteIndices: paletteIndices, emissionOrigins: emissionOrigins);
             }
             if (!prepared) return false;
+            ClearSpoonResidueRecord();
             if (!useMixedStock)
                 waxKindStock.Consume(fluid.Kind, beadMelting.ActiveBeadCount);
             selectingDropPosition = false;
@@ -736,7 +756,7 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("05-1 温度と粘度（すべて仮設定）");
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && (!meltingMode || !beadMelting.HasBatch);
+            GUI.enabled = enabled && CanSelectWaxKind;
             GUILayout.BeginHorizontal();
             DrawWaxKindButton(WaxKind.Runny);
             DrawWaxKindButton(WaxKind.Tenacious);
@@ -890,7 +910,7 @@ namespace Sealingwax.Prototype
         private void DrawSolidificationControls()
         {
             DrawLabel("05-2 固まり方（仮設定）");
-            if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）"))
+            if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）") && !SheetReturnBlocked)
             {
                 meltingMode = false;
                 fluid.ResetSolidificationTrial();

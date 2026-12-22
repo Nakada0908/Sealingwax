@@ -337,6 +337,41 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        private Vector4[] groundedPoolReadback;
+        private (int version, double clock, Vector2? center)? groundedPoolSample;
+
+        // Use the same floor-contact tolerance as WaxFluid.compute. A captured
+        // airborne drop may land later, so check current positions, not the replay array.
+        internal Vector2? GroundedPouredCenterXZ
+        {
+            get
+            {
+                if (spoonActive || !HasPouredInitialState || Count == 0) return null;
+                if (groundedPoolSample is { } sample && sample.version == stateVersion
+                    && sample.clock == simulationClockSeconds) return sample.center;
+
+                groundedPoolReadback ??= new Vector4[Capacity];
+                Positions.GetData(groundedPoolReadback, 0, 0, Count);
+                float floor = DomainMin.y + CollisionRadius + 0.001f;
+                bool grounded = false;
+                Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
+                Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
+                for (int i = 0; i < Count; i++)
+                {
+                    Vector4 position = groundedPoolReadback[i];
+                    if (position.w < 0.5f) continue;
+                    grounded |= position.y <= floor;
+                    var xz = new Vector2(position.x, position.z);
+                    min = Vector2.Min(min, xz);
+                    max = Vector2.Max(max, xz);
+                }
+                Vector2? center = grounded ? (min + max) * 0.5f : null;
+                // Several UI controls use the same gate in a single simulation step.
+                groundedPoolSample = (stateVersion, simulationClockSeconds, center);
+                return center;
+            }
+        }
+
         internal Vector2 ReadPouredCenterXZ()
         {
             if (Count <= 0) return Vector2.zero;
