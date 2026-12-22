@@ -91,6 +91,9 @@ FRESH_SECONDS = number(SHADER, "FreshPourSeconds")
 FRESH_RETENTION = number(FLUID, "DefaultFreshFloorRetention")
 WETTING_SPREAD = number(FLUID, "DefaultWettingSpread")
 PRE_PRESS_WETTING_SPREAD = number(FLUID, "PrePressWettingSpread")
+STIRRER_MAX_STEP_DISPLACEMENT_SPACING = number(FLUID, "StirrerMaxStepDisplacementSpacing")
+ROD_STIRRER_DRAG = number(FLUID, "StirrerDrag")
+SPATULA_STIRRER_DRAG = number(FLUID, "SpatulaStirrerDrag")
 RIM_TARGET = number(FLUID, "PourRimTargetX")
 TILT = radians(75)
 ROTATION = np.array([[cos(TILT), sin(TILT), 0], [-sin(TILT), cos(TILT), 0], [0, 0, 1]])
@@ -1139,6 +1142,109 @@ def check_wetting_phase_split(waxes, hot):
     return passed
 
 
+def check_stirrer_grip_saturation():
+    # 項目173: 攪拌道具（棒・へら共通）から粒子が1ステップで受け取る変位の飽和と、161系手動計測の早期終了配線。
+    resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+    demo_cs = (ASSETS / "WaxFluidDemo.cs").read_text(encoding="utf-8")
+    perf_cs = (ASSETS / "WaxCentreFlowPerfChecks.cs").read_text(encoding="utf-8")
+
+    max_manual_speed = number(demo_cs, "MaxManualStirSpeedMmPerSecond")
+    early_stop_after = int(number(perf_cs, "RunawayEarlyStopAfterSeconds"))
+    wired = (
+        STIRRER_MAX_STEP_DISPLACEMENT_SPACING == 1.0
+        and '"_StirrerMaxStepDisplacement"' in resources_cs
+        and "StirrerMaxStepDisplacementSpacing * ParticleSpacing" in resources_cs
+        and "float _StirrerMaxStepDisplacement;" in SHADER
+        and "_StirrerMaxStepDisplacement / _Step" in SHADER
+        and max_manual_speed == 240.0
+        and early_stop_after == 5
+        and "StirMode.ManualThrash" in perf_cs
+        and "EarlyStopped" in perf_cs
+    )
+
+    def grip_step_unsat(velocity, stirrer_velocity, drag, influence):
+        blend = float(np.clip(drag * STEP * influence, 0.0, 1.0))
+        return velocity + (stirrer_velocity - velocity) * blend
+
+    def grip_step_sat(velocity, stirrer_velocity, drag, influence, spacing):
+        if influence <= 0.0:
+            return velocity.copy()
+        max_disp = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * spacing
+        max_speed = max_disp / STEP
+        stir_norm = float(np.linalg.norm(stirrer_velocity))
+        if stir_norm > max_speed and stir_norm > 0.0:
+            grip_velocity = stirrer_velocity * (max_speed / stir_norm)
+        else:
+            grip_velocity = stirrer_velocity
+        blend = float(np.clip(drag * STEP * influence, 0.0, 1.0))
+        target = velocity + (grip_velocity - velocity) * blend
+        delta = target - velocity
+        delta_norm = float(np.linalg.norm(delta))
+        if delta_norm > max_speed and delta_norm > 0.0:
+            delta = delta * (max_speed / delta_norm)
+        return velocity + delta
+
+    def vec_x(speed):
+        return np.array([speed, 0.0, 0.0], dtype=float)
+
+    passed = wired
+    visc_damping = float(0.78 ** (0.387 / 0.42))
+    auto_speed = 2.25 * 8.0
+    max_observed = {}
+    for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
+        max_disp = STIRRER_MAX_STEP_DISPLACEMENT_SPACING * spacing
+        max_speed = max_disp / STEP
+        peak_disp = 0.0
+        for shape, drag in (("Rod", ROD_STIRRER_DRAG), ("Spatula", SPATULA_STIRRER_DRAG)):
+            # 静止（0 mm/s）: 非飽和式と一致し減速（非貫通維持）
+            v_init = vec_x(20.0)
+            v_unsat = grip_step_unsat(v_init, vec_x(0.0), drag, 1.0)
+            v_sat = grip_step_sat(v_init, vec_x(0.0), drag, 1.0, spacing)
+            passed &= bool(np.allclose(v_sat, v_unsat, atol=1e-12, rtol=0.0))
+            if shape == "Spatula":
+                passed &= bool(np.linalg.norm(v_sat) == 0.0)
+
+            # 自動攪拌（18 mm/s）と通常手動攪拌（45 mm/s）: 非飽和式と完全一致
+            for speed in (auto_speed, 45.0):
+                for inf in (0.25, 0.5, 1.0):
+                    v0 = vec_x(0.0)
+                    vu = grip_step_unsat(v0, vec_x(speed), drag, inf)
+                    vs = grip_step_sat(v0, vec_x(speed), drag, inf, spacing)
+                    passed &= bool(np.allclose(vs, vu, atol=1e-12, rtol=0.0))
+
+            # 高速押し込み（120 / 180 / 240 mm/s）: 1ステップと60ステップ連続押し込みで 1.0*spacing 以下
+            for speed in (120.0, 180.0, 240.0):
+                v_one = grip_step_sat(vec_x(0.0), vec_x(speed), drag, 1.0, spacing)
+                disp_one = float(np.linalg.norm(v_one)) * STEP
+                peak_disp = max(peak_disp, disp_one)
+                passed &= disp_one <= max_disp + 1e-12
+
+                v_cont = vec_x(0.0)
+                for _ in range(60):
+                    v_cont = grip_step_sat(v_cont, vec_x(speed), drag, 1.0, spacing)
+                    disp_cont = float(np.linalg.norm(v_cont)) * STEP
+                    peak_disp = max(peak_disp, disp_cont)
+                    passed &= disp_cont <= max_disp + 1e-12
+                    v_cont = v_cont * visc_damping
+
+            # 180°急反転（-max_speed -> +240 mm/s）
+            v_prev = vec_x(-max_speed)
+            v_rev = grip_step_sat(v_prev, vec_x(240.0), drag, 1.0, spacing)
+            delta_disp = float(np.linalg.norm(v_rev - v_prev)) * STEP
+            after_disp = float(np.linalg.norm(v_rev)) * STEP
+            peak_disp = max(peak_disp, delta_disp, after_disp)
+            passed &= delta_disp <= max_disp + 1e-12 and after_disp <= max_disp + 1e-12
+        max_observed[label] = peak_disp
+
+    print(
+        f"173 stirrer grip saturation: {'PASS' if passed else 'FAIL'} "
+        f"limit={STIRRER_MAX_STEP_DISPLACEMENT_SPACING:g}x spacing "
+        f"(Fine max={max_observed['Fine']:.4f}/0.5000mm, Standard max={max_observed['Standard']:.4f}/{SPACING:.4f}mm), "
+        f"maxManualSpeed={max_manual_speed:g}mm/s, earlyStop={early_stop_after}s, wired={wired}"
+    )
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -1211,7 +1317,8 @@ def main():
           f"longer warm travel={new_travel > old_travel})")
     balance_pass = check_balance(waxes, hot)
     wetting_pass = check_wetting_phase_split(waxes, hot)
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass else 1
+    stirrer_pass = check_stirrer_grip_saturation()
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass else 1
 
 
 if __name__ == "__main__":
