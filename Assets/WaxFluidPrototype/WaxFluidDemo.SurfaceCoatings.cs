@@ -12,6 +12,10 @@ namespace Sealingwax.Prototype
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
             && !ShowingCutBuffers && densityRenderer.Error == null;
 
+        private bool CanInstantCoolPressedWaxForDebug => !meltingMode && !fluid.SpoonActive
+            && fluid.Count > 0 && fullPressAt >= 0f && !blockedBySolid && !releasing
+            && !ShowingCutBuffers;
+
         private bool ConfirmSurfaceCoatingReady()
         {
             // Confirm the phase on demand because the panel's thermal summary can lag.
@@ -19,10 +23,27 @@ namespace Sealingwax.Prototype
             return CanApplySurfaceCoating;
         }
 
+        private void InstantCoolPressedWaxForDebug()
+        {
+            if (!CanInstantCoolPressedWaxForDebug) return;
+            fluid.InstantCoolPressedWaxForDebug();
+            ResetMeasurements();
+        }
+
         private void DrawSurfaceCoatingControls()
         {
+            DrawInstantCoolDebugControls();
             DrawPowderControls();
             DrawPenControls();
+        }
+
+        private void DrawInstantCoolDebugControls()
+        {
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && CanInstantCoolPressedWaxForDebug;
+            if (DrawButton("デバッグ：一瞬で冷ます"))
+                InstantCoolPressedWaxForDebug();
+            GUI.enabled = enabled;
         }
 
         private void DrawPowderControls()

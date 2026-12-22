@@ -173,6 +173,27 @@ namespace Sealingwax.Prototype
             SummarizeThermalState(Count);
         }
 
+        internal void InstantCoolPressedWaxForDebug()
+        {
+            if (spoonActive || Count == 0) return;
+            if (ReheatSide != 0) SetReheating(0);
+            if (embossHeatingActive) SetEmbossHeating(false);
+            if (RimEmbossHeaterActive) SetRimEmbossHeater(false);
+            bool measureHeadContact = previousStampActive && !wasReleasing;
+            ReadThermalState(measureHeadContact: measureHeadContact);
+            for (int i = 0; i < Count; i++)
+            {
+                if (thermalReadback[i].y < 0.5f) continue;
+                thermalReadback[i].x = WaxThermalModel.AmbientTemperature;
+                UpdateParticlePhase(i);
+            }
+            ThermalState.SetData(thermalReadback, 0, 0, Count);
+            solver.SetInt("_DebugHotParticleCount", 0);
+            SummarizeThermalState(Count);
+            if (measureHeadContact && CurrentHeadContactPose is { } pose)
+                SummarizeHeadContact(Count, pose);
+        }
+
         private void RefreshParticlePhases(float? temperature = null)
         {
             fixedPoolSurface = null;
