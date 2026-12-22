@@ -337,6 +337,10 @@ namespace Sealingwax.Prototype
         {
             fixedPoolSurface = null;
             LastStepUsedFixedPoolSurface = false;
+            LastStepCheckedSolidStampHeight = false;
+#if UNITY_EDITOR
+            freezeThermalForMeasurement = false;
+#endif
             ResetPatternForming();
             stateVersion++;
             solver.SetInt("_DebugHotParticleCount", 0);
