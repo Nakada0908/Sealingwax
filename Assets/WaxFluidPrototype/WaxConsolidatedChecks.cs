@@ -148,6 +148,7 @@ namespace Sealingwax.Prototype
         {
             new CheckStep("147", "147 スプーンこぼれ", WaxSpoonSpillChecks.RunCore),
             new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
+            new CheckStep("184", "184 空中静止粒子", WaxFloatingParticlesChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
@@ -161,6 +162,7 @@ namespace Sealingwax.Prototype
             && !WaxRimStepOriginChecks.IsRunning
             && !WaxRimConditionChecks.IsRunning
             && !WaxRimSweepChecks.IsRunning
+            && !WaxFloatingParticlesChecks.IsRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]

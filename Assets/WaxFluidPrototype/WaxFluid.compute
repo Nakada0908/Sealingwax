@@ -1,6 +1,8 @@
 // Kernel entry points (one compute shader asset).
 // Dispatch order is owned by WaxFluidSimulation.Step, not the declaration order below.
 #pragma kernel Predict
+#pragma kernel InitSolidSupport
+#pragma kernel PropagateSolidSupport
 #pragma kernel ClearGrid
 #pragma kernel FillGrid
 #pragma kernel CalculateLambda
@@ -36,6 +38,7 @@ RWStructuredBuffer<int> _Next;
 // Predict reads the completed previous-step grid as SRVs; the rebuild kernels own the UAV bindings.
 StructuredBuffer<int> _PredictCellHeads;
 StructuredBuffer<int> _PredictNext;
+StructuredBuffer<float> _PredictSupport;
 RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int3> _ColorUnits;
 // Six scalar deltas per particle: color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5).
@@ -69,6 +72,7 @@ int _CellCount;
 int _ParticleCapacity;
 int _PreviousGridCount;
 int _SupportGridValid;
+int _SupportPass;
 int _ExchangeEnabled;
 int _ColorExchangeEnabled;
 int _GlitterExchangeEnabled;
@@ -391,29 +395,34 @@ bool CanSpreadFreely(float4 particle)
     return !_StampActive && _MountedPartCount == 0 && particle.w >= 0.5;
 }
 
-// Only the poured state uses 2 while a solid particle follows the motion path.
-// Commit restores w to 1, so the persistent containment state stays 0 or 1.
+// Poured mobile solids use w = 2 and contained mobile solids use w = -1 while following
+// the motion path. Commit restores w to 1 or 0, so the persistent containment state stays 0 or 1.
 bool MobileSolid(uint id)
 {
-    return _ThermalState[id].z > 0.5 && _Predicted[id].w > 1.5;
+    float w = _Predicted[id].w;
+    return _ThermalState[id].z > 0.5 && (w > 1.5 || w < -0.5);
+}
+
+bool IsSolidDirectlyAnchored(uint id, float4 particle)
+{
+    if (id < (uint)_MountedPartCount) return true;
+    float2 xz = particle.xz - float2(_StampOffset, 0.0);
+    if (_StampActive && dot(xz, xz) < _StampRadius * _StampRadius
+        && abs(StampCeiling(particle.xyz) - particle.y) < _HeadAdhesionRange)
+        return true;
+    if (_SpoonActive && particle.w < 0.5)
+    {
+        float3 local = mul(_WorldToSpoon, float4(particle.xyz, 1.0)).xyz;
+        float r = length(local.xz);
+        return r <= (_SpoonRadius - _Radius) + 0.01 && local.y <= SpoonFloor(local.xz) + 0.25 * _Spacing;
+    }
+    return particle.y <= _DomainMin.y + _Radius + 0.001;
 }
 
 bool SolidHasSupport(uint id, float4 particle)
 {
-    if (_SupportGridValid == 0 || (_SpoonActive && particle.w < 0.5)
-        || particle.y <= _DomainMin.y + _Radius + 0.001) return true;
-
-    int3 center = CellOf(particle.xyz);
-    int3 first = max(0, center - 1);
-    int3 last = min(_GridSize - 1, center + 1);
-    for (int z = first.z; z <= last.z; z++)
-    for (int y = first.y; y <= last.y; y++)
-    for (int x = first.x; x <= last.x; x++)
-    {
-        int head = _PredictCellHeads[Flatten(int3(x, y, z))];
-        if (head >= 0 && (head != (int)id || _PredictNext[head] >= 0)) return true;
-    }
-    return false;
+    if (_SupportGridValid == 0) return true;
+    return _PredictSupport[id] > 0.5;
 }
 
 // 項目181: 既存の確定グリッド（_PredictCellHeads/_PredictNext）から支持半径内の近傍数を数え、
@@ -564,6 +573,82 @@ float4 ProjectToContainer(uint id, float4 particle)
 }
 
 // -----------------------------------------------------------------------------
+// Solid ground-connectivity support propagation (reuses _Lambdas and _Scratch.w; zero new UAVs).
+// -----------------------------------------------------------------------------
+[numthreads(64, 1, 1)]
+void InitSolidSupport(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+    if (_ThermalState[id].z <= 0.5)
+    {
+        _Lambdas[id] = 0.0;
+        return;
+    }
+    _Lambdas[id] = IsSolidDirectlyAnchored(id, _Positions[id]) ? 1.0 : 0.0;
+}
+
+[numthreads(64, 1, 1)]
+void PropagateSolidSupport(uint id : SV_DispatchThreadID)
+{
+    if (id >= (uint)_ParticleCount) return;
+    bool readLambda = (_SupportPass == 0);
+    if (_ThermalState[id].z <= 0.5)
+    {
+        if (readLambda) _Scratch[id] = 0.0;
+        else _Lambdas[id] = 0.0;
+        return;
+    }
+    float selfSupported = readLambda ? _Lambdas[id] : _Scratch[id].w;
+    if (selfSupported > 0.5)
+    {
+        if (readLambda) _Scratch[id] = float4(0.0, 0.0, 0.0, 1.0);
+        else _Lambdas[id] = 1.0;
+        return;
+    }
+
+    float4 particle = _Positions[id];
+    bool contained = _SpoonActive && particle.w < 0.5;
+    float supportSq = _Support * _Support;
+    int3 center = CellOf(particle.xyz);
+    int3 first = max(0, center - 1);
+    int3 last = min(_GridSize - 1, center + 1);
+    bool found = false;
+
+    for (int y = first.y; y <= last.y && !found; y++)
+    for (int z = first.z; z <= last.z && !found; z++)
+    for (int x = first.x; x <= last.x && !found; x++)
+    {
+        int neighbor = _PredictCellHeads[Flatten(int3(x, y, z))];
+        while (neighbor >= 0)
+        {
+            if (neighbor != (int)id)
+            {
+                float neighborSupport = readLambda ? _Lambdas[neighbor] : _Scratch[neighbor].w;
+                if (neighborSupport > 0.5)
+                {
+                    float4 other = _Positions[neighbor];
+                    bool neighborContained = _SpoonActive && other.w < 0.5;
+                    if (neighborContained == contained)
+                    {
+                        float3 offset = particle.xyz - other.xyz;
+                        if (dot(offset, offset) < supportSq)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            neighbor = _PredictNext[neighbor];
+        }
+    }
+
+    float result = found ? 1.0 : 0.0;
+    if (readLambda) _Scratch[id] = float4(0.0, 0.0, 0.0, result);
+    else _Lambdas[id] = result;
+}
+
+// -----------------------------------------------------------------------------
 // Motion prediction and spoon pose changes.
 // -----------------------------------------------------------------------------
 [numthreads(64, 1, 1)]
@@ -651,7 +736,7 @@ void Predict(uint id : SV_DispatchThreadID)
         }
     }
     float4 predicted = ProjectToContainer(id, float4(previous.xyz + _Step * velocity, previous.w));
-    if (_ThermalState[id].z > 0.5) predicted.w = 2.0;
+    if (_ThermalState[id].z > 0.5) predicted.w = predicted.w < 0.5 ? -1.0 : 2.0;
     _Predicted[id] = predicted;
     if (_SpoonActive && predicted.w < 0.5 && _SpoonCorrectionDamping > 0.0)
     {
@@ -957,7 +1042,9 @@ void ApplyCorrection(uint id : SV_DispatchThreadID)
         [branch]
         if (_TrappedAirStrength > 0.0)
             particle.y -= TrappedAirDisplacement(particle.xyz);
-        _Predicted[id] = ProjectToContainer(id, particle);
+        particle = ProjectToContainer(id, particle);
+        if (_ThermalState[id].z > 0.5) particle.w = particle.w < 0.5 ? -1.0 : 2.0;
+        _Predicted[id] = particle;
     }
 }
 
@@ -1480,6 +1567,7 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         // The bubble pass has already seen both old and final positions.
         float4 particle = _Predicted[id];
         if (particle.w > 1.5) particle.w = 1.0;
+        else if (particle.w < -0.5) particle.w = 0.0;
         _Positions[id] = particle;
     }
 }

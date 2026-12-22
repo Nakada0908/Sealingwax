@@ -1778,6 +1778,198 @@ def check_marble_mix_scale():
     return passed
 
 
+def check_floating_solid_support(waxes):
+    # 項目184: 空中静止粒子の修正（固化粒子の接地連結伝播・新規UAV/ComputeBufferなし）と前後比較CPUシミュレーション。
+    resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+    consolidated_cs = (ASSETS / "WaxConsolidatedChecks.cs").read_text(encoding="utf-8")
+
+    def bind_uav_count(var_name):
+        match = re.search(rf"{var_name} = Bind\((.*?)\);", resources_cs, re.DOTALL)
+        return len(re.findall(r'\("_', match[1])) if match else -1
+
+    predict_uav = bind_uav_count("predict")
+    init_uav = bind_uav_count("initSolidSupport")
+    prop_uav = bind_uav_count("propagateSolidSupport")
+    new_buffer_count = len(re.findall(r"\bnew ComputeBuffer\(", resources_cs))
+    passes = int(number(FLUID, "SolidSupportPropagationPasses"))
+
+    wired = (
+        predict_uav == 5
+        and init_uav == 3
+        and prop_uav == 4
+        and passes >= 16 and passes % 2 == 0
+        and new_buffer_count == 21
+        and "#pragma kernel InitSolidSupport" in SHADER
+        and "#pragma kernel PropagateSolidSupport" in SHADER
+        and "StructuredBuffer<float> _PredictSupport;" in SHADER
+        and "int _SupportPass;" in SHADER
+        and "bool IsSolidDirectlyAnchored(" in SHADER
+        and "void InitSolidSupport(" in SHADER
+        and "void PropagateSolidSupport(" in SHADER
+        and "if (_SupportGridValid == 0) return true;" in SHADER
+        and "return _PredictSupport[id] > 0.5;" in SHADER
+        and "w > 1.5 || w < -0.5" in SHADER
+        and "predicted.w < 0.5 ? -1.0 : 2.0" in SHADER
+        and "particle.w < 0.5 ? -1.0 : 2.0" in SHADER
+        and "else if (particle.w < -0.5) particle.w = 0.0;" in SHADER
+        and 'solver.SetBuffer(predict, "_PredictSupport", lambdas);' in resources_cs
+        and 'solver.SetBuffer(propagateSolidSupport, "_PredictCellHeads", cellHeads);' in resources_cs
+        and 'solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);' in resources_cs
+        and "if (!surfaceGridCurrent) EnsureSurfaceGrid();" in FLUID
+        and "solver.Dispatch(initSolidSupport, particleGroups, 1, 1);" in FLUID
+        and "solver.Dispatch(propagateSolidSupport, particleGroups, 1, 1);" in FLUID
+        and "WaxFloatingParticlesChecks.RunCore" in consolidated_cs
+        and "!WaxFloatingParticlesChecks.IsRunning" in consolidated_cs
+    )
+
+    wax = waxes["Tenacious"]
+
+    def run_support_sim(positions, temps, mode, steps=360):
+        pos = np.array(positions, dtype=float)
+        vel = np.zeros_like(pos)
+        t_arr = np.array(temps, dtype=float)
+        solid = t_arr <= wax.solid
+        exp = np.ones(len(pos), dtype=float)
+        rem = np.full(len(pos), FRESH_SECONDS)
+        base = BASE_INITIAL
+        n = len(pos)
+        for step in range(steps):
+            contact = np.clip(1.0 - (pos[:, 1] - RADIUS) / SPACING, 0.0, 1.0)
+            fresh = (rem > 0.5 * STEP) | (rem < 0.0)
+            air, tray = cooling_rates(t_arr, wax.melting, exp, MARBLE, contact, fresh)
+            t_arr, base = thermal_exchange(t_arr, base, air, tray)
+            solid |= t_arr <= wax.solid
+            solid &= t_arr < wax.melting
+
+            supported = np.zeros(n, dtype=bool)
+            if step == 0:
+                supported[:] = True
+            elif mode == "before":
+                cells = np.floor((pos - np.array([-31.0, 0.0, -31.0])) / SUPPORT).astype(int)
+                for i in range(n):
+                    if not solid[i]:
+                        continue
+                    if pos[i, 1] <= RADIUS + 0.001:
+                        supported[i] = True
+                        continue
+                    other = np.all(np.abs(cells - cells[i]) <= 1, axis=1)
+                    other[i] = False
+                    if np.any(other):
+                        supported[i] = True
+            else:
+                supported[solid & (pos[:, 1] <= RADIUS + 0.001)] = True
+                offset_all = pos[:, None] - pos[None, :]
+                adj = np.sum(offset_all * offset_all, axis=2) < SUPPORT * SUPPORT
+                np.fill_diagonal(adj, False)
+                for _ in range(passes):
+                    need = solid & (~supported)
+                    if not np.any(need):
+                        break
+                    nxt = supported.copy()
+                    nxt[need] = (adj @ supported)[need] > 0
+                    if np.array_equal(nxt, supported):
+                        break
+                    supported = nxt
+
+            active = (~solid) | (solid & (~supported))
+            pred = pos.copy()
+            pred[active] += STEP * (vel[active] - np.array([0.0, 180.0 * STEP, 0.0]))
+            pred[active, 1] = np.maximum(pred[active, 1], RADIUS)
+
+            for _ in range(ITERATIONS):
+                offset, dist, w = PourProbe.neighbors(pred)
+                grad = (GRADIENT_SCALE * np.maximum(0.0, 1.0 - dist / SUPPORT) ** 2
+                        / np.maximum(dist, 1e-4))[:, :, None] * offset
+                gsq = np.sum(grad[:, active] ** 2, axis=(1, 2)) + np.sum(grad.sum(axis=1) ** 2, axis=1)
+                comp = np.maximum(0.0, (1.0 + w.sum(axis=1)) / REST_DENSITY - 1.0)
+                lam = np.where(active, -comp / (gsq + 0.015), 0.0)
+                rep = -0.006 * SPACING ** 2 * (w / 0.91 ** 3) ** 4
+                coh = 0.75 * SPACING ** 2 * np.clip((dist / SPACING - 0.95) / 0.45, 0.0, 1.0)
+                corr = (((lam[:, None] + lam + rep + coh)[:, :, None]) * grad).sum(axis=1)
+                corr *= np.minimum(1.0, 0.4 * SPACING / np.maximum(np.linalg.norm(corr, axis=1), 1e-4))[:, None]
+                cand = pred + corr
+                a_idx = np.flatnonzero(active)
+                for si in np.flatnonzero(solid):
+                    delta = cand[a_idx] - pred[si]
+                    d = np.linalg.norm(delta, axis=1)
+                    mask = (a_idx != si) & (d < 2.0 * RADIUS)
+                    if np.any(mask):
+                        dm = d[mask]
+                        nrm = np.where(dm[:, None] > 1e-4, delta[mask] / np.maximum(dm[:, None], 1e-4), [0.0, 1.0, 0.0])
+                        cand[a_idx[mask]] += (2.0 * RADIUS - dm)[:, None] * nrm
+                liq_idx = np.flatnonzero(~solid)
+                ms_idx = np.flatnonzero(solid & (~supported))
+                if len(ms_idx) and len(liq_idx):
+                    for mi in ms_idx:
+                        delta = cand[mi] - pred[liq_idx]
+                        d = np.linalg.norm(delta, axis=1)
+                        mask = d < 2.0 * RADIUS
+                        if np.any(mask):
+                            dm = d[mask]
+                            nrm = np.where(dm[:, None] > 1e-4, delta[mask] / np.maximum(dm[:, None], 1e-4), [0.0, 1.0, 0.0])
+                            cand[mi] += ((2.0 * RADIUS - dm)[:, None] * nrm).sum(axis=0)
+                pred[active] = cand[active]
+                pred[active, 1] = np.maximum(pred[active, 1], RADIUS)
+
+            new_vel = np.zeros_like(vel)
+            new_vel[active] = (pred[active] - pos[active]) / STEP
+            liq = ~solid
+            if np.any(liq):
+                _, _, w = PourProbe.neighbors(pred)
+                ws = w.sum(axis=1, keepdims=True)
+                mu = wax.viscosity(t_arr)[:, None]
+                ex = w @ new_vel - ws * new_vel
+                v_liq = (new_vel + mu * ex / (1.0 + ws)) * np.power([POURED_RETENTION, 0.92, POURED_RETENTION], mu / 0.42)
+                on_fl = pred[:, 1] < RADIUS + 0.001
+                v_liq[on_fl, 0] *= 0.68
+                v_liq[on_fl, 2] *= 0.68
+                v_liq[on_fl, 1] = np.maximum(0.0, v_liq[on_fl, 1])
+                new_vel[liq] = v_liq[liq]
+            ms_fl = solid & (~supported) & (pred[:, 1] <= RADIUS + 0.001)
+            new_vel[ms_fl, 1] = np.maximum(0.0, new_vel[ms_fl, 1])
+            vel = new_vel
+            pos = pred
+        return pos
+
+    xs, ys, zs = np.meshgrid([0, SPACING], [10.0, 10.0 + SPACING], [-SPACING, 0, SPACING], indexing="ij")
+    drop12 = np.column_stack([xs.ravel(), ys.ravel(), zs.ravel()])
+    drop_before = int((run_support_sim(drop12, [60.2] * 12, "before")[:, 1] > RADIUS + 2.0).sum())
+    drop_after = int((run_support_sim(drop12, [60.2] * 12, "after")[:, 1] > RADIUS + 2.0).sum())
+
+    pair2 = np.array([[-6.0, 3.0, 0.0], [-6.0 + SPACING, 3.0, 0.0]])
+    pair_before = int((run_support_sim(pair2, [25.0, 25.0], "before", steps=240)[:, 1] > RADIUS + 1.0).sum())
+    pair_after = int((run_support_sim(pair2, [25.0, 25.0], "after", steps=240)[:, 1] > RADIUS + 1.0).sum())
+
+    px, py, pz = np.meshgrid(np.arange(-2, 3) * SPACING, [RADIUS, RADIUS + SPACING], np.arange(-2, 3) * SPACING, indexing="ij")
+    pool = np.column_stack([px.ravel(), py.ravel(), pz.ravel()])
+    both = np.vstack([pool, drop12])
+    both_before = run_support_sim(both, [25.0] * len(both), "before")
+    both_after = run_support_sim(both, [25.0] * len(both), "after")
+    pool_drop_before = int((both_before[len(pool):, 1] > 4.0).sum())
+    pool_drop_after = int((both_after[len(pool):, 1] > 4.0).sum())
+    pool_drift = float(np.linalg.norm(both_after[:len(pool)] - pool, axis=1).max())
+
+    bx, by, bz = np.meshgrid([0, SPACING], [RADIUS + k * SPACING for k in range(6)], [0, SPACING], indexing="ij")
+    blk = np.vstack([np.column_stack([bx.ravel(), by.ravel(), bz.ravel()]), [2 * SPACING, RADIUS + SPACING, 0.0]])
+    blk_drift = float(np.linalg.norm(run_support_sim(blk, [25.0] * len(blk), "after", steps=120) - blk, axis=1).max())
+
+    sim_ok = (
+        drop_before == 12 and drop_after == 0
+        and pair_before == 2 and pair_after == 0
+        and pool_drop_before == 12 and pool_drop_after == 0
+        and pool_drift == 0.0 and blk_drift == 0.0
+    )
+    passed = wired and sim_ok
+    print(
+        f"184 floating solid support: {'PASS' if passed else 'FAIL'} "
+        f"drop12={drop_before}->{drop_after} pair2={pair_before}->{pair_after} "
+        f"poolDrop={pool_drop_before}->{pool_drop_after} poolDrift={pool_drift:.6f} blkDrift={blk_drift:.6f} "
+        f"uav(predict/init/prop)={predict_uav}/{init_uav}/{prop_uav} buffers={new_buffer_count} "
+        f"passes={passes} wired={wired} sim={sim_ok}"
+    )
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -1854,7 +2046,8 @@ def main():
     stirrer_fade_pass = check_stirrer_grip_density_fade()
     cooling_hold_pass = check_press_window_cooling_hold(waxes)
     mix_scale_pass = check_marble_mix_scale()
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass else 1
+    floating_pass = check_floating_solid_support(waxes)
+    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass else 1
 
 
 if __name__ == "__main__":

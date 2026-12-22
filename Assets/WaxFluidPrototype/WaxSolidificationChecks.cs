@@ -176,31 +176,44 @@ namespace Sealingwax.Prototype
         private static void CheckUnsupportedSolidFalls(WaxFluidSimulation fluid)
         {
             float radius = WaxFluidSimulation.ParticleRadius;
+            float spacing = WaxFluidSimulation.Spacing;
             var initial = new[]
             {
                 new Vector4(6f, 3f, 0f, 1f),
                 new Vector4(0f, radius, 0f, 1f),
+                new Vector4(0f, radius + spacing, 0f, 1f),
+                new Vector4(spacing, radius + spacing, 0f, 1f),
                 new Vector4(-6f, 3f, 0f, 1f),
-                new Vector4(-6f + WaxFluidSimulation.Spacing, 3f, 0f, 1f)
+                new Vector4(-6f + spacing, 3f, 0f, 1f)
             };
             Prepare(fluid, initial, 80f);
             fluid.SetAllParticleTemperaturesForDebug(25f);
             Require(Thermal(fluid)[0].z == 1f, "空中の粒子を固化できません。");
 
             // リセット直後の最初のステップはグリッド無効のため全粒子が固定される（改訂節のガードが優先）。
-            // 支持のある粒子はその後も動かず、支持のない粒子はグリッド有効化後に落ち始めること。
+            // 接地・連結した固化粒子はその後も動かず、孤立・空中対の固化粒子はグリッド有効化後に落ち始めること。
             Steps(fluid, 1);
             Vector4[] firstStep = Positions(fluid);
             Same(initial[1], firstStep[1], "トレイ上の固化粒子が動きました。");
-            Same(initial[2], firstStep[2], "近傍のある固化粒子が動きました。");
-            Same(initial[3], firstStep[3], "薄い連なりの固化粒子が動きました。");
+            Same(initial[2], firstStep[2], "接地粒子の上の固化粒子が動きました。");
+            Same(initial[3], firstStep[3], "接地塊に連なる張り出しの固化粒子が動きました。");
             Steps(fluid, 5);
-            Require(Positions(fluid)[0].y < initial[0].y, "支持のない固化粒子が空中に留まりました。");
+            Vector4[] falling = Positions(fluid);
+            Require(falling[0].y < initial[0].y, "支持のない単体の固化粒子が空中に留まりました。");
+            Require(falling[4].y < initial[4].y && falling[5].y < initial[5].y,
+                "支持のない2粒子対の固化粒子が空中に留まりました。");
 
             Steps(fluid, 300);
             Vector4[] landed = Positions(fluid);
-            Require(Mathf.Abs(landed[0].y - radius) < 0.001f && Thermal(fluid)[0].z == 1f,
-                "空中で固化した粒子がトレイに着地し、固化状態を保てません。");
+            Vector4[] thermal = Thermal(fluid);
+            Require(Mathf.Abs(landed[0].y - radius) < 0.001f && thermal[0].z == 1f,
+                "空中で固化した単体粒子がトレイに着地し、固化状態を保てません。");
+            Require(Mathf.Abs(landed[4].y - radius) < 0.001f && thermal[4].z == 1f
+                && Mathf.Abs(landed[5].y - radius) < 0.001f && thermal[5].z == 1f,
+                "空中で固化した2粒子対がトレイに着地し、固化状態を保てません。");
+            Same(initial[1], landed[1], "トレイ上の固化粒子が動きました。");
+            Same(initial[2], landed[2], "接地粒子の上の固化粒子が動きました。");
+            Same(initial[3], landed[3], "接地塊に連なる張り出しの固化粒子が動きました。");
             Steps(fluid, 60);
             SameAll(landed, Positions(fluid), "着地後または支持のある固化粒子が位置を保持しません。");
         }
