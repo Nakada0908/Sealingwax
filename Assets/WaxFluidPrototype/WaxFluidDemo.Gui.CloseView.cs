@@ -28,7 +28,10 @@ namespace Sealingwax.Prototype
             float scale = Mathf.Min(1f, Mathf.Min(Screen.width / (width + 32f), Screen.height / (height + 32f)));
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousGuiMatrix;
-            GUILayout.BeginArea(new Rect((Screen.width / scale - width) * 0.5f, 16f, width, height), GUI.skin.box);
+            float panelX = (Screen.width / scale - width) * 0.5f;
+            activeGuiPanelRects[0] = new Rect(panelX * scale, 16f * scale, width * scale, height * scale);
+            activeGuiPanelCount = 1;
+            GUILayout.BeginArea(new Rect(panelX, 16f, width, height), GUI.skin.box);
             closeControlsScroll = BeginPanelScroll(closeControlsScroll, height);
             DrawLabel("近接確認：筋・押し跡・気泡。注ぐ・押す設定は全体表示に戻して操作できます。");
             DrawLabel(closeTemperatureText.Get((fluid.Temperature, fluid.SolidFraction, fluid.AverageViscosity),

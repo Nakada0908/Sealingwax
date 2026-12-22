@@ -70,6 +70,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int PenRimWidth = Shader.PropertyToID("_PenRimWidth");
                 internal static readonly int PenTint = Shader.PropertyToID("_PenTint");
                 internal static readonly int PenTrace = Shader.PropertyToID("_PenTrace");
+                internal static readonly int FreehandPenTex = Shader.PropertyToID("_FreehandPenTex");
+                internal static readonly int FreehandPenBounds = Shader.PropertyToID("_FreehandPenBounds");
                 internal static readonly int PowderBrush = Shader.PropertyToID("_PowderBrush");
                 internal static readonly int PowderTint = Shader.PropertyToID("_PowderTint");
                 internal static readonly int RaymarchSteps = Shader.PropertyToID("_RaymarchSteps");
@@ -330,9 +332,11 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.DebugLightDir, lightDir);
             }
 
-            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen)
+            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen,
+                WaxFreehandPenLayer freehandPen = null)
             {
-                bool applied = powder.HasValue || pen.HasValue;
+                bool hasFreehand = freehandPen != null && freehandPen.HasStrokes && freehandPen.Texture != null;
+                bool applied = powder.HasValue || pen.HasValue || hasFreehand;
                 if (!applied && hasCoatings == false) return;
                 hasCoatings = applied;
                 (powder?.ShaderVectors ?? default).ApplyTo(properties, Id.PowderBrush, Id.PowderTint);
@@ -341,6 +345,8 @@ namespace Sealingwax.Prototype
                     && pen.Value.Heightfield != null;
                 properties.SetTexture(Id.PenHeightfield, useHeightfield ? pen.Value.Heightfield : Texture2D.blackTexture);
                 properties.SetFloat(Id.PenPatternMode, useHeightfield ? 1f : 0f);
+                properties.SetTexture(Id.FreehandPenTex, hasFreehand ? freehandPen.Texture : Texture2D.blackTexture);
+                properties.SetVector(Id.FreehandPenBounds, hasFreehand ? freehandPen.ShaderBounds : Vector4.zero);
                 traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
             }
 

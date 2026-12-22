@@ -243,10 +243,22 @@ namespace Sealingwax.Prototype
             pressedRimFade = Mathf.Clamp01(rimFade);
         }
 
+        private readonly WaxFreehandPenLayer freehandPen = new();
+
+        internal WaxFreehandPenLayer FreehandPen => freehandPen;
+
+        internal void PaintFreehandPen(Vector2 originXZ, Vector2 startWorldXZ, Vector2 endWorldXZ,
+            float radius, WaxPenColor color)
+        {
+            freehandPen.SetOrigin(originXZ);
+            freehandPen.PaintSegment(startWorldXZ, endWorldXZ, radius, color);
+        }
+
         internal void ClearSurfaceCoatings()
         {
             Powder = null;
             Pen = null;
+            freehandPen.Clear();
         }
 
 #if UNITY_EDITOR
@@ -317,7 +329,8 @@ namespace Sealingwax.Prototype
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
-            pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen);
+            pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen,
+                showingCutParticles ? null : freehandPen);
             WaxThinSheetShaderData sheetData = default;
             if (!showingCutParticles)
             {
@@ -389,6 +402,7 @@ namespace Sealingwax.Prototype
 #endif
             pass?.ReleaseFormingResources();
             pass?.ReleaseRimDiagnostics();
+            freehandPen.Dispose();
             CoreUtils.Destroy(material);
         }
     }

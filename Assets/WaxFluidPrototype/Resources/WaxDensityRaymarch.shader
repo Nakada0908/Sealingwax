@@ -58,6 +58,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
         SamplerState sampler_PenHeightfield;
         float _PenPatternMode; // 0 = groove strip, 1 = heightfield.
         float _PenRimWidth; // mm inside the footprint edge.
+        Texture2D<float4> _FreehandPenTex;
+        SamplerState sampler_FreehandPenTex;
+        float4 _FreehandPenBounds; // Seal-local origin XZ (mm), inverse extent (1/mm), active flag (>0.5).
         float4 _ThinSheet; // Center X, thickness in mm (zero disables unless z > 0.5), full-top mode flag (>0.5), bonded/pressed flag.
         float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
         float4 _ThinSheetContour; // Center XZ (mm), nominal radius (mm; <=0 uses full-top fallback), normalized seed.
@@ -1061,6 +1064,22 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 {
                     color = lerp(color, _PenTint.rgb, ink);
                     glitter *= 1.0 - ink;
+                }
+            }
+            [branch]
+            if (_FreehandPenBounds.w > 0.5)
+            {
+                float2 freehandUV = (worldHit.xz - _FreehandPenBounds.xy) * _FreehandPenBounds.z + 0.5;
+                if (all(freehandUV > 0.0) && all(freehandUV < 1.0))
+                {
+                    float4 freehand = _FreehandPenTex.SampleLevel(sampler_FreehandPenTex, freehandUV, 0);
+                    float freehandFacing = smoothstep(-0.25, 0.0, normal.y);
+                    float freehandAlpha = saturate(freehand.a) * freehandFacing;
+                    if (freehandAlpha > 0.0)
+                    {
+                        color = color * (1.0 - freehandAlpha) + freehand.rgb * freehandFacing;
+                        glitter *= 1.0 - freehandAlpha;
+                    }
                 }
             }
             return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);

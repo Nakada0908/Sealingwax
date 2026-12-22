@@ -75,7 +75,10 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(WaxPowderCoating.MinRadius, WaxPowderCoating.MaxRadius)]
         private float powderRadius = WaxPowderCoating.DefaultRadius;
         [Header("ペン")]
+        [SerializeField] private WaxPenMode penMode = WaxPenMode.Freehand;
         [SerializeField] private WaxPenColor penColor = WaxPenColor.Gold;
+        [SerializeField, Range(WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius)]
+        private float freehandPenRadius = WaxFreehandPenLayer.DefaultRadius;
         [SerializeField] private WaxPenPattern penPattern = WaxPenPattern.StraightGroove;
         [SerializeField] private WaxPenTarget penTarget = WaxPenTarget.Pattern;
         [SerializeField, Range(WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance)]
@@ -131,6 +134,11 @@ namespace Sealingwax.Prototype
         private bool selectingDropPosition;
         private Vector2? dropPointXZ;
         private int dropJitterSequence;
+        private readonly WaxFreehandSurfacePicker freehandSurfacePicker = new();
+        private bool freehandPenDragging;
+        private Vector2 freehandPenLastXZ;
+        private readonly Rect[] activeGuiPanelRects = new Rect[2];
+        private int activeGuiPanelCount;
         private float spoonTiltDegrees;
         private int lastSpoonTiltFrame = -1;
         private float pourOffset;

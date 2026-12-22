@@ -187,6 +187,9 @@ namespace Sealingwax.Prototype
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
 
+            activeGuiPanelRects[0] = new Rect(margin * panelScale, margin * panelScale,
+                controlPanelWidth * panelScale, controlPanelHeight * panelScale);
+            activeGuiPanelCount = 1;
             GUILayout.BeginArea(new Rect(margin, margin, controlPanelWidth, controlPanelHeight), GUI.skin.box);
             if (startupError != null)
             {
@@ -207,6 +210,9 @@ namespace Sealingwax.Prototype
             if (startupError == null && fluid != null)
             {
                 float measurementPanelX = Screen.width / panelScale - margin - measurementPanelWidth;
+                activeGuiPanelRects[1] = new Rect(measurementPanelX * panelScale, margin * panelScale,
+                    measurementPanelWidth * panelScale, measurementPanelHeight * panelScale);
+                activeGuiPanelCount = 2;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
                 DrawLabel(FpsText, statusStyle);
                 DrawMeasurementSummary();

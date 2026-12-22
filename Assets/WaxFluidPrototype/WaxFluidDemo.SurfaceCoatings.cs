@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Sealingwax.Prototype
 {
@@ -7,6 +8,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> powderRadiusText = new();
         private readonly PanelText<string> penPatternLabelText = new();
         private readonly PanelText<float> penHeightToleranceText = new();
+        private readonly PanelText<float> freehandPenRadiusText = new();
 
         private bool CanApplySurfaceCoating => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
@@ -79,10 +81,29 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("ペン");
             GUILayout.BeginHorizontal();
+            if (DrawButton(penMode == WaxPenMode.Freehand ? "自由描き（選択中）" : "自由描き")) penMode = WaxPenMode.Freehand;
+            if (DrawButton(penMode == WaxPenMode.AutoTrace ? "自動なぞり（選択中）" : "自動なぞり")) penMode = WaxPenMode.AutoTrace;
+            GUILayout.EndHorizontal();
+
+            DrawLabel("今のペンの色");
+            GUILayout.BeginHorizontal();
             if (DrawButton(penColor == WaxPenColor.Gold ? "金（選択中）" : "金")) penColor = WaxPenColor.Gold;
             if (DrawButton(penColor == WaxPenColor.Ivory ? "象牙色（選択中）" : "象牙色")) penColor = WaxPenColor.Ivory;
             if (DrawButton(penColor == WaxPenColor.Blue ? "青（選択中）" : "青")) penColor = WaxPenColor.Blue;
             GUILayout.EndHorizontal();
+
+            if (penMode == WaxPenMode.Freehand)
+            {
+                freehandPenRadius = DrawTuningSlider(freehandPenRadiusText.Get(freehandPenRadius,
+                    static v => $"ブラシ半径 {v:F2}mm"),
+                    freehandPenRadius, WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius);
+                if (ShowingCutBuffers) DrawLabel("ペンで塗るには「切り出し前」に戻してください。");
+                else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
+                else if (!CanApplySurfaceCoating) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとドラッグで塗れます。");
+                else DrawLabel("シール表面を左ドラッグして今のペンの色で自由に塗れます（消しゴムなし）。", wrappedLabelStyle);
+                return;
+            }
+
             bool useHeightfieldPattern = cutImprintHeight.HasValue ? cutImprintHeightfield != null : fluid.UsesPatternStamp;
             WaxPenPattern effectivePattern = useHeightfieldPattern ? WaxPenPattern.StampHeightfield : WaxPenPattern.StraightGroove;
             penPattern = effectivePattern;
@@ -130,6 +151,83 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
             if (ShowingCutBuffers) DrawLabel("ペンでなぞるには「切り出し前」に戻してください。");
             else if (!ready && densityRenderer.Error == null) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとなぞれます。");
+        }
+
+        private bool IsPointerOverGuiPanel(Vector2 screenPosition)
+        {
+            var guiPosition = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
+            for (int i = 0; i < activeGuiPanelCount; i++)
+            {
+                if (activeGuiPanelRects[i].Contains(guiPosition)) return true;
+            }
+            return false;
+        }
+
+        private void HandleFreehandPenPointer()
+        {
+            if (densityRenderer == null || !CanApplySurfaceCoating)
+            {
+                freehandPenDragging = false;
+                freehandSurfacePicker.Invalidate();
+                return;
+            }
+            if (penMode != WaxPenMode.Freehand || demoCamera == null)
+            {
+                freehandPenDragging = false;
+                return;
+            }
+
+            Mouse mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.isPressed)
+            {
+                freehandPenDragging = false;
+                return;
+            }
+
+            Vector2 mousePosition = mouse.position.ReadValue();
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                if (IsPointerOverGuiPanel(mousePosition) || !ConfirmSurfaceCoatingReady())
+                {
+                    freehandPenDragging = false;
+                    return;
+                }
+
+                var originXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+                if (!freehandSurfacePicker.IsValid)
+                {
+                    freehandSurfacePicker.Build(fluid, originXZ,
+                        cutImprintHeight ?? WaxFluidSimulation.ReferencePressGap, VisualRadius);
+                }
+
+                Ray ray = demoCamera.ScreenPointToRay(mousePosition);
+                if (!freehandSurfacePicker.TryProject(ray, out Vector2 hitXZ))
+                {
+                    freehandPenDragging = false;
+                    return;
+                }
+
+                if (!surfaceMode || !useDensityRaymarch || showHead) ShowSurfaceCoatings();
+                freehandPenDragging = true;
+                freehandPenLastXZ = hitXZ;
+                densityRenderer.PaintFreehandPen(originXZ, hitXZ, hitXZ, freehandPenRadius, penColor);
+                return;
+            }
+
+            if (!freehandPenDragging) return;
+            if (IsPointerOverGuiPanel(mousePosition))
+            {
+                freehandPenDragging = false;
+                return;
+            }
+
+            Ray dragRay = demoCamera.ScreenPointToRay(mousePosition);
+            if (!freehandSurfacePicker.TryProject(dragRay, out Vector2 dragHitXZ)) return;
+            if ((dragHitXZ - freehandPenLastXZ).sqrMagnitude < 1e-4f) return;
+
+            var strokeOriginXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+            densityRenderer.PaintFreehandPen(strokeOriginXZ, freehandPenLastXZ, dragHitXZ, freehandPenRadius, penColor);
+            freehandPenLastXZ = dragHitXZ;
         }
 
         private void ShowSurfaceCoatings()
