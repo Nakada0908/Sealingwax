@@ -129,6 +129,7 @@ namespace Sealingwax.Prototype
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
             pouredBaseRise = null;
+            pouredPoolCaptured = false;
             IsSolidificationTrial = true;
             IsTrappedAirTrial = false;
             Reset();
@@ -262,6 +263,8 @@ namespace Sealingwax.Prototype
             long residueR = 0L, residueG = 0L, residueB = 0L;
             var oldToNew = new int[Count];
             Array.Fill(oldToNew, -1);
+            bool anyOnTray = false;
+            float trayBandTop = DomainMin.y + CollisionRadius + ParticleSpacing;
             for (int i = 0; i < Count; i++)
             {
                 if (positions[i].w < 0.5f)
@@ -277,6 +280,7 @@ namespace Sealingwax.Prototype
                     }
                     continue;
                 }
+                if (positions[i].y <= trayBandTop) anyOnTray = true;
                 positions[poured] = positions[i];
                 oldToNew[i] = poured;
                 speeds[poured] = speeds[i];
@@ -306,6 +310,7 @@ namespace Sealingwax.Prototype
             // Replay the warmed base at the same instant as the captured wax.
             ReadBaseTemperature();
             pouredBaseRise = baseRiseReadback[0];
+            pouredPoolCaptured = anyOnTray && ReadPouredCount() > 0;
             IsSolidificationTrial = false;
             IsTrappedAirTrial = false;
             return true;
@@ -350,6 +355,7 @@ namespace Sealingwax.Prototype
             headReleaseTravel = 0f;
             ResetPressWindowBoostState();
             ResetWettingPhaseState();
+            ResetCoolingHoldState();
             PouredCount = 0;
             NormalPouredCount = 0;
             SpilledCount = 0;
@@ -420,6 +426,7 @@ namespace Sealingwax.Prototype
             pouredInitialGlitter = null;
             pouredInitialThermalState = null;
             pouredInitialBubbles = null;
+            pouredPoolCaptured = false;
         }
 
         private void TrackUniformColor(Vector3Int color)

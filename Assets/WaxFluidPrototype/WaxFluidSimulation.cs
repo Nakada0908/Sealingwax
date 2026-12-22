@@ -71,6 +71,8 @@ namespace Sealingwax.Prototype
         internal const float DefaultWettingSpread = 0.06f;
         // 項目167: 注ぎ完了後（!spoonActive）から押印窓が開く前までの濡れ広がり（既定本採用）。
         internal const float PrePressWettingSpread = 0.18f;
+        // 項目174: 注ぎ完了後から押印完了までの間、池の粒子の冷却・熱交換 ΔT に掛ける倍率。
+        internal const float PressWindowCoolingScale = 0.25f;
         // 項目153: B-5b C1。μ_ref を約 0.30 へ戻す（80℃ Runny の μ80=0.18 × 5/3 = 0.30）。
         internal static readonly float DefaultViscosityCorrectionReference =
             WaxThermalModel.ViscosityAt(WaxThermalModel.ReferenceTemperature, WaxKind.Runny) * (5f / 3f);
@@ -176,6 +178,7 @@ namespace Sealingwax.Prototype
             internal static readonly int RimHeaterParams = Shader.PropertyToID("_RimHeaterParams");
             internal static readonly int ViscosityCorrectionFloor = Shader.PropertyToID("_ViscosityCorrectionFloor");
             internal static readonly int WettingSpread = Shader.PropertyToID("_WettingSpread");
+            internal static readonly int CoolingScale = Shader.PropertyToID("_CoolingScale");
             internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
             internal static readonly int TrappedAirStrength = Shader.PropertyToID("_TrappedAirStrength");
             internal static readonly int TrappedAirSections = Shader.PropertyToID("_TrappedAirSections");
@@ -457,6 +460,12 @@ namespace Sealingwax.Prototype
         private float lastShaderWettingSpread = float.NaN;
         private bool pressWindowOpened;
         internal float LastStepWettingSpread { get; private set; } = DefaultWettingSpread;
+        private float lastShaderCoolingScale = float.NaN;
+        private bool pouredPoolCaptured;
+        private bool pressCoolingHoldStartedPress;
+        private bool pressCoolingHoldCompleted;
+        private bool embossHeatingActive;
+        internal float LastStepCoolingScale { get; private set; } = 1f;
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         private float lastShaderViscosityCorrectionFloor = float.NaN;
@@ -659,6 +668,21 @@ namespace Sealingwax.Prototype
             ApplyEffectiveWettingSpread(WettingSpread);
         }
 
+        private void ApplyEffectiveCoolingScale(float effectiveScale)
+        {
+            if (solver == null || lastShaderCoolingScale == effectiveScale) return;
+            lastShaderCoolingScale = effectiveScale;
+            solver.SetFloat(ShaderId.CoolingScale, effectiveScale);
+        }
+
+        private void ResetCoolingHoldState()
+        {
+            pressCoolingHoldStartedPress = false;
+            pressCoolingHoldCompleted = false;
+            LastStepCoolingScale = 1f;
+            ApplyEffectiveCoolingScale(1f);
+        }
+
         internal void SetPressWindowBoostEnabled(bool enabled)
         {
             PressWindowBoostEnabled = enabled;
@@ -774,6 +798,7 @@ namespace Sealingwax.Prototype
                 InvalidateFormedStamp("エンボス加熱");
                 if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
             }
+            embossHeatingActive = active;
             solver.SetVector("_EmbossHeat", new Vector4(active ? 1f : 0f, 0f, 0f, 0f));
         }
 
@@ -922,6 +947,24 @@ namespace Sealingwax.Prototype
                 solver.SetFloat(ShaderId.StampHeight, stampHeight);
                 SetStampFootprint(slope, stampOffset);
                 solver.SetInt(ShaderId.CheckSolidStampHeight, checkHeight ? 1 : 0);
+                // 項目174: 注ぎ完了〜押印完了の冷却ホールド。項目167 の pressWindowOpened とは独立に管理する。
+                if (releasing
+                    || LastStepUsedFixedPoolSurface
+                    || (active && previousStampActive && !(stampHeight < previousStampHeight))
+                    || (pressCoolingHoldStartedPress && !active))
+                {
+                    pressCoolingHoldCompleted = true;
+                }
+                bool coolingHoldActive = !spoonActive
+                    && MountedPartCount == 0
+                    && (!HasPouredInitialState || pouredPoolCaptured)
+                    && !pressCoolingHoldCompleted
+                    && ReheatSide == 0
+                    && !embossHeatingActive
+                    && !RimEmbossHeaterActive;
+                float effectiveCoolingScale = coolingHoldActive ? PressWindowCoolingScale : 1f;
+                LastStepCoolingScale = effectiveCoolingScale;
+                ApplyEffectiveCoolingScale(effectiveCoolingScale);
 #if UNITY_EDITOR
                 if (!freezeThermalForMeasurement)
 #endif
@@ -959,6 +1002,13 @@ namespace Sealingwax.Prototype
                 stampHeight = ReadLimitedStampHeight(stampHeight);
                 solver.SetFloat(ShaderId.StampHeight, stampHeight);
             }
+            if (Count > 0 && active && !releasing)
+            {
+                if (previousStampActive && !(stampHeight < previousStampHeight))
+                    pressCoolingHoldCompleted = true;
+                else
+                    pressCoolingHoldStartedPress = true;
+            }
             float lift = active && previousStampActive && releasing
                 ? Mathf.Max(0f, stampHeight - previousStampHeight) : 0f;
             if (!releasing || !wasReleasing) headReleaseTravel = 0f;
@@ -982,6 +1032,7 @@ namespace Sealingwax.Prototype
             {
                 ResetPressWindowBoostState();
                 ResetWettingPhaseState();
+                ResetCoolingHoldState();
 #if UNITY_EDITOR
                 if (profilePasses) LastStepPassTiming = default;
 #endif

@@ -106,6 +106,7 @@ float _FreshHotOffset;
 float _FreshAirFactor;
 float _FreshBaseFactor;
 float _HeatConduction;
+float _CoolingScale;
 float _ReheatHeadExchange;
 float _ReheatBaseExchange;
 float _ThermalContactRange;
@@ -1035,8 +1036,12 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float3 position = _Positions[id].xyz;
     bool contained = _SpoonActive && _Positions[id].w < 0.5;
     float4 thermal = _ThermalState[id];
+    // 項目174: 注ぎ完了〜押印完了の冷却ホールド倍率（窓外・スプーン内・加熱中は 1.0）。
+    float coolingScale = (!contained && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5)
+        ? _CoolingScale : 1.0;
+    float thermalStep = _Step * coolingScale;
     // At λ = 0 both passes are skipped. Never reuse the preceding step's delta.
-    if (_HeatConduction > 0.0) thermal.x += _TemperatureDeltas[id];
+    if (_HeatConduction > 0.0) thermal.x += _TemperatureDeltas[id] * coolingScale;
     const uint baseIndex = 0; // Uniform across the entire contact surface.
     float baseTemperature = _AmbientTemperature + _BaseTemperatureRise[baseIndex];
     float trayRate = 0.0;
@@ -1106,14 +1111,14 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float target = weightedTemperature / rate;
     // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
     float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;
-    float temperature = min(limit, target + (thermal.x - target) * exp(-rate * _Step));
+    float temperature = min(limit, target + (thermal.x - target) * exp(-rate * thermalStep));
     if (trayRate > 0.0)
     {
         // Integral of k_base * (T(t) - T_base) over this step, excluding air,
         // heater and head losses. Expand 1 - (1 - exp(-x))/x near zero (x < 0.06).
-        float x = rate * _Step;
+        float x = rate * thermalStep;
         float mean = thermal.x + (target - thermal.x) * x * (0.5 - x * (1.0 / 6.0 - x / 24.0));
-        float heat = (mean - baseTemperature) * trayRate * _Step;
+        float heat = (mean - baseTemperature) * trayRate * thermalStep;
         // Also bound debug temperatures. Sum of absolute values fits a signed int.
         int units = (int)clamp(round(heat * _BaseHeatScale), -(float)_BaseHeatLimit, (float)_BaseHeatLimit);
         InterlockedAdd(_BaseHeat[baseIndex], units);
