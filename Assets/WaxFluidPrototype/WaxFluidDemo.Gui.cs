@@ -69,6 +69,8 @@ namespace Sealingwax.Prototype
         private GUIStyle wrappedLabelStyle;
         private GUIStyle summaryLabelStyle;
         private GUIStyle summaryValueStyle;
+        private GUIStyle workbenchLabelStyle;
+        private readonly GUIContent workbenchLabelContent = new();
         private readonly Dictionary<(string file, int line, int index), GUIContent> panelContent = new();
         private float scrollTop;
         private float scrollBottom;
@@ -81,6 +83,13 @@ namespace Sealingwax.Prototype
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
             summaryLabelStyle = new GUIStyle(statusStyle) { alignment = TextAnchor.MiddleCenter };
             summaryValueStyle = new GUIStyle(summaryLabelStyle) { fontSize = 28, fontStyle = FontStyle.Bold };
+            workbenchLabelStyle = new GUIStyle(panelSkin.box)
+            {
+                fontSize = 12,
+                alignment = TextAnchor.MiddleCenter,
+                padding = new RectOffset(6, 6, 2, 2)
+            };
+            workbenchLabelStyle.normal.textColor = Color.white;
         }
 
         private Vector2 BeginPanelScroll(Vector2 scroll, float panelHeight)
@@ -168,6 +177,13 @@ namespace Sealingwax.Prototype
             float panelScale = Mathf.Min(1f, Mathf.Min(
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
                 Screen.height / (Mathf.Max(controlPanelHeight, measurementPanelHeight) + margin * 2f)));
+            if (Event.current.type == EventType.Repaint && showWorkbenchLabels
+                && startupError == null && fluid != null && workbenchStage != null && demoCamera != null)
+            {
+                float leftBound = (margin + controlPanelWidth + 8f) * panelScale;
+                float rightBound = Screen.width - (margin + measurementPanelWidth + 8f) * panelScale;
+                DrawWorkbenchLabels(leftBound, rightBound);
+            }
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
 
@@ -501,8 +517,63 @@ namespace Sealingwax.Prototype
                 ToggleHead();
             }
             GUILayout.EndHorizontal();
+            if (DrawButton(showWorkbenchLabels ? "仮モデルラベル：表示" : "仮モデルラベル：非表示"))
+            {
+                showWorkbenchLabels = !showWorkbenchLabels;
+            }
             GUILayout.Space(8f);
             DrawRaymarchDebugDisplayControls();
+        }
+
+        private void DrawWorkbenchLabels(float leftBound, float rightBound)
+        {
+            if (rightBound - leftBound < 120f) return;
+
+            Color furnaceTint = fluid.Furnace == WaxFurnace.Candle
+                ? new Color(0.55f, 0.30f, 0.12f, 0.90f)
+                : new Color(0.24f, 0.28f, 0.34f, 0.90f);
+            Color marbleTint = new Color(0.42f, 0.44f, 0.43f, 0.90f);
+            Color siliconeTint = new Color(0.14f, 0.38f, 0.38f, 0.90f);
+            bool siliconeActive = fluid.BaseKind == WaxBaseKind.SiliconeMat;
+
+            DrawWorkbenchLabel(workbenchStage.FurnaceLabelPosition, workbenchStage.FurnaceLabelText,
+                furnaceTint, leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.ActiveSurfaceLabelPosition, workbenchStage.ActiveSurfaceLabelText,
+                siliconeActive ? siliconeTint : marbleTint, leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.SecondarySurfaceLabelPosition, workbenchStage.SecondarySurfaceLabelText,
+                siliconeActive ? marbleTint : siliconeTint, leftBound, rightBound);
+
+            if (meltingMode && meltingStage != null)
+            {
+                string spoonText = FluorineSpoonSelected ? "スプーン（フッ素加工）" : "スプーン（普通）";
+                DrawWorkbenchLabel(meltingStage.SpoonLabelWorldPosition, spoonText,
+                    new Color(0.36f, 0.30f, 0.24f, 0.90f), leftBound, rightBound);
+            }
+            else if (!meltingMode && showHead && workbenchStage.TryGetStampHandleLabelPosition(out Vector3 handlePos))
+            {
+                DrawWorkbenchLabel(handlePos, "スタンプハンドル",
+                    new Color(0.45f, 0.22f, 0.16f, 0.90f), leftBound, rightBound, xOffsetPixels: 72f);
+            }
+        }
+
+        private void DrawWorkbenchLabel(Vector3 worldPos, string text, Color backgroundTint,
+            float leftBound, float rightBound, float xOffsetPixels = 0f)
+        {
+            Vector3 screen = demoCamera.WorldToScreenPoint(worldPos);
+            if (screen.z <= 0f) return;
+            float guiY = Screen.height - screen.y;
+            if (screen.x < 0f || screen.x > Screen.width || guiY < 0f || guiY > Screen.height) return;
+
+            workbenchLabelContent.text = text;
+            Vector2 size = workbenchLabelStyle.CalcSize(workbenchLabelContent);
+            float maxX = Mathf.Max(leftBound, rightBound - size.x);
+            float x = Mathf.Clamp(screen.x - size.x * 0.5f + xOffsetPixels, leftBound, maxX);
+            float y = Mathf.Clamp(guiY - size.y * 0.5f, 8f, Mathf.Max(8f, Screen.height - size.y - 8f));
+
+            Color previousBackground = GUI.backgroundColor;
+            GUI.backgroundColor = backgroundTint;
+            GUI.Box(new Rect(x, y, size.x, size.y), workbenchLabelContent, workbenchLabelStyle);
+            GUI.backgroundColor = previousBackground;
         }
 
         private void DrawRaymarchDebugDisplayControls()

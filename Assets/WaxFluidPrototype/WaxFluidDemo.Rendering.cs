@@ -29,6 +29,10 @@ namespace Sealingwax.Prototype
         {
             bool stampVisible = !meltingMode && showHead;
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
+            bool hasPouredWax = firstPourAt.HasValue || fluid.PouredCount > 0;
+            workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
+                meltingMode && beadMelting.Heating,
+                meltingMode && SpoonOverFurnace && !hasPouredWax);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
             densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
@@ -173,13 +177,12 @@ namespace Sealingwax.Prototype
 
             trayMaterial = MakeLitMaterial(new Color(0.19f, 0.27f, 0.33f), 0.24f, 0.05f);
             stampMaterial = MakeLitMaterial(new Color(0.81f, 0.54f, 0.22f), 0.53f, 0.4f);
-            GameObject tray = CreateProp("Wax Tray", PrimitiveType.Cube, trayMaterial);
-            tray.transform.localPosition = new Vector3(0f, -1f, 0f);
-            tray.transform.localScale = new Vector3(62f, 2f, 62f);
+            workbenchStage = new WaxWorkbenchStage(transform, litShader);
 
             stamp = CreateProp("Grooved Stamp (25 mm; top guide)", PrimitiveType.Cylinder, stampMaterial);
             stamp.transform.localPosition = Vector3.up * (stampHeight + StampThickness * 0.5f);
             stamp.transform.localScale = new Vector3(2f * WaxFluidSimulation.StampRadius, StampThickness * 0.5f, 2f * WaxFluidSimulation.StampRadius);
+            workbenchStage.AttachStampHandle(stamp.transform, stampMaterial);
 
             // Mark the groove on top so it is visible from both cameras; collision uses the recessed underside.
             grooveGuide = CreateProp("Groove position (z axis)", PrimitiveType.Cube, trayMaterial).transform;
@@ -322,6 +325,8 @@ namespace Sealingwax.Prototype
 
         private void ReleaseResources()
         {
+            workbenchStage?.Dispose();
+            workbenchStage = null;
             meltingStage?.Dispose();
             meltingStage = null;
             surfaceRenderer?.Dispose();

@@ -110,7 +110,9 @@ namespace Sealingwax.Prototype
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
         private WaxDensityFieldRenderer densityRenderer;
+        private WaxWorkbenchStage workbenchStage;
         private WaxMeltingStage meltingStage;
+        private bool showWorkbenchLabels = true;
         private WaxBeadMelting beadMelting;
         private WaxThinSheetStock thinSheetStock;
         private readonly WaxSpoonFilmStock spoonFilmStock = new();

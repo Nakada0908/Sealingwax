@@ -40,6 +40,8 @@ namespace Sealingwax.Prototype
         private readonly Vector3Int[] emissionGlitter;
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
+        private readonly Material spoonFerruleMaterial;
+        private readonly Material spoonWoodMaterial;
         private readonly Material beadMaterial;
         private readonly Material dropMarkerMaterial;
         private readonly GameObject dropMarker;
@@ -61,6 +63,8 @@ namespace Sealingwax.Prototype
         private Vector3 stirrerTip;
         private bool stirrerMovedManually;
 
+        internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
+
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
             this.fluid = fluid;
@@ -68,9 +72,17 @@ namespace Sealingwax.Prototype
             root = new GameObject("溶かす試験");
             root.transform.SetParent(parent, false);
             spoonMaterial = new Material(litShader);
-            spoonMaterial.SetColor("_BaseColor", new Color(0.58f, 0.64f, 0.69f));
-            spoonMaterial.SetFloat("_Metallic", 0.65f);
-            spoonMaterial.SetFloat("_Smoothness", 0.6f);
+            spoonMaterial.SetColor("_BaseColor", new Color(0.64f, 0.68f, 0.72f));
+            spoonMaterial.SetFloat("_Metallic", 0.68f);
+            spoonMaterial.SetFloat("_Smoothness", 0.62f);
+            spoonFerruleMaterial = new Material(litShader);
+            spoonFerruleMaterial.SetColor("_BaseColor", new Color(0.80f, 0.58f, 0.26f));
+            spoonFerruleMaterial.SetFloat("_Metallic", 0.55f);
+            spoonFerruleMaterial.SetFloat("_Smoothness", 0.55f);
+            spoonWoodMaterial = new Material(litShader);
+            spoonWoodMaterial.SetColor("_BaseColor", new Color(0.46f, 0.26f, 0.14f));
+            spoonWoodMaterial.SetFloat("_Metallic", 0.0f);
+            spoonWoodMaterial.SetFloat("_Smoothness", 0.35f);
             beadMaterial = new Material(litShader);
             beadMaterial.SetColor("_BaseColor", Color.white);
             beadMaterial.SetFloat("_Smoothness", 0.3f);
@@ -87,9 +99,34 @@ namespace Sealingwax.Prototype
             coating.transform.SetParent(root.transform, false);
             filmRenderer = coating.GetComponent<MeshRenderer>();
             coating.SetActive(false);
-            GameObject handle = CreateProp("スプーンの柄", PrimitiveType.Cube, spoonMaterial);
-            handle.transform.localPosition = new Vector3(23f, Floor(WaxFluidSimulation.SpoonRadius), 0f);
-            handle.transform.localScale = new Vector3(13f, 1f, 4f);
+
+            Transform spoonHandle = new GameObject("スプーンの柄").transform;
+            spoonHandle.SetParent(root.transform, false);
+            spoonHandle.localPosition = new Vector3(WaxFluidSimulation.SpoonRadius, Floor(WaxFluidSimulation.SpoonRadius) - 0.3f, 0f);
+            spoonHandle.localRotation = Quaternion.Euler(0f, 0f, 14f);
+
+            GameObject neck = CreateProp("スプーンの首", PrimitiveType.Cube, spoonMaterial);
+            neck.transform.SetParent(spoonHandle, false);
+            neck.transform.localPosition = new Vector3(3.4f, 0f, 0f);
+            neck.transform.localScale = new Vector3(7.2f, 1.1f, 3.0f);
+
+            GameObject ferrule = CreateProp("スプーンの口金", PrimitiveType.Cylinder, spoonFerruleMaterial);
+            ferrule.transform.SetParent(spoonHandle, false);
+            ferrule.transform.localPosition = new Vector3(8.0f, 0f, 0f);
+            ferrule.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            ferrule.transform.localScale = new Vector3(4.2f, 1.3f, 4.2f);
+
+            GameObject grip = CreateProp("スプーンの木柄", PrimitiveType.Cylinder, spoonWoodMaterial);
+            grip.transform.SetParent(spoonHandle, false);
+            grip.transform.localPosition = new Vector3(15.1f, 0f, 0f);
+            grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            grip.transform.localScale = new Vector3(5.4f, 6.0f, 5.4f);
+
+            GameObject pommel = CreateProp("スプーンの柄頭", PrimitiveType.Sphere, spoonWoodMaterial);
+            pommel.transform.SetParent(spoonHandle, false);
+            pommel.transform.localPosition = new Vector3(21.1f, 0f, 0f);
+            pommel.transform.localScale = new Vector3(5.4f, 5.4f, 5.4f);
+
             dropMarker = CreateProp("投入位置マーカー", PrimitiveType.Cylinder, dropMarkerMaterial);
             dropMarker.transform.localScale = new Vector3(1.2f, 0.15f, 1.2f);
             dropMarker.transform.localPosition = new Vector3(0f, Floor(0f, 0f) + DropMarkerHeightOffset, 0f);
@@ -592,6 +629,8 @@ namespace Sealingwax.Prototype
             UnityEngine.Rendering.CoreUtils.Destroy(root);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(spoonFerruleMaterial);
+            UnityEngine.Rendering.CoreUtils.Destroy(spoonWoodMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(beadMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(dropMarkerMaterial);
         }
@@ -662,7 +701,10 @@ namespace Sealingwax.Prototype
         {
             const int rings = 18;
             const int segments = 64;
-            // Duplicate back faces give the open bowl a visible underside from either camera.
+            const float wallThickness = 0.8f;
+            float outerRadius = WaxFluidSimulation.SpoonRadius + wallThickness;
+
+            // Inner surface matches the simulation bowl exactly (radius 18 mm, height Floor(x, z)).
             var vertices = new List<Vector3> { new(0f, Floor(0f), 0f) };
             var triangles = new List<int>();
             for (int ring = 1; ring <= rings; ring++)
@@ -689,15 +731,62 @@ namespace Sealingwax.Prototype
                     triangles.AddRange(new[] { a, b, c, b, d, c });
                 }
             }
-            int frontCount = vertices.Count;
-            int frontIndices = triangles.Count;
-            vertices.AddRange(vertices.ToArray());
-            for (int i = 0; i < frontIndices; i += 3)
+
+            // Outer underside shifted strictly outward and downward so the bowl has visible wall thickness.
+            int outerCenter = vertices.Count;
+            vertices.Add(new Vector3(0f, Floor(0f) - wallThickness, 0f));
+            for (int ring = 1; ring <= rings; ring++)
             {
-                triangles.Add(triangles[i] + frontCount);
-                triangles.Add(triangles[i + 2] + frontCount);
-                triangles.Add(triangles[i + 1] + frontCount);
+                float innerR = WaxFluidSimulation.SpoonRadius * ring / rings;
+                float outerR = outerRadius * ring / rings;
+                for (int segment = 0; segment < segments; segment++)
+                {
+                    float angle = segment * 2f * Mathf.PI / segments;
+                    float cos = Mathf.Cos(angle);
+                    float sin = Mathf.Sin(angle);
+                    float y = Floor(innerR * cos, innerR * sin) - wallThickness;
+                    vertices.Add(new Vector3(outerR * cos, y, outerR * sin));
+                }
             }
+            for (int segment = 0; segment < segments; segment++)
+            {
+                int next = (segment + 1) % segments;
+                triangles.AddRange(new[] { outerCenter, outerCenter + 1 + segment, outerCenter + 1 + next });
+                for (int ring = 1; ring < rings; ring++)
+                {
+                    int a = outerCenter + 1 + (ring - 1) * segments + segment;
+                    int b = outerCenter + 1 + (ring - 1) * segments + next;
+                    int c = a + segments;
+                    int d = b + segments;
+                    triangles.AddRange(new[] { a, c, b, b, c, d });
+                }
+            }
+
+            // Top rim lip and outer rim wall connecting inner rim to outer underside.
+            int outerRimStart = vertices.Count;
+            for (int segment = 0; segment < segments; segment++)
+            {
+                float angle = segment * 2f * Mathf.PI / segments;
+                float cos = Mathf.Cos(angle);
+                float sin = Mathf.Sin(angle);
+                float y = Floor(WaxFluidSimulation.SpoonRadius * cos, WaxFluidSimulation.SpoonRadius * sin);
+                vertices.Add(new Vector3(outerRadius * cos, y, outerRadius * sin));
+            }
+            int innerRimStart = 1 + (rings - 1) * segments;
+            int outerBottomRimStart = outerCenter + 1 + (rings - 1) * segments;
+            for (int segment = 0; segment < segments; segment++)
+            {
+                int next = (segment + 1) % segments;
+                int irA = innerRimStart + segment;
+                int irB = innerRimStart + next;
+                int orA = outerRimStart + segment;
+                int orB = outerRimStart + next;
+                int obA = outerBottomRimStart + segment;
+                int obB = outerBottomRimStart + next;
+                triangles.AddRange(new[] { irA, irB, orA, irB, orB, orA });
+                triangles.AddRange(new[] { orA, orB, obA, orB, obB, obA });
+            }
+
             var mesh = new Mesh { name = "浅いスプーン" };
             mesh.SetVertices(vertices);
             mesh.SetTriangles(triangles, 0);
