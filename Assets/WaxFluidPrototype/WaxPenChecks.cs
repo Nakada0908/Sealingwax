@@ -371,7 +371,7 @@ namespace Sealingwax.Prototype
             using var layer = new WaxFreehandPenLayer();
             layer.SetOrigin(Vector2.zero);
             layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
-            using var trace = new NativeArray<Color32>(
+            var trace = new NativeArray<Color32>(
                 WaxFreehandPenLayer.Resolution * WaxFreehandPenLayer.Resolution, Allocator.Temp);
             int center = (WaxFreehandPenLayer.Resolution / 2) * WaxFreehandPenLayer.Resolution
                 + WaxFreehandPenLayer.Resolution / 2;
@@ -382,6 +382,7 @@ namespace Sealingwax.Prototype
             layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
             Color32 afterFreehand = layer.Texture.GetRawTextureData<Color32>()[center];
             Require(afterFreehand.b > 220 && afterFreehand.r < 80, "後から描いた自由描きが上になりません。");
+            trace.Dispose();
         }
 
         private static void LoadImprint(WaxFluidSimulation fluid, bool forTargets = false)
