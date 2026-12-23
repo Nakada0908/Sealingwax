@@ -146,17 +146,17 @@ namespace Sealingwax.Prototype
 
         private static readonly CheckStep[] Steps =
         {
-            new CheckStep("147", "147 スプーンこぼれ", WaxSpoonSpillChecks.RunCore),
-            new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
-            new CheckStep("184/193-3", "184 空中静止粒子・193-3 65辺境界", WaxFloatingParticlesChecks.RunCore),
-            new CheckStep("187A-1", "187A 在庫の色表示キャッシュ", WaxFluidDemo.RunInventoryColorCacheChecks),
-            new CheckStep("187A-2", "187A CPUマーブルの同値性", WaxSpoonFilmChecks.RunMarbleEquivalenceCore),
-            new CheckStep("189", "189 ステーション移動", WaxSpoonStationChecks.RunCore),
-            new CheckStep("191a/193", "191a・193 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
-            new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
-            new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
-            new CheckStep("192", "192 シートの全色保持", WaxSpoonFilmChecks.RunAllColorsCore),
-            new CheckStep("193-2", "193-2 ペン焼き込みの期限と再試行", WaxPenChecks.RunBakeLifecycleCore),
+            new CheckStep("147", "スプーンこぼれ（147）", WaxSpoonSpillChecks.RunCore),
+            new CheckStep("157", "段差の初出段階（157）", WaxRimStepOriginChecks.RunCore),
+            new CheckStep("184/193-3", "空中静止粒子と65辺境界（184・193-3）", WaxFloatingParticlesChecks.RunCore),
+            new CheckStep("187A-1", "在庫の色表示キャッシュ（187A）", WaxFluidDemo.RunInventoryColorCacheChecks),
+            new CheckStep("187A-2", "CPUマーブルの同値性（187A）", WaxSpoonFilmChecks.RunMarbleEquivalenceCore),
+            new CheckStep("189", "ステーション移動（189）", WaxSpoonStationChecks.RunCore),
+            new CheckStep("191a/193", "在庫と状態遷移（191a・193）", WaxFluidDemo.RunInventoryTransitionChecks),
+            new CheckStep("191b-6", "炉上のこぼれ廃棄（191b）", WaxSpoonStationChecks.RunOutsideTraySpillCore),
+            new CheckStep("191b-7", "放出中の攪拌密度フェード（191b）", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
+            new CheckStep("192", "シートの全色保持（192）", WaxSpoonFilmChecks.RunAllColorsCore),
+            new CheckStep("193-2", "ペン焼き込みの完了・期限と再試行（188・191c・193-2）", WaxPenChecks.RunBakeLifecycleCore),
         };
 
         private static IEnumerator<object> activeRun;

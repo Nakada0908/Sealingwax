@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
     // ソルバ・熱定数・デモ・既定値は一切変更しない。新規 UAV なし。
     public static class WaxPourPressCoolingChecks
     {
-        private const string Menu = "シーリングワックス/検証/166 注ぎ→押印の冷却と成形計測";
+        private const string Menu = "シーリングワックス/検証/過去の検証/注ぎ→押印の冷却と成形計測（166）";
         private const string Tag = "166";
         private const string ProgressTitle = "166 注ぎ→押印の冷却と成形計測";
 

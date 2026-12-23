@@ -19,7 +19,7 @@ namespace Sealingwax.Prototype
     // 1回の [143 まとめ] ログに集約して出力する。計算式・定数・本番挙動は変えない。
     public static class WaxCentreMeltingMeasurementChecks
     {
-        private const string Menu = "シーリングワックス/検証/143 中心滞留と溶融負荷";
+        private const string Menu = "シーリングワックス/検証/過去の検証/中心滞留と溶融負荷（143）";
         private const string Tag = "143";
 
         // 標準シナリオ条件（5粒・Fine 0.50mm・Tenacious・自動攪拌）

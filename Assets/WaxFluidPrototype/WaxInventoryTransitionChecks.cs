@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
-        [MenuItem("シーリングワックス/検証/187A 在庫の色表示キャッシュ")]
+        [MenuItem("シーリングワックス/検証/個別チェック/在庫の色表示キャッシュ（187A）")]
         public static void CheckInventoryColorCache()
         {
             foreach (object _ in RunInventoryColorCacheChecks(line => Debug.Log(line))) { }
@@ -89,7 +89,7 @@ namespace Sealingwax.Prototype
             yield return null;
         }
 
-        [MenuItem("シーリングワックス/検証/191a 在庫と状態遷移")]
+        [MenuItem("シーリングワックス/検証/個別チェック/在庫と状態遷移（191a・193）")]
         public static void CheckInventoryTransitions()
         {
             foreach (object _ in RunInventoryTransitionChecks(line => Debug.Log(line))) { }

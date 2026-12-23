@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
     // 項目147: スプーンこぼれトグルの受け入れ計測 4 点を Tick 駆動で検証する。
     public static class WaxSpoonSpillChecks
     {
-        private const string Menu = "シーリングワックス/検証/147 スプーンこぼれ";
+        private const string Menu = "シーリングワックス/検証/個別チェック/スプーンこぼれ（147）";
         private const string Tag = "147 スプーンこぼれ";
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const float HotTemperature = 95f;
