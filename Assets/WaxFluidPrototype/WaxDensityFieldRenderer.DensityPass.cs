@@ -105,6 +105,8 @@ namespace Sealingwax.Prototype
                 internal static readonly int ThinSheetMarbleA = Shader.PropertyToID("_ThinSheetMarbleA");
                 internal static readonly int ThinSheetMarbleB = Shader.PropertyToID("_ThinSheetMarbleB");
                 internal static readonly int ThinSheetMarbleC = Shader.PropertyToID("_ThinSheetMarbleC");
+                internal static readonly int ThinSheetMarbleColors = Shader.PropertyToID("_ThinSheetMarbleColors");
+                internal static readonly int ThinSheetMarbleColorCount = Shader.PropertyToID("_ThinSheetMarbleColorCount");
                 internal static readonly int VolumeDispatch = Shader.PropertyToID("_VolumeDispatch");
                 internal static readonly int VolumeSize = Shader.PropertyToID("_VolumeSize");
                 internal static readonly int VoxelSize = Shader.PropertyToID("_VoxelSize");
@@ -182,6 +184,7 @@ namespace Sealingwax.Prototype
             private (float threshold, int steps, float cutoff, float emphasisStrength, float emphasisLo, float emphasisHi)? raySettings;
             private float? formedEdgeSmoothing;
             private WaxThinSheetShaderData? sheetState;
+            private GraphicsBuffer sheetMarbleColors;
             private Vector4? lastSpoonFloor;
             private bool? spoonContactActive;
             private Matrix4x4 lastSpoonPose;
@@ -372,6 +375,16 @@ namespace Sealingwax.Prototype
             internal void SetThinSheet(WaxThinSheetShaderData data)
             {
                 if (sheetState.HasValue && sheetState.Value.Equals(data)) return;
+                if (data.MarbleColorCount > 3 && !ReferenceEquals(sheetState?.MarbleColors, data.MarbleColors))
+                {
+                    // At most one distinct color per residue particle (27,000 particles in an
+                    // eight-bead Fine batch). Size the read-only buffer to the actual histogram.
+                    var colors = new GraphicsBuffer(GraphicsBuffer.Target.Structured,
+                        data.MarbleColorCount, sizeof(float) * 4);
+                    colors.SetData(data.MarbleColors);
+                    sheetMarbleColors?.Dispose();
+                    sheetMarbleColors = colors;
+                }
                 sheetState = data;
                 properties.SetVector(Id.ThinSheet, data.Shape);
                 properties.SetVector(Id.ThinSheetColor, data.Color);
@@ -380,7 +393,10 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.ThinSheetMarbleA, data.MarbleA);
                 properties.SetVector(Id.ThinSheetMarbleB, data.MarbleB);
                 properties.SetVector(Id.ThinSheetMarbleC, data.MarbleC);
+                properties.SetInt(Id.ThinSheetMarbleColorCount, data.MarbleColorCount);
             }
+
+            internal void ReleaseSheetMarbleColors() => sheetMarbleColors?.Dispose();
 
             internal void SetSpoonContact(bool active, Matrix4x4 spoonToWorld)
             {
@@ -571,6 +587,7 @@ namespace Sealingwax.Prototype
                 internal MaterialPropertyBlock Properties;
                 internal BufferHandle Grid;
                 internal BufferHandle EdgeDistances;
+                internal BufferHandle SheetMarbleColors;
                 internal TextureHandle Volume;
                 internal TextureHandle ColorVolume;
                 internal TextureHandle GlitterVolume;
@@ -638,6 +655,8 @@ namespace Sealingwax.Prototype
                 else
 #endif
                     grid = graph.CreateBuffer(new BufferDesc(4, sizeof(float) * 4) { name = "Wax density grid" });
+                bool hasExtendedMarble = sheetState.HasValue && sheetState.Value.MarbleColorCount > 3;
+                BufferHandle marbleColors = hasExtendedMarble ? graph.ImportBuffer(sheetMarbleColors) : grid;
                 BufferHandle dispatch = graph.CreateBuffer(new BufferDesc(3, sizeof(uint),
                     GraphicsBuffer.Target.IndirectArguments) { name = "Wax density volume dispatch" });
                 bool hasGlitter = glitterUnits != null;
@@ -939,6 +958,7 @@ namespace Sealingwax.Prototype
                     data.Properties = properties;
                     data.Grid = grid;
                     data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
+                    data.SheetMarbleColors = marbleColors;
                     data.Volume = volume;
                     data.ColorVolume = colorVolume;
                     data.GlitterVolume = hasGlitter ? glitterVolume : volume;
@@ -949,6 +969,7 @@ namespace Sealingwax.Prototype
                     data.BubbleCapacity = bubbleCapacity;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
+                    if (hasExtendedMarble) builder.UseBuffer(marbleColors, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
                     builder.UseTexture(colorVolume, AccessFlags.Read);
                     if (hasGlitter) builder.UseTexture(glitterVolume, AccessFlags.Read);
@@ -965,6 +986,7 @@ namespace Sealingwax.Prototype
                     data.Grid = grid;
                     // The fallback is only safe when neither ink nor matte shading reads the buffer.
                     data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
+                    data.SheetMarbleColors = marbleColors;
                     data.Volume = volume;
                     data.ColorVolume = colorVolume;
                     // Supply a valid texture to the shader when its glitter branch is disabled.
@@ -976,6 +998,7 @@ namespace Sealingwax.Prototype
                     data.BubbleCapacity = bubbleCapacity;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
+                    if (hasExtendedMarble) builder.UseBuffer(marbleColors, AccessFlags.Read);
                     builder.UseTexture(volume, AccessFlags.Read);
                     builder.UseTexture(colorVolume, AccessFlags.Read);
                     if (hasGlitter) builder.UseTexture(glitterVolume, AccessFlags.Read);
@@ -1010,6 +1033,7 @@ namespace Sealingwax.Prototype
                 }
                 draw.Properties.SetFloat(Id.BubbleCarveMaxRadius, WaxFluidSimulation.BubbleCarveMaxRadius);
                 draw.Properties.SetBuffer(Id.WaxGrid, (GraphicsBuffer)draw.Grid);
+                draw.Properties.SetBuffer(Id.ThinSheetMarbleColors, (GraphicsBuffer)draw.SheetMarbleColors);
                 draw.Properties.SetBuffer(Id.WaxEdgeDistances, (GraphicsBuffer)draw.EdgeDistances);
                 draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);
                 draw.Properties.SetTexture(Id.WaxColorVolume, (Texture)draw.ColorVolume);

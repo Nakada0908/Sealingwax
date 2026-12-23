@@ -487,6 +487,7 @@ namespace Sealingwax.Prototype
 #endif
             pass?.ReleaseFormingResources();
             pass?.ReleaseRimDiagnostics();
+            pass?.ReleaseSheetMarbleColors();
             freehandPen.Dispose();
             CoreUtils.Destroy(material);
         }

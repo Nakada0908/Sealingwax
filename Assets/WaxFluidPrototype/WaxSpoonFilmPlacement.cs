@@ -7,9 +7,7 @@ namespace Sealingwax.Prototype
     {
         // Share the existing sheet's thickness limits and emboss heating sequence.
         private readonly WaxThinSheetPlacement heating;
-        private readonly Vector4 marbleA;
-        private readonly Vector4 marbleB;
-        private readonly Vector4 marbleC;
+        private readonly Vector4[] marbleColors;
 
         internal WaxSpoonFilm Film { get; }
         internal float SplitX => heating.SplitX;
@@ -29,8 +27,7 @@ namespace Sealingwax.Prototype
                 var contour = new Vector4(SplitX, CenterZ, WaxSheetSizes.RadiusMm(Size),
                     WaxSheetSizes.NormalizeSeed(Film.MarbleSeed));
                 var style = new Vector4(WaxPoolFilmPlacement.NormalCoverage, 0f, 0f, 0f);
-                return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style,
-                    marbleA, marbleB, marbleC);
+                return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style, marbleColors);
             }
         }
 
@@ -42,29 +39,37 @@ namespace Sealingwax.Prototype
             return mean;
         }
 
-        internal static void BuildMarbleColors(WaxSpoonFilm film, out Vector4 a, out Vector4 b, out Vector4 c)
+        internal static Vector4[] BuildMarbleColors(WaxSpoonFilm film)
         {
-            a = b = c = Vector4.zero;
-            if (film == null || film.Colors == null || film.Colors.Length < 2) return;
-
             var sorted = new WaxSpoonFilmColor[film.Colors.Length];
             Array.Copy(film.Colors, sorted, sorted.Length);
             Array.Sort(sorted, static (left, right) => right.Fraction.CompareTo(left.Fraction));
 
-            int count = Mathf.Min(3, sorted.Length);
+            // Keep the old float normalization and boundary arithmetic for up to three colors.
+            // For longer histograms use double accumulation so even one-particle bands survive.
             float total = 0f;
-            for (int i = 0; i < count; i++)
-                total += sorted[i].Fraction;
-            if (total <= 0f) return;
-
-            for (int i = 0; i < count; i++)
+            double preciseTotal = 0.0;
+            foreach (WaxSpoonFilmColor part in sorted)
             {
-                Color col = WaxParticleColor.ToColor(sorted[i].Units);
-                var packed = new Vector4(col.r, col.g, col.b, sorted[i].Fraction / total);
-                if (i == 0) a = packed;
-                else if (i == 1) b = packed;
-                else c = packed;
+                total += part.Fraction;
+                preciseTotal += part.Fraction;
             }
+            var packed = new Vector4[sorted.Length];
+            float boundary = 0f;
+            double preciseBoundary = 0.0;
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                WaxSpoonFilmColor part = sorted[i];
+                if (sorted.Length <= 3) boundary += part.Fraction / total;
+                else
+                {
+                    preciseBoundary += part.Fraction;
+                    boundary = (float)(preciseBoundary / preciseTotal);
+                }
+                Color col = WaxParticleColor.ToColor(part.Units);
+                packed[i] = new Vector4(col.r, col.g, col.b, boundary);
+            }
+            return packed;
         }
 
         internal WaxSpoonFilmPlacement(WaxSpoonFilm film, float splitX, float thickness, float heatingSeconds,
@@ -76,7 +81,7 @@ namespace Sealingwax.Prototype
                 centerZ, film.Size, film.MarbleSeed);
             Color mean = MeanLinearColor(film);
             ShaderColor = new Vector4(mean.r, mean.g, mean.b, 1f);
-            BuildMarbleColors(film, out marbleA, out marbleB, out marbleC);
+            marbleColors = BuildMarbleColors(film);
         }
 
         internal bool TryStartHeating(WaxFluidSimulation fluid) => heating.TryStartHeating(fluid);
@@ -90,9 +95,7 @@ namespace Sealingwax.Prototype
         internal const float NormalCoverage = 0.90f;
 
         private readonly Color linearColor;
-        private readonly Vector4 marbleA;
-        private readonly Vector4 marbleB;
-        private readonly Vector4 marbleC;
+        private readonly Vector4[] marbleColors;
 
         internal WaxSpoonFilm Film { get; }
         internal Vector2 CenterXZ { get; }
@@ -109,8 +112,7 @@ namespace Sealingwax.Prototype
                 var contour = new Vector4(CenterXZ.x, CenterXZ.y, WaxSheetSizes.RadiusMm(Size),
                     WaxSheetSizes.NormalizeSeed(Film.MarbleSeed));
                 var style = new Vector4(1f, 0f, 0f, 0f);
-                return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style,
-                    marbleA, marbleB, marbleC);
+                return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style, marbleColors);
             }
         }
 
@@ -119,7 +121,7 @@ namespace Sealingwax.Prototype
             Film = film ?? throw new ArgumentNullException(nameof(film));
             CenterXZ = centerXZ;
             linearColor = WaxSpoonFilmPlacement.MeanLinearColor(film);
-            WaxSpoonFilmPlacement.BuildMarbleColors(film, out marbleA, out marbleB, out marbleC);
+            marbleColors = WaxSpoonFilmPlacement.BuildMarbleColors(film);
         }
 
         internal void MarkConsumed()

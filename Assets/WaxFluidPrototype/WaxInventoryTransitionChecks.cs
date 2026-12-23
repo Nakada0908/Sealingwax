@@ -157,6 +157,11 @@ namespace Sealingwax.Prototype
             Require(!meltingMode && !beadMelting.HasBatch && fluid.Count == 600
                 && spoonFilmStock.Count == 1 && lastSpoonResidueDestination == SpoonResidueDestination.Sheet,
                 "手動の注ぎ完了がシート生成と押印への引継ぎを同時に確定しません。");
+            // The recipe is red, but the fixture's actual particles (x >= 0) are gold.
+            Require(spoonFilmStock.Sheets[0].Colors.Length == 1
+                && spoonFilmStock.Sheets[0].Colors[0].Units == WaxParticleColor.GoldUnits
+                && spoonFilmStock.Sheets[0].Colors[0].Fraction == 1f,
+                "手動確定したシートに実残量の色が記録されていません。");
             CompleteSpoonFilm();
             CollectSpoonPeel();
             SelectTrialMode(false);

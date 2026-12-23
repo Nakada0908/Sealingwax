@@ -212,10 +212,9 @@ namespace Sealingwax.Prototype
             // releases both reduce the remaining wax in the spoon.
             fluid.ReadPouredCount();
             RecordFirstPour();
-            int residueCount = fluid.SpoonParticleCount;
-            bool captured = fluid.CapturePouredWax();
+            bool captured = fluid.CapturePouredWax(out int residueCount, out var residueColors);
             WaxSpoonFilm created = captured && fluid.NormalPouredCount > 0
-                ? WaxSpoonFilm.TryCreate(beadMelting, residueCount, unchecked(++spoonFilmSeed), System.DateTime.UtcNow)
+                ? WaxSpoonFilm.TryCreate(beadMelting, residueColors, unchecked(++spoonFilmSeed), System.DateTime.UtcNow)
                 : null;
             bool added = created != null && spoonFilmStock.TryAdd(created);
             if (added)

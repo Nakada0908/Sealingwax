@@ -158,20 +158,21 @@ namespace Sealingwax.Prototype
         internal readonly Vector4 Color;
         internal readonly Vector4 Contour;
         internal readonly Vector4 Style;
-        internal readonly Vector4 MarbleA;
-        internal readonly Vector4 MarbleB;
-        internal readonly Vector4 MarbleC;
+        // Immutable per placement: linear RGB and the cumulative end of each color band.
+        internal readonly Vector4[] MarbleColors;
+        internal int MarbleColorCount => MarbleColors?.Length ?? 0;
+        internal Vector4 MarbleA => MarbleColorCount >= 2 ? MarbleColors[0] : Vector4.zero;
+        internal Vector4 MarbleB => MarbleColorCount >= 2 ? MarbleColors[1] : Vector4.zero;
+        internal Vector4 MarbleC => MarbleColorCount >= 3 ? MarbleColors[2] : Vector4.zero;
 
         internal WaxThinSheetShaderData(Vector4 shape, Vector4 color, Vector4 contour, Vector4 style,
-            Vector4 marbleA, Vector4 marbleB, Vector4 marbleC)
+            Vector4[] marbleColors = null)
         {
             Shape = shape;
             Color = color;
             Contour = contour;
             Style = style;
-            MarbleA = marbleA;
-            MarbleB = marbleB;
-            MarbleC = marbleC;
+            MarbleColors = marbleColors;
         }
 
         public bool Equals(WaxThinSheetShaderData other)
@@ -179,14 +180,12 @@ namespace Sealingwax.Prototype
             && Color.Equals(other.Color)
             && Contour.Equals(other.Contour)
             && Style.Equals(other.Style)
-            && MarbleA.Equals(other.MarbleA)
-            && MarbleB.Equals(other.MarbleB)
-            && MarbleC.Equals(other.MarbleC);
+            && ReferenceEquals(MarbleColors, other.MarbleColors);
 
         public override bool Equals(object obj) => obj is WaxThinSheetShaderData other && Equals(other);
 
         public override int GetHashCode()
-            => HashCode.Combine(Shape, Color, Contour, Style, MarbleA, MarbleB, MarbleC);
+            => HashCode.Combine(Shape, Color, Contour, Style, MarbleColors);
     }
 
     internal sealed class WaxThinSheetPlacement
@@ -265,11 +264,10 @@ namespace Sealingwax.Prototype
                     var contour = new Vector4(SplitX, CenterZ, WaxSheetSizes.RadiusMm(activeSize),
                         WaxSheetSizes.NormalizeSeed(Seed));
                     var style = new Vector4(WaxPoolFilmPlacement.NormalCoverage, 0f, 0f, 0f);
-                    return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style,
-                        Vector4.zero, Vector4.zero, Vector4.zero);
+                    return new WaxThinSheetShaderData(ShaderShape, ShaderColor, contour, style);
                 }
                 return new WaxThinSheetShaderData(ShaderShape, ShaderColor, Vector4.zero,
-                    new Vector4(1f, 0f, 0f, 0f), Vector4.zero, Vector4.zero, Vector4.zero);
+                    new Vector4(1f, 0f, 0f, 0f));
             }
         }
     }

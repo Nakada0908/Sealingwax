@@ -439,16 +439,17 @@ namespace Sealingwax.Prototype
             int finalTotal = fluid.ReadPouredCount();
             int finalNormal = fluid.NormalPouredCount;
             int finalSpilled = fluid.SpilledCount;
-            int residueCount = Mathf.Max(0, fluid.Count - finalTotal);
-            WaxSpoonFilm filmAfterPour = WaxSpoonFilm.TryCreate(batch, residueCount, 147, DateTime.UtcNow);
+            int residueCount = fluid.SpoonParticleCount;
+            bool captured = fluid.CapturePouredWax(out int capturedResidue, out var residueColors);
+            WaxSpoonFilm filmAfterPour = captured ? WaxSpoonFilm.TryCreate(batch, residueColors, 147, DateTime.UtcNow) : null;
 
             bool countsOk = finalNormal > 0 && finalSpilled > 0 && finalTotal == finalNormal + finalSpilled;
             bool clockOk = firstPourAt.HasValue && spoonTempAtFirstPour.HasValue
                 && firstPourAt.Value >= heatingStoppedAt + 1.0f - 0.05f
                 && spoonTempAtFirstPour.Value < spillTemperature - 1.0f;
-            bool filmOk = residueCount >= WaxSpoonFilm.MinResidueParticles
+            bool filmOk = captured && capturedResidue == residueCount && (residueCount >= WaxSpoonFilm.MinResidueParticles
                 ? filmAfterPour != null && filmAfterPour.ResidueParticleCount == residueCount
-                : filmAfterPour == null;
+                : filmAfterPour == null);
             bool passed = spillDidNotStartClock && countsOk && clockOk && filmOk;
 
             string firstPourText = firstPourAt.HasValue ? $"{firstPourAt.Value:F3}s" : "NA";

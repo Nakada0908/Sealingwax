@@ -62,24 +62,21 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, int residueParticleCount,
+        internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, IReadOnlyDictionary<Vector3Int, int> residueColors,
             int marbleSeed, DateTime createdAtUtc)
         {
-            if (batch == null || !batch.HasBatch) return null;
+            if (batch == null || !batch.HasBatch || residueColors == null) return null;
+            int residueParticleCount = 0;
+            foreach (int count in residueColors.Values)
+                residueParticleCount += count;
             if (!TryResolveSize(residueParticleCount, batch.PortionsPerBead, out WaxSheetSize size)) return null;
 
-            var counts = new Dictionary<Vector3Int, int>();
-            for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
-            {
-                Vector3Int units = batch.ColorUnitsForBead(bead);
-                counts.TryGetValue(units, out int count);
-                counts[units] = count + 1;
-            }
-            var colors = new WaxSpoonFilmColor[counts.Count];
+            // ExchangeColors can give every remaining particle a different linear RGB value.
+            var colors = new WaxSpoonFilmColor[residueColors.Count];
             int index = 0;
-            foreach (var color in counts)
+            foreach (var color in residueColors)
                 colors[index++] = new WaxSpoonFilmColor(color.Key,
-                    color.Value / (float)batch.ActiveBeadCount);
+                    color.Value / (float)residueParticleCount);
 
             return new WaxSpoonFilm(colors, marbleSeed, size, residueParticleCount, createdAtUtc);
         }
