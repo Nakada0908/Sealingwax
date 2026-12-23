@@ -9,8 +9,6 @@ namespace Sealingwax.Prototype
         private float? cutImprintHeight;
         private float cutImprintTilt;
         private Texture2D cutImprintHeightfield;
-        private float cutImprintPatternDepth;
-        private string cutImprintPatternName;
         private bool DoublePressActive => fluid.DoublePressSource != null;
 
         private void DrawStampWorkControls()
@@ -71,6 +69,8 @@ namespace Sealingwax.Prototype
             if (!fluid.TryMountPart(cutResult, RaisedStampHeight, target)) return;
 
             densityRenderer.ClearSurfaceCoatings();
+            freehandPenDragging = false;
+            freehandSurfacePicker.Invalidate();
             ClearUnderlay();
             ClearPoolFilm();
             secondPressHeight = target;

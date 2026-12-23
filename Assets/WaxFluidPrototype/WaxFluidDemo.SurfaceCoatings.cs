@@ -6,10 +6,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private readonly PanelText<float> powderRadiusText = new();
-        private readonly PanelText<string> penPatternLabelText = new();
-        private readonly PanelText<float> penHeightToleranceText = new();
         private readonly PanelText<float> freehandPenRadiusText = new();
-        private readonly PanelText<float> freehandMinimumHeightText = new();
 
         private bool CanApplySurfaceCoating => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
@@ -80,11 +77,6 @@ namespace Sealingwax.Prototype
         private void DrawPenControls()
         {
             DrawLabel("ペン");
-            GUILayout.BeginHorizontal();
-            if (DrawButton(penMode == WaxPenMode.Freehand ? "自由描き（選択中）" : "自由描き")) penMode = WaxPenMode.Freehand;
-            if (DrawButton(penMode == WaxPenMode.AutoTrace ? "自動なぞり（選択中）" : "自動なぞり")) penMode = WaxPenMode.AutoTrace;
-            GUILayout.EndHorizontal();
-
             DrawLabel("今のペンの色");
             GUILayout.BeginHorizontal();
             if (DrawButton(penColor == WaxPenColor.Gold ? "金（選択中）" : "金")) penColor = WaxPenColor.Gold;
@@ -92,88 +84,24 @@ namespace Sealingwax.Prototype
             if (DrawButton(penColor == WaxPenColor.Blue ? "青（選択中）" : "青")) penColor = WaxPenColor.Blue;
             GUILayout.EndHorizontal();
 
-            if (penMode == WaxPenMode.Freehand)
-            {
-                freehandPenRadius = DrawTuningSlider(freehandPenRadiusText.Get(freehandPenRadius,
-                    static v => $"ブラシ半径 {v:F2}mm"),
-                    freehandPenRadius, WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius);
-                if (DrawButton(freehandHeightFilter ? "高さで絞る：ON" : "高さで絞る：OFF"))
-                    freehandHeightFilter = !freehandHeightFilter;
-                if (freehandHeightFilter && CanApplySurfaceCoating)
-                {
-                    if (!freehandSurfacePicker.IsValid)
-                        freehandSurfacePicker.Build(fluid, new Vector2(cutImprintOffset ?? stampOffset, 0f),
-                            cutImprintHeight ?? WaxFluidSimulation.ReferencePressGap, VisualRadius);
-                    float maximumHeight = freehandSurfacePicker.MaximumSurfaceHeight;
-                    if (maximumHeight > 0f)
-                    {
-                        freehandMinimumHeight = DrawTuningSlider(freehandMinimumHeightText.Get(freehandMinimumHeight,
-                            static v => $"基準高さ {v:F2}mm"),
-                            Mathf.Clamp(freehandMinimumHeight, 0f, maximumHeight), 0f, maximumHeight);
-                    }
-                }
-                if (ShowingCutBuffers) DrawLabel("ペンで塗るには「切り出し前」に戻してください。");
-                else if (densityRenderer.PenBakeBusy) DrawLabel("自動なぞりを描画レイヤーへ反映しています。");
-                else if (densityRenderer.PenBakeError != null) DrawLabel(densityRenderer.PenBakeError + " 自由描きは続けられます。", wrappedLabelStyle);
-                else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
-                else if (!CanApplySurfaceCoating) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとドラッグで塗れます。");
-                else DrawLabel("シール表面を左ドラッグして今のペンの色で自由に塗れます（消しゴムなし）。", wrappedLabelStyle);
-                return;
-            }
+            freehandPenRadius = DrawTuningSlider(freehandPenRadiusText.Get(freehandPenRadius,
+                static v => $"ブラシ半径 {v:F2}mm"),
+                freehandPenRadius, WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius);
 
-            bool useHeightfieldPattern = cutImprintHeight.HasValue ? cutImprintHeightfield != null : fluid.UsesPatternStamp;
-            WaxPenPattern effectivePattern = useHeightfieldPattern ? WaxPenPattern.StampHeightfield : WaxPenPattern.StraightGroove;
-            penPattern = effectivePattern;
-            string patternLabel;
-            if (useHeightfieldPattern)
-            {
-                string patternName = cutImprintPatternName ?? ActiveStampPatternName ?? string.Empty;
-                patternLabel = penPatternLabelText.Get(patternName, static name => $"柄：{name}の刻印（選択中）");
-            }
-            else
-            {
-                patternLabel = "柄：直線溝の刻印（選択中）";
-            }
-            if (DrawButton(patternLabel))
-                penPattern = effectivePattern;
-            DrawLabel("塗布対象");
-            GUILayout.BeginHorizontal();
-            if (DrawButton(penTarget == WaxPenTarget.Rim ? "ふち（選択中）" : "ふち")) penTarget = WaxPenTarget.Rim;
-            if (DrawButton(penTarget == WaxPenTarget.Pattern ? "柄（選択中）" : "柄")) penTarget = WaxPenTarget.Pattern;
-            if (DrawButton(penTarget == WaxPenTarget.Both ? "両方（選択中）" : "両方")) penTarget = WaxPenTarget.Both;
-            if (DrawButton(penTarget == WaxPenTarget.None ? "なし（選択中）" : "なし")) penTarget = WaxPenTarget.None;
-            GUILayout.EndHorizontal();
-            penHeightTolerance = DrawTuningSlider(penHeightToleranceText.Get(penHeightTolerance, static v => $"柄の高さ許容差 {v:F2}mm"),
-                penHeightTolerance, WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance);
-
-            bool ready = CanApplySurfaceCoating && cutImprintHeight.HasValue && !densityRenderer.PenBakeBusy;
+            bool ready = CanApplySurfaceCoating;
             bool enabled = GUI.enabled;
-            bool erase = penTarget == WaxPenTarget.None;
-            bool hasPen = densityRenderer.Pen.HasValue || densityRenderer.FreehandPen.HasStrokes;
-            GUI.enabled = enabled && ready && (!erase || hasPen);
-            string traceButton = hasPen ? "ペンでなぞり直す" : "ペンでなぞる";
-            if (densityRenderer.PenBakeError != null) traceButton = "自動なぞりを再試行";
-            if (DrawButton(erase ? "ペンの色を消す" : traceButton))
+            GUI.enabled = enabled && ready && densityRenderer.FreehandPen.HasStrokes;
+            if (DrawButton("ペンの色を消す") && ConfirmSurfaceCoatingReady())
             {
-                if (ConfirmSurfaceCoatingReady() && cutImprintHeight is float height)
-                {
-                    WaxPenPattern appliedPattern = cutImprintHeightfield != null
-                        ? WaxPenPattern.StampHeightfield
-                        : WaxPenPattern.StraightGroove;
-                    penPattern = appliedPattern;
-                    if (erase) densityRenderer.ClearPenCoatings();
-                    else densityRenderer.TracePen(new Vector2(cutImprintOffset ?? stampOffset, 0f),
-                        WaxPenCoating.ReadImprint(fluid, penColor, appliedPattern,
-                            cutImprintOffset ?? stampOffset, cutImprintTilt * Mathf.Deg2Rad, height, penHeightTolerance,
-                            penTarget, cutImprintHeightfield, cutImprintPatternDepth));
-                    ShowSurfaceCoatings();
-                }
+                densityRenderer.ClearPenCoatings();
+                ShowSurfaceCoatings();
             }
             GUI.enabled = enabled;
-            if (ShowingCutBuffers) DrawLabel("ペンでなぞるには「切り出し前」に戻してください。");
-            else if (densityRenderer.PenBakeBusy) DrawLabel("自動なぞりを描画レイヤーへ反映しています。");
-            else if (densityRenderer.PenBakeError != null) DrawLabel(densityRenderer.PenBakeError, wrappedLabelStyle);
-            else if (!ready && densityRenderer.Error == null) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとなぞれます。");
+
+            if (ShowingCutBuffers) DrawLabel("ペンで塗るには「切り出し前」に戻してください。");
+            else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
+            else if (!ready) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとドラッグで塗れます。");
+            else DrawLabel("柄の溝に沿って左ドラッグすると、ペン先が近くの溝に吸着して塗れます。", wrappedLabelStyle);
         }
 
         private bool IsPointerOverGuiPanel(Vector2 screenPosition)
@@ -188,13 +116,13 @@ namespace Sealingwax.Prototype
 
         private void HandleFreehandPenPointer()
         {
-            if (densityRenderer == null || !CanApplySurfaceCoating || densityRenderer.PenBakeBusy)
+            if (densityRenderer == null || !CanApplySurfaceCoating)
             {
                 freehandPenDragging = false;
                 freehandSurfacePicker.Invalidate();
                 return;
             }
-            if (penMode != WaxPenMode.Freehand || demoCamera == null)
+            if (demoCamera == null)
             {
                 freehandPenDragging = false;
                 return;
@@ -220,7 +148,9 @@ namespace Sealingwax.Prototype
                 if (!freehandSurfacePicker.IsValid)
                 {
                     freehandSurfacePicker.Build(fluid, originXZ,
-                        cutImprintHeight ?? WaxFluidSimulation.ReferencePressGap, VisualRadius);
+                        cutImprintHeight ?? WaxFluidSimulation.ReferencePressGap, VisualRadius,
+                        cutImprintHeight.HasValue ? cutImprintHeightfield : fluid.ActiveStampHeightfield,
+                        (cutImprintHeight.HasValue ? cutImprintTilt : stampTiltDegrees) * Mathf.Deg2Rad);
                 }
 
                 Ray ray = demoCamera.ScreenPointToRay(mousePosition);
@@ -233,8 +163,7 @@ namespace Sealingwax.Prototype
                 if (!surfaceMode || !useDensityRaymarch || showHead) ShowSurfaceCoatings();
                 freehandPenDragging = true;
                 freehandPenLastXZ = hitXZ;
-                densityRenderer.PaintFreehandPen(originXZ, hitXZ, hitXZ, freehandPenRadius, penColor,
-                    freehandHeightFilter ? freehandSurfacePicker : null, freehandMinimumHeight);
+                PaintPenStroke(hitXZ, hitXZ);
                 return;
             }
 
@@ -246,13 +175,22 @@ namespace Sealingwax.Prototype
             }
 
             Ray dragRay = demoCamera.ScreenPointToRay(mousePosition);
-            if (!freehandSurfacePicker.TryProject(dragRay, out Vector2 dragHitXZ)) return;
+            if (!freehandSurfacePicker.TryProject(dragRay, out Vector2 dragHitXZ))
+            {
+                freehandPenDragging = false;
+                return;
+            }
             if ((dragHitXZ - freehandPenLastXZ).sqrMagnitude < 1e-4f) return;
 
-            var strokeOriginXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
-            densityRenderer.PaintFreehandPen(strokeOriginXZ, freehandPenLastXZ, dragHitXZ, freehandPenRadius, penColor,
-                freehandHeightFilter ? freehandSurfacePicker : null, freehandMinimumHeight);
+            PaintPenStroke(freehandPenLastXZ, dragHitXZ);
             freehandPenLastXZ = dragHitXZ;
+        }
+
+        private void PaintPenStroke(Vector2 startXZ, Vector2 endXZ)
+        {
+            if (!CanApplySurfaceCoating || !freehandSurfacePicker.IsValid) return;
+            var originXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+            densityRenderer.PaintFreehandPen(originXZ, startXZ, endXZ, freehandPenRadius, penColor, freehandSurfacePicker);
         }
 
         private void ShowSurfaceCoatings()

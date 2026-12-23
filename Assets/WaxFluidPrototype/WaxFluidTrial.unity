@@ -185,9 +185,6 @@ MonoBehaviour:
   powderColor: 0
   powderRadius: 8
   penColor: 0
-  penPattern: 0
-  penTarget: 0
-  penHeightTolerance: 0.4
   thinSheetKitUnlocked: 1
   thinSheetColorIndex: 1
   thinSheetBeads: 5

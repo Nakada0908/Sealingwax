@@ -95,16 +95,6 @@ namespace Sealingwax.Prototype
         internal float GlitterTransmissionDepth { get; set; } = WaxGlitter.DefaultTransmissionDepth;
         internal float GlitterAuroraShift { get; set; } = WaxGlitter.DefaultAuroraShift;
         internal WaxPowderCoating? Powder { get; set; }
-        internal WaxPenCoating? Pen { get; set; }
-        internal string PenBakeError { get; private set; }
-        internal bool PenBakeBusy
-        {
-            get
-            {
-                ExpirePendingPenBake();
-                return pass != null && (pass.PenBakePending || penBakeReadbackActive);
-            }
-        }
         internal WaxThinSheetPlacement ThinSheet { get; set; }
         internal WaxSpoonFilmPlacement SpoonFilmSheet { get; set; }
         internal WaxPoolFilmPlacement PoolFilmSheet { get; set; }
@@ -212,7 +202,6 @@ namespace Sealingwax.Prototype
             pass = new DensityPass(compute, material, fluid, linkSamplingToParticles);
             SetFinish(0.85f, 0.3f, 1f);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
-            RenderPipelineManager.endCameraRendering += EndCamera;
         }
 
         internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits, int cutCount,
@@ -256,62 +245,16 @@ namespace Sealingwax.Prototype
         }
 
         private readonly WaxFreehandPenLayer freehandPen = new();
-        internal const double PenBakePendingTimeoutSeconds = 5.0;
-        private double penBakeDeadline;
-        private int penBakeAttempt;
-        private bool penBakeReadbackActive;
-
         internal WaxFreehandPenLayer FreehandPen => freehandPen;
 
         internal void PaintFreehandPen(Vector2 originXZ, Vector2 startWorldXZ, Vector2 endWorldXZ,
-            float radius, WaxPenColor color, WaxFreehandSurfacePicker surfacePicker = null, float minimumHeight = 0f)
+            float radius, WaxPenColor color, WaxFreehandSurfacePicker surfacePicker)
         {
-            if (PenBakeBusy) return;
             freehandPen.SetOrigin(originXZ);
-            freehandPen.PaintSegment(startWorldXZ, endWorldXZ, radius, color, surfacePicker, minimumHeight);
+            freehandPen.PaintSegment(startWorldXZ, endWorldXZ, radius, color, surfacePicker);
         }
 
-        internal void TracePen(Vector2 originXZ, WaxPenCoating coating)
-        {
-            if (pass == null || PenBakeBusy) return;
-            PenBakeError = null;
-            if (!SystemInfo.supportsAsyncGPUReadback)
-            {
-                PenBakeError = "この環境では自動なぞりの GPU 読み戻しを利用できません。";
-                return;
-            }
-            penBakeAttempt++;
-            freehandPen.SetOrigin(originXZ);
-            Pen = coating;
-            penBakeDeadline = Time.realtimeSinceStartupAsDouble + PenBakePendingTimeoutSeconds;
-            pass.PenBakePending = true;
-        }
-
-        internal void ExpirePendingPenBake()
-        {
-            if (pass == null || !pass.PenBakePending || Time.realtimeSinceStartupAsDouble < penBakeDeadline) return;
-            InvalidatePenBake();
-            PenBakeError = "自動なぞりの描画待ちが時間切れになりました。自動なぞりを再試行してください。";
-        }
-
-        private void InvalidatePenBake()
-        {
-            penBakeAttempt++;
-            if (pass != null)
-            {
-                pass.PenBakePending = false;
-                pass.PenBakeRecorded = false;
-            }
-            penBakeReadbackActive = false;
-            PenBakeError = null;
-            Pen = null;
-        }
-
-        internal void ClearPenCoatings()
-        {
-            InvalidatePenBake();
-            freehandPen.Clear();
-        }
+        internal void ClearPenCoatings() => freehandPen.Clear();
 
         internal void ClearSurfaceCoatings()
         {
@@ -320,7 +263,6 @@ namespace Sealingwax.Prototype
         }
 
 #if UNITY_EDITOR
-        internal bool FailNextPenBakeForChecks { get; set; }
         internal void EnableDepthCapture() => pass.CaptureDepth = true;
         internal void EnableGridCapture() => pass.CapturedGrid ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, sizeof(float) * 4);
         internal void EnableDensityVolumeCapture() => pass.CaptureDensityVolume = true;
@@ -354,19 +296,11 @@ namespace Sealingwax.Prototype
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
             if (renderingCamera != camera) return;
-            ExpirePendingPenBake();
-            if (!renderingCamera.orthographic || (!Enabled && !pass.PenBakePending)) return;
+            if (!renderingCamera.orthographic || !Enabled) return;
             bool showingCutParticles = cutParticleCount > 0;
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
-            if (pass.PenBakePending && (showingCutParticles || count == 0))
-            {
-                InvalidatePenBake();
-                PenBakeError = "なぞり対象の蝋が見つかりません。自動なぞりを再試行してください。";
-            }
-            if (!Enabled && !pass.PenBakePending) return;
             if (count == 0) return;
 
-            pass.DisplayEnabled = Enabled;
             bool carveBubbles = !showingCutParticles && fluid.ReadOnlyBubbles != null
                 && (fluid.MayHaveBubbles || DisableS4Optimizations);
             pass.DisableS4Optimizations = DisableS4Optimizations;
@@ -398,7 +332,7 @@ namespace Sealingwax.Prototype
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);
-            pass.SetSurfaceCoatings(showingCutParticles ? null : Powder, showingCutParticles ? null : Pen,
+            pass.SetSurfaceCoatings(showingCutParticles ? null : Powder,
                 showingCutParticles ? null : freehandPen);
             WaxThinSheetShaderData sheetData = default;
             if (!showingCutParticles)
@@ -441,41 +375,6 @@ namespace Sealingwax.Prototype
             renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
         }
 
-        private void EndCamera(ScriptableRenderContext context, Camera renderingCamera)
-        {
-            if (renderingCamera != camera || !pass.PenBakeRecorded || pass.PenBakeTarget == null) return;
-            pass.PenBakeRecorded = false;
-            pass.PenBakePending = false;
-            // Each attempt owns its readback target until the callback, including
-            // attempts invalidated by Reset or Dispose while the GPU is still reading.
-            RTHandle target = pass.PenBakeTarget;
-            pass.PenBakeTarget = null;
-            int attempt = penBakeAttempt;
-            bool forceFailure = false;
-#if UNITY_EDITOR
-            forceFailure = FailNextPenBakeForChecks;
-            FailNextPenBakeForChecks = false;
-#endif
-            penBakeReadbackActive = true;
-            AsyncGPUReadback.Request(target.rt, 0, request =>
-            {
-                try
-                {
-                    if (attempt != penBakeAttempt) return;
-                    penBakeReadbackActive = false;
-                    Pen = null;
-                    if (request.hasError || forceFailure)
-                        PenBakeError = "自動なぞりの描画結果を読み取れませんでした。自動なぞりを再試行してください。";
-                    else if (!freehandPen.CompositeTrace(request.GetData<Color32>()))
-                        PenBakeError = "自動なぞりの描画サイズが一致しません。自動なぞりを再試行してください。";
-                }
-                finally
-                {
-                    target.Release();
-                }
-            });
-        }
-
         private static bool HasCarvedPitBubble(WaxBubble[] samples, Vector4 pit)
         {
             if (samples == null || pit.w <= 0f) return false;
@@ -499,9 +398,6 @@ namespace Sealingwax.Prototype
         public void Dispose()
         {
             RenderPipelineManager.beginCameraRendering -= BeginCamera;
-            RenderPipelineManager.endCameraRendering -= EndCamera;
-            InvalidatePenBake();
-            pass?.PenBakeTarget?.Release();
 #if UNITY_EDITOR
             pass?.CapturedDepth?.Release();
             pass?.CapturedDensityVolume?.Release();

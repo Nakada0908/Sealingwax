@@ -294,15 +294,9 @@ namespace Sealingwax.Prototype
             {
                 powderSettings += " powder_applied=none";
             }
-            string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_pattern_selection={penPattern} pen_target_selection={penTarget} pen_height_tolerance_mm={penHeightTolerance:F2} freehand_radius_mm={freehandPenRadius:F2} freehand_height_filter={freehandHeightFilter} freehand_min_height_mm={freehandMinimumHeight:F2}");
-            if (densityRenderer.Pen is WaxPenCoating pen)
-            {
-                penSettings += FormattableString.Invariant($" pen_applied={pen.Color} pen_applied_pattern={pen.Pattern} pen_applied_target={pen.Target} pen_min_height_mm={pen.MinimumHeight:F2} pen_width_mm={pen.Width:F2} pen_offset_mm={pen.Offset:F2} pen_tilt_deg={pen.Tilt * Mathf.Rad2Deg:F1} pen_visible={coatingsVisible}");
-            }
-            else
-            {
-                penSettings += densityRenderer.FreehandPen.HasStrokes ? " pen_applied=texture" : " pen_applied=none";
-            }
+            string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_radius_mm={freehandPenRadius:F2} pen_snap_distance_mm={freehandPenRadius * WaxFreehandPenLayer.SnapRadiusMultiplier:F2}");
+            penSettings += densityRenderer.FreehandPen.HasStrokes
+                ? $" pen_applied=texture pen_visible={coatingsVisible}" : " pen_applied=none";
             string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={WaxParticleColor.PaletteName(thinSheetColorIndex)} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2} sheet_size={sheetSize}");
             sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_rgb=({thinSheetStock.MixedR:F4},{thinSheetStock.MixedG:F4},{thinSheetStock.MixedB:F4}) thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
             string lastMelt = lastSealMeltReturnGrams is decimal returned

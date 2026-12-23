@@ -317,10 +317,6 @@ namespace Sealingwax.Prototype
                     cutImprintHeight = stampHeight;
                     cutImprintTilt = stampTiltDegrees;
                     cutImprintHeightfield = fluid.ActiveStampHeightfield;
-                    cutImprintPatternDepth = fluid.ActiveStampHead != null
-                        ? fluid.ActiveStampHead.MaximumDepth
-                        : cutImprintHeightfield != null ? WaxStampHeightfield.MaximumDepth(cutImprintHeightfield) : 0f;
-                    cutImprintPatternName = ActiveStampPatternName;
                     if (fluid.ClosedGrooveEnds) MeasureTrappedAirNow();
                 }
                 pressed = false;
@@ -331,6 +327,8 @@ namespace Sealingwax.Prototype
             else
             {
                 densityRenderer.ClearSurfaceCoatings();
+                freehandPenDragging = false;
+                freehandSurfacePicker.Invalidate();
                 densityRenderer.PoolFilmSheet?.MarkConsumed();
                 fluid.ReadPressStart(stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
                 patternFormingSummaryPending = fluid.StampMode == WaxStampMode.Product;
@@ -377,13 +375,6 @@ namespace Sealingwax.Prototype
 
         private WaxStampHead snowflakeHead;
         private WaxStampHead generatedSnowflakeHead;
-
-        private string ActiveStampPatternName => fluid.StampMode switch
-        {
-            WaxStampMode.Product => fluid.ActiveStampHead != null ? fluid.ActiveStampHead.DisplayName : null,
-            WaxStampMode.SnowflakeTest => "雪の結晶テスト",
-            _ => null
-        };
 
         private static string FormatStampPatternName(WaxStampMode mode, string displayName) => mode switch
         {
@@ -646,6 +637,8 @@ namespace Sealingwax.Prototype
             if (DoublePressActive) return;
             if (fluid.RimEmbossHeaterActive) fluid.SetRimEmbossHeater(false);
             densityRenderer.ClearSurfaceCoatings();
+            freehandPenDragging = false;
+            freehandSurfacePicker.Invalidate();
             imprintMeasurement = null;
             fluid.SetReheating(side);
             InvalidateSurfaceDetails();
@@ -718,6 +711,8 @@ namespace Sealingwax.Prototype
             rimLiftAt = -1f;
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
+            freehandPenDragging = false;
+            freehandSurfacePicker.Invalidate();
             ClearCutResult();
             imprintMeasurement = null;
             spoonPeelMessage = null;
@@ -725,8 +720,6 @@ namespace Sealingwax.Prototype
             cutImprintOffset = null;
             cutImprintHeight = null;
             cutImprintHeightfield = null;
-            cutImprintPatternDepth = 0f;
-            cutImprintPatternName = null;
             pressWrinkleStrength = 0f;
             // CapturePouredWax (including a spoon peel) synchronously refreshed the bubble slots.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState
