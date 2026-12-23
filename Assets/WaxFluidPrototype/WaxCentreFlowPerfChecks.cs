@@ -17,11 +17,11 @@ namespace Sealingwax.Prototype
     // 計測専用。項目173 で手動条件の暴走時早期終了（近傍>200 かつ maxCell>100 記録の5秒後）を追加。新規 UAV なし。
     public static class WaxCentreFlowPerfChecks
     {
-        private const string Menu = "シーリングワックス/検証/161 中心集中とカクつき計測";
+        private const string Menu = "シーリングワックス/検証/過去の検証/中心集中とカクつき計測（161）";
         private const string Tag = "161";
-        private const string Menu161b = "シーリングワックス/検証/161b 中心集中とカクつき計測（手動＋デモ環境）";
+        private const string Menu161b = "シーリングワックス/検証/過去の検証/中心集中とカクつき計測・手動＋デモ環境（161b）";
         private const string Tag161b = "161b";
-        private const string Menu161c = "シーリングワックス/検証/161c 攪拌速度しきい値計測（120・180・240）";
+        private const string Menu161c = "シーリングワックス/検証/個別チェック/攪拌速度しきい値計測（161c）";
         private const string Tag161c = "161c";
 
         private const float ManualSpeed120 = 120f;

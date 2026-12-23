@@ -30,7 +30,7 @@ namespace Sealingwax.Prototype
     // 最後に [157 まとめ] として段別1行＋帯が初出する段階の判定材料を出す。
     public static class WaxRimStepOriginChecks
     {
-        private const string Menu = "シーリングワックス/検証/157 段差の初出段階";
+        private const string Menu = "シーリングワックス/検証/個別チェック/段差の初出段階（157）";
         private const string Tag = "157";
 
         private const double TickBudgetMs = 50.0;

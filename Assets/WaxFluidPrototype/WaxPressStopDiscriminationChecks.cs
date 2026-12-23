@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
     // ソルバの定数・停止条件・シェーダー・実プレイ挙動は変更しない。新規 UAV なし。
     public static class WaxPressStopDiscriminationChecks
     {
-        private const string Menu = "シーリングワックス/検証/172 押印1.4mm停止の切り分け（冷却凍結・広げ注ぎ）";
+        private const string Menu = "シーリングワックス/検証/過去の検証/押印1.4mm停止の切り分け（172）";
         private const string Tag = "172";
         private const string ProgressTitle = "172 押印1.4mm停止の切り分け";
 

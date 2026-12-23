@@ -278,7 +278,7 @@ namespace Sealingwax.Prototype
         [MenuItem("シーリングワックス/検証/過去の検証/15 注ぎから離型までの比較（シリコン）")]
         public static void RunSiliconeBalance() => CompareBalance(WaxBaseKind.SiliconeMat);
 
-        [MenuItem("シーリングワックス/検証/129 実プレイ条件の冷却作業時間")]
+        [MenuItem("シーリングワックス/検証/個別チェック/実プレイ条件の冷却作業時間（129）")]
         public static void RunCoolingWorkTime()
         {
             using var fluid = new WaxFluidSimulation();

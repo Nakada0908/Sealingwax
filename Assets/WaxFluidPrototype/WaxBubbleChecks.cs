@@ -18,7 +18,7 @@ namespace Sealingwax.Prototype
         internal const int FirstSeed = 6202;
         internal const int SeedCount = 8;
 
-        [MenuItem("シーリングワックス/検証/06-2 注ぐ前からある気泡")]
+        [MenuItem("シーリングワックス/検証/個別チェック/注ぐ前からある気泡（06-2）")]
         public static void Run()
         {
             var shader = LoadShaders();

@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxPatternFormingChecks
     {
-        private const string Menu = "シーリングワックス/検証/09-11 雪の結晶（製品）の確実な転写";
+        private const string Menu = "シーリングワックス/検証/個別チェック/雪の結晶（製品）の確実な転写（09-11）";
         private const string Tag = "09-11";
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const float Gap = WaxFluidSimulation.RimPressGap;

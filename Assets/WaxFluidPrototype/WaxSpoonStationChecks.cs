@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxSpoonStationChecks
     {
-        [MenuItem("シーリングワックス/検証/189 ステーション移動")]
+        [MenuItem("シーリングワックス/検証/個別チェック/ステーション移動（189）")]
         public static void Run()
         {
             foreach (object _ in RunCore()) { }
@@ -101,7 +101,7 @@ namespace Sealingwax.Prototype
         }
 
 
-        [MenuItem("シーリングワックス/検証/191b 炉上のこぼれ廃棄")]
+        [MenuItem("シーリングワックス/検証/個別チェック/炉上のこぼれ廃棄（191b）")]
         public static void RunOutsideTraySpill()
         {
             foreach (object _ in RunOutsideTraySpillCore(Debug.Log)) { }

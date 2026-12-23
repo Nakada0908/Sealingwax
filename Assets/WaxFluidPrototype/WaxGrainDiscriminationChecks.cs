@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
     //       - 参考：拡散陰影残差: DiffuseOnly - RawColor = color * (relief - 1)
     public static class WaxGrainDiscriminationChecks
     {
-        private const string Menu = "シーリングワックス/検証/171 ガビ判別計測（深度・法線・色・反射）";
+        private const string Menu = "シーリングワックス/検証/過去の検証/ガビ判別計測（171）";
         private const string Tag = "171";
         private const string ProgressTitle = "171 ガビ判別計測（深度・法線・色・反射）";
 

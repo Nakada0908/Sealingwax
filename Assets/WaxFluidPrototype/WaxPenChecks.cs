@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
         private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
-        private const string BakeMenu = "シーリングワックス/検証/188 ペン焼き込みの完了と再試行";
+        private const string BakeMenu = "シーリングワックス/検証/個別チェック/ペン焼き込みの完了・期限と再試行（188・191c・193-2）";
         private static IEnumerator<object> bakeTrial;
         internal static bool IsBakeRunning => bakeTrial != null;
 
