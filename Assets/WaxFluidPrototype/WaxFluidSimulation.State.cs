@@ -7,12 +7,18 @@ namespace Sealingwax.Prototype
     // Trial initial states, reset/capture and active-particle emission.
     internal sealed partial class WaxFluidSimulation
     {
+        internal bool IsPresetWax { get; private set; }
+        internal int LooseBeadStart { get; private set; } = int.MaxValue;
+
         internal void Reset(bool lowAmount = false, bool usePresetAmount = false, int? presetParticleLimit = null,
             int? requestedParticleCount = null)
         {
             ResetDoublePress();
             SetReheating(0);
             SetEmbossHeating(false);
+#if !UNITY_EDITOR
+            usePresetAmount = false;
+#endif
             if (usePresetAmount)
             {
                 IsSolidificationTrial = false;
@@ -45,6 +51,8 @@ namespace Sealingwax.Prototype
             }
             else
             {
+#if UNITY_EDITOR
+                IsPresetWax = true;
                 CreateInitialState(lowAmount, presetParticleLimit, requestedParticleCount);
                 SetActiveCount(initialPositions.Length);
                 Positions.SetData(initialPositions);
@@ -57,6 +65,17 @@ namespace Sealingwax.Prototype
                 SetInitialColors(colors);
                 SetInitialGlitter(null);
                 SetInitialTemperature();
+#else
+                IsPresetWax = false;
+                SetActiveCount(0);
+                ExpectedColorUnits = WaxColorTotals.Zero;
+                ColorErrorUnits = WaxColorTotals.Zero;
+                HasGlitter = false;
+                colorIsUniform = true;
+                uniformColor = null;
+                colorUnitsDirty = false;
+                nextColorReadbackTime = 0f;
+#endif
             }
             SummarizeThermalState(Count);
             nextThermalReadbackTime = 0f;
@@ -82,6 +101,7 @@ namespace Sealingwax.Prototype
             solver.SetInt("_StirrerActive", 0);
             UpdateSpillEnabledUniform();
             ClearPouredInitialState();
+            IsPresetWax = false;
             pouredBaseRise = null;
             if (!keepBaseHeat) ResetBaseTemperature();
             SetActiveCount(0);
@@ -101,6 +121,7 @@ namespace Sealingwax.Prototype
         }
 
         // 05-2 の単色試験。元の円盤の厚さを目安に6層、1.5g。R で同じ配置に戻す。
+#if UNITY_EDITOR
         internal void ResetSolidificationTrial()
         {
             pouredInitialBubbles = null;
@@ -131,10 +152,12 @@ namespace Sealingwax.Prototype
             }
             pouredBaseRise = null;
             pouredPoolCaptured = false;
+            IsPresetWax = true;
             IsSolidificationTrial = true;
             IsTrappedAirTrial = false;
             Reset();
         }
+#endif
 
         private void SetInitialTemperature()
         {
@@ -353,6 +376,9 @@ namespace Sealingwax.Prototype
         }
 
         private Vector4[] groundedPoolReadback;
+        private int[] groundedPoolNext;
+        private int[] groundedPoolQueue;
+        private readonly Dictionary<Vector3Int, int> groundedPoolCells = new();
         private (int version, double clock, Vector2? center)? groundedPoolSample;
 
         // Use the same floor-contact tolerance as WaxFluid.compute. A captured
@@ -367,24 +393,74 @@ namespace Sealingwax.Prototype
 
                 groundedPoolReadback ??= new Vector4[Capacity];
                 Positions.GetData(groundedPoolReadback, 0, 0, Count);
-                float floor = DomainMin.y + CollisionRadius + 0.001f;
-                bool grounded = false;
-                Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
-                Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
-                for (int i = 0; i < Count; i++)
-                {
-                    Vector4 position = groundedPoolReadback[i];
-                    if (position.w < 0.5f) continue;
-                    grounded |= position.y <= floor;
-                    var xz = new Vector2(position.x, position.z);
-                    min = Vector2.Min(min, xz);
-                    max = Vector2.Max(max, xz);
-                }
-                Vector2? center = grounded ? (min + max) * 0.5f : null;
+                Vector2? center = FindGroundedPoolCenter();
                 // Several UI controls use the same gate in a single simulation step.
                 groundedPoolSample = (stateVersion, simulationClockSeconds, center);
                 return center;
             }
+        }
+
+        // Use the largest connected component touching the tray. Cell links and the
+        // traversal queue are reused across samples and require no further GPU readback.
+        private Vector2? FindGroundedPoolCenter()
+        {
+            groundedPoolNext ??= new int[Capacity];
+            groundedPoolQueue ??= new int[Capacity];
+            groundedPoolCells.Clear();
+            float distance = NeighborSupport;
+            float distanceSquared = distance * distance;
+            float floor = DomainMin.y + CollisionRadius + 0.001f;
+            for (int i = 0; i < Count; i++)
+            {
+                Vector4 position = groundedPoolReadback[i];
+                if (position.w < 0.5f || position.w >= OutsideTrayParticle)
+                {
+                    groundedPoolNext[i] = -2;
+                    continue;
+                }
+                Vector3Int cell = Vector3Int.FloorToInt((Vector3)position / distance);
+                groundedPoolNext[i] = groundedPoolCells.TryGetValue(cell, out int head) ? head : -1;
+                groundedPoolCells[cell] = i;
+            }
+
+            // This readback is private scratch; w = 0 marks a visited node until the next GetData.
+            int largest = 0;
+            Vector2? center = null;
+            for (int seed = 0; seed < Count; seed++)
+            {
+                Vector4 point = groundedPoolReadback[seed];
+                if (groundedPoolNext[seed] == -2 || point.w < 0.5f || point.y > floor) continue;
+                int length = 1;
+                groundedPoolQueue[0] = seed;
+                groundedPoolReadback[seed].w = 0f;
+                Vector2 min = new(point.x, point.z);
+                Vector2 max = min;
+                for (int cursor = 0; cursor < length; cursor++)
+                {
+                    Vector3 position = groundedPoolReadback[groundedPoolQueue[cursor]];
+                    Vector3Int cell = Vector3Int.FloorToInt(position / distance);
+                    for (int z = -1; z <= 1; z++)
+                    for (int y = -1; y <= 1; y++)
+                    for (int x = -1; x <= 1; x++)
+                    {
+                        if (!groundedPoolCells.TryGetValue(cell + new Vector3Int(x, y, z), out int neighbor)) continue;
+                        for (; neighbor >= 0; neighbor = groundedPoolNext[neighbor])
+                        {
+                            Vector4 other = groundedPoolReadback[neighbor];
+                            if (other.w < 0.5f || ((Vector3)other - position).sqrMagnitude >= distanceSquared) continue;
+                            groundedPoolReadback[neighbor].w = 0f;
+                            groundedPoolQueue[length++] = neighbor;
+                            Vector2 xz = new(other.x, other.z);
+                            min = Vector2.Min(min, xz);
+                            max = Vector2.Max(max, xz);
+                        }
+                    }
+                }
+                if (length <= largest) continue;
+                largest = length;
+                center = (min + max) * 0.5f;
+            }
+            return center;
         }
 
         internal Vector2 ReadPouredCenterXZ()
@@ -419,6 +495,8 @@ namespace Sealingwax.Prototype
 #endif
             ResetPatternForming();
             stateVersion++;
+            LooseBeadStart = int.MaxValue;
+            solver.SetInt("_LooseBeadStart", LooseBeadStart);
             solver.SetInt("_DebugHotParticleCount", 0);
             TrappedAir.Reset();
             previousStampActive = false;
@@ -437,7 +515,7 @@ namespace Sealingwax.Prototype
         }
 
         internal bool TryAppendParticles(Vector4[] positions, int count, Vector3Int[] colors = null,
-            float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null)
+            float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null, bool looseSolidBead = false)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
                 || count > zeroVelocities.Length || float.IsNaN(temperature) || float.IsInfinity(temperature))
@@ -449,7 +527,7 @@ namespace Sealingwax.Prototype
                 return false;
             }
             temperature = Mathf.Min(temperature, TemperatureLimit);
-            float solid = temperature <= SolidificationTemperature ? 1f : 0f;
+            float solid = looseSolidBead || temperature <= SolidificationTemperature ? 1f : 0f;
             bool containsGlitter = false;
             for (int i = 0; i < count; i++)
             {
@@ -485,6 +563,11 @@ namespace Sealingwax.Prototype
                 TrackUniformColor(color);
             }
             ExpectedColorUnits += new WaxColorTotals(addR, addG, addB);
+            if (looseSolidBead && LooseBeadStart == int.MaxValue)
+            {
+                LooseBeadStart = Count;
+                solver.SetInt("_LooseBeadStart", LooseBeadStart);
+            }
             SetActiveCount(Count + count, append: true);
             HasGlitter |= containsGlitter;
             return true;
@@ -522,6 +605,7 @@ namespace Sealingwax.Prototype
             supportGridValid = false;
         }
 
+#if UNITY_EDITOR
         private void CreateInitialState(bool lowAmount, int? presetParticleLimit, int? requestedParticleCount)
         {
             // Keep the previous drop proportions and choose the exact mass on the finer grid.
@@ -575,5 +659,6 @@ namespace Sealingwax.Prototype
                 initialPositions[i] = new Vector4(position.x + dx, 15f + position.y, position.z + dz, 0f);
             }
         }
+#endif
     }
 }

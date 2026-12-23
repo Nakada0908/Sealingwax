@@ -116,7 +116,7 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
             float threshold = DrawTuningSlider(releaseThresholdText.Get(fluid.HeadReleaseSolidFraction,
-                static v => $"離型の目安（全体固化率） {v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
+                static v => $"{v:P0}"), fluid.HeadReleaseSolidFraction, 0f, 1f);
             fluid.SetHeadReleaseSolidFraction(Mathf.Round(threshold * 100f) / 100f);
             GUI.enabled = enabled && !pressed && !releasing && fullPressAt >= 0f && fluid.CanReleaseHead;
             if (DrawButton("固まった刻印の凹凸を計測"))
@@ -208,7 +208,8 @@ namespace Sealingwax.Prototype
             if (DrawButton(sealMeltActionText.Get(WaxThinSheetStock.SealReturnGrams(FluorineSpoonSelected),
                 static grams => $"売れ残りの封蝋を溶かして再利用（{grams:F1}g 回収）"))) MeltUnsoldSeal();
             GUI.enabled = enabled;
-            DrawLabel("1.5g の封蝋を押し切り、冷やしてヘッドを上げると再利用できます。", wrappedLabelStyle);
+            DrawLabel(fluid.IsPresetWax ? "試験プリセットの蝋は実在庫へ回収できません。"
+                : "1.5g の封蝋を押し切り、冷やしてヘッドを上げると再利用できます。", wrappedLabelStyle);
         }
 
         private void DrawMeltingControls()
@@ -270,13 +271,15 @@ namespace Sealingwax.Prototype
             DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
             GUILayout.EndHorizontal();
             GUI.enabled = operationsEnabled && !beadMelting.HasBatch && SelectedBeadTotal > 0
-                && waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal);
+                && waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal)
+                && SelectedBeadTotal * fluid.PortionsPerBead <= fluid.Capacity - fluid.Count;
             if (DrawButton($"ビーズを入れる（{SelectedBeadTotal}粒）") && PrepareBeadBatch())
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
-            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && thinSheetStock.CanPrepareMixedBatch;
+            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && thinSheetStock.CanPrepareMixedBatch
+                && fluid.BatchParticleCount <= fluid.Capacity - fluid.Count;
             if (DrawButton("混合ストックから仕込む（1.5g）") && PrepareBeadBatch(useMixedStock: true))
             {
                 UpdateTrialPresentation();
@@ -688,6 +691,9 @@ namespace Sealingwax.Prototype
 
         private bool PrepareBeadBatch(bool useMixedStock = false)
         {
+            if (beadMelting.HasBatch || !fluid.SpoonActive) return false;
+            int required = useMixedStock ? fluid.BatchParticleCount : SelectedBeadTotal * fluid.PortionsPerBead;
+            if (required <= 0 || required > fluid.Capacity - fluid.Count) return false;
             if (!useMixedStock && !waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal)) return false;
             WaxGlitterBlend blend = useMixedStock ? default : fluid.Kind switch
             {
@@ -700,7 +706,7 @@ namespace Sealingwax.Prototype
             bool prepared;
             if (useMixedStock)
             {
-                prepared = thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams);
+                prepared = thinSheetStock.TryPrepareMixedBatch(beadMelting, addedGlitterKind, addedGlitterGrams, reserveReturn: true);
             }
             else
             {
@@ -710,6 +716,8 @@ namespace Sealingwax.Prototype
             }
             if (!prepared) return false;
             ClearSpoonResidueRecord();
+            preparedWaxKind = fluid.Kind;
+            beadReturnMessage = null;
             if (!useMixedStock)
                 waxKindStock.Consume(fluid.Kind, beadMelting.ActiveBeadCount);
             selectingDropPosition = false;
@@ -907,11 +915,14 @@ namespace Sealingwax.Prototype
                 WaxFluidSimulation.MinStirrerGripScale, WaxFluidSimulation.MaxStirrerGripScale);
         }
 
+#if UNITY_EDITOR
         private void DrawSolidificationControls()
         {
             DrawLabel("05-2 固まり方（仮設定）");
             if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）") && !SheetReturnBlocked)
             {
+                ReturnUnmeltedBeads();
+                beadMelting.Reset();
                 meltingMode = false;
                 fluid.ResetSolidificationTrial();
                 stampTiltDegrees = 0f;
@@ -928,6 +939,7 @@ namespace Sealingwax.Prototype
             DrawLabel("片面を温める→押す→加熱を止めて再開→冷やす。");
             DrawLabel("待ち時間比較：十分／少量で、待ってから押す。");
         }
+#endif
 
         private void DrawReheatButtons()
         {

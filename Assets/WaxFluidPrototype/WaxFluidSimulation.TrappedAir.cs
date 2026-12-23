@@ -102,6 +102,7 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+#if UNITY_EDITOR
         internal void ResetTrappedAirTrial(bool closed)
         {
             SetPatternStamp(false);
@@ -129,8 +130,10 @@ namespace Sealingwax.Prototype
             }
             if (!TryAppendParticles(points, points.Length, colors, WaxThermalModel.InitialWaxTemperature) || !CapturePouredWax())
                 throw new InvalidOperationException("閉じ込め空気の比較試験を準備できません。");
+            IsPresetWax = true;
             IsTrappedAirTrial = true;
             Reset();
         }
+#endif
     }
 }

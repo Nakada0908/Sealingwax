@@ -8,12 +8,30 @@ namespace Sealingwax.Prototype
     // Overall/close-view panel layout; controls and measurements are drawn by their partial files.
     public sealed partial class WaxFluidDemo
     {
-        private enum ControlTab { Work, Wax, View, Tests, Tools }
+        private enum ControlTab
+        {
+            Work, Wax, View,
+#if UNITY_EDITOR
+            Tests,
+#endif
+            Tools
+        }
 
         private static readonly GUIContent[] StampTabs =
-            { new("押す・離す"), new("蝋と温度"), new("表示"), new("検証"), new("道具・装飾") };
+            {
+                new("押す・離す"), new("蝋と温度"), new("表示"),
+#if UNITY_EDITOR
+                new("検証"),
+#endif
+                new("道具・装飾")
+            };
         private static readonly GUIContent[] MeltingTabs =
-            { new("溶かす・注ぐ"), new("蝋と温度"), new("表示"), new("検証") };
+            {
+                new("溶かす・注ぐ"), new("蝋と温度"), new("表示"),
+#if UNITY_EDITOR
+                new("検証"),
+#endif
+            };
         private static readonly GUIContent[] RaymarchDebugModeLabels =
             { new("通常色"), new("無照明マスク"), new("実ヒット深度"), new("形状法線"), new("照明法線") };
         private ControlTab controlTab;
@@ -306,6 +324,7 @@ namespace Sealingwax.Prototype
                 case ControlTab.Work:
                     // スプーンの固化蝋を回収すると、注いだ蝋を引き継いで押印試験に移る場合がある。
                     if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
+                    if (beadReturnMessage != null) DrawLabel(beadReturnMessage, wrappedLabelStyle);
                     if (meltingMode)
                     {
                         bool spoonSettingsEnabled = GUI.enabled;
@@ -329,12 +348,14 @@ namespace Sealingwax.Prototype
                 case ControlTab.View:
                     DrawViewControls();
                     break;
+#if UNITY_EDITOR
                 case ControlTab.Tests:
                     DrawDebugTemperatureControls();
                     DrawSolidificationControls();
                     if (!meltingMode && !fluid.UsesPatternStamp) DrawTrappedAirControls(wrappedLabelStyle);
                     if (!meltingMode) DrawPowderControls();
                     break;
+#endif
                 case ControlTab.Tools:
                     DrawSpoonControls();
                     DrawThinSheetControls();
@@ -368,14 +389,17 @@ namespace Sealingwax.Prototype
                 DrawLabel(fluid.IsTrappedAirTrial ? "蝋：開放／閉塞の同量比較用 1.5g"
                     : fluid.IsSolidificationTrial ? "蝋：片面温め直し用の単色・固化蝋 1.5g"
                     : stampMassText.Get((fluid.Count, fluid.HasPouredInitialState ? "注いだ蝋"
-                        : freeParticleCount.HasValue ? "自由入力" : lowAmount ? "少量" : "十分", fluid.ParticleGrams),
+                        : fluid.IsPresetWax ? (freeParticleCount.HasValue ? "試験プリセット・自由入力"
+                            : lowAmount ? "試験プリセット・少量" : "試験プリセット・十分")
+                        : "未仕込み", fluid.ParticleGrams),
                         static v => $"蝋：{v.amount} {v.count * v.particleGrams:F3}g | {v.count:N0} 粒子"));
                 DrawLabel(fluid.IsTrappedAirTrial ? "初期色：赤0.6g・金0.9g（同じ物性）"
                     : fluid.IsSolidificationTrial ? "初期色：赤のみ（この試験の投入量は赤1.5g）"
                     : fluid.HasPouredInitialState
                     ? "赤と金：注いだときの色を引き継ぎ"
-                    : "初期色：赤と金を左右に分離（同じ物性）");
+                    : fluid.IsPresetWax ? "初期色：赤と金を左右に分離（同じ物性）" : "蝋を仕込んで注いでください。");
             }
+#if UNITY_EDITOR
             GUILayout.BeginHorizontal();
             if (DrawButton("1 蝋：十分"))
             {
@@ -400,11 +424,17 @@ namespace Sealingwax.Prototype
                 if (TryReadParticleCount(particleCountInput, BeadCapacity, out int beads, out bool clamped))
                 {
                     particleCountInput = beads.ToString();
-                    SelectBeadCount(beads);
-                    int particles = beads * ParticlesPerBeadAtResolution;
-                    particleCountNotice = clamped
-                        ? $"入力値を 1〜{BeadCapacity:N0} 粒に丸め、{beads:N0} 粒（{particles:N0} 粒子）で開始しました。"
-                        : $"{beads:N0} 粒（{particles:N0} 粒子）で開始しました。";
+                    if (!SelectBeadCount(beads))
+                    {
+                        particleCountNotice = "開始できません。返却先の在庫容量を確認してください。";
+                    }
+                    else
+                    {
+                        int particles = beads * ParticlesPerBeadAtResolution;
+                        particleCountNotice = clamped
+                            ? $"入力値を 1〜{BeadCapacity:N0} 粒に丸め、{beads:N0} 粒（{particles:N0} 粒子）で開始しました。"
+                            : $"{beads:N0} 粒（{particles:N0} 粒子）で開始しました。";
+                    }
                 }
                 else particleCountNotice = "粒の数は整数で入力してください。";
             }
@@ -414,6 +444,7 @@ namespace Sealingwax.Prototype
             {
                 DrawLabel("十分／少量／自由粒数を選ぶと押印試験に戻ります。");
             }
+#endif
             GUILayout.Space(4f);
         }
 

@@ -56,8 +56,8 @@ namespace Sealingwax.Prototype
             $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃のうち固化温度を上回る範囲。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
             + $"室温・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測し、表示には遅れがあります。";
         private string BeadMassGuideText =>
-            $"1ビーズ＝{fluid.PortionsPerBead}液体粒子／1粒子＝{fluid.ParticleGrams:G4}g\n"
-            + "未融解ビーズ＋スプーン残量＋注いだ量＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
+            $"1ビーズ＝{fluid.PortionsPerBead}粒子／1粒子＝{fluid.ParticleGrams:G4}g\n"
+            + "未融解ビーズ＋スプーン残量＋注いだ量＋トレイ外落下中＋廃棄＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
 
         private void DrawMeasurementSummary()
         {
@@ -168,8 +168,8 @@ namespace Sealingwax.Prototype
                 decimal difference = total - v.input;
                 return $"投入量：{v.input:F3} g\n未融解のビーズ：{v.solid:F3} g\n"
                     + $"スプーンに残った量（固化蝋も含む）：{liquid - poured - outsideTray:F3} g\n注いだ量（落下中を含む）：{poured:F3} g\n"
-                    + (v.outsideTray > 0 ? $"トレイ外落下中：{outsideTray - discarded:F3} g／廃棄：{discarded:F3} g\n" : "")
-                    + $"粒子化した蝋：{liquid - discarded:F3} g（うち再固化 {v.solidCount * v.particleGrams:F3} g）\n"
+                    + $"トレイ外落下中：{outsideTray - discarded:F3} g／廃棄：{discarded:F3} g\n"
+                    + $"粒子化した蝋（廃棄を含む）：{liquid:F3} g（うち廃棄 {discarded:F3} g、固化 {v.solidCount * v.particleGrams:F3} g）\n"
                     + $"合計：{total:F3} g（{(Math.Abs(difference) < 0.0005m ? "投入量と一致" : "投入量と不一致")}）\n投入量との差：{difference:F3} g\n"
                     + $"加熱：{(v.heating ? "入" : "切")}／{(v.paused ? "一時停止中" : "進行中")}";
             }), wrappedLabelStyle);
@@ -245,8 +245,8 @@ namespace Sealingwax.Prototype
                     ? FormattableString.Invariant($"加熱停止から初流出観測={pourAt - heatStoppedAt:F3}秒 初流出観測時スプーン温度={pourTemperature:F2}℃")
                     : "加熱停止から初流出観測=n/a 初流出観測時スプーン温度=n/a";
                 Debug.Log($"[WaxFluid 03-2] {reason}\n"
-                    + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 固形分={beadMelting.SolidGrams:F3}g 液体分={liquid:F3}g 合計={total:F3}g 差={total - beadMelting.InputGrams:F3}g\n")
-                    + FormattableString.Invariant($"スプーン内液体={liquid - poured - falling:F3}g 注いだ量={poured:F3}g トレイ外落下中={falling:F3}g 廃棄={discarded:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F2}rad/s\n")
+                    + FormattableString.Invariant($"投入量={beadMelting.InputGrams:F3}g 未融解分={beadMelting.SolidGrams:F3}g 有効粒子化分={liquid:F3}g 合計={total:F3}g 差={total - beadMelting.InputGrams:F3}g\n")
+                    + FormattableString.Invariant($"スプーン内粒子化分={liquid - poured - falling:F3}g 注いだ量={poured:F3}g トレイ外落下中={falling:F3}g 廃棄={discarded:F3}g スプーン傾き（仮）={spoonTiltDegrees:F0}度 注ぐ位置ずらし（仮）={pourOffset:F0}mm 混ぜる={stirring} 速さ（仮）={stirringSpeed:F2}rad/s\n")
                     + FormattableString.Invariant($"有効粒子={fluid.ActiveCount}/{fluid.Capacity} 温度（仮）={beadMelting.Temperature:F1}℃ スプーン={beadMelting.SpoonTemperature:F1}℃ 加熱={beadMelting.Heating} 一時停止={paused} 経過={simulatedTime:F3}秒 {pourTiming}"), this);
             }
             else if (!fluid.UsesPatternStamp)

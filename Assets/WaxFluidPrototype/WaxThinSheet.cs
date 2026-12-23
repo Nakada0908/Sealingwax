@@ -23,6 +23,7 @@ namespace Sealingwax.Prototype
         private readonly int[] sheets = new int[WaxParticleColor.PaletteCount];
         private long batchResiduePortions;
         private int mixedPortions;
+        private int reservedReturnPortions;
 
         internal int Count
         {
@@ -79,8 +80,16 @@ namespace Sealingwax.Prototype
 
         internal bool TryCollectSpoonPeel(WaxFluidSimulation fluid, out int portions)
         {
-            return fluid.TryCaptureSpoonPeel(out portions, out WaxColorTotals colorUnits, MixedCapacityPortions - mixedPortions)
-                && AddSpoonPeel(portions, colorUnits);
+            if (fluid.IsPresetWax)
+            {
+                portions = 0;
+                return false;
+            }
+            // A successful peel closes the batch, freeing its return reservation.
+            if (!fluid.TryCaptureSpoonPeel(out portions, out WaxColorTotals colorUnits, MixedCapacityPortions - mixedPortions))
+                return false;
+            reservedReturnPortions = 0;
+            return AddSpoonPeel(portions, colorUnits);
         }
 
         internal bool AddSpoonPeel(int portions, WaxColorTotals colorUnits)
@@ -104,17 +113,27 @@ namespace Sealingwax.Prototype
         }
 
         internal bool TryPrepareMixedBatch(WaxBeadMelting batch, WaxGlitterKind addedKind = WaxGlitterKind.None,
-            float addedGrams = 0f)
+            float addedGrams = 0f, bool reserveReturn = false)
         {
             if (!CanPrepareMixedBatch) return false;
             Vector3Int colorUnits = MixedColorUnits;
             if (!batch.AddBatch(addedKind: addedKind, addedGrams: addedGrams, mixedColorUnits: colorUnits)) return false;
             mixedPortions -= BatchPortions;
+            if (reserveReturn) reservedReturnPortions = BatchPortions;
             if (mixedPortions == 0) MixedR = MixedG = MixedB = 0m;
             return true;
         }
 
-        private bool CanAddMixed(int portions) => portions > 0 && portions <= MixedCapacityPortions - mixedPortions;
+        internal void ReturnMixedBatchRemainder(int portions, Vector3Int colorUnits)
+        {
+            reservedReturnPortions = 0;
+            if (portions == 0) return;
+            if (!AddSpoonPeel(portions, WaxColorTotals.FromUnits(colorUnits, portions)))
+                throw new InvalidOperationException("The reserved mixed wax return does not fit.");
+        }
+
+        private bool CanAddMixed(int portions)
+            => portions > 0 && portions <= MixedCapacityPortions - mixedPortions - reservedReturnPortions;
 
         private bool TryAddMixed(int portions, decimal r, decimal g, decimal b)
         {

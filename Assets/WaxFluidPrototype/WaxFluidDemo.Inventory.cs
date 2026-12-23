@@ -531,7 +531,7 @@ namespace Sealingwax.Prototype
                 GUI.Label(new Rect(slotRect.x + 3f, slotRect.y + 2f, slotWidth - 6f, 18f),
                     WaxKindShortLabel(kind), inventorySlotLabelStyle);
                 GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + slotHeight - 22f, slotWidth - 8f, 20f),
-                    waxKindStock.CountOf(kind).ToString(), inventoryCountStyle);
+                    waxKindStock.BeadEquivalents(kind).ToString("0.###"), inventoryCountStyle);
 
                 if (GUI.Button(slotRect, GUIContent.none, GUIStyle.none))
                 {
@@ -670,7 +670,7 @@ namespace Sealingwax.Prototype
 
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
-            GUILayout.Label($"{WaxKindLabel(kind)}（所持 {waxKindStock.CountOf(kind)} 粒）", inventoryDetailTitleStyle);
+            GUILayout.Label($"{WaxKindLabel(kind)}（所持 {waxKindStock.BeadEquivalents(kind):0.###} 粒）", inventoryDetailTitleStyle);
             float melt = WaxThermalModel.MeltingTemperature(kind);
             float solid = WaxThermalModel.SolidificationTemperature(kind);
             float remelt = WaxThermalModel.RemeltingTemperature(kind);

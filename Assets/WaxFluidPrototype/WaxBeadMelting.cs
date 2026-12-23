@@ -62,17 +62,30 @@ namespace Sealingwax.Prototype
             }
         }
         internal decimal InputGrams => HasBatch ? ActiveBeadCount * GramsPerBead : 0m;
-        internal decimal SolidGrams
+        internal int RemainingPortions
         {
             get
             {
                 int portions = 0;
-                foreach (int amount in remaining)
-                {
-                    portions += amount;
-                }
-                return GramsPerBead * portions / PortionsPerBead;
+                foreach (int amount in remaining) portions += amount;
+                return portions;
             }
+        }
+        internal decimal SolidGrams => GramsPerBead * RemainingPortions / PortionsPerBead;
+
+        // Each bead is removed from the CPU phase only after its whole remainder
+        // has been appended to the solver, as with ordinary melt emission.
+        internal bool ReleaseRemaining(Func<int, int, int, bool> emit)
+        {
+            for (int bead = 0; bead < ActiveBeadCount; bead++)
+            {
+                int count = remaining[bead];
+                if (count == 0) continue;
+                if (!emit(bead, PortionsPerBead - count, count)) return false;
+                remaining[bead] = 0;
+                meltCredit[bead] = 0f;
+            }
+            return true;
         }
 
         internal int RemainingParticles(int bead) => remaining[bead];

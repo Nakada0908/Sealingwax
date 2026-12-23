@@ -96,7 +96,14 @@ namespace Sealingwax.Prototype
         internal WaxPowderCoating? Powder { get; set; }
         internal WaxPenCoating? Pen { get; set; }
         internal string PenBakeError { get; private set; }
-        internal bool PenBakeBusy => pass != null && (pass.PenBakePending || penBakeReadbackActive);
+        internal bool PenBakeBusy
+        {
+            get
+            {
+                ExpirePendingPenBake();
+                return pass != null && (pass.PenBakePending || penBakeReadbackActive);
+            }
+        }
         internal WaxThinSheetPlacement ThinSheet { get; set; }
         internal WaxSpoonFilmPlacement SpoonFilmSheet { get; set; }
         internal WaxPoolFilmPlacement PoolFilmSheet { get; set; }
@@ -247,6 +254,8 @@ namespace Sealingwax.Prototype
         }
 
         private readonly WaxFreehandPenLayer freehandPen = new();
+        internal const double PenBakePendingTimeoutSeconds = 5.0;
+        private double penBakeDeadline;
         private int penBakeAttempt;
         private bool penBakeReadbackActive;
 
@@ -272,7 +281,15 @@ namespace Sealingwax.Prototype
             penBakeAttempt++;
             freehandPen.SetOrigin(originXZ);
             Pen = coating;
+            penBakeDeadline = Time.realtimeSinceStartupAsDouble + PenBakePendingTimeoutSeconds;
             pass.PenBakePending = true;
+        }
+
+        internal void ExpirePendingPenBake()
+        {
+            if (pass == null || !pass.PenBakePending || Time.realtimeSinceStartupAsDouble < penBakeDeadline) return;
+            InvalidatePenBake();
+            PenBakeError = "自動なぞりの描画待ちが時間切れになりました。自動なぞりを再試行してください。";
         }
 
         private void InvalidatePenBake()
@@ -334,7 +351,9 @@ namespace Sealingwax.Prototype
 
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
-            if (renderingCamera != camera || !renderingCamera.orthographic || (!Enabled && !pass.PenBakePending)) return;
+            if (renderingCamera != camera) return;
+            ExpirePendingPenBake();
+            if (!renderingCamera.orthographic || (!Enabled && !pass.PenBakePending)) return;
             bool showingCutParticles = cutParticleCount > 0;
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (pass.PenBakePending && (showingCutParticles || count == 0))

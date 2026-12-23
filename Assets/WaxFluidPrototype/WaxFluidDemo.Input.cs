@@ -72,6 +72,7 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
+#if UNITY_EDITOR
             if (!meltingMode && keyboard.digit1Key.wasPressedThisFrame)
             {
                 SelectAmount(false);
@@ -80,6 +81,7 @@ namespace Sealingwax.Prototype
             {
                 SelectAmount(true);
             }
+#endif
             if (!meltingMode)
             {
                 HandleStampTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed);

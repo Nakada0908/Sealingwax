@@ -124,7 +124,9 @@ namespace Sealingwax.Prototype
                 }
 
                 bool longBranchPassed = CheckLongGroundedBranch(solver, onJudgmentLine);
-                bool allPassed = dropletPassed && multiPassed && fullPourPassed && regressionPassed && longBranchPassed;
+                bool boundaryPassed = CheckSupportBoundary(onJudgmentLine);
+                bool allPassed = dropletPassed && multiPassed && fullPourPassed && regressionPassed
+                    && longBranchPassed && boundaryPassed;
                 if (!allPassed)
                 {
                     string failLine = $"{Tag} FAIL。各測定値はコンソールを参照してください。";
@@ -391,6 +393,36 @@ namespace Sealingwax.Prototype
                 + $"橋の再加熱後 接地側移動={rootDrift:F6}mm, 末端落下={cutTipDrop:F6}mm", onJudgmentLine);
         }
 
+        private static bool CheckSupportBoundary(Action<string> onJudgmentLine)
+        {
+            const int edges = 65;
+            const float pitch = 0.75f;
+            const float support = 1f;
+            bool passed = true;
+            foreach (bool bent in new[] { false, true })
+            {
+                var points = new Vector4[edges + 1];
+                var thermal = new Vector4[points.Length];
+                var contained = new bool[points.Length];
+                var supported = new bool[points.Length];
+                var queue = new Queue<int>();
+                for (int i = 0; i <= edges; i++)
+                {
+                    int vertical = bent ? Mathf.Min(32, i) : i;
+                    points[i] = new Vector4((i - vertical) * pitch, vertical * pitch, 0f, 1f);
+                    thermal[i].z = 1f;
+                }
+                supported[0] = true;
+                queue.Enqueue(0);
+                PropagateSupport(points, thermal, contained, support * support, supported, queue);
+                bool boundary = !supported[edges];
+                for (int i = 0; i < edges; i++) boundary &= supported[i];
+                passed &= Report(boundary,
+                    $"193-3 {(bent ? "L字" : "直線")}65辺: 64辺までは支持、65辺目は保証外で重力落下", onJudgmentLine);
+            }
+            return passed;
+        }
+
         private static Vector4[] BuildDroplet(Vector3 origin, float spacing, float w)
         {
             var list = new List<Vector4>(12);
@@ -406,6 +438,29 @@ namespace Sealingwax.Prototype
             float r2 = x * x + z * z;
             float k = WaxFluidSimulation.SpoonCurvature;
             return WaxMeltingStage.Floor(x, z) + radius * Mathf.Sqrt(1f + 4f * k * k * r2);
+        }
+
+        private static void PropagateSupport(Vector4[] positions, Vector4[] thermal, bool[] contained,
+            float supportSq, bool[] supported, Queue<int> queue)
+        {
+            // Synchronous GPU propagation advances by at most one edge per pass.
+            for (int pass = 0; pass < WaxFluidSimulation.SolidSupportPropagationPasses && queue.Count > 0; pass++)
+            {
+                int frontier = queue.Count;
+                for (int i = 0; i < frontier; i++)
+                {
+                    int current = queue.Dequeue();
+                    Vector3 curPos = positions[current];
+                    for (int next = 0; next < positions.Length; next++)
+                    {
+                        if (supported[next] || thermal[next].z <= 0.5f || contained[next] != contained[current]) continue;
+                        Vector3 delta = (Vector3)positions[next] - curPos;
+                        if (delta.sqrMagnitude >= supportSq) continue;
+                        supported[next] = true;
+                        queue.Enqueue(next);
+                    }
+                }
+            }
         }
 
         private static int CountFloatingStaticParticles(
@@ -461,22 +516,7 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            while (queue.Count > 0)
-            {
-                int current = queue.Dequeue();
-                Vector3 curPos = positions[current];
-                bool curContained = contained[current];
-                for (int next = 0; next < count; next++)
-                {
-                    if (supported[next] || thermal[next].z <= 0.5f || contained[next] != curContained) continue;
-                    Vector3 delta = (Vector3)positions[next] - curPos;
-                    if (delta.sqrMagnitude < supportSq)
-                    {
-                        supported[next] = true;
-                        queue.Enqueue(next);
-                    }
-                }
-            }
+            PropagateSupport(positions, thermal, contained, supportSq, supported, queue);
 
             for (int i = 0; i < count; i++)
             {
