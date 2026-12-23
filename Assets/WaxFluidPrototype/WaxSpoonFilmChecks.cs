@@ -18,7 +18,7 @@ namespace Sealingwax.Prototype
             return WaxSpoonFilm.TryCreate(batch, colors, seed, created);
         }
 
-        [MenuItem("シーリングワックス/検証/個別チェック/注ぎの膜とシート在庫（115）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/115 注ぎの膜とシート在庫")]
         public static void Run()
         {
             var batch = new WaxBeadMelting();
@@ -120,7 +120,7 @@ namespace Sealingwax.Prototype
             Debug.Log("[115] PASS 残量連動のシート生成（暫定帯 40/150/400）、色構成、在庫上限10枚・指定取り出し・所持蝋スタック");
         }
 
-        [MenuItem("シーリングワックス/検証/個別チェック/CPUマーブルの同値性（187A）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/187A CPUマーブルの同値性")]
         public static void RunMarbleEquivalence()
         {
             foreach (object _ in RunMarbleEquivalenceCore(line => Debug.Log(line))) { }
@@ -244,7 +244,7 @@ namespace Sealingwax.Prototype
             return t * t * (3f - 2f * t);
         }
 
-        [MenuItem("シーリングワックス/検証/個別チェック/シートの全色保持（192）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/192 シートの全色保持")]
         public static void RunAllColors()
         {
             foreach (object _ in RunAllColorsCore(line => Debug.Log(line))) { }

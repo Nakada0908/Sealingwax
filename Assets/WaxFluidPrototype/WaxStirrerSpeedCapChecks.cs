@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxStirrerSpeedCapChecks
     {
-        private const string Menu = "シーリングワックス/検証/個別チェック/攪拌の速度制限（140）";
+        private const string Menu = "シーリングワックス/検証/個別チェック/140 攪拌の速度制限";
 
         [MenuItem(Menu)]
         public static void Run()
@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
         }
 
 
-        [MenuItem("シーリングワックス/検証/個別チェック/放出中の攪拌密度フェード（191b）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/191b 放出中の攪拌密度フェード")]
         public static void RunEmissionDensityFade()
         {
             foreach (object _ in RunEmissionDensityFadeCore(Debug.Log)) { }

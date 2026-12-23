@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
     // Exercise the actual input transition, fixed-step controller and recording gates.
     public sealed partial class WaxFluidDemo
     {
-        [MenuItem("シーリングワックス/検証/過去の検証/23 固化蝋でのヘッド停止")]
+        [MenuItem("シーリングワックス/検証/過去の検証/10〜29/23 固化蝋でのヘッド停止")]
         public static void CheckSolidStampStop()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

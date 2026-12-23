@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxSpoonFilmPlacementChecks
     {
-        [MenuItem("シーリングワックス/検証/個別チェック/注ぎの膜シートを下地に配置（121）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/121 注ぎの膜シートを下地に配置")]
         public static void Run()
         {
             var batch = new WaxBeadMelting();

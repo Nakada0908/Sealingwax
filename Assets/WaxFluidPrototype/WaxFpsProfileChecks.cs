@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
     // [S-4 計測]（パス別 avg/p95）と [S-4 まとめ]（前後差・60fps 予算対比）を出力する。
     public static class WaxFpsProfileChecks
     {
-        private const string Menu = "シーリングワックス/検証/過去の検証/S-4 パス別時間計測";
+        private const string Menu = "シーリングワックス/検証/過去の検証/B・S・その他/S-4 パス別時間計測";
         private const string Tag = "S-4";
 
         // 実プレイ相当の固定シーン条件（Fine 0.50mm、8ビーズ = 27,000粒子、Tenacious、大理石、雪の結晶ヘッド）

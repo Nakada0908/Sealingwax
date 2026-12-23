@@ -246,7 +246,7 @@ namespace Sealingwax.Prototype
 #if UNITY_EDITOR
     public static class WaxImprintChecks
     {
-        [MenuItem("シーリングワックス/検証/過去の検証/解像度：押印後の凹凸")]
+        [MenuItem("シーリングワックス/検証/過去の検証/B・S・その他/解像度：押印後の凹凸")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
@@ -262,7 +262,7 @@ namespace Sealingwax.Prototype
             ReportRenderedRelief(fluid, profile);
         }
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-7 表面の滑らかさ")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-7 表面の滑らかさ")]
         public static void RunSurfaceSmoothness()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
@@ -275,7 +275,7 @@ namespace Sealingwax.Prototype
             ReportRenderedRelief(fluid, particles, checkPolish: true);
         }
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-8 ふちの滑らかさ")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-8 ふちの滑らかさ")]
         public static void RunRimSmoothness()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
@@ -288,7 +288,7 @@ namespace Sealingwax.Prototype
             ReportRenderedRelief(fluid, particles, checkRim: true);
         }
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-9 ふちのうねりの発生段階")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-9 ふちのうねりの発生段階")]
         public static void RunRimOutlineStages()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback,
@@ -1464,7 +1464,7 @@ namespace Sealingwax.Prototype
 
     public sealed partial class WaxFluidDemo
     {
-        [MenuItem("シーリングワックス/検証/過去の検証/24 完成シールの見た目")]
+        [MenuItem("シーリングワックス/検証/過去の検証/10〜29/24 完成シールの見た目")]
         public static void CheckFinishedSealAppearance()
         {
             Require(SystemInfo.supportsComputeShaders, "24 の検証には Compute Shader 対応環境が必要です。");

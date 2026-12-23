@@ -15,10 +15,10 @@ namespace Sealingwax.Prototype
     // 計測内容・物差しは項目134と同一。パラメータ変更なし。
     public static class WaxResolutionLadderChecks
     {
-        private const string Menu075 = "シーリングワックス/検証/過去の検証/134b 階段 0.75mm";
-        private const string Menu050 = "シーリングワックス/検証/過去の検証/134b 階段 0.50mm";
-        private const string Menu0375 = "シーリングワックス/検証/過去の検証/134b 階段 0.375mm（軸Bと表示のみ）";
-        private const string Menu025 = "シーリングワックス/検証/過去の検証/134b 階段 0.25mm（軸Bと表示のみ）";
+        private const string Menu075 = "シーリングワックス/検証/過去の検証/100番台/134b 階段 0.75mm";
+        private const string Menu050 = "シーリングワックス/検証/過去の検証/100番台/134b 階段 0.50mm";
+        private const string Menu0375 = "シーリングワックス/検証/過去の検証/100番台/134b 階段 0.375mm（軸Bと表示のみ）";
+        private const string Menu025 = "シーリングワックス/検証/過去の検証/100番台/134b 階段 0.25mm（軸Bと表示のみ）";
         private const string Tag = "134b";
 
         private const float Dt = WaxFluidSimulation.StepSeconds;

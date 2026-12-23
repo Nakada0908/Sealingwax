@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxSpoonResidueChecks
     {
-        [MenuItem("シーリングワックス/検証/個別チェック/スプーンのこびりつきと再利用（10-2）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/10-2 スプーンのこびりつきと再利用")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

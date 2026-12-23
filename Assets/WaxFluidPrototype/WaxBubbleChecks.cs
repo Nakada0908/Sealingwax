@@ -18,7 +18,7 @@ namespace Sealingwax.Prototype
         internal const int FirstSeed = 6202;
         internal const int SeedCount = 8;
 
-        [MenuItem("シーリングワックス/検証/個別チェック/注ぐ前からある気泡（06-2）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/06-2 注ぐ前からある気泡")]
         public static void Run()
         {
             var shader = LoadShaders();
@@ -879,7 +879,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        [MenuItem("シーリングワックス/検証/過去の検証/14 注いだ後の表面の気泡数")]
+        [MenuItem("シーリングワックス/検証/過去の検証/10〜29/14 注いだ後の表面の気泡数")]
         public static void RunSurfaceBubbleCounts()
         {
             using var fluid = new WaxFluidSimulation();
@@ -1179,7 +1179,7 @@ namespace Sealingwax.Prototype
         // 近傍リストの並び順による GPU 計算のばらつきを許容する。
         internal const double CandleCountTolerance = 0.15;
 
-        [MenuItem("シーリングワックス/検証/過去の検証/10-1 電気炉の気泡補正")]
+        [MenuItem("シーリングワックス/検証/過去の検証/10〜29/10-1 電気炉の気泡補正")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");
