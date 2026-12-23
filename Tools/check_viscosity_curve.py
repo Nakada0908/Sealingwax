@@ -1275,7 +1275,7 @@ def check_stirrer_grip_saturation():
     set_grip_match = re.search(r"void SetStirrerGripScales\(float rodGripScale, float spatulaGripScale\)\s*\{([^}]*)\}", FLUID)
     wired = (
         STIRRER_MAX_STEP_DISPLACEMENT_SPACING == 1.0
-        and SPATULA_MAX_STEP_DISPLACEMENT_SPACING == 2.0
+        and SPATULA_MAX_STEP_DISPLACEMENT_SPACING == 1.5
         and SPATULA_MAX_STEP_DISPLACEMENT_SPACING > STIRRER_MAX_STEP_DISPLACEMENT_SPACING
         and min_grip == 0.0
         and max_grip == 3.0
@@ -1406,7 +1406,7 @@ def check_stirrer_grip_saturation():
         )
         passed &= (
             shape_peaks["Spatula"] > shape_peaks["Rod"]
-            and bool(np.isclose(shape_peaks["Spatula"], 2.0 * shape_peaks["Rod"], atol=1e-12, rtol=0.0))
+            and bool(np.isclose(shape_peaks["Spatula"], (SPATULA_MAX_STEP_DISPLACEMENT_SPACING / STIRRER_MAX_STEP_DISPLACEMENT_SPACING) * shape_peaks["Rod"], atol=1e-12, rtol=0.0))
             and one_step_240["Spatula"] > one_step_240["Rod"]
             and bool(np.isclose(one_step_240["Spatula"], expected_one_step_ratio * one_step_240["Rod"], atol=1e-12, rtol=0.0))
         )
@@ -1585,7 +1585,7 @@ def check_stirrer_grip_density_fade():
         for n in (end_n, end_n + 1, 300, 1000, 7578)
     )
 
-    # 4) 道具別上限（棒 1.0 / へら 2.0）および項目179スライダー（0.0〜3.0）との合成
+    # 4) 道具別上限（棒 1.0 / へら 1.5、項目208で 2.0 から変更）および項目179スライダー（0.0〜3.0）との合成
     visc_damping = float(0.78 ** (0.387 / 0.42))
     compose_ok = True
     for label, spacing in (("Fine", 0.50), ("Standard", SPACING)):
@@ -1614,7 +1614,7 @@ def check_stirrer_grip_density_fade():
 
     # Fine へら 120mm/s（既定 2.0 および最大スライダー 3.0）: 過密時は 120mm/s 未満で滑り、既に 120mm/s の粒子は減速
     slip_ok = True
-    for slider, expected_floor_speed in ((SPATULA_MAX_STEP_DISPLACEMENT_SPACING, 30.0), (3.0, 45.0)):
+    for slider, expected_floor_speed in ((SPATULA_MAX_STEP_DISPLACEMENT_SPACING, 22.5), (3.0, 45.0)):
         v_from_rest = grip_step_faded(vec_x(0.0), vec_x(120.0), SPATULA_STIRRER_DRAG, 1.0, 0.50, slider, end_n)
         carried_speed = float(np.linalg.norm(v_from_rest))
         v_moving = grip_step_faded(vec_x(120.0), vec_x(120.0), SPATULA_STIRRER_DRAG, 1.0, 0.50, slider, end_n)
