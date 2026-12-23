@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
         private const int WaxIconResolution = 48;
 
         private readonly Dictionary<WaxSpoonFilm, Texture2D> filmIconCache = new();
+        private readonly Dictionary<WaxSpoonFilm, (WaxSpoonFilmColor[] sorted, string[] labels)> filmColorDisplayCache = new();
         private readonly Dictionary<int, Texture2D> thinSheetIconCache = new();
         private readonly Dictionary<int, Texture2D> waxKindIconCache = new();
         private readonly List<WaxSpoonFilm> staleFilmIcons = new();
@@ -77,6 +78,7 @@ namespace Sealingwax.Prototype
                 if (icon != null) Destroy(icon);
             }
             filmIconCache.Clear();
+            filmColorDisplayCache.Clear();
 
             foreach (Texture2D icon in thinSheetIconCache.Values)
             {
@@ -99,17 +101,22 @@ namespace Sealingwax.Prototype
 
         private void PruneFilmIconCache()
         {
-            if (filmIconCache.Count == 0) return;
+            if (filmIconCache.Count == 0 && filmColorDisplayCache.Count == 0) return;
             staleFilmIcons.Clear();
             WaxSpoonFilm activePool = densityRenderer?.PoolFilmSheet?.Film;
             WaxSpoonFilm activeUnderlay = densityRenderer?.SpoonFilmSheet?.Film;
+            bool IsRetained(WaxSpoonFilm cached) => spoonFilmStock.Contains(cached)
+                || ReferenceEquals(cached, spoonFilm)
+                || ReferenceEquals(cached, activePool)
+                || ReferenceEquals(cached, activeUnderlay);
             foreach (WaxSpoonFilm cached in filmIconCache.Keys)
             {
-                if (spoonFilmStock.Contains(cached)
-                    || ReferenceEquals(cached, spoonFilm)
-                    || ReferenceEquals(cached, activePool)
-                    || ReferenceEquals(cached, activeUnderlay))
-                    continue;
+                if (IsRetained(cached)) continue;
+                staleFilmIcons.Add(cached);
+            }
+            foreach (WaxSpoonFilm cached in filmColorDisplayCache.Keys)
+            {
+                if (filmIconCache.ContainsKey(cached) || IsRetained(cached)) continue;
                 staleFilmIcons.Add(cached);
             }
             for (int i = 0; i < staleFilmIcons.Count; i++)
@@ -118,8 +125,27 @@ namespace Sealingwax.Prototype
                 if (filmIconCache.TryGetValue(film, out Texture2D tex) && tex != null)
                     Destroy(tex);
                 filmIconCache.Remove(film);
+                filmColorDisplayCache.Remove(film);
             }
             staleFilmIcons.Clear();
+        }
+
+        private (WaxSpoonFilmColor[] sorted, string[] labels) GetOrCreateFilmColorDisplay(WaxSpoonFilm film)
+        {
+            if (filmColorDisplayCache.TryGetValue(film, out var display)) return display;
+
+            var sorted = new WaxSpoonFilmColor[film.Colors.Length];
+            Array.Copy(film.Colors, sorted, sorted.Length);
+            Array.Sort(sorted, static (a, b) => b.Fraction.CompareTo(a.Fraction));
+            var labels = new string[sorted.Length];
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                WaxSpoonFilmColor part = sorted[i];
+                labels[i] = $"{ResolveColorChipName(part.Units)} {part.Fraction:P0}";
+            }
+            display = (sorted, labels);
+            filmColorDisplayCache.Add(film, display);
+            return display;
         }
 
         private Texture2D GetOrCreateFilmIcon(WaxSpoonFilm film)
@@ -613,9 +639,7 @@ namespace Sealingwax.Prototype
             DrawLabel($"サイズ：{WaxSheetSizes.Label(film.Size)}（{WaxSheetSizes.DiameterMm(film.Size):F0}mm）／生成時残量：{film.ResidueParticleCount:N0} 粒子");
 
             // Color chips + fraction percentages sorted by share descending.
-            var sorted = new WaxSpoonFilmColor[film.Colors.Length];
-            Array.Copy(film.Colors, sorted, sorted.Length);
-            Array.Sort(sorted, static (a, b) => b.Fraction.CompareTo(a.Fraction));
+            var (sorted, labels) = GetOrCreateFilmColorDisplay(film);
 
             GUILayout.BeginHorizontal();
             for (int i = 0; i < sorted.Length; i++)
@@ -628,7 +652,7 @@ namespace Sealingwax.Prototype
                 Color chipSrgb = WaxParticleColor.ToColor(part.Units).gamma;
                 chipSrgb.a = 1f;
                 DrawSolidRect(chipRect, chipSrgb);
-                GUILayout.Label($"{ResolveColorChipName(part.Units)} {part.Fraction:P0}", GUILayout.ExpandWidth(false));
+                GUILayout.Label(labels[i], GUILayout.ExpandWidth(false));
                 if (i < sorted.Length - 1) GUILayout.Space(8f);
             }
             GUILayout.FlexibleSpace();

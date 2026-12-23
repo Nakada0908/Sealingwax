@@ -120,6 +120,130 @@ namespace Sealingwax.Prototype
             Debug.Log("[115] PASS 残量連動のシート生成（暫定帯 40/150/400）、色構成、在庫上限10枚・指定取り出し・所持蝋スタック");
         }
 
+        [MenuItem("シーリングワックス/検証/187A CPUマーブルの同値性")]
+        public static void RunMarbleEquivalence()
+        {
+            foreach (object _ in RunMarbleEquivalenceCore(line => Debug.Log(line))) { }
+        }
+
+        internal static IEnumerable<object> RunMarbleEquivalenceCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            const float tolerance = 1e-6f;
+            const int rings = 18;
+            const int segments = 64;
+            var batch = new WaxBeadMelting();
+            Require(batch.AddBatch(), "187A: マーブル検証の仕込みに失敗しました。");
+            DateTime created = new(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+            var compositions = new[]
+            {
+                new Dictionary<Vector3Int, int> { { WaxParticleColor.RedUnits, 200 } },
+                new Dictionary<Vector3Int, int> { { WaxParticleColor.RedUnits, 50 }, { WaxParticleColor.GoldUnits, 150 } },
+                new Dictionary<Vector3Int, int>
+                {
+                    { WaxParticleColor.RedUnits, 40 }, { WaxParticleColor.GoldUnits, 100 },
+                    { new Vector3Int(12345, 54321, 98765), 40 },
+                    { WaxParticleColor.PaletteUnits(WaxParticleColor.BlackIndex), 20 }
+                }
+            };
+            int[] seeds = { 0, 42, -187 };
+            int vertexCount = 0;
+            float maxError = 0f;
+            for (int seedIndex = 0; seedIndex < seeds.Length; seedIndex++)
+            {
+                int seed = seeds[seedIndex];
+                if (reportProgress?.Invoke($"マーブル seed={seed}", seedIndex / (float)seeds.Length) == true)
+                    yield break;
+                foreach (var composition in compositions)
+                {
+                    WaxSpoonFilm film = WaxSpoonFilm.TryCreate(batch, composition, seed, created);
+                    Require(film != null, "187A: 検証用シートの生成に失敗しました。");
+                    float[] expectedSamples = film.Colors.Length > 1 ? LegacyFilmMarbleSamples(seed) : null;
+                    float[] actualSamples = film.Colors.Length > 1 ? WaxSpoonFilm.BuildMarbleSamples(seed) : null;
+                    if (expectedSamples != null)
+                    {
+                        Require(expectedSamples.Length == actualSamples.Length, "187A: マーブルの標本数が変わりました。");
+                        for (int i = 0; i < expectedSamples.Length; i++)
+                            Require(expectedSamples[i] == actualSamples[i], "187A: マーブルの標本値が変わりました。");
+                    }
+
+                    // Sample the same normalized vertex grid as WaxMeltingStage.SetFilm, including its center.
+                    for (int ring = 0; ring <= rings; ring++)
+                    for (int segment = 0; segment < (ring == 0 ? 1 : segments); segment++)
+                    {
+                        float angle = segment * 2f * Mathf.PI / segments;
+                        float x = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Cos(angle) / WaxFluidSimulation.SpoonRadius;
+                        float z = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Sin(angle) / WaxFluidSimulation.SpoonRadius;
+                        Color expected = LegacyFilmVertexColor(film, x, z, expectedSamples);
+                        Color actual = WaxSpoonFilm.SampleMarbleLinearColor(film, x, z, actualSamples);
+                        float redError = Mathf.Abs(expected.r - actual.r);
+                        float greenError = Mathf.Abs(expected.g - actual.g);
+                        float blueError = Mathf.Abs(expected.b - actual.b);
+                        float alphaError = Mathf.Abs(expected.a - actual.a);
+                        float error = Mathf.Max(redError, greenError, blueError, alphaError);
+                        Require(redError <= tolerance && greenError <= tolerance
+                            && blueError <= tolerance && alphaError <= tolerance,
+                            $"187A: 頂点色が変わりました（seed={seed}, 色数={film.Colors.Length}, ring={ring}, segment={segment}, error={error:G9}）。");
+                        maxError = Mathf.Max(maxError, error);
+                        vertexCount++;
+                    }
+                }
+                yield return null;
+            }
+            onJudgmentLine?.Invoke($"PASS 187A CPUマーブル: {vertexCount}頂点の色が一致（最大誤差 {maxError:G9}、許容誤差 {tolerance:G9}）");
+        }
+
+        // Freeze the pre-187A WaxMeltingStage implementation as the editor-only reference.
+        private static float LegacyFilmMarbleValue(float x, float z, float phase)
+        {
+            float warp = 0.18f * Mathf.Sin(7f * z + phase)
+                + 0.07f * Mathf.Sin(11f * z - 3f * x + 1.7f * phase);
+            return Mathf.Sin(8f * (x + warp) + phase)
+                + 0.22f * Mathf.Sin(5f * z + 4f * x - 0.6f * phase);
+        }
+
+        private static float[] LegacyFilmMarbleSamples(int seed)
+        {
+            const int grid = 64;
+            float phase = unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+            var samples = new List<float>();
+            for (int row = 0; row < grid; row++)
+            for (int column = 0; column < grid; column++)
+            {
+                float x = (column + 0.5f) * 2f / grid - 1f;
+                float z = (row + 0.5f) * 2f / grid - 1f;
+                if (x * x + z * z <= 1f) samples.Add(LegacyFilmMarbleValue(x, z, phase));
+            }
+            samples.Sort();
+            return samples.ToArray();
+        }
+
+        private static Color LegacyFilmVertexColor(WaxSpoonFilm film, float x, float z, float[] samples)
+        {
+            Color color = WaxParticleColor.ToColor(film.Colors[0].Units);
+            if (samples == null) return color;
+            float phase = unchecked((uint)film.MarbleSeed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+            float value = LegacyFilmMarbleValue(x, z, phase);
+            int rank = Array.BinarySearch(samples, value);
+            if (rank < 0) rank = ~rank;
+            float fraction = rank / (float)samples.Length;
+            float boundary = 0f;
+            const float blendHalfWidth = 0.015f;
+            for (int i = 0; i < film.Colors.Length - 1; i++)
+            {
+                boundary += film.Colors[i].Fraction;
+                float blend = LegacySmoothstep01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
+                color = Color.Lerp(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), blend);
+            }
+            return color;
+        }
+
+        private static float LegacySmoothstep01(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
+        }
+
         [MenuItem("シーリングワックス/検証/192 シートの全色保持")]
         public static void RunAllColors()
         {

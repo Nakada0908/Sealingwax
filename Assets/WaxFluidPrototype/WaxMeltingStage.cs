@@ -183,8 +183,8 @@ namespace Sealingwax.Prototype
             const int rings = 18;
             const int segments = 64;
             var vertices = new List<Vector3> { new(0f, Floor(0f) + 0.12f, 0f) };
-            float[] marbleSamples = film.Colors.Length > 1 ? FilmMarbleSamples(film.MarbleSeed) : null;
-            var colors = new List<Color> { FilmVertexColor(film, 0f, 0f, marbleSamples) };
+            float[] marbleSamples = film.Colors.Length > 1 ? WaxSpoonFilm.BuildMarbleSamples(film.MarbleSeed) : null;
+            var colors = new List<Color> { WaxSpoonFilm.SampleMarbleLinearColor(film, 0f, 0f, marbleSamples) };
             for (int ring = 1; ring <= rings; ring++)
             for (int segment = 0; segment < segments; segment++)
             {
@@ -192,7 +192,7 @@ namespace Sealingwax.Prototype
                 float x = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Cos(angle);
                 float z = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Sin(angle);
                 vertices.Add(new Vector3(x, Floor(x, z) + 0.12f, z));
-                colors.Add(FilmVertexColor(film, x / WaxFluidSimulation.SpoonRadius,
+                colors.Add(WaxSpoonFilm.SampleMarbleLinearColor(film, x / WaxFluidSimulation.SpoonRadius,
                     z / WaxFluidSimulation.SpoonRadius, marbleSamples));
             }
             var triangles = new List<int>();
@@ -226,52 +226,6 @@ namespace Sealingwax.Prototype
             triangles.Add(a);
             triangles.Add(b);
             triangles.Add(c);
-        }
-
-        private static float FilmMarbleValue(float x, float z, float phase)
-        {
-            // Continuous Cartesian coordinates keep the center and the angular seam smooth.
-            float warp = 0.18f * Mathf.Sin(7f * z + phase)
-                + 0.07f * Mathf.Sin(11f * z - 3f * x + 1.7f * phase);
-            return Mathf.Sin(8f * (x + warp) + phase)
-                + 0.22f * Mathf.Sin(5f * z + 4f * x - 0.6f * phase);
-        }
-
-        private static float[] FilmMarbleSamples(int seed)
-        {
-            // Equal-area samples turn the stored color fractions into field quantiles.
-            const int grid = 64;
-            float phase = unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
-            var samples = new List<float>();
-            for (int row = 0; row < grid; row++)
-            for (int column = 0; column < grid; column++)
-            {
-                float x = (column + 0.5f) * 2f / grid - 1f;
-                float z = (row + 0.5f) * 2f / grid - 1f;
-                if (x * x + z * z <= 1f) samples.Add(FilmMarbleValue(x, z, phase));
-            }
-            samples.Sort();
-            return samples.ToArray();
-        }
-
-        private static Color FilmVertexColor(WaxSpoonFilm film, float x, float z, float[] samples)
-        {
-            Color color = WaxParticleColor.ToColor(film.Colors[0].Units);
-            if (samples == null) return color;
-            float phase = unchecked((uint)film.MarbleSeed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
-            float value = FilmMarbleValue(x, z, phase);
-            int rank = Array.BinarySearch(samples, value);
-            if (rank < 0) rank = ~rank;
-            float fraction = rank / (float)samples.Length;
-            float boundary = 0f;
-            const float blendHalfWidth = 0.015f;
-            for (int i = 0; i < film.Colors.Length - 1; i++)
-            {
-                boundary += film.Colors[i].Fraction;
-                float blend = Smoothstep01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
-                color = Color.Lerp(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), blend);
-            }
-            return color;
         }
 
         internal static Vector2 ClampDropPoint(Vector2 localXZ)
