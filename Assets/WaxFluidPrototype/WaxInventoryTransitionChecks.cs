@@ -376,6 +376,9 @@ namespace Sealingwax.Prototype
             Require(fluid.HasPouredInitialState && spoonFilmStock.Count == 1,
                 "空中滴のみの検証状態を作れません。");
             Require(thinSheetStock.TryMake(thinSheetColorIndex, 2), "旧ペラペラの検証在庫を作れません。");
+            // The check steps synchronously in one editor frame. Sample the GPU gate
+            // explicitly at each judgment, without relying on frame-based readback polling.
+            fluid.ReadGroundedPoolGate();
             Require(!CanPlacePoolFilm && !CanPlaceSpoonFilmSheet && !CanPlaceThinSheet, "未接地の配置 gate が開いています。");
             PlacePoolFilm();
             PlaceSpoonFilmSheet();
@@ -383,7 +386,10 @@ namespace Sealingwax.Prototype
             Require(!densityRenderer.HasPlacedSheet && spoonFilmStock.Count == 1 && thinSheetStock.Count == 1,
                 "未接地の配置操作で在庫が消費されました。");
             for (int i = 0; i < 600 && !CanPlacePoolFilm; i++)
+            {
                 fluid.Step(false, RaisedStampHeight, 0f);
+                fluid.ReadGroundedPoolGate();
+            }
             Require(CanPlacePoolFilm && CanPlaceSpoonFilmSheet && CanPlaceThinSheet, "接地後も配置 gate が開きません。");
             PlacePoolFilm();
             Require(densityRenderer.HasPoolFilm && spoonFilmStock.Count == 0, "接地後に配置できません。");
@@ -406,6 +412,8 @@ namespace Sealingwax.Prototype
             Require(fluid.TryAppendParticles(points, points.Length) && fluid.CapturePouredWax(),
                 "193-1 分離塊を準備できません。");
             fluid.Reset();
+            fluid.ReadGroundedPoolGate();
+            Require(fluid.HasGroundedPouredPool, "193-1 接地した連結塊の gate が開きません。");
             Require(fluid.GroundedPouredCenterXZ is Vector2 center
                 && Vector2.Distance(center, new Vector2(-8f + step, 0f)) < 0.001f,
                 "193-1 空中滴または別の接地小塊が中心に混ざりました。");

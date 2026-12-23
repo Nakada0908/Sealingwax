@@ -12,6 +12,13 @@ namespace Sealingwax.Prototype
         private static readonly ProfilerMarker ThermalReadbackWait = new("Wax fluid: sync readback (temperature)");
         private static readonly ProfilerMarker PourReadbackWait = new("Wax fluid: sync readback (poured count)");
         private static readonly ProfilerMarker ColorReadbackWait = new("Wax fluid: sync readback (color totals)");
+        private ComputeBuffer groundedPoolFlag;
+        private int findGroundedPool;
+        private readonly uint[] groundedPoolFlagReadback = new uint[1];
+        private AsyncGPUReadbackRequest groundedPoolReadbackRequest;
+        private bool groundedPoolReadbackPending;
+        private (int version, double clock) groundedPoolReadbackState;
+        private (int version, double clock, bool grounded)? groundedPoolGateSample;
         private AsyncGPUReadbackRequest headContactReadbackRequest;
         private Vector4[] headContactPositions;
         private (float height, float slope, float offset, float width)? headContactReadbackPose;
@@ -42,6 +49,55 @@ namespace Sealingwax.Prototype
 
         private static void CopyParticleVectors(AsyncGPUReadbackRequest request, Vector4[] destination, int count)
             => NativeArray<Vector4>.Copy(request.GetData<Vector4>(), destination, count);
+
+        private bool CanSampleGroundedPool => !spoonActive && HasPouredInitialState && Count > 0;
+
+        internal bool HasGroundedPouredPool => CanSampleGroundedPool
+            && groundedPoolGateSample is { } sample && sample.version == stateVersion && sample.grounded;
+
+        // The display gate only needs the existence of a floor-connected particle.
+        // Poll once per frame, keeping one request in flight and discarding pre-reset samples.
+        internal void UpdateGroundedPoolGate(bool sampleNeeded)
+        {
+            if (groundedPoolReadbackPending)
+            {
+                if (!groundedPoolReadbackRequest.done) return;
+                groundedPoolReadbackPending = false;
+                if (groundedPoolReadbackState.version == stateVersion
+                    && (groundedPoolGateSample is not { } latest || latest.version != stateVersion
+                        || latest.clock < groundedPoolReadbackState.clock))
+                {
+                    if (groundedPoolReadbackRequest.hasError)
+                    {
+                        if (sampleNeeded) ReadGroundedPoolGate();
+                    }
+                    else
+                        groundedPoolGateSample = (stateVersion, groundedPoolReadbackState.clock,
+                            groundedPoolReadbackRequest.GetData<uint>()[0] != 0);
+                }
+            }
+            if (!sampleNeeded || !CanSampleGroundedPool) return;
+            if (groundedPoolGateSample is { } sample && sample.version == stateVersion
+                && sample.clock == simulationClockSeconds) return;
+
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                solver.Dispatch(findGroundedPool, 1, 1, 1);
+                groundedPoolReadbackState = (stateVersion, simulationClockSeconds);
+                groundedPoolReadbackRequest = AsyncGPUReadback.Request(groundedPoolFlag);
+                groundedPoolReadbackPending = true;
+            }
+            else ReadGroundedPoolGate();
+        }
+
+        // For immediate verification and platforms without asynchronous readback: one uint.
+        internal void ReadGroundedPoolGate()
+        {
+            if (!CanSampleGroundedPool) return;
+            solver.Dispatch(findGroundedPool, 1, 1, 1);
+            groundedPoolFlag.GetData(groundedPoolFlagReadback);
+            groundedPoolGateSample = (stateVersion, simulationClockSeconds, groundedPoolFlagReadback[0] != 0);
+        }
 
         // Like color totals, sample the active prefix without synchronizing the running GPU each frame.
         internal void UpdateThermalSummary(bool measureHeadContact = false)

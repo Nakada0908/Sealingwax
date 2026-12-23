@@ -9,20 +9,27 @@ namespace Sealingwax.Prototype
         private WaxKind preparedWaxKind;
         private string beadReturnMessage;
 
-        private bool HasUnpressedPouredPool => !meltingMode && fluid.HasPouredInitialState
+        private bool HasUnpressedPouredPoolState => !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive
             && cutResult == null && fluid.Count > 0 && pressBeganAt < 0f
-            && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && densityRenderer.Error == null
-            && fluid.GroundedPouredCenterXZ.HasValue;
+            && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && densityRenderer.Error == null;
 
-        private bool CanPlaceSheetBase => !densityRenderer.HasPlacedSheet && HasUnpressedPouredPool;
+        private bool HasUnpressedPouredPool => HasUnpressedPouredPoolState && fluid.HasGroundedPouredPool;
 
-        private bool CanPlaceThinSheet => thinSheetKitUnlocked
+        private bool CanPlaceSheetBase => !densityRenderer.HasPlacedSheet && HasUnpressedPouredPoolState;
+
+        private bool CanPlaceThinSheetInState => thinSheetKitUnlocked
             && thinSheetStock.CountOf(thinSheetColorIndex) > 0 && CanPlaceSheetBase;
 
-        private bool CanPlaceSpoonFilmSheet => spoonFilmStock.Count > 0 && CanPlaceSheetBase;
+        private bool CanPlaceSpoonFilmSheetInState => spoonFilmStock.Count > 0 && CanPlaceSheetBase;
 
-        private bool CanPlacePoolFilm => !fluid.IsSolidificationTrial && CanPlaceSpoonFilmSheet;
+        private bool CanPlacePoolFilmInState => !fluid.IsSolidificationTrial && CanPlaceSpoonFilmSheetInState;
+
+        private bool CanPlaceThinSheet => CanPlaceThinSheetInState && fluid.HasGroundedPouredPool;
+
+        private bool CanPlaceSpoonFilmSheet => CanPlaceSpoonFilmSheetInState && fluid.HasGroundedPouredPool;
+
+        private bool CanPlacePoolFilm => CanPlacePoolFilmInState && fluid.HasGroundedPouredPool;
 
         private bool CanReturnPoolFilm => densityRenderer.PoolFilmSheet != null
             && !densityRenderer.PoolFilmSheet.Consumed && !pressed && pressBeganAt < 0f;
@@ -73,8 +80,7 @@ namespace Sealingwax.Prototype
 
         private void PlaceThinSheet()
         {
-            if (!CanPlaceThinSheet) return;
-            Vector2 centerXZ = fluid.GroundedPouredCenterXZ.Value;
+            if (!CanPlaceThinSheetInState || fluid.GroundedPouredCenterXZ is not Vector2 centerXZ) return;
             if (!thinSheetStock.TryTake(thinSheetColorIndex)) return;
             selectedInventoryThinSheetPalette = null;
             selectedInventoryThinSheetSlot = null;
@@ -85,10 +91,9 @@ namespace Sealingwax.Prototype
 
         private void PlaceSpoonFilmSheet()
         {
-            if (!CanPlaceSpoonFilmSheet) return;
+            if (!CanPlaceSpoonFilmSheetInState || fluid.GroundedPouredCenterXZ is not Vector2 centerXZ) return;
             WaxSpoonFilm film = ActiveTargetSpoonFilm;
             if (film == null) return;
-            Vector2 centerXZ = fluid.GroundedPouredCenterXZ.Value;
             if (!spoonFilmStock.TryTake(film)) return;
             SyncSelectedInventoryFilm();
             densityRenderer.SpoonFilmSheet = new WaxSpoonFilmPlacement(film, centerXZ.x, thinSheetThickness,
@@ -124,10 +129,9 @@ namespace Sealingwax.Prototype
 
         private void PlacePoolFilm()
         {
-            if (!CanPlacePoolFilm) return;
+            if (!CanPlacePoolFilmInState || fluid.GroundedPouredCenterXZ is not Vector2 centerXZ) return;
             WaxSpoonFilm film = ActiveTargetSpoonFilm;
             if (film == null) return;
-            Vector2 centerXZ = fluid.GroundedPouredCenterXZ.Value;
             if (!spoonFilmStock.TryTake(film)) return;
             SyncSelectedInventoryFilm();
             densityRenderer.PoolFilmSheet = new WaxPoolFilmPlacement(film, centerXZ);

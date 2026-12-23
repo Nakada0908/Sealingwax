@@ -373,6 +373,7 @@ namespace Sealingwax.Prototype
             fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
             SameAll(initial, Positions(fluid), $"[{Tag}] Fine 長枝の初期状態が変化しました。");
             fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Vector3Int solidDispatch = fluid.ReadSolidSupportDispatchForCheck();
             Vector4[] after = Positions(fluid);
             float maxDrift = 0f;
             for (int i = 0; i < initial.Length; i++)
@@ -393,9 +394,28 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < bridge; i++)
                 rootDrift = Mathf.Max(rootDrift, Vector3.Distance(after[i], cut[i]));
             float cutTipDrop = after[edges].y - cut[edges].y;
-            return Report(maxDrift <= 0.001f && rootDrift <= 0.001f && cutTipDrop > 0.001f,
+            bool branchPassed = Report(maxDrift <= 0.001f && rootDrift <= 0.001f && cutTipDrop > 0.001f,
                 $"Fine 長枝({edges}辺): 最大移動={maxDrift:F6}mm, 末端移動={tipDrift:F6}mm, "
                 + $"橋の再加熱後 接地側移動={rootDrift:F6}mm, 末端落下={cutTipDrop:F6}mm", onJudgmentLine);
+
+            fluid.SetAllParticleTemperaturesForDebug(fluid.RemeltingTemperature + 1f);
+            fluid.SetThermalFrozenForMeasurement(true);
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Vector3Int liquidDispatch = fluid.ReadSolidSupportDispatchForCheck();
+
+            // One solid in the final, partially occupied group must restore the
+            // whole particle range immediately after a liquid-only step.
+            thermal = Thermal(fluid);
+            thermal[edges].x = WaxThermalModel.AmbientTemperature;
+            thermal[edges].z = 1f;
+            fluid.ThermalState.SetData(thermal, 0, 0, thermal.Length);
+            fluid.SetThermalFrozenForMeasurement(true);
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+            Vector3Int restoredDispatch = fluid.ReadSolidSupportDispatchForCheck();
+            bool dispatchPassed = Report(solidDispatch == new Vector3Int(2, 1, 1)
+                && liquidDispatch == new Vector3Int(0, 1, 1) && restoredDispatch == solidDispatch,
+                $"187B 支持伝播グループ数: 固体={solidDispatch}, 液体のみ={liquidDispatch}, 再固化={restoredDispatch}", onJudgmentLine);
+            return branchPassed && dispatchPassed;
         }
 
         private static bool CheckSupportBoundary(Action<string> onJudgmentLine)
@@ -643,6 +663,16 @@ namespace Sealingwax.Prototype
             if (passed) Debug.Log(line);
             else Debug.LogError(line);
             return passed;
+        }
+    }
+
+    internal sealed partial class WaxFluidSimulation
+    {
+        internal Vector3Int ReadSolidSupportDispatchForCheck()
+        {
+            var args = new uint[3];
+            solidSupportDispatch.GetData(args);
+            return new Vector3Int((int)args[0], (int)args[1], (int)args[2]);
         }
     }
 }

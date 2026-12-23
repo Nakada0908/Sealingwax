@@ -34,8 +34,6 @@ namespace Sealingwax.Prototype
 
         internal bool IsZero => R == 0L && G == 0L && B == 0L;
 
-        internal long MaxAbs => Math.Max(Math.Abs(R), Math.Max(Math.Abs(G), Math.Abs(B)));
-
         internal static WaxColorTotals FromUnits(Vector3Int units, long count = 1L)
             => new(units.x * count, units.y * count, units.z * count);
 
@@ -115,9 +113,6 @@ namespace Sealingwax.Prototype
 
         internal const int RedIndex = 0;
         internal const int GoldIndex = 1;
-        internal const int WhiteIndex = 2;
-        internal const int BlueIndex = 3;
-        internal const int GreenIndex = 4;
         internal const int BlackIndex = 5;
 
         internal static readonly WaxPaletteEntry[] Palette =

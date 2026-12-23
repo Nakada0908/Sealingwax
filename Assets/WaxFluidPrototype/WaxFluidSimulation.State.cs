@@ -38,6 +38,10 @@ namespace Sealingwax.Prototype
             {
                 SetActiveCount(pouredInitialPositions.Length);
                 Positions.SetData(pouredInitialPositions);
+                float floor = DomainMin.y + CollisionRadius + 0.001f;
+                groundedPoolGateSample = (stateVersion, simulationClockSeconds,
+                    Array.Exists(pouredInitialPositions, position => position.w >= 0.5f
+                        && position.w < OutsideTrayParticle && position.y <= floor));
                 velocities.SetData(pouredInitialVelocities);
                 SetInitialColors(pouredInitialColors);
                 SetInitialGlitter(pouredInitialGlitter);
@@ -386,21 +390,21 @@ namespace Sealingwax.Prototype
         private readonly Dictionary<Vector3Int, int> groundedPoolCells = new();
         private (int version, double clock, Vector2? center)? groundedPoolSample;
 
-        // Use the same floor-contact tolerance as WaxFluid.compute. A captured
-        // airborne drop may land later, so check current positions, not the replay array.
+        // On actual placement, use the current snapshot and the original largest
+        // connected component rule, even if the asynchronous display gate has lagged.
         internal Vector2? GroundedPouredCenterXZ
         {
             get
             {
-                if (spoonActive || !HasPouredInitialState || Count == 0) return null;
+                if (!CanSampleGroundedPool) return null;
                 if (groundedPoolSample is { } sample && sample.version == stateVersion
                     && sample.clock == simulationClockSeconds) return sample.center;
 
                 groundedPoolReadback ??= new Vector4[Capacity];
                 Positions.GetData(groundedPoolReadback, 0, 0, Count);
                 Vector2? center = FindGroundedPoolCenter();
-                // Several UI controls use the same gate in a single simulation step.
                 groundedPoolSample = (stateVersion, simulationClockSeconds, center);
+                groundedPoolGateSample = (stateVersion, simulationClockSeconds, center.HasValue);
                 return center;
             }
         }
