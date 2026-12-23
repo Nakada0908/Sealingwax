@@ -64,7 +64,7 @@ namespace Sealingwax.Prototype
     }
 
     internal enum WaxPenColor { Gold, Ivory, Blue }
-    // Seal-local premultiplied linear RGBA coating texture for pen strokes snapped to the imprint (no UAV, shader SRV only).
+    // Seal-local premultiplied linear RGBA coating texture for snapped and freehand pen strokes (no UAV, shader SRV only).
     internal sealed class WaxFreehandPenLayer : IDisposable
     {
         internal const int Resolution = 512;
@@ -85,7 +85,7 @@ namespace Sealingwax.Prototype
         internal bool HasStrokes { get; private set; }
         internal Texture2D Texture => texture;
         internal Vector4 ShaderBounds => HasStrokes && texture != null
-            ? new Vector4(Origin.x, Origin.y, 1f / Extent, 1f)
+            ? new Vector4(Origin.x, Origin.y, 1f / Extent, WaxFluidSimulation.StampRadius)
             : Vector4.zero;
 
         internal void SetOrigin(Vector2 origin)
@@ -105,11 +105,24 @@ namespace Sealingwax.Prototype
             for (int i = 0; i <= steps; i++)
             {
                 Vector2 point = steps == 0 ? startWorldXZ : Vector2.Lerp(startWorldXZ, endWorldXZ, (float)i / steps);
-                if (!surfacePicker.TrySnapToGroove(point, snapDistance, out Vector2Int snapped)) continue;
-                if (snapped == previous) continue;
-                previous = snapped;
+                Vector2 center;
+                int region;
+                if (surfacePicker.TrySnapToGroove(point, snapDistance, out Vector2Int snapped))
+                {
+                    if (snapped == previous) continue;
+                    previous = snapped;
+                    center = snapped;
+                    region = surfacePicker.PaintRegionAt(snapped.y * Resolution + snapped.x);
+                }
+                else
+                {
+                    if (!surfacePicker.CanPaintAt(point)) continue;
+                    previous = new Vector2Int(-1, -1);
+                    center = (point - Origin + Vector2.one * HalfExtent) / TexelSize - Vector2.one * 0.5f;
+                    region = 0;
+                }
                 EnsureAllocated();
-                AddDab(snapped, clampedRadius, surfacePicker);
+                AddDab(center, clampedRadius, region, surfacePicker);
             }
 
             if (touchedTexels.Count == 0) return;
@@ -134,26 +147,26 @@ namespace Sealingwax.Prototype
             texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
         }
 
-        private void AddDab(Vector2Int center, float radius, WaxFreehandSurfacePicker surfacePicker)
+        private void AddDab(Vector2 center, float radius, int region, WaxFreehandSurfacePicker surfacePicker)
         {
-            int reach = Mathf.CeilToInt(radius / TexelSize);
+            float reach = radius / TexelSize;
             float feather = Mathf.Max(TexelSize * 1.5f, Mathf.Min(0.22f, radius * 0.25f));
             float innerRadius = Mathf.Max(0f, radius - feather);
             float radiusSq = radius * radius;
-            int groove = surfacePicker.GrooveAt(center.y * Resolution + center.x);
-            for (int z = Mathf.Max(0, center.y - reach); z <= Mathf.Min(Resolution - 1, center.y + reach); z++)
-            for (int x = Mathf.Max(0, center.x - reach); x <= Mathf.Min(Resolution - 1, center.x + reach); x++)
+            for (int z = Mathf.Max(0, Mathf.CeilToInt(center.y - reach));
+                z <= Mathf.Min(Resolution - 1, Mathf.FloorToInt(center.y + reach)); z++)
+            for (int x = Mathf.Max(0, Mathf.CeilToInt(center.x - reach));
+                x <= Mathf.Min(Resolution - 1, Mathf.FloorToInt(center.x + reach)); x++)
             {
                 int index = z * Resolution + x;
-                if (surfacePicker.GrooveAt(index) != groove) continue;
+                if (surfacePicker.PaintRegionAt(index) != region) continue;
                 float dx = (x - center.x) * TexelSize;
                 float dz = (z - center.y) * TexelSize;
                 float distSq = dx * dx + dz * dz;
                 if (distSq >= radiusSq) continue;
 
                 float alpha = 1f - SmoothStep(innerRadius, radius, Mathf.Sqrt(distSq));
-                // Use the union of the brush dabs for this segment. Interpolated points must
-                // not repeatedly composite their feather, or join across a gap in the groove.
+                // Use the union of the brush dabs to avoid repeatedly compositing their feather.
                 if (alpha <= strokeCoverage[index]) continue;
                 if (strokeCoverage[index] == 0f) touchedTexels.Add(index);
                 strokeCoverage[index] = alpha;
@@ -220,7 +233,7 @@ namespace Sealingwax.Prototype
         private static byte ToByte(float value) => (byte)Mathf.Clamp(Mathf.RoundToInt(value * 255f), 0, 255);
     }
 
-    // Cached CPU heightmap for ray projection and the imprint mask for pen snapping.
+    // Cached CPU heightmap for ray projection and a mask for paintable surface and pen snapping.
     internal sealed class WaxFreehandSurfacePicker
     {
         private const int GridSize = 128;
@@ -229,6 +242,8 @@ namespace Sealingwax.Prototype
         private const float CellSize = Extent / GridSize;
         // Same recess threshold used by the former TracePen heightfield mask.
         private const float PatternDepthThreshold = 0.05f; // mm
+        private const int OutsideSurface = -2;
+        private const int UnlabeledGroove = -1;
 
         private float[] heights;
         private Vector4[] readbackBuffer;
@@ -297,16 +312,16 @@ namespace Sealingwax.Prototype
 
             maxHeight = Mathf.Max(referenceHeight, highest) + 0.5f;
             IsValid = true;
-            BuildGrooveMask(fluid, imprintHeightfield, referenceHeight + particleRadius - fluid.CollisionRadius,
+            BuildPaintMask(fluid, imprintHeightfield, referenceHeight + particleRadius - fluid.CollisionRadius,
                 Mathf.Tan(tiltRadians));
         }
 
-        private void BuildGrooveMask(WaxFluidSimulation fluid, Texture2D imprintHeightfield, float landHeight, float slope)
+        private void BuildPaintMask(WaxFluidSimulation fluid, Texture2D imprintHeightfield, float landHeight, float slope)
         {
             const int resolution = WaxFreehandPenLayer.Resolution;
             const float pitch = WaxFreehandPenLayer.TexelSize;
             grooveComponents ??= new int[resolution * resolution];
-            Array.Clear(grooveComponents, 0, grooveComponents.Length);
+            Array.Fill(grooveComponents, OutsideSurface);
             float stampRadius = WaxFluidSimulation.StampRadius;
             WaxFormedStamp formed = fluid.FormedStamp;
             bool hasFormedPattern = formed != null && formed.Heightfield == imprintHeightfield;
@@ -317,13 +332,16 @@ namespace Sealingwax.Prototype
             {
                 var local = new Vector2((x + 0.5f) * pitch - HalfExtent, (z + 0.5f) * pitch - HalfExtent);
                 if (local.sqrMagnitude >= stampRadius * stampRadius) continue;
+                float surface = SampleHeight(origin.x + local.x, origin.y + local.y);
+                if (surface <= 0f) continue;
+                int index = z * resolution + x;
+                // Zero marks paintable land. Positive IDs mark individual grooves after labeling.
+                grooveComponents[index] = 0;
                 float depth = imprintHeightfield != null
                     ? WaxStampHeightfield.Sample(imprintHeightfield, local)
                     : Mathf.Abs(local.x) < fluid.GrooveWidth * 0.5f ? WaxFluidSimulation.GrooveDepth : 0f;
                 if (depth < PatternDepthThreshold) continue;
 
-                float surface = SampleHeight(origin.x + local.x, origin.y + local.y);
-                if (surface <= 0f) continue;
                 // Deep recesses must actually contain raised wax. Allow one particle spacing
                 // of uncertainty in the height grid. Shallow details are resolved by the head mask;
                 // the product's formed surface can also supply relief between particle centers.
@@ -331,7 +349,7 @@ namespace Sealingwax.Prototype
                 bool hasRelief = minimumRelief == 0f || surface >= landHeight + slope * local.x + minimumRelief;
                 if (hasFormedPattern && WaxStampHeightfield.Sample(formed.LocalFill, local) >= PatternDepthThreshold)
                     hasRelief = true;
-                if (hasRelief) grooveComponents[z * resolution + x] = -1;
+                if (hasRelief) grooveComponents[index] = UnlabeledGroove;
             }
             LabelGrooves();
         }
@@ -345,7 +363,7 @@ namespace Sealingwax.Prototype
             int component = 0;
             for (int i = 0; i < grooveComponents.Length; i++)
             {
-                if (grooveComponents[i] != -1) continue;
+                if (grooveComponents[i] != UnlabeledGroove) continue;
                 component++;
                 queue.Clear();
                 queue.Add(i);
@@ -358,7 +376,7 @@ namespace Sealingwax.Prototype
                     for (int nx = Mathf.Max(0, x - 1); nx <= Mathf.Min(resolution - 1, x + 1); nx++)
                     {
                         int index = nz * resolution + nx;
-                        if (grooveComponents[index] != -1) continue;
+                        if (grooveComponents[index] != UnlabeledGroove) continue;
                         grooveComponents[index] = component;
                         queue.Add(index);
                     }
@@ -366,12 +384,16 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal int GrooveAt(int index) => grooveComponents[index];
+        internal int PaintRegionAt(int index) => grooveComponents[index];
+
+        internal bool CanPaintAt(Vector2 worldXZ)
+            => (worldXZ - origin).sqrMagnitude < WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius
+                && SampleHeight(worldXZ.x, worldXZ.y) > 0f;
 
         internal bool TrySnapToGroove(Vector2 worldXZ, float distance, out Vector2Int snapped)
         {
             snapped = default;
-            if (!IsValid || SampleHeight(worldXZ.x, worldXZ.y) <= 0f) return false;
+            if (!CanPaintAt(worldXZ)) return false;
 
             const int resolution = WaxFreehandPenLayer.Resolution;
             const float pitch = WaxFreehandPenLayer.TexelSize;
@@ -381,7 +403,7 @@ namespace Sealingwax.Prototype
             int nearestX = Mathf.Clamp(Mathf.RoundToInt(texel.x), 0, resolution - 1);
             int nearestZ = Mathf.Clamp(Mathf.RoundToInt(texel.y), 0, resolution - 1);
             var nearest = new Vector2(nearestX, nearestZ);
-            if ((GrooveAt(nearestZ * resolution + nearestX) > 0) && (nearest - texel).sqrMagnitude <= bestSquared)
+            if ((PaintRegionAt(nearestZ * resolution + nearestX) > 0) && (nearest - texel).sqrMagnitude <= bestSquared)
             {
                 snapped = new Vector2Int(nearestX, nearestZ);
                 return true;
@@ -393,7 +415,7 @@ namespace Sealingwax.Prototype
             for (int x = Mathf.Max(0, Mathf.CeilToInt(texel.x - reach));
                 x <= Mathf.Min(resolution - 1, Mathf.FloorToInt(texel.x + reach)); x++)
             {
-                if (GrooveAt(z * resolution + x) == 0) continue;
+                if (PaintRegionAt(z * resolution + x) <= 0) continue;
                 float squared = (new Vector2(x, z) - texel).sqrMagnitude;
                 if (squared > bestSquared) continue;
                 bestSquared = squared;
