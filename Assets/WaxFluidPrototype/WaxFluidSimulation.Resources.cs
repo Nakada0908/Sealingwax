@@ -72,6 +72,8 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_Step", StepSeconds);
             solver.SetFloat("_Gravity", 180f);
             solver.SetFloat("_AmbientTemperature", WaxThermalModel.AmbientTemperature);
+            solver.SetFloat("_CoolingTailTemperature", WaxThermalModel.CoolingTailTemperature);
+            solver.SetFloat("_CoolingTailSpeed", WaxThermalModel.CoolingTailSpeed);
             // ヘッドは室温固定。台の入熱は粒子の熱容量を単位に集計する。
             solver.SetFloat("_HeadTemperature", WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_BaseHeatScale", WaxThermalModel.BaseHeatScale);

@@ -161,6 +161,8 @@ namespace Sealingwax.Prototype
             new CheckStep("199-1", "グルーの攪拌による濁り（199）", WaxGlueCloudinessChecks.CheckStirring),
             new CheckStep("199-2", "グルーの濁りの保持（199）", WaxGlueCloudinessChecks.CheckPersistence),
             new CheckStep("199-3", "グルー以外・異種混色時の濁り（199）", WaxGlueCloudinessChecks.CheckOtherKinds),
+            new CheckStep("202-1", "50℃以下の有限時間冷却（202）", WaxThermalChecks.CheckCoolingTail),
+            new CheckStep("202-2", "50℃より上の冷却曲線（202）", WaxThermalChecks.CheckAboveCoolingTail),
         };
 
         private static IEnumerator<object> activeRun;

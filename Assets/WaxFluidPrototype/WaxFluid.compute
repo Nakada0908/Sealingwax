@@ -93,6 +93,8 @@ float _InverseRestDensity;
 float _Step;
 float _Gravity;
 float _AmbientTemperature;
+float _CoolingTailTemperature;
+float _CoolingTailSpeed;
 float _TemperatureLimit;
 int _DebugHotParticleCount;
 float _SpoonTemperature;
@@ -1313,6 +1315,9 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
     float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;
     float temperature = min(limit, target + (thermal.x - target) * exp(-rate * thermalStep));
+    // 項目202: 50℃以下では室温への放熱に下限を設ける。押印窓の倍率はこの下限に掛けない。
+    if (thermal.x <= _CoolingTailTemperature && target < thermal.x)
+        temperature = max(_AmbientTemperature, min(temperature, thermal.x - _CoolingTailSpeed * _Step));
     if (trayRate > 0.0)
     {
         // Integral of k_base * (T(t) - T_base) over this step, excluding air,
