@@ -67,7 +67,7 @@ namespace Sealingwax.Prototype
         // 項目173／177／179: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率、既定値・調整範囲）。
         // 既定は棒 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 2.0 倍（Fine 0.50mm で 1.00mm = 120mm/s = 1.0×NeighborSupport）。
         internal const float StirrerMaxStepDisplacementSpacing = 1.0f;
-        internal const float SpatulaMaxStepDisplacementSpacing = 2.0f;
+        internal const float SpatulaMaxStepDisplacementSpacing = 1.5f;
         internal const float MinStirrerGripScale = 0f;
         internal const float MaxStirrerGripScale = 3f;
         internal const float StirrerGripScaleStep = 0.05f;
