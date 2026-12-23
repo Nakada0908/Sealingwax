@@ -700,7 +700,7 @@ namespace Sealingwax.Prototype
                 WaxKind.Runny => runnyGlitter,
                 WaxKind.Tenacious => tenaciousGlitter,
                 WaxKind.GlitterTenacious => glitterTenaciousBlend,
-                WaxKind.Sunflower or WaxKind.GlueGun or WaxKind.Transparent => default,
+                WaxKind.Sunflower or WaxKind.GlueGun => default,
                 _ => throw new System.ArgumentOutOfRangeException(nameof(fluid.Kind))
             };
             bool prepared;
@@ -771,10 +771,9 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             DrawWaxKindButton(WaxKind.GlitterTenacious);
-            DrawWaxKindButton(WaxKind.Transparent);
+            DrawWaxKindButton(WaxKind.Sunflower);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            DrawWaxKindButton(WaxKind.Sunflower);
             DrawWaxKindButton(WaxKind.GlueGun);
             GUILayout.EndHorizontal();
             GUI.enabled = enabled;

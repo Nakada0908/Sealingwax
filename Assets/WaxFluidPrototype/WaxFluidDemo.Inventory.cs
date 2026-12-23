@@ -228,11 +228,10 @@ namespace Sealingwax.Prototype
                 WaxKind.Tenacious => new Color(0.45f, 0.12f, 0.32f),
                 WaxKind.GlitterTenacious => WaxParticleColor.Gold,
                 WaxKind.Sunflower => new Color(0.88f, 0.68f, 0.08f),
-                WaxKind.GlueGun => new Color(0.74f, 0.78f, 0.84f),
-                WaxKind.Transparent => new Color(0.68f, 0.84f, 0.90f),
+                WaxKind.GlueGun => new Color(0.68f, 0.84f, 0.90f),
                 _ => WaxParticleColor.Red
             };
-            float baseAlpha = kind == WaxKind.Transparent ? 0.65f : 1f;
+            float baseAlpha = kind == WaxKind.GlueGun ? 0.65f : 1f;
             bool isStick = kind == WaxKind.GlueGun;
             bool hasGlitter = kind == WaxKind.GlitterTenacious;
             var pixels = new Color[WaxIconResolution * WaxIconResolution];
@@ -325,8 +324,7 @@ namespace Sealingwax.Prototype
             WaxKind.Tenacious => "粘り強い",
             WaxKind.GlitterTenacious => "ラメ粘り",
             WaxKind.Sunflower => "ヒマワリ",
-            WaxKind.GlueGun => "グルー",
-            WaxKind.Transparent => "透明",
+            WaxKind.GlueGun => "透明",
             _ => "蝋"
         };
 

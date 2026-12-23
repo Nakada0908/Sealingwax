@@ -43,10 +43,8 @@ namespace Sealingwax.Prototype
                 new Vector2(0.308f, 0.718f), new Vector2(0.331f, 0.869f)),
             WaxKind.Sunflower => (77f, new[] { 0.484f, 0.675f, 0.746f, 0.765f, 0.940f },
                 new Vector2(0.292f, 0.619f), new Vector2(0.316f, 0.768f)),
-            WaxKind.GlueGun => (75f, new[] { 0.512f, 0.715f, 0.790f, 0.810f, 0.940f },
+            WaxKind.GlueGun => (85f, new[] { 0.512f, 0.715f, 0.790f, 0.810f, 0.940f },
                 new Vector2(0.287f, 0.594f), new Vector2(0.312f, 0.742f)),
-            WaxKind.Transparent => (65f, new[] { 0.260f, 0.405f, 0.463f, 0.478f, 0.632f },
-                new Vector2(0.328f, 0.848f), new Vector2(0.353f, 1.040f)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
@@ -61,7 +59,7 @@ namespace Sealingwax.Prototype
                 Require(melt == Expected(kind).melt && solid == melt - 10f && fluid.RemeltingTemperature == melt,
                     $"{kind} の融点・固化・再融解の関係が不正です。");
 
-                // 80℃上限ではグルーガンは溶けない。上限を100℃に上げれば全種類が溶ける。
+                // 80℃上限では透明グルースティック（融点85℃）は溶けない。上限100℃なら全種類が溶ける。
                 var beads = new WaxBeadMelting { Heating = true };
                 Require(beads.AddBatch(), "融点検証用のビーズを投入できません。");
                 foreach (float limit in new[] { WaxThermalModel.InitialWaxTemperature, WaxThermalModel.DefaultTemperatureLimit })

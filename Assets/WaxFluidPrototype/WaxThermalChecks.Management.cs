@@ -345,7 +345,7 @@ namespace Sealingwax.Prototype
             }
             finally { if (!Application.isBatchMode) EditorUtility.ClearProgressBar(); }
             Require(merged, "15 の2滴合流が05-1の条件を満たしません。");
-            Debug.Log($"[15] {tray} 6種類×6設定の合流と離型判定を確認。広がり・固化時刻・待ち時間は比較用。");
+            Debug.Log($"[15] {tray} {kinds.Length}種類×6設定の合流と離型判定を確認。広がり・固化時刻・待ち時間は比較用。");
         }
 
         internal static float PrepareSpoonPour(WaxFluidSimulation fluid, WaxMeltingStage stage, WaxKind kind)
