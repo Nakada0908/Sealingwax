@@ -387,9 +387,14 @@ namespace Sealingwax.Prototype
                     Array.Sort(sorted, static (left, right) => right.Fraction.CompareTo(left.Fraction));
                     float total = 0f;
                     foreach (WaxSpoonFilmColor part in sorted) total += part.Fraction;
+                    // Compare bit patterns: on the real machine Mono evaluates the
+                    // compound float expression at higher precision than the stored
+                    // float32 boundaries, so an inline == fails on identical bits
+                    // (same failure family as the fraction comparison, item 201).
                     Require(expected.Count == 1 ? data.MarbleA == Vector4.zero
-                        : data.MarbleA.w == sorted[0].Fraction / total
-                        && data.MarbleB.w == sorted[0].Fraction / total + sorted[1].Fraction / total,
+                        : Float32Bits(data.MarbleA.w) == Float32Bits(sorted[0].Fraction / total)
+                        && Float32Bits(data.MarbleB.w)
+                            == Float32Bits(sorted[0].Fraction / total + sorted[1].Fraction / total),
                         "192: 単色・2〜3色の従来マーブル境界が変化しました。");
                 }
             }
