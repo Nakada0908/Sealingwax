@@ -160,6 +160,8 @@ namespace Sealingwax.Prototype
                     Require(film != null, "187A: 検証用シートの生成に失敗しました。");
                     float[] expectedSamples = film.Colors.Length > 1 ? LegacyFilmMarbleSamples(seed) : null;
                     float[] actualSamples = film.Colors.Length > 1 ? WaxSpoonFilm.BuildMarbleSamples(seed) : null;
+                    Color[] rankColors = actualSamples != null
+                        ? WaxSpoonFilm.BuildMarbleRankColors(film, actualSamples.Length) : null;
                     if (expectedSamples != null)
                     {
                         Require(expectedSamples.Length == actualSamples.Length, "187A: マーブルの標本数が変わりました。");
@@ -176,6 +178,9 @@ namespace Sealingwax.Prototype
                         float z = WaxFluidSimulation.SpoonRadius * ring / rings * Mathf.Sin(angle) / WaxFluidSimulation.SpoonRadius;
                         Color expected = LegacyFilmVertexColor(film, x, z, expectedSamples);
                         Color actual = WaxSpoonFilm.SampleMarbleLinearColor(film, x, z, actualSamples);
+                        Color cached = WaxSpoonFilm.SampleMarbleLinearColor(film, x, z, actualSamples, rankColors);
+                        Require(cached.Equals(actual),
+                            $"187B: アイコン色キャッシュが変化しました（seed={seed}, 色数={film.Colors.Length}, ring={ring}, segment={segment}）。");
                         float redError = Mathf.Abs(expected.r - actual.r);
                         float greenError = Mathf.Abs(expected.g - actual.g);
                         float blueError = Mathf.Abs(expected.b - actual.b);
@@ -311,6 +316,21 @@ namespace Sealingwax.Prototype
             WaxSpoonFilm maximum = WaxSpoonFilm.TryCreate(fineBatch, distinct, 192, DateTime.UtcNow);
             CheckRecordedAndPlacedColors(maximum, distinct, maxResidue);
             onJudgmentLine?.Invoke($"PASS Fine 最大 {maxResidue} 色: 全色・全比率を配置まで保持");
+
+            float[] samples = WaxSpoonFilm.BuildMarbleSamples(maximum.MarbleSeed);
+            Color[] rankColors = WaxSpoonFilm.BuildMarbleRankColors(maximum, samples.Length);
+            // Include the icon rim beyond the sampling disk. Compare to the old
+            // per-sample full color scan at the maximum supported composition size.
+            for (int row = 0; row < 8; row++)
+            for (int column = 0; column < 8; column++)
+            {
+                float x = -1.1f + column * 2.2f / 7f;
+                float z = -1.1f + row * 2.2f / 7f;
+                Color expected = WaxSpoonFilm.SampleMarbleLinearColor(maximum, x, z, samples);
+                Color cached = WaxSpoonFilm.SampleMarbleLinearColor(maximum, x, z, samples, rankColors);
+                Require(cached.Equals(expected), $"187B: 最大色数のアイコン色が変化しました（x={x}, z={z}）。");
+            }
+            onJudgmentLine?.Invoke($"PASS 187B Fine 最大 {maxResidue} 色: アイコン色キャッシュ64点同値");
         }
 
         private static void ReportCapturedColors(int colorCount, Dictionary<Vector3Int, int> expected,

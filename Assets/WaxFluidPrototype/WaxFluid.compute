@@ -1,8 +1,10 @@
 // Kernel entry points (one compute shader asset).
 // Dispatch order is owned by WaxFluidSimulation.Step, not the declaration order below.
 #pragma kernel Predict
+#pragma kernel ResetSolidSupportDispatch
 #pragma kernel InitSolidSupport
 #pragma kernel PropagateSolidSupport
+#pragma kernel FindGroundedPool
 #pragma kernel ClearGrid
 #pragma kernel FillGrid
 #pragma kernel CalculateLambda
@@ -39,6 +41,8 @@ RWStructuredBuffer<int> _Next;
 StructuredBuffer<int> _PredictCellHeads;
 StructuredBuffer<int> _PredictNext;
 StructuredBuffer<float> _PredictSupport;
+RWBuffer<uint> _SolidSupportDispatch;
+RWStructuredBuffer<uint> _GroundedPoolFlag;
 RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int4> _ColorUnits; // RGB units, glue cloudiness (see WaxGlueColor.hlsl).
 StructuredBuffer<float4> _CommitThermalState; // Read-only alias for CommitParticles.
@@ -594,18 +598,43 @@ float4 ProjectToContainer(uint id, float4 particle)
 }
 
 // -----------------------------------------------------------------------------
-// Solid ground-connectivity support propagation (reuses _Lambdas and _Scratch.w; zero new UAVs).
+// Solid ground-connectivity support propagation (reuses _Lambdas and _Scratch.w).
 // -----------------------------------------------------------------------------
-[numthreads(64, 1, 1)]
-void InitSolidSupport(uint id : SV_DispatchThreadID)
+[numthreads(1, 1, 1)]
+void ResetSolidSupportDispatch(uint id : SV_DispatchThreadID)
 {
-    if (id >= (uint)_ParticleCount) return;
-    if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray)
+    _SolidSupportDispatch[0] = 0u;
+    _SolidSupportDispatch[1] = 1u;
+    _SolidSupportDispatch[2] = 1u;
+}
+
+groupshared uint supportGroupHasSolid;
+
+[numthreads(64, 1, 1)]
+void InitSolidSupport(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
+{
+    if (lane == 0u) supportGroupHasSolid = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (id < (uint)_ParticleCount)
     {
-        _Lambdas[id] = 0.0;
-        return;
+        float4 particle = _Positions[id];
+        if (_ThermalState[id].z <= 0.5 || particle.w >= WaxOutsideTray)
+        {
+            _Lambdas[id] = 0.0;
+        }
+        else
+        {
+            _Lambdas[id] = IsSolidDirectlyAnchored(id, particle) ? 1.0 : 0.0;
+            InterlockedOr(supportGroupHasSolid, 1u);
+        }
     }
-    _Lambdas[id] = IsSolidDirectlyAnchored(id, _Positions[id]) ? 1.0 : 0.0;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Phase changes have already run in this step. Any eligible solid enables
+    // the full particle range for every propagation pass.
+    if (lane == 0u && supportGroupHasSolid != 0u)
+        InterlockedMax(_SolidSupportDispatch[0], ((uint)_ParticleCount + 63u) / 64u);
 }
 
 [numthreads(64, 1, 1)]
@@ -667,6 +696,31 @@ void PropagateSolidSupport(uint id : SV_DispatchThreadID)
     float result = found ? 1.0 : 0.0;
     if (readLambda) _Scratch[id] = float4(0.0, 0.0, 0.0, result);
     else _Lambdas[id] = result;
+}
+
+// A grounded connected component exists exactly when at least one tray particle
+// touches the floor. The CPU finds the largest such component at placement time.
+groupshared uint groundedPoolFound;
+
+[numthreads(128, 1, 1)]
+void FindGroundedPool(uint lane : SV_GroupIndex)
+{
+    if (lane == 0u) groundedPoolFound = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint id = lane; id < (uint)_ParticleCount; id += 128u)
+    {
+        float4 particle = _Positions[id];
+        if (particle.w >= 0.5 && particle.w < WaxOutsideTray
+            && particle.y <= _DomainMin.y + _Radius + 0.001)
+        {
+            InterlockedOr(groundedPoolFound, 1u);
+            break;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (lane == 0u) _GroundedPoolFlag[0] = groundedPoolFound;
 }
 
 // -----------------------------------------------------------------------------

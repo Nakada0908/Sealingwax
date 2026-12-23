@@ -334,6 +334,8 @@ namespace Sealingwax.Prototype
             if (rimLiftAt >= 0f && simulatedTime - rimLiftAt >= 2f)
                 QueueRimObservation("冷却後", 16);
             fluid.UpdateThermalSummary(pressed && !meltingMode);
+            fluid.UpdateGroundedPoolGate(HasUnpressedPouredPoolState && (spoonFilmStock.Count > 0
+                || (thinSheetKitUnlocked && thinSheetStock.Count > 0)));
             fluid.UpdateBubbleSummary();
             ObserveEscapePit();
             UpdateTrappedAirMeasurements();

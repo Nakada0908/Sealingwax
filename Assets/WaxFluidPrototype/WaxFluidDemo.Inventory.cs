@@ -163,6 +163,7 @@ namespace Sealingwax.Prototype
             };
 
             float[] samples = film.Colors.Length > 1 ? WaxSpoonFilm.BuildMarbleSamples(film.MarbleSeed) : null;
+            Color[] rankColors = samples != null ? WaxSpoonFilm.BuildMarbleRankColors(film, samples.Length) : null;
             float diskRadius = film.Size switch
             {
                 WaxSheetSize.Small => 0.62f,
@@ -187,7 +188,7 @@ namespace Sealingwax.Prototype
 
                 float u = nx / diskRadius;
                 float v = nz / diskRadius;
-                Color linear = WaxSpoonFilm.SampleMarbleLinearColor(film, u, v, samples);
+                Color linear = WaxSpoonFilm.SampleMarbleLinearColor(film, u, v, samples, rankColors);
                 // Subtle top-left highlight and rim darkening so the wax disk reads clearly on the slot.
                 float shade = 1f + Mathf.Clamp((-u * 0.10f + v * 0.12f), -0.12f, 0.14f);
                 float rimT = Mathf.Clamp01((dist - (diskRadius - 0.09f)) / 0.09f);

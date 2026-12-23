@@ -29,6 +29,8 @@ namespace Sealingwax.Prototype
             velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
             scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
             lambdas = new ComputeBuffer(Capacity, sizeof(float));
+            solidSupportDispatch = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint));
+            groundedPoolFlag = new ComputeBuffer(1, sizeof(uint));
             // Each grid has a second list containing only solid particles in the same cell.
             int solidFlagIndex = cellCount * 2;
             cellHeads = new ComputeBuffer(solidFlagIndex + 1, sizeof(int));
@@ -129,12 +131,16 @@ namespace Sealingwax.Prototype
             SetColorExchange(ColorDiffusion, ColorStirringExchange);
             SetColorMixScales(StirMixScale, PourMixScale);
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
+            resetSolidSupportDispatch = solver.FindKernel("ResetSolidSupportDispatch");
+            solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatch", solidSupportDispatch);
             initSolidSupport = Bind("InitSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Lambdas", lambdas));
+            solver.SetBuffer(initSolidSupport, "_SolidSupportDispatch", solidSupportDispatch);
             propagateSolidSupport = Bind("PropagateSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Lambdas", lambdas), ("_Scratch", scratch));
             solver.SetBuffer(propagateSolidSupport, "_PredictCellHeads", cellHeads);
             solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);
+            findGroundedPool = Bind("FindGroundedPool", ("_Positions", Positions), ("_GroundedPoolFlag", groundedPoolFlag));
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));
             // These aliases are read-only SRVs. Predict does not add a grid UAV.
@@ -186,6 +192,11 @@ namespace Sealingwax.Prototype
             if (formedStamp?.LocalFill != null) UnityEngine.Rendering.CoreUtils.Destroy(formedStamp.LocalFill);
             formedStamp = null;
             DisposeBubbles();
+            if (groundedPoolReadbackPending)
+            {
+                if (!groundedPoolReadbackRequest.done) groundedPoolReadbackRequest.WaitForCompletion();
+                groundedPoolReadbackPending = false;
+            }
             if (airReadbackPending)
             {
                 if (!airReadback.done) airReadback.WaitForCompletion();
@@ -221,6 +232,8 @@ namespace Sealingwax.Prototype
             velocities?.Release();
             scratch?.Release();
             lambdas?.Release();
+            solidSupportDispatch?.Release();
+            groundedPoolFlag?.Release();
             cellHeads?.Release();
             next?.Release();
             pourCount?.Release();

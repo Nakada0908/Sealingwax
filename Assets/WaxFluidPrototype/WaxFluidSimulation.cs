@@ -393,7 +393,6 @@ namespace Sealingwax.Prototype
 
         // 項目172 検証メニュー専用（既定 OFF・ビルド除外）。注ぎ完了後の冷却・熱交換のみを凍結する。
         private bool freezeThermalForMeasurement;
-        internal bool FreezeThermalForMeasurement => freezeThermalForMeasurement;
 
         internal void SetThermalFrozenForMeasurement(bool frozen)
         {
@@ -441,8 +440,10 @@ namespace Sealingwax.Prototype
         private bool supportGridValid;
         private bool surfaceAnisotropyCurrent;
         private int predict;
+        private int resetSolidSupportDispatch;
         private int initSolidSupport;
         private int propagateSolidSupport;
+        private GraphicsBuffer solidSupportDispatch;
         private int clearGrid;
         private int fillGrid;
         private int calculateLambda;
@@ -1132,6 +1133,7 @@ namespace Sealingwax.Prototype
             if (supportGridValid)
             {
                 if (!surfaceGridCurrent) EnsureSurfaceGrid();
+                solver.Dispatch(resetSolidSupportDispatch, 1, 1, 1);
                 solver.Dispatch(initSolidSupport, particleGroups, 1, 1);
                 // A graph with Count vertices needs at most Count - 1 edges. Round
                 // up to an even pass count so Predict always reads the final _Lambdas.
@@ -1139,7 +1141,7 @@ namespace Sealingwax.Prototype
                 for (int pass = 0; pass < supportPasses; pass++)
                 {
                     solver.SetInt(ShaderId.SupportPass, pass & 1);
-                    solver.Dispatch(propagateSolidSupport, particleGroups, 1, 1);
+                    solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch);
                 }
             }
             solver.Dispatch(predict, particleGroups, 1, 1);

@@ -119,7 +119,52 @@ namespace Sealingwax.Prototype
             return samples.ToArray();
         }
 
-        internal static Color SampleMarbleLinearColor(WaxSpoonFilm film, float x, float z, float[] samples)
+        // For icon generation, cache the color at every possible sample rank.
+        // As the cumulative boundary increases, the range of partially blended
+        // ranks moves forward. Earlier ranks no longer change and later ranks
+        // share the exact sequence of fully saturated Color.Lerp operations.
+        internal static Color[] BuildMarbleRankColors(WaxSpoonFilm film, int sampleCount)
+        {
+            var rankColors = new Color[sampleCount + 1];
+            Color saturatedColor = WaxParticleColor.ToColor(film.Colors[0].Units);
+            int firstBlendRank = 0;
+            int firstUnassignedRank = 0;
+            float boundary = 0f;
+            const float blendHalfWidth = 0.015f;
+            for (int i = 0; i < film.Colors.Length - 1; i++)
+            {
+                boundary += film.Colors[i].Fraction;
+                Color nextColor = WaxParticleColor.ToColor(film.Colors[i + 1].Units);
+                // Initialize ranks leaving the fully saturated range to the color
+                // they had after the preceding boundary, including Lerp rounding.
+                while (firstUnassignedRank < rankColors.Length)
+                {
+                    float fraction = firstUnassignedRank / (float)sampleCount;
+                    if (Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth)) >= 1f) break;
+                    rankColors[firstUnassignedRank++] = saturatedColor;
+                }
+                while (firstBlendRank < firstUnassignedRank)
+                {
+                    float fraction = firstBlendRank / (float)sampleCount;
+                    if (Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth)) > 0f) break;
+                    firstBlendRank++;
+                }
+                for (int rank = firstBlendRank; rank < firstUnassignedRank; rank++)
+                {
+                    float fraction = rank / (float)sampleCount;
+                    float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
+                    float blend = t * t * (3f - 2f * t);
+                    rankColors[rank] = Color.Lerp(rankColors[rank], nextColor, blend);
+                }
+                saturatedColor = Color.Lerp(saturatedColor, nextColor, 1f);
+            }
+            for (int rank = firstUnassignedRank; rank < rankColors.Length; rank++)
+                rankColors[rank] = saturatedColor;
+            return rankColors;
+        }
+
+        internal static Color SampleMarbleLinearColor(WaxSpoonFilm film, float x, float z, float[] samples,
+            Color[] rankColors = null)
         {
             if (film == null || film.Colors == null || film.Colors.Length == 0) return Color.black;
             Color color = WaxParticleColor.ToColor(film.Colors[0].Units);
@@ -128,6 +173,7 @@ namespace Sealingwax.Prototype
             float value = MarbleValue(x, z, phase);
             int rank = Array.BinarySearch(samples, value);
             if (rank < 0) rank = ~rank;
+            if (rankColors != null) return rankColors[rank];
             float fraction = rank / (float)samples.Length;
             float boundary = 0f;
             const float blendHalfWidth = 0.015f;

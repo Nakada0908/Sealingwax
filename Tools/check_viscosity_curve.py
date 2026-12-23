@@ -1977,7 +1977,7 @@ def check_gui_product_separation():
 
 
 def check_floating_solid_support(waxes):
-    # 項目184: 空中静止粒子の修正（固化粒子の接地連結伝播・新規UAV/ComputeBufferなし）と前後比較CPUシミュレーション。
+    # 184: 接地連結伝播と前後比較CPUシミュレーション。187B: 固体なしの間接ディスパッチ停止。
     resources_cs = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
     consolidated_cs = (ASSETS / "WaxConsolidatedChecks.cs").read_text(encoding="utf-8")
 
@@ -1986,19 +1986,34 @@ def check_floating_solid_support(waxes):
         return len(re.findall(r'\("_', match[1])) if match else -1
 
     predict_uav = bind_uav_count("predict")
-    init_uav = bind_uav_count("initSolidSupport")
+    init_uav = bind_uav_count("initSolidSupport") + len(re.findall(
+        r'solver\.SetBuffer\(initSolidSupport, "_', resources_cs))
     prop_uav = bind_uav_count("propagateSolidSupport")
     new_buffer_count = len(re.findall(r"\bnew ComputeBuffer\(", resources_cs))
+    graphics_buffer_count = len(re.findall(r"\bnew GraphicsBuffer\(", resources_cs))
     passes = int(number(FLUID, "SolidSupportPropagationPasses"))
 
     wired = (
         predict_uav == 5
-        and init_uav == 3
+        and init_uav == 4
         and prop_uav == 4
-        and passes >= 16 and passes % 2 == 0
-        and new_buffer_count == 21
+        and passes == 64
+        and new_buffer_count == 22  # 187B-1: one uint grounded-pool flag.
+        and graphics_buffer_count == 1
+        and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs
+        and 'solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatch", solidSupportDispatch);' in resources_cs
+        and 'solver.SetBuffer(initSolidSupport, "_SolidSupportDispatch", solidSupportDispatch);' in resources_cs
+        and "#pragma kernel ResetSolidSupportDispatch" in SHADER
         and "#pragma kernel InitSolidSupport" in SHADER
         and "#pragma kernel PropagateSolidSupport" in SHADER
+        and "RWBuffer<uint> _SolidSupportDispatch;" in SHADER
+        and "_SolidSupportDispatch[0] = 0u;" in SHADER
+        and "_SolidSupportDispatch[1] = 1u;" in SHADER
+        and "_SolidSupportDispatch[2] = 1u;" in SHADER
+        and "if (_ThermalState[id].z <= 0.5 || particle.w >= WaxOutsideTray)" in SHADER
+        and "InterlockedOr(supportGroupHasSolid, 1u);" in SHADER
+        and "if (lane == 0u && supportGroupHasSolid != 0u)" in SHADER
+        and "InterlockedMax(_SolidSupportDispatch[0], ((uint)_ParticleCount + 63u) / 64u);" in SHADER
         and "StructuredBuffer<float> _PredictSupport;" in SHADER
         and "int _SupportPass;" in SHADER
         and "bool IsSolidDirectlyAnchored(" in SHADER
@@ -2015,7 +2030,9 @@ def check_floating_solid_support(waxes):
         and 'solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);' in resources_cs
         and "if (!surfaceGridCurrent) EnsureSurfaceGrid();" in FLUID
         and "solver.Dispatch(initSolidSupport, particleGroups, 1, 1);" in FLUID
-        and "solver.Dispatch(propagateSolidSupport, particleGroups, 1, 1);" in FLUID
+        and re.search(r"solver.Dispatch\(resetSolidSupportDispatch, 1, 1, 1\);\s*"
+                      r"solver.Dispatch\(initSolidSupport, particleGroups, 1, 1\);", FLUID) is not None
+        and "solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch);" in FLUID
         and "WaxFloatingParticlesChecks.RunCore" in consolidated_cs
         and "!WaxFloatingParticlesChecks.IsRunning" in consolidated_cs
     )
@@ -2163,6 +2180,7 @@ def check_floating_solid_support(waxes):
         f"drop12={drop_before}->{drop_after} pair2={pair_before}->{pair_after} "
         f"poolDrop={pool_drop_before}->{pool_drop_after} poolDrift={pool_drift:.6f} blkDrift={blk_drift:.6f} "
         f"uav(predict/init/prop)={predict_uav}/{init_uav}/{prop_uav} buffers={new_buffer_count} "
+        f"indirect={graphics_buffer_count} "
         f"passes={passes} wired={wired} sim={sim_ok}"
     )
     return passed

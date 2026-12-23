@@ -16,7 +16,6 @@ namespace Sealingwax.Prototype
         // 実測は六角形0.3g、ヒマワリ0.25g。試作は全種類とも1封1.5gを5等分する。
         internal const decimal GramsPerBead = 0.3m;
         internal const decimal GramsPerParticle = GramsPerBead / ParticlesPerBead;
-        internal const decimal BatchGrams = BeadsPerBatch * GramsPerBead;
 
         // 仮の温度 (℃)、融解速度 (粒子/ビーズ/秒)。実物の物性ではない。
         internal const float AmbientTemperature = WaxThermalModel.AmbientTemperature;
@@ -91,8 +90,6 @@ namespace Sealingwax.Prototype
         internal int RemainingParticles(int bead) => remaining[bead];
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
-        internal void SetBeadPaletteIndex(int bead, int paletteIndex)
-            => beadPaletteIndices[bead] = WaxParticleColor.ClampPaletteIndex(paletteIndex);
         internal Vector3Int ColorUnitsForBead(int bead)
             => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
