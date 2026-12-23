@@ -535,6 +535,10 @@ namespace Sealingwax.Prototype
             {
                 float speed = new Vector3(velocities[i].x, velocities[i].y, velocities[i].z).magnitude;
                 if (speed >= StaticSpeedThreshold || supported[i]) continue;
+                // 液体は支持グラフの対象外（伝播は固体のみ）で、池の表面で静止している液体を
+                // 「空中静止」と数えてしまう。項目184 の対象は空中で固まって止まった滴＝固体だけなので、
+                // 液体の候補は数えない（2026-12-23 の分類計測で候補239件が全て液体・下に液体ありと確定）。
+                if (thermal[i].z <= 0.5f) continue;
                 if (contained[i])
                 {
                     if (localY[i] > spoonFloorY[i] + 2f * spacing)
