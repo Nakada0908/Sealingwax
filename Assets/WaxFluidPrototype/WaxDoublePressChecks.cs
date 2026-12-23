@@ -161,7 +161,7 @@ namespace Sealingwax.Prototype
             AdvanceHead(fluid, ref height, raised, WaxFluidDemo.DefaultPressSpeed, releasing: true);
             SameAll(beforeRelease, Positions(fluid), "離型時にパーツまたは背景の位置が変わりました。");
             var finalColors = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(finalColors, 0, 0, fluid.Count);
+            fluid.ReadParticleColors(finalColors, fluid.Count);
             for (int i = 0; i < finalColors.Length; i++)
                 Require(finalColors[i] == (i < cut.PartCount ? WaxParticleColor.RedUnits : backgroundColor),
                     "離型後にパーツ色と背景色の境目が失われました。");

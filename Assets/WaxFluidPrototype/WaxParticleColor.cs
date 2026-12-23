@@ -72,13 +72,27 @@ namespace Sealingwax.Prototype
         public override string ToString() => $"({R}, {G}, {B})";
     }
 
+    // Mirrors int4 in the solver and render shaders. Zero in the fourth channel means
+    // another wax kind; 1 means clear glue, and (value - 1) / Units is its cloudiness.
+    internal readonly struct WaxColorState
+    {
+        internal readonly Vector3Int Units;
+        internal readonly int GlueCloudiness;
+
+        internal WaxColorState(Vector3Int units, WaxKind kind)
+        {
+            Units = units;
+            GlueCloudiness = kind == WaxKind.GlueGun ? 1 : 0;
+        }
+    }
+
     // Linear RGB integer fractions (0..2^24 per channel). Color never affects the fluid's physical properties.
     internal static class WaxParticleColor
     {
         // 24 fraction bits also let weak diffusion exchange sub-visible amounts.
         // Individual values are exactly representable as floats; CPU totals use long per channel.
         internal const int Units = 1 << 24;
-        internal const int BufferStride = sizeof(int) * 3;
+        internal const int BufferStride = sizeof(int) * 4;
         // 仮: 静止時の拡散と、棒の付近で加算する交換速度 (/秒)。
         internal const float DefaultDiffusion = 0.005f;
         internal const float DefaultStirringExchange = 6f;

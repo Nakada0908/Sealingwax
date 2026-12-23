@@ -275,11 +275,11 @@ namespace Sealingwax.Prototype
                     }
                     else
                     {
-                        var colors = colorReadbackRequest.GetData<Vector3Int>();
+                        var colors = colorReadbackRequest.GetData<WaxColorState>();
                         long sumR = 0L, sumG = 0L, sumB = 0L;
                         for (int i = 0; i < colorReadbackCount; i++)
                         {
-                            Vector3Int c = colors[i];
+                            Vector3Int c = colors[i].Units;
                             sumR += c.x;
                             sumG += c.y;
                             sumB += c.z;
@@ -310,6 +310,14 @@ namespace Sealingwax.Prototype
             }
         }
 
+        // RGB-only readback for existing color conservation and palette consumers.
+        internal void ReadParticleColors(Vector3Int[] colors, int count)
+        {
+            if (count == 0) return;
+            ColorUnits.GetData(colorReadback, 0, 0, count);
+            for (int i = 0; i < count; i++) colors[i] = colorReadback[i].Units;
+        }
+
         internal WaxColorTotals ReadColorTotals()
         {
             long sumR = 0L, sumG = 0L, sumB = 0L;
@@ -318,7 +326,7 @@ namespace Sealingwax.Prototype
                 using (ColorReadbackWait.Auto()) ColorUnits.GetData(colorReadback, 0, 0, Count);
                 for (int i = 0; i < Count; i++)
                 {
-                    Vector3Int c = colorReadback[i];
+                    Vector3Int c = colorReadback[i].Units;
                     sumR += c.x;
                     sumG += c.y;
                     sumB += c.z;

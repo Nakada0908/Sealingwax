@@ -331,7 +331,7 @@ namespace Sealingwax.Prototype
         internal bool LastStepUsedFixedPoolSurface { get; private set; }
         internal float LastSolidStampHeight => solidStampReadback[0];
         internal bool LastStepCheckedSolidStampHeight { get; private set; }
-        private Vector3Int[] colorReadback;
+        private WaxColorState[] colorReadback;
         private AsyncGPUReadbackRequest colorReadbackRequest;
         private bool colorReadbackPending;
         private int colorReadbackVersion;
@@ -342,7 +342,7 @@ namespace Sealingwax.Prototype
         private Vector4[] zeroVelocities;
         private Vector4[] pouredInitialPositions;
         private Vector4[] pouredInitialVelocities;
-        private Vector3Int[] pouredInitialColors;
+        private WaxColorState[] pouredInitialColors;
         private bool colorIsUniform = true;
         private Vector3Int? uniformColor;
         private bool colorUnitsDirty;
@@ -460,6 +460,7 @@ namespace Sealingwax.Prototype
         internal ComputeBuffer SurfaceNext => next;
         internal Vector3Int GridSize { get; private set; }
         internal ComputeBuffer ColorUnits { get; private set; }
+        internal bool HasGlue { get; private set; }
         internal ComputeBuffer GlitterUnits { get; private set; }
         internal bool HasGlitter { get; private set; }
         internal ComputeBuffer SurfaceAnisotropy { get; private set; }

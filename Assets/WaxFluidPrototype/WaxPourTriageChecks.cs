@@ -255,7 +255,7 @@ namespace Sealingwax.Prototype
             if (measureColors)
             {
                 initialColors = new Vector3Int[fluid.Count];
-                fluid.ColorUnits.GetData(initialColors, 0, 0, initialColors.Length);
+                fluid.ReadParticleColors(initialColors, initialColors.Length);
                 fluid.Positions.GetData(positions, 0, 0, positions.Length);
                 initialOppositeNeighbors = OppositeNeighborRate(positions, initialColors, false);
             }
@@ -332,7 +332,7 @@ namespace Sealingwax.Prototype
                 {
                     fluid.Positions.GetData(finalPositions, 0, 0, finalPositions.Length);
                     fluid.Velocities.GetData(finalVelocities, 0, 0, finalVelocities.Length);
-                    if (measureColors) fluid.ColorUnits.GetData(finalColors, 0, 0, finalColors.Length);
+                    if (measureColors) fluid.ReadParticleColors(finalColors, finalColors.Length);
                 }
                 if (step % 60 == 0) yield return null;
             }

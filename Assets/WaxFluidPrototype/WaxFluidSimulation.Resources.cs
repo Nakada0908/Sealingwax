@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
             int defaultCapacity = WaxBeadMelting.MaximumBeads * PortionsPerBead + ScaleParticleCount(BackgroundParticles);
             Capacity = capacityOverride ?? defaultCapacity;
             zeroVelocities = new Vector4[Capacity];
-            colorReadback = new Vector3Int[Capacity];
+            colorReadback = new WaxColorState[Capacity];
             zeroGlitter = new Vector3Int[Capacity];
             thermalReadback = new Vector4[Capacity];
             thermalEmission = new Vector4[Capacity];
@@ -171,6 +171,7 @@ namespace Sealingwax.Prototype
                 ("_ThermalState", ThermalState), ("_GlitterUnits", GlitterUnits));
             commitParticles = Bind("CommitParticles", ("_ColorUnits", ColorUnits), ("_ExchangeDeltas", exchangeDeltas),
                 ("_Positions", Positions), ("_Predicted", predicted), ("_GlitterUnits", GlitterUnits));
+            solver.SetBuffer(commitParticles, "_CommitThermalState", ThermalState);
             calculateSurfaceAnisotropy = Bind("CalculateSurfaceAnisotropy", ("_Positions", Positions),
                 ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
             InitializeBubbles();

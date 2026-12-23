@@ -233,7 +233,7 @@ namespace Sealingwax.Prototype
             var colors = new Vector3Int[fluid.Count];
             if (colors.Length > 0)
             {
-                fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+                fluid.ReadParticleColors(colors, colors.Length);
             }
             return colors;
         }

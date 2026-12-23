@@ -90,7 +90,7 @@ namespace Sealingwax.Prototype
             Require(groove.InPart[0] && groove.InPart[1] && !groove.InPart[2] && !groove.InPart[3]
                 && !groove.InPart[4] && groove.InPart[5] && circle.InPart[3] && !circle.InPart[4]
                 && circle.PartCount == groove.PartCount + 1, "帯と円の輪郭、境界または未固化の判定が不正です。");
-            Require(groove.Positions[0].y > groove.Positions[1].y && groove.ColorUnits[0] != groove.ColorUnits[1],
+            Require(groove.Positions[0].y > groove.Positions[1].y && groove.Colors[0].Units != groove.Colors[1].Units,
                 "パーツの凹凸または色の筋が失われました。");
             Require(groove.MissingCells.Length == cells.Length, "帯内の閉塞による欠けが失われました。");
             for (int i = 0; i < cells.Length; i++)
@@ -104,7 +104,7 @@ namespace Sealingwax.Prototype
             var actualColors = new Vector3Int[points.Count];
             var actualBubbles = new WaxBubble[bubbles.Length];
             fluid.ThermalState.GetData(actualThermal, 0, 0, points.Count);
-            fluid.ColorUnits.GetData(actualColors, 0, 0, points.Count);
+            fluid.ReadParticleColors(actualColors, points.Count);
             fluid.Bubbles.GetData(actualBubbles);
             SameAll(before, Positions(fluid), "切り出しで元の位置が変わりました。");
             SameAll(before, groove.Positions, "切り出し記録の位置が変わりました。");
@@ -114,9 +114,9 @@ namespace Sealingwax.Prototype
             WaxColorTotals insideColor = WaxColorTotals.Zero, outsideColor = WaxColorTotals.Zero;
             for (int i = 0; i < points.Count; i++)
             {
-                Require(groove.ColorUnits[i] == colors[i] && actualColors[i] == colors[i], "粒子ごとの色配合が変わりました。");
-                if (groove.InPart[i]) { inside++; insideColor += groove.ColorUnits[i]; }
-                else { outside++; outsideColor += groove.ColorUnits[i]; }
+                Require(groove.Colors[i].Units == colors[i] && actualColors[i] == colors[i], "粒子ごとの色配合が変わりました。");
+                if (groove.InPart[i]) { inside++; insideColor += groove.Colors[i].Units; }
+                else { outside++; outsideColor += groove.Colors[i].Units; }
             }
             for (int i = 0; i < bubbles.Length; i++)
             {

@@ -158,6 +158,9 @@ namespace Sealingwax.Prototype
             new CheckStep("192", "シートの全色保持（192）", WaxSpoonFilmChecks.RunAllColorsCore),
             new CheckStep("193-2", "ペン焼き込みの完了・期限と再試行（188・191c・193-2）", WaxPenChecks.RunBakeLifecycleCore),
             new CheckStep("197", "近傍探索グリッド範囲（197）", WaxSpoonStationChecks.RunGridRangeCore),
+            new CheckStep("199-1", "グルーの攪拌による濁り（199）", WaxGlueCloudinessChecks.CheckStirring),
+            new CheckStep("199-2", "グルーの濁りの保持（199）", WaxGlueCloudinessChecks.CheckPersistence),
+            new CheckStep("199-3", "グルー以外・異種混色時の濁り（199）", WaxGlueCloudinessChecks.CheckOtherKinds),
         };
 
         private static IEnumerator<object> activeRun;

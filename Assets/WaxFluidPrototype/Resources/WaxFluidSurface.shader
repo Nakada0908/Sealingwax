@@ -38,6 +38,31 @@ Shader "Sealingwax/Prototype Surface"
             return output;
         }
 
+        // Raw eye-depth texels are point-sampled R32G32B32A32 floats. For glue,
+        // pack 16-bit blue and 8-bit opacity into the negative range of raw.a.
+        // The two blur targets retain their normal depth + RGB representation.
+        float PackSurfaceBlue(float blue, float opacity)
+        {
+            if (opacity >= 1.0) return blue;
+            uint b = (uint)round(saturate(blue) * 65535.0);
+            uint a = (uint)round(saturate(opacity) * 255.0);
+            return -1.0 - (float)(b | (a << 16));
+        }
+
+        float2 UnpackSurfaceBlue(float packed)
+        {
+            if (packed >= 0.0) return float2(packed, 1.0);
+            uint bits = (uint)(-1.0 - packed);
+            return float2((bits & 65535u) / 65535.0, (bits >> 16) / 255.0);
+        }
+
+        float4 ReadSurfaceColor(float2 uv)
+        {
+            float4 field = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, uv, 0);
+            field.a = UnpackSurfaceBlue(field.a).x;
+            return field;
+        }
+
         float ReadEyeDepth(float2 uv)
         {
             return SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, uv, 0).r;
@@ -78,8 +103,9 @@ Shader "Sealingwax/Prototype Surface"
             #pragma fragment DepthFragment
 
             #include "../WaxParticleState.hlsl"
+            #include "../WaxGlueColor.hlsl"
             StructuredBuffer<float4> _WaxPositions;
-            StructuredBuffer<int3> _WaxColorUnits;
+            StructuredBuffer<int4> _WaxColorUnits;
             struct SurfaceSplat
             {
                 float4 axisX;
@@ -149,7 +175,9 @@ Shader "Sealingwax/Prototype Surface"
                 }
                 float3 centerVS = TransformWorldToView(particle.xyz);
                 output.positionCS = mul(UNITY_MATRIX_P, float4(centerVS + float3(offset, 0.0), 1.0));
-                output.centerDepthAndColor = float4(-centerVS.z, saturate(_WaxColorUnits[instanceID] * _WaxColorUnitInverse));
+                int4 color = _WaxColorUnits[instanceID];
+                float4 visibleColor = WaxApplyGlueOptics(saturate(color.xyz * _WaxColorUnitInverse), WaxGlueOptics(color.w));
+                output.centerDepthAndColor = float4(-centerVS.z, visibleColor.rg, PackSurfaceBlue(visibleColor.b, visibleColor.a));
                 return output;
             }
 
@@ -187,7 +215,7 @@ Shader "Sealingwax/Prototype Surface"
 
             float4 BlurFragment(ScreenVaryings input) : SV_Target
             {
-                float4 center = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture, input.uv, 0).rgba;
+                float4 center = ReadSurfaceColor(input.uv);
                 // Zero is empty. Keep the particle silhouette; never blur the background into the wax.
                 [branch]
                 if (center.r <= 0.0)
@@ -201,8 +229,7 @@ Shader "Sealingwax/Prototype Surface"
                 for (int tap = -4; tap <= 4; tap++)
                 {
                     if (tap == 0) continue;
-                    float4 sampleValue = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
-                        input.uv + tap * _WaxBlurStep.xy, 0).rgba;
+                    float4 sampleValue = ReadSurfaceColor(input.uv + tap * _WaxBlurStep.xy);
                     float spatialWeight = exp(-0.125 * tap * tap);
                     if (sampleValue.r <= 0.0)
                     {
@@ -218,8 +245,7 @@ Shader "Sealingwax/Prototype Surface"
 
                     // Reconstruct color locally, independently of the wider shape filter.
                     // Color edges stop the filter crossing thin color streaks.
-                    float4 colorSample = SAMPLE_TEXTURE2D_LOD(_WaxDepthTexture, sampler_WaxDepthTexture,
-                        input.uv + tap * _WaxColorBlurStep.xy, 0).rgba;
+                    float4 colorSample = ReadSurfaceColor(input.uv + tap * _WaxColorBlurStep.xy);
                     if (colorSample.r > 0.0)
                     {
                         float depthDifference = (colorSample.r - center.r) / _WaxColorDepthSigma;
@@ -242,6 +268,7 @@ Shader "Sealingwax/Prototype Surface"
         Pass
         {
             Name "SurfaceNormalsAndShade"
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite On
             ZTest LEqual
 
@@ -252,6 +279,7 @@ Shader "Sealingwax/Prototype Surface"
             #include "WaxSurfaceDetails.hlsl"
 
             TEXTURE2D(_WaxNormalDepthTexture);
+            TEXTURE2D(_WaxRawDepthTexture);
             float _WaxNormalStep;
 
             struct SurfaceOutput
@@ -326,7 +354,9 @@ Shader "Sealingwax/Prototype Surface"
                     + float3(0.60, 0.77, 1.0) * (0.22 * softReflection + 0.12 * fresnel);
                 SurfaceOutput output;
                 float3 color = depthAndColor.gba;
-                output.color = half4(color * relief + _WaxGloss * reflection, 1);
+                float packedBlue = SAMPLE_TEXTURE2D_LOD(_WaxRawDepthTexture, sampler_WaxDepthTexture, input.uv, 0).a;
+                float opacity = UnpackSurfaceBlue(packedBlue).y;
+                output.color = half4(color * relief + _WaxGloss * reflection, opacity);
                 // Scene/head occlusion uses this surface depth, rather than an always-on-top overlay.
                 output.depth = DeviceDepth(eyeDepth);
                 return output;

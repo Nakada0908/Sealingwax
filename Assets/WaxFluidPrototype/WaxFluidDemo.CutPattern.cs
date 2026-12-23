@@ -83,7 +83,7 @@ namespace Sealingwax.Prototype
                     System.Runtime.InteropServices.Marshal.SizeOf<WaxBubble>());
                 bool together = view == CutView.Together;
                 var positions = new Vector4[cutResult.PartCount + (together ? cutResult.Positions.Length : 0)];
-                var colors = new Vector3Int[positions.Length];
+                var colors = new WaxColorState[positions.Length];
                 var glitter = cutResult.GlitterUnits != null ? new Vector3Int[positions.Length] : null;
                 var bubbles = new WaxBubble[WaxFluidSimulation.BubbleCapacity * (together ? 2 : 1)];
                 cutDrawCount = cutBubbleDrawCount = 0;
@@ -113,7 +113,7 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, Vector3Int[] colors,
+        private void AppendCutDisplay(bool onlyPart, float shift, Vector4[] positions, WaxColorState[] colors,
             Vector3Int[] glitter, WaxBubble[] bubbles)
         {
             for (int i = 0; i < cutResult.Positions.Length; i++)
@@ -123,7 +123,7 @@ namespace Sealingwax.Prototype
                 position.x += shift;
                 if (cutDrawCount == 0) cutDrawBounds = new Bounds(position, Vector3.zero);
                 else cutDrawBounds.Encapsulate((Vector3)position);
-                colors[cutDrawCount] = cutResult.ColorUnits[i];
+                colors[cutDrawCount] = cutResult.Colors[i];
                 if (glitter != null) glitter[cutDrawCount] = cutResult.GlitterUnits[i];
                 positions[cutDrawCount++] = position;
             }
@@ -147,7 +147,8 @@ namespace Sealingwax.Prototype
             bubbleProperties?.SetBuffer("_Bubbles", ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
             surfaceRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
             densityRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0,
-                ShowingCutBuffers && cutResult.GlitterUnits != null ? cutGlitter : null);
+                ShowingCutBuffers && cutResult.GlitterUnits != null ? cutGlitter : null,
+                ShowingCutBuffers && cutResult.HasGlue);
         }
 
         private void ClearCutResult()

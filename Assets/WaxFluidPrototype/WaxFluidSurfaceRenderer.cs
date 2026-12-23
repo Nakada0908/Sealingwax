@@ -105,6 +105,7 @@ namespace Sealingwax.Prototype
             private const int CurvaturePass = 4;
 
             private static readonly int DepthTexture = Shader.PropertyToID("_WaxDepthTexture");
+            private static readonly int RawDepthTexture = Shader.PropertyToID("_WaxRawDepthTexture");
             private static readonly int NormalDepthTexture = Shader.PropertyToID("_WaxNormalDepthTexture");
             private static readonly int TexelSize = Shader.PropertyToID("_WaxTexelSize");
             private static readonly int FlowTexelSize = Shader.PropertyToID("_WaxFlowTexelSize");
@@ -188,6 +189,7 @@ namespace Sealingwax.Prototype
                 internal MaterialPropertyBlock Properties;
                 internal TextureHandle Source;
                 internal TextureHandle NormalSource;
+                internal TextureHandle RawSource;
                 internal int ShaderPass;
             }
 
@@ -273,8 +275,10 @@ namespace Sealingwax.Prototype
                     data.Properties = compositeProperties;
                     data.Source = smoothed;
                     data.NormalSource = normalDepth;
+                    data.RawSource = raw;
                     data.ShaderPass = CompositePass;
                     builder.UseTexture(smoothed, AccessFlags.Read);
+                    builder.UseTexture(raw, AccessFlags.Read);
                     if (curvatureIterations > 0)
                         builder.UseTexture(normalDepth, AccessFlags.Read);
                     // Preserve the scene outside the fluid silhouette and test/write real surface depth.
@@ -343,6 +347,8 @@ namespace Sealingwax.Prototype
             {
                 // Resolve the graph texture only during execution, not while recording the graph.
                 data.Properties.SetTexture(DepthTexture, (Texture)data.Source);
+                if (data.RawSource.IsValid())
+                    data.Properties.SetTexture(RawDepthTexture, (Texture)data.RawSource);
                 if (data.NormalSource.IsValid())
                     data.Properties.SetTexture(NormalDepthTexture, (Texture)data.NormalSource);
                 context.cmd.DrawProcedural(Matrix4x4.identity, data.Material, data.ShaderPass,

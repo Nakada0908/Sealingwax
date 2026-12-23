@@ -62,6 +62,7 @@ namespace Sealingwax.Prototype
         private readonly DensityPass pass;
         private int cutParticleCount;
         private ComputeBuffer cutGlitterUnits;
+        private bool cutHasGlue;
         private Vector4 spoonFloor;
         private Vector4 pressedSurface;
         private bool pressedSurfaceActive;
@@ -215,10 +216,11 @@ namespace Sealingwax.Prototype
         }
 
         internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits, int cutCount,
-            ComputeBuffer glitterUnits)
+            ComputeBuffer glitterUnits, bool hasGlue)
         {
             cutParticleCount = cutCount;
             cutGlitterUnits = glitterUnits;
+            cutHasGlue = hasGlue;
             pass?.SetParticleBuffers(positions, colorUnits);
         }
 
@@ -392,6 +394,7 @@ namespace Sealingwax.Prototype
             pass.ColorEmphasisStrength = Mathf.Max(0f, ColorEmphasisStrength);
             pass.ColorEmphasisThresholdLo = Mathf.Max(0f, ColorEmphasisThresholdLo);
             pass.ColorEmphasisThresholdHi = Mathf.Max(pass.ColorEmphasisThresholdLo + 1e-4f, ColorEmphasisThresholdHi);
+            pass.HasGlue = showingCutParticles ? cutHasGlue : fluid.HasGlue;
             ComputeBuffer liveGlitter = fluid.HasGlitter ? fluid.GlitterUnits : null;
             pass.SetGlitter(showingCutParticles ? cutGlitterUnits : liveGlitter, GlitterBrightness,
                 GlitterTransmissionDepth, GlitterAuroraShift);

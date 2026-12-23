@@ -26,7 +26,7 @@ namespace Sealingwax.Prototype
 
             // 端材は切り出し時の記録に残す。作業中のバッファにはヘッドへ移す部分だけ入れる。
             var positions = new Vector4[cut.PartCount];
-            var colors = new Vector3Int[cut.PartCount];
+            var colors = new WaxColorState[cut.PartCount];
             var glitter = cut.GlitterUnits != null ? new Vector3Int[cut.PartCount] : null;
             var thermal = new Vector4[cut.PartCount];
             var oldToNew = new int[cut.Positions.Length];
@@ -38,7 +38,7 @@ namespace Sealingwax.Prototype
             {
                 if (!cut.InPart[i])
                 {
-                    Vector3Int c = cut.ColorUnits[i];
+                    Vector3Int c = cut.Colors[i].Units;
                     offcutR += c.x;
                     offcutG += c.y;
                     offcutB += c.z;
@@ -49,7 +49,7 @@ namespace Sealingwax.Prototype
                 position.y += lift;
                 position.w = 1f;
                 positions[count] = position;
-                colors[count] = cut.ColorUnits[i];
+                colors[count] = cut.Colors[i];
                 if (glitter != null) glitter[count] = cut.GlitterUnits[i];
                 thermal[count++] = cut.ThermalState[i];
             }
@@ -133,8 +133,8 @@ namespace Sealingwax.Prototype
             var pourXZ = new Vector2[count];
             for (int i = 0; i < count; i++) pourXZ[i] = new Vector2(positions[i].x, positions[i].z);
             backgroundPourXZ.SetData(pourXZ);
-            var colors = new Vector3Int[count];
-            Array.Fill(colors, color);
+            var colors = new WaxColorState[count];
+            Array.Fill(colors, new WaxColorState(color, Kind));
             Positions.SetData(positions, 0, Count, count);
             velocities.SetData(zeroVelocities, 0, Count, count);
             ColorUnits.SetData(colors, 0, Count, count);
@@ -144,6 +144,7 @@ namespace Sealingwax.Prototype
             ThermalState.SetData(thermalEmission, 0, Count, count);
             ExpectedColorUnits += WaxColorTotals.FromUnits(color, count);
             TrackUniformColor(color);
+            HasGlue |= Kind == WaxKind.GlueGun;
             BackgroundCount = count;
             SetActiveCount(Count + count);
             stateVersion++;
