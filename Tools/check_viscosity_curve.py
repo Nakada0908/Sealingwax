@@ -637,8 +637,8 @@ def check_heat_transfer():
     print(f"15 timed cooling: {'PASS' if timed else 'FAIL'} {len(rates)} steps {rates[0]:.3f}→{rates[-1]:.3f}/s, "
           f"w={probe.remaining[0]:.2f}")
     for tray in (MARBLE, SILICONE):
-        seconds = fixed_contact(75., 65., tray, melting=75.)[0] * STEP
-        print(f"22 GlueGun, fully exposed 75→65°C on {tray:g}/s tray: {seconds:.3f}s")
+        seconds = fixed_contact(85., 75., tray, melting=85.)[0] * STEP
+        print(f"22 GlueGun, fully exposed 85→75°C on {tray:g}/s tray: {seconds:.3f}s")
         passed &= seconds > 1.
     return passed and timed
 
@@ -668,7 +668,7 @@ def check_reheat_boundary(wax):
         note = ""
         if lit < wax.melting:
             note = f", below remelt {wax.melting:g}°C, isolated 0.55/s trial lit={sample(conduction, 0.55)[1]:.2f}°C"
-        print(f"15 GlueGun heater edge, 1 s, λ={conduction:.1f}, marble={marble:.2f}/s "
+        print(f"15 GlueGun heater edge, 1 s, remelt={wax.melting:g}°C, λ={conduction:.1f}, marble={marble:.2f}/s "
               f"unlit/lit={cold:.2f}/{lit:.2f}°C{note}")
     return passed
 
@@ -2082,8 +2082,8 @@ def main():
         "Tenacious": tenacious,
         "GlitterTenacious": tenacious,
         "Sunflower": (77, [0.484, 0.675, 0.746, 0.765, 0.940, 0.940], [0.292, 0.619], [0.316, 0.768]),
-        "GlueGun": (75, [0.512, 0.715, 0.790, 0.810, 0.940, 0.940], [0.287, 0.594], [0.312, 0.742]),
-        "Transparent": (65, [0.260, 0.405, 0.463, 0.478, 0.632, 0.789], [0.328, 0.848], [0.353, 1.040]),
+        # Item 198: recalculated with μ80=0.715 and scale=60, so the rounded μ samples are unchanged.
+        "GlueGun": (85, [0.512, 0.715, 0.790, 0.810, 0.940, 0.940], [0.287, 0.594], [0.312, 0.742]),
     }
     waxes = wax_parameters()
     if waxes.keys() != expected.keys():

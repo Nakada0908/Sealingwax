@@ -22,8 +22,7 @@ namespace Sealingwax.Prototype
             WaxKind.Tenacious => "粘り強い蝋",
             WaxKind.GlitterTenacious => "ラメ入りの粘り強い蝋",
             WaxKind.Sunflower => "ヒマワリワックス",
-            WaxKind.GlueGun => "グルーガンのスティック",
-            WaxKind.Transparent => "透明ワックス",
+            WaxKind.GlueGun => "透明グルースティック",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 

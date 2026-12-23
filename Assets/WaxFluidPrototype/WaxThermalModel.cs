@@ -2,7 +2,7 @@ using System;
 
 namespace Sealingwax.Prototype
 {
-    internal enum WaxKind { Runny, Tenacious, GlitterTenacious, Sunflower, GlueGun, Transparent }
+    internal enum WaxKind { Runny, Tenacious, GlitterTenacious, Sunflower, GlueGun }
     internal enum WaxBaseKind { Marble, SiliconeMat }
 
     // 05-1～05-2 の仮の熱・粘度・固化設定。実測の材料定数ではない。
@@ -59,13 +59,11 @@ namespace Sealingwax.Prototype
             WaxKind.Tenacious or WaxKind.GlitterTenacious => (70f, 0.54f, 60f),
             // 製品仕様 74～80℃の中点。μ80 は Tenacious の 1.25 倍と仮定。
             WaxKind.Sunflower => (77f, 0.675f, 60f),
-            // ホットメルト接着剤を最も粘り強く設定。融点もヒマワリより高く、
-            // 上限100℃で加熱した蝋の平衡温度（約97.46℃）で溶かせる仮の値。
-            // 項目153: 固化温度65℃での未クランプ粘度が 0.92 以下に収まり（0.715×exp(15/60)≒0.9181）、
-            // かつ 4.5 mm 2滴合流検証にも合格する小数第3位最大の μ80（0.716f は contact=0.050s で FAIL）。
-            WaxKind.GlueGun => (75f, 0.715f, 60f),
-            // 透明度から物性は決まらないため、Runny と Tenacious の間でやや粘り強い側に仮置き。
-            WaxKind.Transparent => (65f, 0.405f, 45f),
+            // 項目153: 旧固化温度65℃で粘度0.92以下（0.715×exp(15/60)≒0.9181）かつ4.5 mmの
+            // 2滴合流検証に合格した小数第3位最大の μ80 を維持（当時0.716fは接触0.050秒で不合格）。
+            // 項目198: 透明なグルースティックに統合し、融点85℃・固化点75℃に引き上げる。
+            // 固化点での粘度は 0.715×exp(5/60)≒0.777。融点は加熱上限100℃での平衡温度（約97.46℃）より低い。
+            WaxKind.GlueGun => (85f, 0.715f, 60f),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 

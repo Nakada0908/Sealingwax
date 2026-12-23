@@ -198,7 +198,6 @@ namespace Sealingwax.Prototype
             WaxKind.GlitterTenacious,
             WaxKind.Sunflower,
             WaxKind.GlueGun,
-            WaxKind.Transparent,
         };
 
         // Inventory is stored in integer solver portions so a partly melted
