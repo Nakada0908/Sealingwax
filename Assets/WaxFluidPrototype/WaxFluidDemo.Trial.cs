@@ -6,6 +6,8 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private int? freeParticleCount;
+        private WaxKind preparedWaxKind;
+        private string beadReturnMessage;
 
         private bool HasUnpressedPouredPool => !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive
@@ -186,7 +188,7 @@ namespace Sealingwax.Prototype
         private bool CanCompleteSpoonFilm => CanFinishSpoonBatch && fluid.NormalPouredCount > 0;
 
         private bool CanCollectSpoonPeel => CanFinishSpoonBatch
-            && beadMelting.SolidGrams == 0m && !beadMelting.Heating;
+            && beadMelting.SolidGrams == 0m && !beadMelting.Heating && !fluid.IsPresetWax;
 
         private void CollectSpoonPeel()
         {
@@ -206,14 +208,14 @@ namespace Sealingwax.Prototype
 
         private void CompleteSpoonFilm()
         {
-            if (!CanFinishSpoonBatch) return;
+            if (!CanFinishSpoonBatch || SheetReturnBlocked) return;
 
             // Only a normal pour generates a film. Tray outflow and outside-tray
             // releases both reduce the remaining wax in the spoon.
             fluid.ReadPouredCount();
             RecordFirstPour();
             bool captured = fluid.CapturePouredWax(out int residueCount, out var residueColors);
-            WaxSpoonFilm created = captured && fluid.NormalPouredCount > 0
+            WaxSpoonFilm created = captured && !fluid.IsPresetWax && fluid.NormalPouredCount > 0
                 ? WaxSpoonFilm.TryCreate(beadMelting, residueColors, unchecked(++spoonFilmSeed), System.DateTime.UtcNow)
                 : null;
             bool added = created != null && spoonFilmStock.TryAdd(created);
@@ -265,7 +267,7 @@ namespace Sealingwax.Prototype
 
         private bool FluorineSpoonSelected => fluorineSpoonUnlocked && useFluorineSpoon;
 
-        private bool CanMeltUnsoldSeal => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
+        private bool CanMeltUnsoldSeal => !fluid.IsPresetWax && !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
             && !DoublePressActive && cutResult == null && fluid.Count == fluid.BatchParticleCount;
 
@@ -503,6 +505,7 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+#if UNITY_EDITOR
         private void SelectAmount(bool useLowAmount)
         {
             if (SheetReturnBlocked) return;
@@ -512,18 +515,22 @@ namespace Sealingwax.Prototype
             ResetTrial(true);
         }
 
+#endif
+
         // The user-facing amount unit is beads: one bead is ParticlesPerBead particles
         // at standard resolution, scaled to the active resolution via the batch size.
         private int ParticlesPerBeadAtResolution => fluid.BatchParticleCount / WaxBeadMelting.BeadsPerBatch;
         private int BeadCapacity => fluid.Capacity / ParticlesPerBeadAtResolution;
 
-        private void SelectBeadCount(int beads)
+#if UNITY_EDITOR
+        private bool SelectBeadCount(int beads)
         {
-            if (SheetReturnBlocked) return;
+            if (SheetReturnBlocked) return false;
             freeParticleCount = beads * ParticlesPerBeadAtResolution;
             lowAmount = false;
-            ResetTrial(usePresetAmount: true);
+            return ResetTrial(usePresetAmount: true);
         }
+#endif
 
         private void SelectTrialMode(bool useMelting)
         {
@@ -662,10 +669,48 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false,
+        private void ReturnUnmeltedBeads()
+        {
+            if (!beadMelting.HasBatch) return;
+            int portions = beadMelting.RemainingPortions;
+            // A tilt can materialize the remainder before it reaches the rim.
+            // On cancellation return still-solid beads that have not left the spoon.
+            if (fluid.LooseBeadStart < fluid.Count
+                && (lastSpoonResidueDestination == SpoonResidueDestination.None
+                    || lastSpoonResidueDestination == SpoonResidueDestination.Discarded
+                    && lastSpoonNormalPouredCount == 0))
+            {
+                int start = fluid.LooseBeadStart;
+                int count = fluid.Count - start;
+                var positions = new Vector4[count];
+                var thermal = new Vector4[count];
+                fluid.Positions.GetData(positions, 0, start, count);
+                fluid.ThermalState.GetData(thermal, 0, start, count);
+                for (int i = 0; i < count; i++)
+                    if (positions[i].w < 0.5f && thermal[i].z > 0.5f) portions++;
+            }
+
+            if (beadMelting.MixedColorUnits is Vector3Int mixed)
+                thinSheetStock.ReturnMixedBatchRemainder(portions, mixed);
+            else
+                waxKindStock.ReturnPortions(preparedWaxKind, portions);
+            if (portions > 0)
+            {
+                decimal grams = WaxBeadMelting.GramsPerBead * portions / beadMelting.PortionsPerBead;
+                beadReturnMessage = $"未融解の蝋 {grams:F3}g（{portions}粒子分）を"
+                    + (beadMelting.MixedColorUnits.HasValue ? "混合ストック" : "所持蝋") + "へ返却しました。";
+                Debug.Log("[193-6] " + beadReturnMessage, this);
+            }
+        }
+
+        private bool ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false,
             bool preserveSpoonFilm = false)
         {
-            if (SheetReturnBlocked || !ClearPoolFilm() || !ClearUnderlay()) return;
+            if (SheetReturnBlocked || !ClearPoolFilm() || !ClearUnderlay()) return false;
+#if !UNITY_EDITOR
+            usePresetAmount = false;
+#endif
+            ReturnUnmeltedBeads();
             rimTrialId++;
             rimCurrentPressId = 0;
             rimObservationMask = 0;
@@ -742,6 +787,7 @@ namespace Sealingwax.Prototype
             PositionCamera();
             UpdateTrialPresentation();
             ResetMeasurements();
+            return true;
         }
 
         private void ToggleCamera()

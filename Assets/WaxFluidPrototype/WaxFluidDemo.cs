@@ -121,7 +121,7 @@ namespace Sealingwax.Prototype
         private WaxBeadMelting beadMelting;
         private WaxThinSheetStock thinSheetStock;
         private readonly WaxSpoonFilmStock spoonFilmStock = new();
-        private readonly WaxKindStock waxKindStock = new();
+        private WaxKindStock waxKindStock = new();
         private WaxSpoonFilm spoonFilm;
         private enum SpoonResidueDestination { None, Sheet, MixedStock, Discarded }
         private SpoonResidueDestination lastSpoonResidueDestination;
@@ -241,8 +241,15 @@ namespace Sealingwax.Prototype
 
                 fluid = new WaxFluidSimulation(particleResolution);
                 beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
+                waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
+#if !UNITY_EDITOR
+                meltingMode = true;
+#endif
                 thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
                 fluid.Initialize(fluidShader);
+#if !UNITY_EDITOR
+                fluid.ResetMelting();
+#endif
                 snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
                 fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
                 fluid.SetFurnace(SelectedFurnace);
@@ -282,6 +289,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            densityRenderer.ExpirePendingPenBake();
             FlushRimObservation();
 
             // Record completed frame intervals before applying this frame's inputs.
@@ -410,12 +418,21 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private bool MaterializeUnmeltedBeads()
+        {
+            if (beadMelting.RemainingPortions > fluid.Capacity - fluid.Count) return false;
+            return beadMelting.ReleaseRemaining((bead, first, count) =>
+                meltingStage.EmitSolidBead(bead, first, count, beadMelting));
+        }
+
         private void Advance()
         {
             // Furnace heat is available only after the spoon reaches its station.
             if (!SpoonOverFurnace) StopSpoonHeating();
             beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
             if (meltingMode) meltingStage.StepBeadDrop(beadMelting, WaxFluidSimulation.StepSeconds);
+            if (meltingMode && spoonTiltDegrees > 0f && beadMelting.RemainingPortions > 0)
+                MaterializeUnmeltedBeads();
             if (meltingMode && beadMelting.Heating && spoonFilm != null) ClearSpoonFilm();
             fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
             if (meltingMode)

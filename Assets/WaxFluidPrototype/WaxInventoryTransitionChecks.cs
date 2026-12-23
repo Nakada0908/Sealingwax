@@ -32,6 +32,11 @@ namespace Sealingwax.Prototype
                 ("仕込み中の蝋種選択", demo => demo.CheckWaxKindSelection()),
                 ("池膜の返却・Reset・押印消費", demo => demo.CheckPoolFilmReturns()),
                 ("未接地の配置禁止と接地後の配置", demo => demo.CheckGroundedPlacement()),
+                ("193-1 接地した最大連結塊への配置", demo => demo.CheckGroundedConnectedPool()),
+                ("193-6 未融解ビーズの注ぎと粒子保存", demo => demo.CheckUnmeltedBeadPour()),
+                ("193-6 未融解ビーズの返却", demo => demo.CheckUnmeltedBeadReturn()),
+                ("193-7 試験プリセットの由来と回収禁止", demo => demo.CheckPresetOrigin()),
+                ("193-4 在庫満杯で開始失敗", demo => demo.CheckBlockedPresetStart()),
                 ("下地の返却・満杯・加熱消費", demo => demo.CheckUnderlayReturns()),
             };
 
@@ -302,6 +307,160 @@ namespace Sealingwax.Prototype
             Require(CanPlacePoolFilm && CanPlaceSpoonFilmSheet && CanPlaceThinSheet, "接地後も配置 gate が開きません。");
             PlacePoolFilm();
             Require(densityRenderer.HasPoolFilm && spoonFilmStock.Count == 0, "接地後に配置できません。");
+        }
+
+        private void CheckGroundedConnectedPool()
+        {
+            fluid.ResetMelting();
+            float floor = WaxFluidSimulation.DomainMin.y + fluid.CollisionRadius;
+            float step = fluid.ParticleSpacing;
+            var points = new[]
+            {
+                new Vector4(-8f, floor, 0f, 1f),
+                new Vector4(-8f + step, floor, 0f, 1f),
+                new Vector4(-8f + 2f * step, floor + step, 0f, 1f),
+                new Vector4(12f, floor + 10f, 0f, 1f),
+                new Vector4(12f + step, floor + 10f, 0f, 1f),
+                new Vector4(5f, floor, 0f, 1f),
+            };
+            Require(fluid.TryAppendParticles(points, points.Length) && fluid.CapturePouredWax(),
+                "193-1 分離塊を準備できません。");
+            fluid.Reset();
+            Require(fluid.GroundedPouredCenterXZ is Vector2 center
+                && Vector2.Distance(center, new Vector2(-8f + step, 0f)) < 0.001f,
+                "193-1 空中滴または別の接地小塊が中心に混ざりました。");
+        }
+
+        private void PreparePartialBeadForCheck()
+        {
+            meltingMode = true;
+            ResetTrial();
+            selectedBeads.Clear();
+            Array.Clear(selectedBeadCounts, 0, selectedBeadCounts.Length);
+            AddSelectedBead(WaxParticleColor.RedIndex);
+            Require(PrepareBeadBatch(), "193-6 仕込み失敗。");
+            beadMelting.Heating = true;
+            for (int i = 0; i < 600 && beadMelting.RemainingPortions > fluid.PortionsPerBead * 2 / 3; i++)
+            {
+                meltingStage.StepBeadDrop(beadMelting, 0.1f);
+                beadMelting.Step(0.1f, fluid.Kind, (bead, first, count) =>
+                    meltingStage.Emit(bead, first, count, beadMelting.Temperature, beadMelting));
+            }
+            beadMelting.Heating = false;
+            Require(fluid.Count > 0 && beadMelting.RemainingPortions > 0 && CanFinishSpoonBatch,
+                "193-6 半融解状態または完了ゲートを準備できません。");
+        }
+
+        private void CheckUnmeltedBeadPour()
+        {
+            PreparePartialBeadForCheck();
+            // Let the partly melted remainder cool below the solidification
+            // boundary before pouring, so the check exercises solid motion.
+            for (int i = 0; i < 60 && beadMelting.Temperature >= fluid.SolidificationTemperature; i++)
+                beadMelting.Step(1f, fluid.Kind, (_, _, _) => false);
+            int total = beadMelting.BatchParticleCount;
+            int melted = fluid.Count;
+            spoonTiltDegrees = MaxSpoonTiltDegrees;
+            fluid.SetSpoonPose(spoonTiltDegrees, 0f);
+            Require(MaterializeUnmeltedBeads(), "193-6 固体塊を生成できません。");
+            Require(beadMelting.RemainingPortions == 0 && fluid.Count == total && fluid.LooseBeadStart == melted,
+                "193-6 粒子化時の粒子数が保存されません。");
+            Vector4[] solid = new Vector4[total - melted];
+            fluid.ThermalState.GetData(solid, 0, melted, solid.Length);
+            Require(Array.TrueForAll(solid, state => state.z > 0.5f),
+                "193-6 未融解残量が固体粒子になっていません。");
+            var positions = new Vector4[total - melted];
+            bool fell = false;
+            for (int i = 0; i < 900 && !fell; i++)
+            {
+                beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, (_, _, _) => false);
+                fluid.SetSpoonTemperature(beadMelting.SpoonTemperature);
+                fluid.Step(false, RaisedStampHeight, 0f);
+                if (i % 30 != 29) continue;
+                fluid.Positions.GetData(positions, 0, melted, positions.Length);
+                fluid.ThermalState.GetData(solid, 0, melted, solid.Length);
+                for (int a = 0; a < positions.Length && !fell; a++)
+                {
+                    Vector4 point = positions[a];
+                    if (point.w < 0.5f || point.w >= WaxFluidSimulation.OutsideTrayParticle
+                        || point.y >= WaxFluidSimulation.SpoonBaseHeight || solid[a].z < 0.5f) continue;
+                    for (int b = a + 1; b < positions.Length; b++)
+                    {
+                        if (positions[b].w < 0.5f || positions[b].w >= WaxFluidSimulation.OutsideTrayParticle
+                            || solid[b].z < 0.5f) continue;
+                        if (Vector3.Distance(point, positions[b]) >= fluid.NeighborSupport) continue;
+                        fell = true;
+                        break;
+                    }
+                }
+            }
+            fluid.ReadPouredCount();
+            Require(fell && fluid.Count == total && CanCompleteSpoonFilm,
+                "193-6 固体塊が通常注ぎで池側へ移動しません。");
+            int poured = fluid.PouredCount;
+            CompleteSpoonFilm();
+            Require(fluid.Count == poured && !beadMelting.HasBatch,
+                "193-6 注ぎ完了で池の粒子数が保存されません。");
+        }
+
+        private void CheckUnmeltedBeadReturn()
+        {
+            PreparePartialBeadForCheck();
+            decimal before = waxKindStock.GramsOf(fluid.Kind);
+            decimal remaining = beadMelting.SolidGrams;
+            ResetTrial();
+            Require(waxKindStock.GramsOf(fluid.Kind) == before + remaining && beadReturnMessage != null
+                && !beadMelting.HasBatch, "193-6 未融解残量の在庫返却または表示がありません。");
+            ResetTrial();
+            Require(waxKindStock.GramsOf(fluid.Kind) == before + remaining, "193-6 二重返却が発生しました。");
+
+            // Cancellation after tipping, before any of the solid bead leaves.
+            PreparePartialBeadForCheck();
+            before = waxKindStock.GramsOf(fluid.Kind);
+            remaining = beadMelting.SolidGrams;
+            fluid.SetSpoonPose(1f, 0f);
+            Require(MaterializeUnmeltedBeads(), "193-6 取消用の固体塊を生成できません。");
+            ResetTrial();
+            Require(waxKindStock.GramsOf(fluid.Kind) == before + remaining,
+                "193-6 粒子化後の未注ぎ固体塊が返却されません。");
+
+            // Mixed batches reserve space for their exact unmelted remainder.
+            Require(thinSheetStock.MeltUnsoldSeal(WaxParticleColor.BatchColorUnits, true) == 1.5m,
+                "193-6 混合ストック準備失敗。");
+            Require(PrepareBeadBatch(useMixedStock: true), "193-6 混合仕込み失敗。");
+            Require(thinSheetStock.MixedGrams == 0m, "193-6 混合仕込み未消費。");
+            ResetTrial();
+            Require(thinSheetStock.MixedGrams == 1.5m, "193-6 混合ストックに残量が戻りません。");
+        }
+
+        private void CheckBlockedPresetStart()
+        {
+            PrepareInventoryCheckPour(400, 600);
+            CompleteSpoonFilm();
+            PlacePoolFilm();
+            FillInventoryCheckFilmStock();
+            int count = fluid.Count;
+            Require(SheetReturnBlocked && !SelectBeadCount(2) && fluid.Count == count,
+                "193-4 返却先満杯の開始が成功扱いになりました。");
+        }
+
+        private void CheckPresetOrigin()
+        {
+            fluid.Reset(usePresetAmount: true);
+            Require(fluid.IsPresetWax && fluid.Count == fluid.BatchParticleCount,
+                "193-7 試験プリセットの由来がありません。");
+            fluid.Reset();
+            Require(fluid.IsPresetWax, "193-7 Reset で試験由来が失われました。");
+            meltingMode = false;
+            fullPressAt = 0f;
+            decimal before = thinSheetStock.MixedGrams;
+            Require(!CanMeltUnsoldSeal, "193-7 プリセットの回収ゲートが開きました。");
+            MeltUnsoldSeal();
+            Require(thinSheetStock.MixedGrams == before, "193-7 プリセットが実在庫に混ざりました。");
+            PrepareInventoryCheckPour(400, 600);
+            CompleteSpoonFilm();
+            Require(!fluid.IsPresetWax && spoonFilmStock.Count == 1,
+                "193-7 実仕込みの由来または回収が変化しました。");
         }
 
         private void CheckUnderlayReturns()

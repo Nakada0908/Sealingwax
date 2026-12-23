@@ -168,6 +168,7 @@ float4x4 _SpoonToWorld;
 float4x4 _WorldToSpoon;
 float4x4 _SpoonMotion;
 int _PourEnabled;
+int _LooseBeadStart; // Contiguous tail emitted from the remaining bead volumes.
 int _SpillEnabled;
 int _ContainerWallEnabled;
 float _SpillMinRadialSpeed;
@@ -703,7 +704,9 @@ void Predict(uint id : SV_DispatchThreadID)
             _Predicted[id] = fixedWax;
             return;
         }
-        if (SolidHasSupport(id, fixedWax))
+        bool looseBeadPour = _SpoonActive && _PourEnabled && fixedWax.w < 0.5
+            && id >= (uint)_LooseBeadStart;
+        if (!looseBeadPour && SolidHasSupport(id, fixedWax))
         {
             _Predicted[id] = fixedWax;
             return;

@@ -1810,6 +1810,27 @@ def check_long_solid_support():
     print(f"191c long solid support: {'PASS' if passed else 'FAIL'} "
           f"edges={len(positions)-1} passes={passes} supported={supported.sum()}/{len(positions)} "
           f"tip_predict_drift={predict_drift[-1]:.6f}mm cut_supported={cut_support.sum()}")
+    # 193-3: one anchor, then exactly 65 neighbor edges. At a right-angle
+    # turn the diagonal distance exceeds the support radius, so no shortcut exists.
+    for bent in (False, True):
+        boundary = np.array([
+            [(i - min(i, 32)) * 0.75, radius + min(i, 32) * 0.75, 0.0]
+            if bent else [0.0, radius + i * 0.75, 0.0]
+            for i in range(66)
+        ])
+        offset = boundary[:, None] - boundary[None, :]
+        adjacency = np.sum(offset * offset, axis=2) < support * support
+        np.fill_diagonal(adjacency, False)
+        expected_edges = np.abs(np.arange(66)[:, None] - np.arange(66)[None, :]) == 1
+        positions = boundary
+        supported = propagate(np.ones(66, dtype=bool), passes)
+        tip_drift = 0.0 if supported[-1] else 180.0 * STEP * STEP
+        boundary_pass = (passes == 64 and np.array_equal(adjacency, expected_edges)
+                         and np.all(supported[:65]) and not supported[65] and tip_drift > 0.0)
+        print(f"193-3 {'L-shaped' if bent else 'straight'} 65-edge support: "
+              f"{'PASS' if boundary_pass else 'FAIL'} supported={supported.sum()}/66 "
+              f"tip_predict_drift={tip_drift:.6f}mm")
+        passed &= boundary_pass
     return passed
 
 

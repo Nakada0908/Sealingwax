@@ -24,12 +24,13 @@ namespace Sealingwax.Prototype
         private const float ShallowChipZ = 9.75f;
         private const string BakeMenu = "シーリングワックス/検証/188 ペン焼き込みの完了と再試行";
         private static IEnumerator<object> bakeTrial;
+        internal static bool IsBakeRunning => bakeTrial != null;
 
         [MenuItem(BakeMenu)]
         public static void RunBakeLifecycle()
         {
             if (!CanRunBakeLifecycle()) return;
-            bakeTrial = CheckBakeLifecycle().GetEnumerator();
+            bakeTrial = RunBakeLifecycleCore().GetEnumerator();
             EditorApplication.update += TickBakeLifecycle;
             AssemblyReloadEvents.beforeAssemblyReload += StopBakeLifecycle;
             EditorApplication.playModeStateChanged += OnBakePlayModeChanged;
@@ -64,6 +65,18 @@ namespace Sealingwax.Prototype
             EditorApplication.playModeStateChanged -= OnBakePlayModeChanged;
             bakeTrial?.Dispose();
             bakeTrial = null;
+        }
+
+        internal static IEnumerable<object> RunBakeLifecycleCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            if (reportProgress?.Invoke("ペン焼き込み・期限切れを検証中", 0f) == true) yield break;
+            foreach (object frame in CheckBakeLifecycle())
+            {
+                if (reportProgress?.Invoke("ペン焼き込み・期限切れを検証中", 0.5f) == true) yield break;
+                yield return frame;
+            }
+            onJudgmentLine?.Invoke("PASS 188 / 193-2 ペン焼き込みと期限切れ後の再試行");
         }
 
         private static IEnumerable<object> CheckBakeLifecycle()
@@ -189,6 +202,23 @@ namespace Sealingwax.Prototype
                     && retried[oldIndex].Equals(original[oldIndex]) && retried[extraIndex].Equals(beforeRetry[extraIndex]),
                     "188 再試行した線と旧線を同じレイヤーに保持できません。");
 
+                // No camera render at all after accepting a new trace.
+                renderer.Enabled = false;
+                renderer.TracePen(origin, gold);
+                Require(renderer.PenBakeBusy, "193-2 なぞり要求が受理されません。");
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Require(!renderer.PenBakeBusy && !renderer.Pen.HasValue && renderer.PenBakeError != null
+                    && SamePixels(retried, Pixels()), "193-2 期限超過後の取消で旧線が失われたか Busy が残りました。");
+                renderer.PaintFreehandPen(origin, extraPoint, extraPoint, 1f, WaxPenColor.Blue);
+                Color32[] afterTimeoutStroke = Pixels();
+                Require(!SamePixels(retried, afterTimeoutStroke), "193-2 期限超過後に自由描きができません。");
+                renderer.TracePen(origin, gold);
+                Require(renderer.PenBakeBusy && renderer.PenBakeError == null, "193-2 期限超過後に再試行できません。");
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                foreach (object frame in WaitForBake(renderer)) yield return frame;
+                Require(renderer.PenBakeError == null && renderer.FreehandPen.HasStrokes,
+                    "193-2 期限超過後のなぞり再試行が失敗しました。");
+                retried = Pixels();
                 renderer.Enabled = true;
                 RenderPipeline.SubmitRenderRequest(camera, request);
                 Require(SamePixels(retried, Pixels()), "188 表示復帰で自動なぞりが二重合成されました。");

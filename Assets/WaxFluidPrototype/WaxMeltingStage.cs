@@ -622,6 +622,43 @@ namespace Sealingwax.Prototype
                 batch != null ? emissionGlitter : null);
         }
 
+        internal bool EmitSolidBead(int bead, int first, int count, WaxBeadMelting batch)
+        {
+            // The remaining upper layers of the original bead lattice form a
+            // compact volume. Translate the entire volume onto the bowl surface.
+            Vector3 center = beadCenters[bead];
+            float extent = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 offset = particleOffsets[first + i];
+                extent = Mathf.Max(extent, new Vector2(offset.x, offset.z).magnitude);
+            }
+            Vector2 xz = Vector2.ClampMagnitude(new Vector2(center.x, center.z),
+                Mathf.Max(0f, WaxFluidSimulation.SpoonRadius - fluid.CollisionRadius - extent));
+            float centerY = float.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 offset = particleOffsets[first + i];
+                Vector2 point = xz + new Vector2(offset.x, offset.z);
+                float slope = 2f * WaxFluidSimulation.SpoonCurvature * point.magnitude;
+                float floor = Floor(point.x, point.y) + fluid.CollisionRadius * Mathf.Sqrt(1f + slope * slope);
+                centerY = Mathf.Max(centerY, floor - offset.y);
+            }
+            center = new Vector3(xz.x, centerY, xz.y);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(center + particleOffsets[first + i]);
+                emission[i] = new Vector4(position.x, position.y, position.z, 0f);
+                emissionColors[i] = batch.ColorUnitsForBead(bead);
+                emissionGlitter[i] = batch.GlitterForPortion(bead, first + i);
+            }
+            // Preserve the solid phase through the hysteresis band even when the
+            // partially melted bead is still warm at the instant of tipping.
+            float temperature = Mathf.Min(batch.Temperature, fluid.RemeltingTemperature - 0.01f);
+            return fluid.TryAppendParticles(emission, count, emissionColors, temperature, emissionGlitter,
+                looseSolidBead: true);
+        }
+
         public void Dispose()
         {
             if (filmMesh != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMesh);

@@ -201,11 +201,16 @@ namespace Sealingwax.Prototype
             WaxKind.Transparent,
         };
 
+        // Inventory is stored in integer solver portions so a partly melted
+        // bead can be returned without rounding it to a whole bead.
         private readonly int[] counts = new int[AllKinds.Length];
+        private readonly int portionsPerBead;
 
-        internal WaxKindStock(int initialBeadsPerKind = DefaultInitialBeadsPerKind)
+        internal WaxKindStock(int initialBeadsPerKind = DefaultInitialBeadsPerKind,
+            int portionsPerBead = WaxBeadMelting.ParticlesPerBead)
         {
-            int clamped = Math.Max(0, initialBeadsPerKind);
+            this.portionsPerBead = portionsPerBead;
+            int clamped = Math.Max(0, initialBeadsPerKind) * portionsPerBead;
             for (int i = 0; i < counts.Length; i++) counts[i] = clamped;
         }
 
@@ -215,7 +220,14 @@ namespace Sealingwax.Prototype
             return index >= 0 && index < AllKinds.Length ? index : 0;
         }
 
-        internal int CountOf(WaxKind kind) => counts[IndexOf(kind)];
+        internal int CountOf(WaxKind kind) => counts[IndexOf(kind)] / portionsPerBead;
+        internal decimal BeadEquivalents(WaxKind kind) => (decimal)counts[IndexOf(kind)] / portionsPerBead;
+        internal decimal GramsOf(WaxKind kind) => WaxBeadMelting.GramsPerBead * counts[IndexOf(kind)] / portionsPerBead;
+
+        internal void ReturnPortions(WaxKind kind, int portions)
+        {
+            if (portions > 0) counts[IndexOf(kind)] += portions;
+        }
 
         internal bool CanConsume(WaxKind kind, int beads) => beads > 0 && CountOf(kind) >= beads;
 
@@ -223,14 +235,14 @@ namespace Sealingwax.Prototype
         {
             if (beads <= 0) return;
             int index = IndexOf(kind);
-            counts[index] = Math.Max(0, counts[index] - beads);
+            counts[index] = Math.Max(0, counts[index] - beads * portionsPerBead);
         }
 
         internal void Add(WaxKind kind, int beads)
         {
             if (beads <= 0) return;
             int index = IndexOf(kind);
-            counts[index] += beads;
+            counts[index] += beads * portionsPerBead;
         }
     }
 }

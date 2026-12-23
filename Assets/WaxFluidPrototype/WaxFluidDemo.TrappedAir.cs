@@ -10,9 +10,12 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(string open, string closed)> airComparisonText = new();
         private readonly PanelText<float> airPressureText = new();
 
+#if UNITY_EDITOR
         private void StartTrappedAirTrial(bool closed)
         {
             if (SheetReturnBlocked) return;
+            ReturnUnmeltedBeads();
+            beadMelting.Reset();
             meltingMode = false;
             lowAmount = false;
             freeParticleCount = null;
@@ -28,6 +31,7 @@ namespace Sealingwax.Prototype
             ResetTrial();
             TogglePress();
         }
+#endif
 
         private void ResetTrappedAirMeasurements()
         {
@@ -84,6 +88,7 @@ namespace Sealingwax.Prototype
             Debug.Log($"[06-1 比較試験・仮] {(fluid.ClosedGrooveEnds ? "閉塞" : "開放")}：{record}", this);
         }
 
+#if UNITY_EDITOR
         private void DrawTrappedAirControls(GUIStyle wrappedLabelStyle)
         {
             DrawLabel("06-1 溝の空気（仮）");
@@ -106,6 +111,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             DrawLabel("比較ボタンは同じ配置・幅3mm・隙間2.3mm・水平・普通の速さで押します。", wrappedLabelStyle);
         }
+#endif
 
         private void DrawTrappedAirStatus(GUIStyle wrappedLabelStyle, bool compact = false)
         {

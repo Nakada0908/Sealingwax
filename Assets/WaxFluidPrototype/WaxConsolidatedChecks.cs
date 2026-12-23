@@ -148,12 +148,13 @@ namespace Sealingwax.Prototype
         {
             new CheckStep("147", "147 スプーンこぼれ", WaxSpoonSpillChecks.RunCore),
             new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
-            new CheckStep("184", "184 空中静止粒子", WaxFloatingParticlesChecks.RunCore),
+            new CheckStep("184/193-3", "184 空中静止粒子・193-3 65辺境界", WaxFloatingParticlesChecks.RunCore),
             new CheckStep("189", "189 ステーション移動", WaxSpoonStationChecks.RunCore),
-            new CheckStep("191a", "191a 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
+            new CheckStep("191a/193", "191a・193 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
             new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
             new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
             new CheckStep("192", "192 シートの全色保持", WaxSpoonFilmChecks.RunAllColorsCore),
+            new CheckStep("193-2", "193-2 ペン焼き込みの期限と再試行", WaxPenChecks.RunBakeLifecycleCore),
         };
 
         private static IEnumerator<object> activeRun;
@@ -168,6 +169,7 @@ namespace Sealingwax.Prototype
             && !WaxRimConditionChecks.IsRunning
             && !WaxRimSweepChecks.IsRunning
             && !WaxFloatingParticlesChecks.IsRunning
+            && !WaxPenChecks.IsBakeRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]
