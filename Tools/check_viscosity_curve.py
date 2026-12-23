@@ -44,6 +44,11 @@ def number(source, name):
     return float(re.search(rf"\b{name} = ([\d.]+)f?;", source)[1])
 
 
+def vector3(source, name):
+    values = re.search(rf"\b{name} = new\(([^)]+)\);", source)[1]
+    return np.array([float(value.strip().removesuffix("f")) for value in values.split(",")])
+
+
 AMBIENT = number(THERMAL, "AmbientTemperature")
 SOLIDIFICATION_OFFSET = number(THERMAL, "SolidificationOffset")
 AIR = number(THERMAL, "DefaultAirCooling")
@@ -78,6 +83,9 @@ STEP = 1 / float(re.search(r"StepSeconds = 1f / ([\d.]+)f;", FLUID)[1])
 ITERATIONS = int(number(FLUID, "Iterations"))
 SPACING = number(FLUID, "Spacing")
 SUPPORT = 2 * SPACING
+GRID_MIN = vector3(FLUID, "GridMin")
+GRID_MAX = vector3(FLUID, "GridMax")
+GRID_SIZE = np.ceil((GRID_MAX - GRID_MIN) / SUPPORT).astype(int)
 CONTACT = number(FLUID, "PreviousSpacing")
 RADIUS = SPACING * (0.53 / CONTACT)
 BOWL_RADIUS = number(FLUID, "SpoonRadius")
@@ -1937,7 +1945,7 @@ def check_floating_solid_support(waxes):
             if step == 0:
                 supported[:] = True
             elif mode == "before":
-                cells = np.floor((pos - np.array([-31.0, 0.0, -31.0])) / SUPPORT).astype(int)
+                cells = np.clip(np.floor((pos - GRID_MIN) / SUPPORT).astype(int), 0, GRID_SIZE - 1)
                 for i in range(n):
                     if not solid[i]:
                         continue

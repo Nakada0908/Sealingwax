@@ -100,6 +100,55 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke($"PASS 往復移動でスプーン内 {before} 粒子を保持");
         }
 
+        [MenuItem("シーリングワックス/検証/個別チェック/近傍探索グリッド範囲（197）")]
+        public static void RunGridRange()
+        {
+            foreach (object _ in RunGridRangeCore(Debug.Log)) { }
+        }
+
+        internal static IEnumerable<object> RunGridRangeCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            Require(SystemInfo.supportsComputeShaders, "197: Compute Shader 対応環境が必要です。");
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(
+                "Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "197: 流体ソルバーが見つかりません。");
+
+            foreach (WaxParticleResolution resolution in new[] { WaxParticleResolution.Fine, WaxParticleResolution.Standard })
+            {
+                using var fluid = new WaxFluidSimulation(resolution);
+                fluid.Initialize(shader);
+                fluid.ResetMelting();
+                float support = fluid.NeighborSupport;
+                Vector3 gridMin = WaxFluidSimulation.GridMin;
+                Vector3 gridMax = WaxFluidSimulation.GridMax;
+                Vector3Int size = fluid.GridSize;
+                Require(size == Vector3Int.CeilToInt((gridMax - gridMin) / support),
+                    $"197 {resolution}: グリッド寸法が範囲と支持半径に一致していません。");
+                Require(fluid.SurfaceCellHeads.count == 2 * size.x * size.y * size.z + 1,
+                    $"197 {resolution}: cellHeads の要素数がグリッド寸法に一致していません。");
+                Vector3 coveredMax = Vector3.Min(gridMax, gridMin + (Vector3)size * support);
+
+                // 水平はスプーン半径、鉛直は実際の底面から縁までを支持半径分広げる。
+                float radius = WaxFluidSimulation.SpoonRadius;
+                float horizontal = radius + support;
+                float rimHeight = WaxFluidSimulation.SpoonCurvature * radius * radius;
+                foreach (WaxSpoonStation station in new[] { WaxSpoonStation.Work, WaxSpoonStation.Furnace })
+                {
+                    Vector3 offset = station == WaxSpoonStation.Furnace ? WaxWorkbenchStage.FurnaceSpoonOffset : Vector3.zero;
+                    fluid.SetSpoonPose(0f, 0f, 0f, offset);
+                    Vector3 center = fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(0f, WaxFluidSimulation.SpoonBaseHeight, 0f));
+                    Vector3 min = center - new Vector3(horizontal, support, horizontal);
+                    Vector3 max = center + new Vector3(horizontal, rimHeight + support, horizontal);
+                    Require(min.x >= gridMin.x && min.y >= gridMin.y && min.z >= gridMin.z
+                        && max.x <= coveredMax.x && max.y <= coveredMax.y && max.z <= coveredMax.z,
+                        $"197 {resolution} {station}: スプーンと支持半径の余白がグリッド範囲外です。 {min}〜{max}");
+                }
+                onJudgmentLine?.Invoke($"PASS {resolution} 炉・作業場所のスプーンと支持半径の余白を収容（GridSize={size}）");
+                yield return null;
+            }
+        }
+
 
         [MenuItem("シーリングワックス/検証/個別チェック/炉上のこぼれ廃棄（191b）")]
         public static void RunOutsideTraySpill()

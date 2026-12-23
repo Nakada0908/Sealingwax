@@ -1123,7 +1123,7 @@ namespace Sealingwax.Prototype
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
                             cmd.SetComputeTextureParam(rim.Compute, rim.DistanceKernel, Id.BlurInput, rim.Volume);
                             cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellGrid, rim.CellGrid);
-                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellOrigin, WaxFluidSimulation.DomainMin);
+                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellOrigin, WaxFluidSimulation.GridMin);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxPositions, rim.Positions);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxThermalState, rim.ThermalState);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxCellHeads, rim.CellHeads);

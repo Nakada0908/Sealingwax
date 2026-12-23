@@ -78,6 +78,7 @@ int _ExchangeEnabled;
 int _ColorExchangeEnabled;
 int _GlitterExchangeEnabled;
 int3 _GridSize;
+float3 _GridMin;
 float3 _DomainMin;
 float3 _DomainMax;
 float _DeskTopY;
@@ -226,7 +227,7 @@ float StirrerInfluence(float3 position)
 
 int3 CellOf(float3 position)
 {
-    return clamp((int3)floor((position - _DomainMin) * _InverseSupport), 0, _GridSize - 1);
+    return clamp((int3)floor((position - _GridMin) * _InverseSupport), 0, _GridSize - 1);
 }
 
 int Flatten(int3 cell)

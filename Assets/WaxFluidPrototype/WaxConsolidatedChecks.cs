@@ -157,6 +157,7 @@ namespace Sealingwax.Prototype
             new CheckStep("191b-7", "放出中の攪拌密度フェード（191b）", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
             new CheckStep("192", "シートの全色保持（192）", WaxSpoonFilmChecks.RunAllColorsCore),
             new CheckStep("193-2", "ペン焼き込みの完了・期限と再試行（188・191c・193-2）", WaxPenChecks.RunBakeLifecycleCore),
+            new CheckStep("197", "近傍探索グリッド範囲（197）", WaxSpoonStationChecks.RunGridRangeCore),
         };
 
         private static IEnumerator<object> activeRun;
