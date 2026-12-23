@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
     // 03-1 uses an independent CPU sink; 03-2 exercises the real GPU solver without a scene.
     public static class WaxBeadMeltingChecks
     {
-        [MenuItem("シーリングワックス/検証/過去の検証/03-1 ビーズの質量保存")]
+        [MenuItem("シーリングワックス/検証/過去の検証/03〜05/03-1 ビーズの質量保存")]
         public static void Run()
         {
             var model = new WaxBeadMelting();
@@ -130,7 +130,7 @@ namespace Sealingwax.Prototype
         }
 
         // Exercise the actual compute kernels rather than a second implementation of the boundary.
-        [MenuItem("シーリングワックス/検証/過去の検証/03-2 混ぜる・注ぐ・押印引き継ぎ")]
+        [MenuItem("シーリングワックス/検証/過去の検証/03〜05/03-2 混ぜる・注ぐ・押印引き継ぎ")]
         public static void RunMixPour()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応の実行環境が必要です。");
@@ -215,7 +215,7 @@ namespace Sealingwax.Prototype
             return new Vector4(x, y, 0f, 0f);
         }
 
-        [MenuItem("シーリングワックス/検証/過去の検証/B-8 投入位置の確認")]
+        [MenuItem("シーリングワックス/検証/過去の検証/B・S・その他/B-8 投入位置の確認")]
         public static void RunDropPositionCheck()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応の実行環境が必要です。");

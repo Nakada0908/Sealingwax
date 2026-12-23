@@ -24,7 +24,7 @@ namespace Sealingwax.Prototype
     // ソルバ・デモ・シェーダー・既定値は一切変更しない。新規 UAV なし。
     public static class WaxSealCrossSectionChecks
     {
-        private const string Menu = "シーリングワックス/検証/過去の検証/完成シールの断面形状（168）";
+        private const string Menu = "シーリングワックス/検証/過去の検証/計測（143〜172）/完成シールの断面形状（168）";
         private const string Tag = "168";
         private const string ProgressTitle = "168 完成シールの断面形状";
 

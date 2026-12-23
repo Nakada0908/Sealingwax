@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
     // 保存データから肩〜稜線帯域の方位方向うねり（[127]/[131] 準拠）の段別比較表（CSV）を出力する。
     public static class WaxStageCaptureChecks
     {
-        private const string Menu = "シーリングワックス/検証/過去の検証/133 ふちの段別密度キャプチャ";
+        private const string Menu = "シーリングワックス/検証/過去の検証/100番台/133 ふちの段別密度キャプチャ";
         private const string Tag = "133";
 
         // 項目132 標準シナリオと同一条件

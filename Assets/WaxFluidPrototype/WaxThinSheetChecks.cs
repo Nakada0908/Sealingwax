@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         private const float HalfSize = 11f;
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight;
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-5 ペラペラとエンボスヒーター")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-5 ペラペラとエンボスヒーター")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback

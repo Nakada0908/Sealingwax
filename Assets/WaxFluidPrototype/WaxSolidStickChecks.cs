@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
         private const float StickCheckShift = 1f;
         private const float StickCheckRange = WaxFluidSimulation.HeadAdhesionRange;
 
-        [MenuItem("シーリングワックス/検証/過去の検証/26 固化層のヘッドへのくっつき")]
+        [MenuItem("シーリングワックス/検証/過去の検証/10〜29/26 固化層のヘッドへのくっつき")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

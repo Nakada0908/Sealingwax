@@ -11,7 +11,7 @@ namespace Sealingwax.Prototype
     // An observation menu: every run starts with freshly melted, unstirred beads.
     internal static class WaxPourTriageChecks
     {
-        private const string Menu = "シーリングワックス/検証/過去の検証/29 注ぎ切り分け";
+        private const string Menu = "シーリングワックス/検証/過去の検証/10〜29/29 注ぎ切り分け";
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const int MeltLimit = 2400;
         private const int PourSteps = 12 * 120;

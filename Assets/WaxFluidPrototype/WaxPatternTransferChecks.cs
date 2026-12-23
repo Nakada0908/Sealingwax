@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxPatternTransferChecks
     {
-        private const string Menu = "シーリングワックス/検証/過去の検証/09-10 雪の結晶の転写限界と粒子負荷";
+        private const string Menu = "シーリングワックス/検証/過去の検証/09/09-10 雪の結晶の転写限界と粒子負荷";
         private const string Tag = "09-10";
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const float Raised = WaxFluidDemo.RaisedStampHeight;

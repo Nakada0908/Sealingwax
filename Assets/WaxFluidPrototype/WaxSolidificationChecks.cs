@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
     public static class WaxSolidificationChecks
     {
         // 小さい配置で実際のGPUカーネルを実行する。時間・距離の判定値は試作用の仮設定。
-        [MenuItem("シーリングワックス/検証/過去の検証/05-2 固まり方")]
+        [MenuItem("シーリングワックス/検証/過去の検証/03〜05/05-2 固まり方")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders, "検証には Compute Shader 対応環境が必要です。");

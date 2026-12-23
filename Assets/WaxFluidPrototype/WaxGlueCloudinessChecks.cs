@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxGlueCloudinessChecks
     {
-        [MenuItem("シーリングワックス/検証/個別チェック/グルーの白濁（199）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/199 グルーの白濁")]
         public static void Run()
         {
             foreach (object _ in CheckStirring(Debug.Log)) { }

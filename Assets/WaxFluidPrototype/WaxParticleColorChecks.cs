@@ -11,7 +11,7 @@ namespace Sealingwax.Prototype
     // 04-1 color conservation; the 04-2 surface checks live in the Surface partial file.
     public static partial class WaxParticleColorChecks
     {
-        [MenuItem("シーリングワックス/検証/過去の検証/04-1 色の総量保存")]
+        [MenuItem("シーリングワックス/検証/過去の検証/03〜05/04-1 色の総量保存")]
         public static void Run()
         {
             WaxBeadMeltingChecks.RunMixPour(); // Includes the 03-1 integer mass regression checks.

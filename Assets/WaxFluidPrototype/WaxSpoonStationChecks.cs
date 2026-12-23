@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxSpoonStationChecks
     {
-        [MenuItem("シーリングワックス/検証/個別チェック/ステーション移動（189）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/189 ステーション移動")]
         public static void Run()
         {
             foreach (object _ in RunCore()) { }
@@ -100,7 +100,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke($"PASS 往復移動でスプーン内 {before} 粒子を保持");
         }
 
-        [MenuItem("シーリングワックス/検証/個別チェック/近傍探索グリッド範囲（197）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/197 近傍探索グリッド範囲")]
         public static void RunGridRange()
         {
             foreach (object _ in RunGridRangeCore(Debug.Log)) { }
@@ -150,7 +150,7 @@ namespace Sealingwax.Prototype
         }
 
 
-        [MenuItem("シーリングワックス/検証/個別チェック/炉上のこぼれ廃棄（191b）")]
+        [MenuItem("シーリングワックス/検証/個別チェック/191b 炉上のこぼれ廃棄")]
         public static void RunOutsideTraySpill()
         {
             foreach (object _ in RunOutsideTraySpillCore(Debug.Log)) { }

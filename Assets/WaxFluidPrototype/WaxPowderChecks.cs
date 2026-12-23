@@ -14,7 +14,7 @@ namespace Sealingwax.Prototype
         private const int ImageSize = 256;
         private const float HalfSize = 11f; // mm
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-3 パウダーの付着")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-3 パウダーの付着")]
         public static void Run()
         {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback

@@ -18,15 +18,15 @@ namespace Sealingwax.Prototype
     // 一時上書きしたパラメータはケース完了・中断・例外のいずれでも必ず現行値へ復元する。
     public static class WaxRimSweepChecks
     {
-        private const string MenuBaseline = "シーリングワックス/検証/過去の検証/スイープ：基準（148）";
-        private const string MenuAxis1 = "シーリングワックス/検証/過去の検証/スイープ：軸1 粘度補正倍率（148）";
-        private const string MenuAxis2 = "シーリングワックス/検証/過去の検証/スイープ：軸2 粘度補正下限（148）";
-        private const string MenuAxis3 = "シーリングワックス/検証/過去の検証/スイープ：軸3 濡れ広がり（148）";
-        private const string MenuAxis4 = "シーリングワックス/検証/過去の検証/スイープ：軸4 スプーン減衰（148）";
-        private const string MenuAxis5 = "シーリングワックス/検証/過去の検証/スイープ：軸5 注ぎ走査（148）";
-        private const string MenuAxis6 = "シーリングワックス/検証/過去の検証/スイープ：軸6 押印ブースト（148）";
-        private const string MenuAxis7a = "シーリングワックス/検証/過去の検証/スイープ：軸7a 濡れ押印窓のみ（148）";
-        private const string MenuAxis7b = "シーリングワックス/検証/過去の検証/スイープ：軸7b 濡れ押印前のみ（148）";
+        private const string MenuBaseline = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：基準（148）";
+        private const string MenuAxis1 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸1 粘度補正倍率（148）";
+        private const string MenuAxis2 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸2 粘度補正下限（148）";
+        private const string MenuAxis3 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸3 濡れ広がり（148）";
+        private const string MenuAxis4 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸4 スプーン減衰（148）";
+        private const string MenuAxis5 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸5 注ぎ走査（148）";
+        private const string MenuAxis6 = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸6 押印ブースト（148）";
+        private const string MenuAxis7a = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸7a 濡れ押印窓のみ（148）";
+        private const string MenuAxis7b = "シーリングワックス/検証/過去の検証/148スイープ/スイープ：軸7b 濡れ押印前のみ（148）";
         private const string Tag = "B-5S";
         private const float PhaseWettingSpread = 0.18f;
         private const int Axis7Repeats = 3;

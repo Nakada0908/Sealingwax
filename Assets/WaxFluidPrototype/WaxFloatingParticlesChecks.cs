@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
     // 項目184: 注ぎ後に宙に静止する蝋粒子が残らないことを Tick 駆動で検証する。
     public static class WaxFloatingParticlesChecks
     {
-        private const string Menu = "シーリングワックス/検証/個別チェック/空中静止粒子（184）";
+        private const string Menu = "シーリングワックス/検証/個別チェック/184 空中静止粒子";
         private const string Tag = "184 空中静止粒子";
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const int ChunkSteps = 12;

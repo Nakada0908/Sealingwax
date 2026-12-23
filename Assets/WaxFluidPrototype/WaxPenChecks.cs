@@ -21,14 +21,14 @@ namespace Sealingwax.Prototype
         private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
-        private const string Menu = "シーリングワックス/検証/個別チェック/ペンの溝吸着（203）";
+        private const string Menu = "シーリングワックス/検証/個別チェック/203 ペンの溝吸着";
         private static readonly Vector2 Origin = new(StampOffset, 0f);
 
         [MenuItem(Menu, true)]
         private static bool CanRun() => !WaxConsolidatedChecks.IsRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        [MenuItem("シーリングワックス/検証/過去の検証/09-4 ペンのなぞり")]
+        [MenuItem("シーリングワックス/検証/過去の検証/09/09-4 ペンのなぞり")]
         public static void RunLegacy() => Run();
 
         [MenuItem(Menu)]
