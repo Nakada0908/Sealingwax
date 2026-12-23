@@ -9,6 +9,86 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        [MenuItem("シーリングワックス/検証/187A 在庫の色表示キャッシュ")]
+        public static void CheckInventoryColorCache()
+        {
+            foreach (object _ in RunInventoryColorCacheChecks(line => Debug.Log(line))) { }
+        }
+
+        internal static IEnumerable<object> RunInventoryColorCacheChecks(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            if (reportProgress?.Invoke("在庫の色表示キャッシュ", 0f) == true) yield break;
+            var batch = new WaxBeadMelting();
+            Require(batch.AddBatch(), "187A: 在庫色表示検証の仕込みに失敗しました。");
+            var composition = new Dictionary<Vector3Int, int>
+            {
+                { WaxParticleColor.RedUnits, 40 }, { WaxParticleColor.GoldUnits, 100 },
+                { new Vector3Int(12345, 54321, 98765), 40 },
+                { WaxParticleColor.PaletteUnits(WaxParticleColor.BlackIndex), 20 }
+            };
+            DateTime created = new(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+            WaxSpoonFilm film = WaxSpoonFilm.TryCreate(batch, composition, 187, created);
+            WaxSpoonFilm other = WaxSpoonFilm.TryCreate(batch, composition, 187, created);
+            Require(film != null && other != null, "187A: 在庫色表示検証用のシートを生成できません。");
+
+            var host = new GameObject("187A 在庫の色表示キャッシュ") { hideFlags = HideFlags.HideAndDontSave };
+            host.SetActive(false);
+            var demo = host.AddComponent<WaxFluidDemo>();
+            try
+            {
+                // Reproduce the original detail panel's sort and label formatting, including equal shares.
+                var original = (WaxSpoonFilmColor[])film.Colors.Clone();
+                var expected = (WaxSpoonFilmColor[])film.Colors.Clone();
+                Array.Sort(expected, static (a, b) => b.Fraction.CompareTo(a.Fraction));
+                var first = demo.GetOrCreateFilmColorDisplay(film);
+                Require(first.sorted.Length == expected.Length && first.labels.Length == expected.Length,
+                    "187A: 色表示の件数が変わりました。");
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    WaxSpoonFilmColor part = expected[i];
+                    Require(first.sorted[i].Units == part.Units && first.sorted[i].Fraction == part.Fraction
+                        && first.labels[i] == $"{ResolveColorChipName(part.Units)} {part.Fraction:P0}",
+                        "187A: チップ色・表示順または割合ラベルが変わりました。");
+                    Require(film.Colors[i].Units == original[i].Units && film.Colors[i].Fraction == original[i].Fraction,
+                        "187A: シートの記録色が書き換わりました。");
+                }
+                var second = demo.GetOrCreateFilmColorDisplay(film);
+                var third = demo.GetOrCreateFilmColorDisplay(film);
+                Require(ReferenceEquals(first.sorted, second.sorted) && ReferenceEquals(first.labels, second.labels)
+                    && ReferenceEquals(first.sorted, third.sorted) && ReferenceEquals(first.labels, third.labels),
+                    "187A: 同じシートの色表示が再生成されました。");
+                var separate = demo.GetOrCreateFilmColorDisplay(other);
+                Require(!ReferenceEquals(first.sorted, separate.sorted) && !ReferenceEquals(first.labels, separate.labels),
+                    "187A: 別のシートで色表示キャッシュが共有されました。");
+
+                Require(demo.spoonFilmStock.TryAdd(film), "187A: 検証用の在庫追加に失敗しました。");
+                demo.spoonFilm = other;
+                demo.PruneFilmIconCache();
+                Require(demo.filmColorDisplayCache.Count == 2, "187A: 在庫または使用中の色表示が破棄されました。");
+                demo.spoonFilm = null;
+                demo.PruneFilmIconCache();
+                Require(demo.filmColorDisplayCache.Count == 1
+                    && ReferenceEquals(demo.GetOrCreateFilmColorDisplay(film).sorted, first.sorted),
+                    "187A: 使用を終えたシートだけを破棄できません。");
+                Require(demo.spoonFilmStock.TryTake(film), "187A: 検証用の在庫取り出しに失敗しました。");
+                demo.PruneFilmIconCache();
+                Require(demo.filmColorDisplayCache.Count == 0, "187A: 在庫から消えたシートの色表示が残りました。");
+                var recreated = demo.GetOrCreateFilmColorDisplay(film);
+                Require(!ReferenceEquals(first.sorted, recreated.sorted) && !ReferenceEquals(first.labels, recreated.labels),
+                    "187A: 破棄された色表示が再利用されました。");
+                demo.ReleaseInventoryResources();
+                Require(demo.filmColorDisplayCache.Count == 0, "187A: リソース全消去後も色表示が残りました。");
+            }
+            finally
+            {
+                demo.ReleaseInventoryResources();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+            onJudgmentLine?.Invoke("PASS 187A 在庫色表示: 色・順序・割合ラベルの一致、同一シートでの再利用、既存キャッシュ破棄との連動");
+            yield return null;
+        }
+
         [MenuItem("シーリングワックス/検証/191a 在庫と状態遷移")]
         public static void CheckInventoryTransitions()
         {

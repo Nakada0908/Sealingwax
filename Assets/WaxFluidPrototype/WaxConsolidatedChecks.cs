@@ -149,6 +149,8 @@ namespace Sealingwax.Prototype
             new CheckStep("147", "147 スプーンこぼれ", WaxSpoonSpillChecks.RunCore),
             new CheckStep("157", "157 段差の初出段階", WaxRimStepOriginChecks.RunCore),
             new CheckStep("184/193-3", "184 空中静止粒子・193-3 65辺境界", WaxFloatingParticlesChecks.RunCore),
+            new CheckStep("187A-1", "187A 在庫の色表示キャッシュ", WaxFluidDemo.RunInventoryColorCacheChecks),
+            new CheckStep("187A-2", "187A CPUマーブルの同値性", WaxSpoonFilmChecks.RunMarbleEquivalenceCore),
             new CheckStep("189", "189 ステーション移動", WaxSpoonStationChecks.RunCore),
             new CheckStep("191a/193", "191a・193 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
             new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
