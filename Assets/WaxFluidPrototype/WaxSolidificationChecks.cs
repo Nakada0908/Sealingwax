@@ -137,7 +137,7 @@ namespace Sealingwax.Prototype
             Require(Vector3.Distance(positions[0], positions[1]) >= WaxFluidSimulation.ParticleRadius * 2f - 0.001f,
                 "液体が固化部の衝突球にめり込んでいます。");
             var colors = new Vector3Int[2];
-            fluid.ColorUnits.GetData(colors, 0, 0, 2);
+            fluid.ReadParticleColors(colors, 2);
             Require(colors[0] == WaxParticleColor.RedUnits && colors[1] == WaxParticleColor.GoldUnits, "固化部の色が拡散で変わりました。");
             CheckTotals(fluid, 2, WaxColorTotals.FromUnits(WaxParticleColor.RedUnits) + WaxParticleColor.GoldUnits);
         }
@@ -326,7 +326,7 @@ namespace Sealingwax.Prototype
         {
             RequireTotals(fluid, count, expectedColor, "固化・再融解で粒子数または整数の色総量が変わりました。");
             var colors = new Vector3Int[count];
-            fluid.ColorUnits.GetData(colors, 0, 0, count);
+            fluid.ReadParticleColors(colors, count);
             RequireValidColors(colors, "色成分が範囲外です。");
         }
 

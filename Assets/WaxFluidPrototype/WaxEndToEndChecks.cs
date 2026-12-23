@@ -116,7 +116,7 @@ namespace Sealingwax.Prototype
             // 残量は床へ引き継がないため、切替前に実測して別に数える。
             var positions = Positions(fluid);
             var colors = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            fluid.ReadParticleColors(colors, colors.Length);
             WaxColorTotals remainingColor = WaxColorTotals.Zero;
             int remainingCount = 0;
             for (int i = 0; i < positions.Length; i++)

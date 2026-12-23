@@ -70,7 +70,7 @@ namespace Sealingwax.Prototype
             batch.Heating = true;
             batch.Step(20f, fluid.Kind, (bead, first, count) => stage.Emit(bead, first, count, batch.Temperature, batch));
             var colors = new Vector3Int[fluid.Count];
-            if (colors.Length > 0) fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            if (colors.Length > 0) fluid.ReadParticleColors(colors, colors.Length);
             bool allMatch = colors.Length > 0 && colors.All(c => c == expectedUnits);
             decimal emitted = fluid.Count * WaxBeadMelting.GramsPerParticle;
             bool mix = Report(prepared && taken == 1.5m && stock.MixedGrams == 1.2m && secondDrawRejected

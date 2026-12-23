@@ -40,7 +40,8 @@ StructuredBuffer<int> _PredictCellHeads;
 StructuredBuffer<int> _PredictNext;
 StructuredBuffer<float> _PredictSupport;
 RWStructuredBuffer<int> _PourCount;
-RWStructuredBuffer<int3> _ColorUnits;
+RWStructuredBuffer<int4> _ColorUnits; // RGB units, glue cloudiness (see WaxGlueColor.hlsl).
+StructuredBuffer<float4> _CommitThermalState; // Read-only alias for CommitParticles.
 // Six scalar deltas per particle: color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5).
 static const uint ExchangeDeltasPerParticle = 6; // Paired with exchangeDeltasPerParticle in WaxFluidSimulation.Resources.cs.
 RWStructuredBuffer<int> _ExchangeDeltas;
@@ -208,6 +209,7 @@ static const float NearSolidCorrectionFloor = 0.30;
 // Shared helpers: neighbor grid, PBF weights and tool/container boundaries.
 // -----------------------------------------------------------------------------
 #include "WaxParticleState.hlsl"
+#include "WaxGlueColor.hlsl"
 float StirrerInfluence(float3 position)
 {
     float3 offset = position - _StirrerPosition;
@@ -1501,6 +1503,12 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
 // -----------------------------------------------------------------------------
 // Conservative integer color and glitter exchange. CalculateVelocity clears the deltas
 // and ApplyViscosity provides the final neighbor weights for liquid particles.
+float ColorStirSpeed()
+{
+    // 仮: 棒の移動速度 24 mm/s で撹拌時の交換速度を最大にする。
+    return _SpoonActive && _StirrerActive ? saturate(length(_StirrerVelocity) / 24.0) : 0.0;
+}
+
 float ColorStirringInfluence(uint id)
 {
     if (!_SpoonActive || !_StirrerActive || _Predicted[id].w >= 0.5)
@@ -1521,12 +1529,12 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
     int3 color = 0;
     int3 glitter = 0;
     [branch]
-    if (_ColorExchangeEnabled) color = _ColorUnits[id];
+    if (_ColorExchangeEnabled) color = _ColorUnits[id].xyz;
     [branch]
     if (_GlitterExchangeEnabled) glitter = _GlitterUnits[id];
     float weightSum = _ColorWeights[id];
     float stirring = ColorStirringInfluence(id);
-    float stirSpeed = _SpoonActive && _StirrerActive ? saturate(length(_StirrerVelocity) / 24.0) : 0.0;
+    float stirSpeed = ColorStirSpeed();
     int3 center = CellOf(position);
     int3 first = max(0, center - 1);
     int3 last = min(_GridSize - 1, center + 1);
@@ -1543,7 +1551,7 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
             {
                 int3 colorDifference = 0;
                 [branch]
-                if (_ColorExchangeEnabled) colorDifference = _ColorUnits[neighbor] - color;
+                if (_ColorExchangeEnabled) colorDifference = _ColorUnits[neighbor].xyz - color;
                 int3 glitterDifference = 0;
                 [branch]
                 if (_GlitterExchangeEnabled) glitterDifference = _GlitterUnits[neighbor] - glitter;
@@ -1558,7 +1566,6 @@ void ExchangeColors(uint id : SV_DispatchThreadID)
                 if (weight > 0.0)
                 {
                     uint neighborDeltaIndex = (uint)neighbor * ExchangeDeltasPerParticle;
-                    // 仮: 棒の移動速度 24 mm/s で撹拌時の交換速度を最大にする。
                     float agitation = stirSpeed > 0.0
                         ? max(stirring, ColorStirringInfluence(neighbor)) * stirSpeed : 0.0;
                     float denominator = max(1.0, max(weightSum, _ColorWeights[neighbor]));
@@ -1627,13 +1634,23 @@ void CommitParticles(uint id : SV_DispatchThreadID)
         {
             int3 colorDelta = int3(_ExchangeDeltas[deltaIndex], _ExchangeDeltas[deltaIndex + 1],
                 _ExchangeDeltas[deltaIndex + 2]);
-            if (any(colorDelta)) _ColorUnits[id] += colorDelta;
+            if (any(colorDelta)) _ColorUnits[id] += int4(colorDelta, 0);
         }
         if (_GlitterExchangeEnabled)
         {
             int3 glitterDelta = int3(_ExchangeDeltas[deltaIndex + 3], _ExchangeDeltas[deltaIndex + 4],
                 _ExchangeDeltas[deltaIndex + 5]);
             if (any(glitterDelta)) _GlitterUnits[id] += glitterDelta;
+        }
+        // Cloudiness belongs to the emitted glue particle, independent of RGB exchange
+        // (including the uniform-color fast path). Only liquid in the spoon can gain it.
+        if (_SpoonActive && _StirrerActive && _StirMixScale > 0.0 && _ColorUnits[id].w > 0
+            && _CommitThermalState[id].z < 0.5)
+        {
+            float agitation = ColorStirringInfluence(id) * ColorStirSpeed();
+            int increase = (int)round(GlueCloudinessRate * agitation * _StirMixScale * _Step * GlueCloudinessUnits);
+            int previous = _ColorUnits[id].w;
+            _ColorUnits[id].w = max(previous, min(GlueCloudinessLimit, previous + increase));
         }
         // The bubble pass has already seen both old and final positions.
         float4 particle = _Predicted[id];

@@ -17,6 +17,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "WaxSurfaceDetails.hlsl"
+        #include "../WaxGlueColor.hlsl"
         #include "WaxFormedStampRay.hlsl"
 
         StructuredBuffer<float4> _WaxGrid;
@@ -637,7 +638,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         {
             float4 grid = _WaxGrid[0];
             float4 composition = _WaxGrid[2]; // meanRGB, contrast.
-            float4 spoonState = _WaxGrid[3]; // level, spoonBlend, 0, 0.
+            float4 spoonState = _WaxGrid[3]; // level, spoonBlend, active bubble end, packed glue optics.
             #if defined(WAX_SPOON_CONTACT)
             // A nonzero analytic height also signals that the bowl still contains particles.
             float particleContact = _SpoonContact.x > 0.0 && spoonState.x > 0.0 ? 1.0 - spoonState.y : 0.0;
@@ -986,6 +987,13 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float colorContrast = max(composition.w, emphasisRamp);
             float3 emphasizedColor = saturate(composition.xyz + colorDelta * (1.0 + _ColorEmphasisStrength * emphasisRamp));
             float3 color = lerp(rawColor, emphasizedColor, _ColorCutoff * colorContrast);
+            // The two density-volume channels are color-weighted, just like RGB.
+            float2 glueOptics = colorField.w > 1e-5
+                ? ReadField(colorPosition, size).gb / colorField.w
+                : WaxUnpackGlueOptics(spoonState.w);
+            float4 glueColor = WaxApplyGlueOptics(color, glueOptics);
+            color = glueColor.rgb;
+            float opacity = glueColor.a;
 
             if (organicSheet)
             {
@@ -1147,13 +1155,16 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     }
                 }
             }
-            return half4(color * relief + _WaxGloss * reflection + glitter, 1.0);
+            // A coating covers the translucent wax in the same proportion as its own color.
+            opacity = lerp(opacity, 1.0, sheetAlpha);
+            return half4(color * relief + _WaxGloss * reflection + glitter, opacity);
         }
         ENDHLSL
 
         Pass
         {
             Name "Raymarch"
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             HLSLPROGRAM
             #pragma target 4.5
             #pragma multi_compile_local_fragment _ WAX_SPOON_CONTACT
@@ -1171,6 +1182,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         Pass
         {
             Name "CaptureEyeDepth"
+            Blend 0 SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             HLSLPROGRAM
             #pragma target 4.5
             #pragma multi_compile_local_fragment _ WAX_SPOON_CONTACT

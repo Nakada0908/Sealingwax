@@ -142,7 +142,7 @@ namespace Sealingwax.Prototype
                     releaseFraction = time;
                 bool log = !landed || changedPool || step % (5 * interval) == 0;
                 landed = true;
-                if (log) fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+                if (log) fluid.ReadParticleColors(colors, colors.Length);
                 Measure(positions, thermal, colors, pool, time, firstSolid, ref poolSolid, log
                     ? $"[11-1] {trial} t={time:F2}s、傾き {angle:F1}°、X={x:F1}mm、流出 {poured}粒子"
                         + $" ({poured * WaxBeadMelting.GramsPerParticle:F4}g)、主プール {pool.Count}粒子"
@@ -441,7 +441,7 @@ namespace Sealingwax.Prototype
             }
 
             var colors = new Vector3Int[positions.Length];
-            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            fluid.ReadParticleColors(colors, colors.Length);
             Vector2 center = Vector2.zero;
             foreach (int i in pool) center += new Vector2(positions[i].x, positions[i].z);
             Debug.Log("[18 離型後の粒子] " + ColorSection(positions, colors, pool, center / pool.Count, out _), context);

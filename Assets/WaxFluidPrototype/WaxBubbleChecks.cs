@@ -1151,7 +1151,7 @@ namespace Sealingwax.Prototype
         private static Vector3Int[] Colors(WaxFluidSimulation fluid)
         {
             var colors = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(colors);
+            fluid.ReadParticleColors(colors, colors.Length);
             return colors;
         }
 

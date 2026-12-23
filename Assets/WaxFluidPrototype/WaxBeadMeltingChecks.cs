@@ -322,7 +322,7 @@ namespace Sealingwax.Prototype
 
             Vector4[] positions = Positions(fluid);
             var colors = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            fluid.ReadParticleColors(colors, colors.Length);
 
             double redWeight = 0.0, redX = 0.0, redZ = 0.0;
             double goldWeight = 0.0, goldX = 0.0, goldZ = 0.0;

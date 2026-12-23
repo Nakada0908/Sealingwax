@@ -359,6 +359,8 @@ namespace Sealingwax.Prototype
             var before = WaxImprintProfile.Read(fluid, 0f, 0f);
             Vector4[] start = Positions(fluid);
             Vector3Int[] startColors = Colors(fluid);
+            var startColorState = new WaxColorState[fluid.Count];
+            fluid.ColorUnits.GetData(startColorState, 0, 0, startColorState.Length);
             var thermal = new Vector4[fluid.Count];
             fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
             if (target == 0f && !useReleaseCriterion)
@@ -405,7 +407,7 @@ namespace Sealingwax.Prototype
                 fluid.Positions.SetData(start);
                 fluid.ReleaseCheckVelocities.SetData(speeds);
                 fluid.ThermalState.SetData(thermal);
-                fluid.ColorUnits.SetData(startColors);
+                fluid.ColorUnits.SetData(startColorState);
                 height = SweepHeight;
                 for (int step = 0; step < observedSteps; step++)
                 {
@@ -494,7 +496,7 @@ namespace Sealingwax.Prototype
         private static Vector3Int[] Colors(WaxFluidSimulation fluid)
         {
             var data = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(data, 0, 0, data.Length);
+            fluid.ReadParticleColors(data, data.Length);
             return data;
         }
 

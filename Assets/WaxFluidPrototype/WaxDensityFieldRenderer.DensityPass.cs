@@ -140,6 +140,9 @@ namespace Sealingwax.Prototype
             private readonly int clearGlitterKernel;
             private readonly int splatGlitterKernel;
             private readonly int normalizeGlitterKernel;
+            private readonly int clearGlueOpticsKernel;
+            private readonly int splatGlueOpticsKernel;
+            private readonly int storeGlueOpticsKernel;
             private readonly int footprintKernel;
             private readonly int rimMaskKernel;
             private readonly int blurKernel;
@@ -194,6 +197,7 @@ namespace Sealingwax.Prototype
             private bool outlineDiagnosticReady, heightDiagnosticReady;
 
             internal int ParticleCount { get; set; }
+            internal bool HasGlue { get; set; }
             internal float ColorSmoothing { get; set; }
             internal float ColorCutoff { get; set; }
             internal float ColorEmphasisStrength { get; set; } = DefaultColorEmphasisStrength;
@@ -269,6 +273,9 @@ namespace Sealingwax.Prototype
                 clearGlitterKernel = compute.FindKernel("ClearGlitterVolume");
                 splatGlitterKernel = compute.FindKernel("SplatGlitterParticles");
                 normalizeGlitterKernel = compute.FindKernel("NormalizeGlitterVolume");
+                clearGlueOpticsKernel = compute.FindKernel("ClearGlueOptics");
+                splatGlueOpticsKernel = compute.FindKernel("SplatGlueOptics");
+                storeGlueOpticsKernel = compute.FindKernel("StoreGlueOptics");
                 footprintKernel = compute.FindKernel("ProjectFootprint");
                 rimMaskKernel = compute.FindKernel("BuildRimMask");
                 blurKernel = compute.FindKernel("BlurVolume");
@@ -470,6 +477,10 @@ namespace Sealingwax.Prototype
                 internal int Kernel;
                 internal int ClearKernel;
                 internal int NormalizeKernel;
+                internal int ClearGlueOpticsKernel;
+                internal int SplatGlueOpticsKernel;
+                internal int StoreGlueOpticsKernel;
+                internal bool HasGlue;
                 internal int Count;
                 internal float BlurRadius;
                 internal float ColorSmoothing;
@@ -721,6 +732,10 @@ namespace Sealingwax.Prototype
                     data.ClearKernel = hasGlitter ? clearGlitterKernel : clearKernel;
                     data.Kernel = hasGlitter ? splatGlitterKernel : splatKernel;
                     data.NormalizeKernel = hasGlitter ? normalizeGlitterKernel : normalizeKernel;
+                    data.HasGlue = HasGlue;
+                    data.ClearGlueOpticsKernel = clearGlueOpticsKernel;
+                    data.SplatGlueOpticsKernel = splatGlueOpticsKernel;
+                    data.StoreGlueOpticsKernel = storeGlueOpticsKernel;
                     data.InverseRestDensity = inverseRestDensity;
                     data.GlitterParticleMassInverse = glitterParticleMassInverse;
                     data.Count = ParticleCount;
@@ -798,6 +813,30 @@ namespace Sealingwax.Prototype
                             cmd.SetComputeTextureParam(field.Compute, kernel, Id.WaxDensityVolume, field.Volume);
                             cmd.SetComputeTextureParam(field.Compute, kernel, Id.WaxColorVolume, field.ColorVolume);
                             cmd.DispatchCompute(field.Compute, kernel, (GraphicsBuffer)field.DispatchArgs, 0);
+                            if (field.HasGlue)
+                            {
+                                // RGB is now normalized. Reuse its two existing sum textures
+                                // for glue fraction and cloudiness, then write density.g/b.
+                                int clear = field.ClearGlueOpticsKernel;
+                                int splat = field.SplatGlueOpticsKernel;
+                                int store = field.StoreGlueOpticsKernel;
+                                cmd.SetComputeBufferParam(field.Compute, clear, Id.WaxGrid, (GraphicsBuffer)field.Grid);
+                                cmd.SetComputeTextureParam(field.Compute, clear, Id.RedWeightSum, field.RedWeight);
+                                cmd.SetComputeTextureParam(field.Compute, clear, Id.GreenWeightSum, field.GreenWeight);
+                                cmd.DispatchCompute(field.Compute, clear, (GraphicsBuffer)field.DispatchArgs, 0);
+                                cmd.SetComputeBufferParam(field.Compute, splat, Id.WaxGrid, (GraphicsBuffer)field.Grid);
+                                cmd.SetComputeBufferParam(field.Compute, splat, Id.WaxPositions, field.Positions);
+                                cmd.SetComputeBufferParam(field.Compute, splat, Id.WaxColorUnits, field.ColorUnits);
+                                cmd.SetComputeTextureParam(field.Compute, splat, Id.RedWeightSum, field.RedWeight);
+                                cmd.SetComputeTextureParam(field.Compute, splat, Id.GreenWeightSum, field.GreenWeight);
+                                cmd.DispatchCompute(field.Compute, splat, (field.Count + 127) / 128, 1, 1);
+                                cmd.SetComputeBufferParam(field.Compute, store, Id.WaxGrid, (GraphicsBuffer)field.Grid);
+                                cmd.SetComputeTextureParam(field.Compute, store, Id.DensityInput, field.Density);
+                                cmd.SetComputeTextureParam(field.Compute, store, Id.RedWeightInput, field.RedWeight);
+                                cmd.SetComputeTextureParam(field.Compute, store, Id.GreenWeightInput, field.GreenWeight);
+                                cmd.SetComputeTextureParam(field.Compute, store, Id.WaxDensityVolume, field.Volume);
+                                cmd.DispatchCompute(field.Compute, store, (GraphicsBuffer)field.DispatchArgs, 0);
+                            }
                         }
                     });
                 }

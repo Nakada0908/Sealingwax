@@ -172,7 +172,7 @@ namespace Sealingwax.Prototype
             Require(totals == WaxParticleColor.BatchColorUnits && fluid.ColorErrorUnits.IsZero,
                 "空気の試験でRGB各成分の総量が変わりました。");
             var colors = new Vector3Int[fluid.Count];
-            fluid.ColorUnits.GetData(colors, 0, 0, colors.Length);
+            fluid.ReadParticleColors(colors, colors.Length);
             RequireValidColors(colors, "空気の試験で色成分が範囲外です。");
             const float clearanceTolerance = 0.001f; // 既存チェックと同じ許容差 (mm)。
             const float radius = WaxFluidSimulation.ParticleRadius;

@@ -313,6 +313,9 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
+            bool hasGlue = ShowingCutBuffers
+                ? cutResult.HasGlue : fluid.HasGlue;
+            waxMaterial.renderQueue = hasGlue ? (int)UnityEngine.Rendering.RenderQueue.Transparent : -1;
             var parameters = new RenderParams(waxMaterial)
             {
                 camera = demoCamera,
