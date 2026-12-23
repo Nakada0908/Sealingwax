@@ -23,6 +23,8 @@ namespace Sealingwax.Prototype
         private const string Tag161b = "161b";
         private const string Menu161c = "シーリングワックス/検証/個別チェック/161c 攪拌速度しきい値計測";
         private const string Tag161c = "161c";
+        private const string Menu207 = "シーリングワックス/検証/個別チェック/207 へら120暴走の切り分け計測";
+        private const string Tag207 = "207";
 
         private const float ManualSpeed120 = 120f;
         private const float ManualSpeed180 = 180f;
@@ -35,6 +37,9 @@ namespace Sealingwax.Prototype
         private const int StepsPerSecond = 120;
         private const int StirDurationSeconds = 30;
         private const int StirDurationSteps = StirDurationSeconds * StepsPerSecond;
+        private const int ShortStirDurationSeconds = 3;
+        private const int ShortStirDurationSteps = ShortStirDurationSeconds * StepsPerSecond;
+        private const int ShortSampleIntervalSteps = StepsPerSecond / 10; // 0.1 秒
         private const int MaxStepsPerFrame = 8; // WaxFluidDemo.MaxStepsPerFrame と同値
         private const float StirringSpeed = WaxFluidDemo.DefaultStirringSpeed;
         private const float AutoStirringOrbitRadius = 8f; // WaxMeltingStage.StirringOrbitRadius と同値
@@ -92,6 +97,9 @@ namespace Sealingwax.Prototype
             public readonly int ViewportWidth;
             public readonly int ViewportHeight;
             public readonly bool IncludeDemoStageProps;
+            public readonly float SpatulaGripScale;
+            public readonly float GripFadeFloor;
+            public readonly int GripFadeStartNeighbors;
 
             public ConditionSpec(
                 WaxStirrerShape shape,
@@ -100,7 +108,10 @@ namespace Sealingwax.Prototype
                 float manualSpeedMmPerSec,
                 int viewportWidth,
                 int viewportHeight,
-                bool includeDemoStageProps)
+                bool includeDemoStageProps,
+                float spatulaGripScale = WaxFluidSimulation.SpatulaMaxStepDisplacementSpacing,
+                float gripFadeFloor = WaxFluidSimulation.StirrerGripFadeFloor,
+                int gripFadeStartNeighbors = WaxFluidSimulation.StirrerGripFadeStartNeighbors)
             {
                 Shape = shape;
                 Label = label;
@@ -109,6 +120,9 @@ namespace Sealingwax.Prototype
                 ViewportWidth = viewportWidth;
                 ViewportHeight = viewportHeight;
                 IncludeDemoStageProps = includeDemoStageProps;
+                SpatulaGripScale = spatulaGripScale;
+                GripFadeFloor = gripFadeFloor;
+                GripFadeStartNeighbors = gripFadeStartNeighbors;
             }
         }
 
@@ -135,6 +149,26 @@ namespace Sealingwax.Prototype
             new(WaxStirrerShape.Spatula, "手動240/へら", StirMode.ManualThrash, ManualSpeed240, ViewportWidth, ViewportHeight, false),
             new(WaxStirrerShape.Rod, "手動240/棒", StirMode.ManualThrash, ManualSpeed240, ViewportWidth, ViewportHeight, false),
         };
+
+        // 既定条件に対し、1 要因ずつ変更する。
+        private static readonly ConditionSpec[] Conditions207 =
+        {
+            Create207Condition(),
+            Create207Condition(spatulaGripScale: 1.5f),
+            Create207Condition(spatulaGripScale: 1.0f),
+            Create207Condition(gripFadeFloor: 0.10f),
+            Create207Condition(gripFadeFloor: 0.0f),
+            Create207Condition(gripFadeStartNeighbors: 120),
+        };
+
+        private static ConditionSpec Create207Condition(
+            float spatulaGripScale = WaxFluidSimulation.SpatulaMaxStepDisplacementSpacing,
+            float gripFadeFloor = WaxFluidSimulation.StirrerGripFadeFloor,
+            int gripFadeStartNeighbors = WaxFluidSimulation.StirrerGripFadeStartNeighbors)
+            => new(WaxStirrerShape.Spatula,
+                $"手動120/へら 握り={F(spatulaGripScale, "F1")} フェード下限={F(gripFadeFloor, "F2")} 開始={gripFadeStartNeighbors}",
+                StirMode.ManualThrash, ManualSpeed120, ViewportWidth, ViewportHeight, false,
+                spatulaGripScale, gripFadeFloor, gripFadeStartNeighbors);
 
         private static IEnumerator<object> activeRun;
 
@@ -590,6 +624,49 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private sealed class InitialFlowState207
+        {
+            private Vector4[] positions;
+            private Vector4[] velocities;
+            private Vector4[] thermal;
+            private float[] viscosities;
+            private int[] cellHeads;
+            private int[] next;
+            private int meltSteps;
+
+            public void CaptureOrRestore(WaxFluidSimulation fluid, int preparedSteps)
+            {
+                if (positions == null)
+                {
+                    meltSteps = preparedSteps;
+                    positions = ReadBuffer<Vector4>(fluid.Positions, fluid.Count);
+                    velocities = ReadBuffer<Vector4>(fluid.Velocities, fluid.Count);
+                    thermal = ReadBuffer<Vector4>(fluid.ThermalState, fluid.Count);
+                    viscosities = ReadBuffer<float>(fluid.Viscosities, fluid.Count);
+                    cellHeads = ReadBuffer<int>(fluid.SurfaceCellHeads, fluid.SurfaceCellHeads.count);
+                    next = ReadBuffer<int>(fluid.SurfaceNext, fluid.SurfaceNext.count);
+                    return;
+                }
+
+                Require(preparedSteps == meltSteps && fluid.Count == positions.Length,
+                    $"[{Tag207}] 全溶融準備のステップ数または粒子数が既定ランと異なります。");
+                // 全溶融直後は前ステップのグリッドが有効なので、粒子と対応するリストも復元する。
+                fluid.Positions.SetData(positions);
+                fluid.Velocities.SetData(velocities);
+                fluid.ThermalState.SetData(thermal);
+                fluid.Viscosities.SetData(viscosities);
+                fluid.SurfaceCellHeads.SetData(cellHeads);
+                fluid.SurfaceNext.SetData(next);
+            }
+
+            private static T[] ReadBuffer<T>(ComputeBuffer buffer, int count) where T : struct
+            {
+                var values = new T[count];
+                buffer.GetData(values, 0, 0, count);
+                return values;
+            }
+        }
+
         private sealed class ConditionResult
         {
             public string Label;
@@ -616,6 +693,7 @@ namespace Sealingwax.Prototype
             public int PeakMaxCellSecond;
             public int? RunawayNeighborSecond;
             public int? RunawayMaxCellSecond;
+            public int? RunawayStartStep207;
             public int MeasuredSeconds;
             public bool EarlyStopped;
             public int? EarlyStopTriggerSecond;
@@ -658,6 +736,18 @@ namespace Sealingwax.Prototype
 
         [MenuItem(Menu161c, true)]
         private static bool CanRun161c() => CanRun();
+
+        [MenuItem(Menu207)]
+        public static void Run207()
+            => StartRun(
+                Tag207,
+                "207 へら120暴走の切り分け計測",
+                Conditions207,
+                $"[{Tag207}] 計測開始: 161c 手動120/へら / 全溶融後 各{ShortStirDurationSeconds}s / "
+                + $"{F(ShortSampleIntervalSteps * Dt, "F2")}s刻み / 暴走しきい値: 近傍>{RunawayNeighborThreshold} または maxCell>{RunawayMaxCellThreshold}");
+
+        [MenuItem(Menu207, true)]
+        private static bool CanRun207() => CanRun();
 
         private static void StartRun(string tag, string progressTitle, ConditionSpec[] conditions, string startLog)
         {
@@ -738,6 +828,7 @@ namespace Sealingwax.Prototype
                 lightObject.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
 
                 var results = new List<ConditionResult>(conditions.Length);
+                var initialState207 = tag == Tag207 ? new InitialFlowState207() : null;
                 for (int c = 0; c < conditions.Length; c++)
                 {
                     ConditionSpec spec = conditions[c];
@@ -752,7 +843,7 @@ namespace Sealingwax.Prototype
                     };
                     foreach (object step in RunSingleCondition(
                         tag, progressTitle, solver, lit, camera, stageParent.transform,
-                        spec, c, conditions.Length, result))
+                        spec, c, conditions.Length, result, initialState207))
                     {
                         yield return step;
                     }
@@ -760,7 +851,8 @@ namespace Sealingwax.Prototype
                     results.Add(result);
                 }
 
-                LogFinalSummary(tag, results);
+                if (tag == Tag207) Log207Summary(results);
+                else LogFinalSummary(tag, results);
             }
             finally
             {
@@ -781,7 +873,8 @@ namespace Sealingwax.Prototype
             ConditionSpec spec,
             int conditionIndex,
             int conditionCount,
-            ConditionResult result)
+            ConditionResult result,
+            InitialFlowState207 initialState207)
         {
             WaxStirrerShape shape = spec.Shape;
             string label = spec.Label;
@@ -902,6 +995,21 @@ namespace Sealingwax.Prototype
                     fluid.GridSize,
                     fluid.NeighborSupport,
                     targetParticleCount);
+
+                if (initialState207 != null)
+                {
+                    // 全溶融までは全条件共通。既定ランと同じ粒子状態から攪拌を始める。
+                    initialState207.CaptureOrRestore(fluid, meltSteps);
+                    fluid.SetSpatulaGripForMeasurement(
+                        spec.SpatulaGripScale, spec.GripFadeStartNeighbors, spec.GripFadeFloor);
+                    foreach (object step in Run207Measurement(
+                        progressTitle, spec, fluid, stage, beads, emit, spatialGrid, positionBuffer,
+                        conditionIndex, conditionCount, result))
+                    {
+                        yield return step;
+                    }
+                    yield break;
+                }
 
                 // --- 開始時 (t=00s) スナップショット ---
                 fluid.ReadThermalSummary(false);
@@ -1111,6 +1219,91 @@ namespace Sealingwax.Prototype
                     UnityEngine.Object.DestroyImmediate(target);
                 }
             }
+        }
+
+        private static IEnumerable<object> Run207Measurement(
+            string progressTitle,
+            ConditionSpec spec,
+            WaxFluidSimulation fluid,
+            WaxMeltingStage stage,
+            WaxBeadMelting beads,
+            Func<int, int, int, bool> emit,
+            CpuSpatialGrid spatialGrid,
+            Vector4[] positionBuffer,
+            int conditionIndex,
+            int conditionCount,
+            ConditionResult result)
+        {
+            float maxManualRadius = WaxFluidSimulation.SpoonRadius - fluid.ActiveStirrerMaxRadius;
+            var stirrerDriver = new StirrerDriver(spec.Mode, maxManualRadius, spec.ManualSpeedMmPerSec);
+            fluid.ReadThermalSummary(false);
+
+            // 物理ステップ数で採取時刻を固定し、全条件で同じ軌道を 360 ステップ進める。
+            for (int sampleStep = 0; sampleStep <= ShortStirDurationSteps; sampleStep += ShortSampleIntervalSteps)
+            {
+                if (sampleStep > 0)
+                {
+                    for (int i = 0; i < ShortSampleIntervalSteps; i++)
+                    {
+                        AdvanceOneStep(fluid, stage, beads, emit, stirrerDriver, profilePasses: false);
+                    }
+                }
+
+                int count = fluid.Count;
+                fluid.Positions.GetData(positionBuffer, 0, 0, count);
+                SpatialSample spatial = spatialGrid.Measure(
+                    positionBuffer, count, fluid.SpoonToWorld.inverse, SampleParticleCount);
+                if (sampleStep == 0) result.StartSpatial = spatial;
+                result.EndSpatial = spatial;
+                result.PeakNeighborMax = Math.Max(result.PeakNeighborMax, spatial.NeighborMax);
+                result.PeakMaxCell = Math.Max(result.PeakMaxCell, spatial.MaxCellCount);
+                if (!double.IsNaN(spatial.CentrePercent)
+                    && (double.IsNaN(result.MaxCentrePercent) || spatial.CentrePercent > result.MaxCentrePercent))
+                {
+                    result.MaxCentrePercent = spatial.CentrePercent;
+                }
+                if (!result.RunawayStartStep207.HasValue
+                    && (spatial.NeighborMax > RunawayNeighborThreshold || spatial.MaxCellCount > RunawayMaxCellThreshold))
+                {
+                    result.RunawayStartStep207 = sampleStep;
+                }
+
+                string time = F(sampleStep * Dt, "F2");
+                Debug.Log($"[{Tag207} {spec.Label} t={time}s] "
+                    + $"近傍max(標本{SampleParticleCount})={spatial.NeighborMax} maxCell={spatial.MaxCellCount} "
+                    + $"中心={spatial.CentreCount}/{spatial.InSpoonCount}({F(spatial.CentrePercent, "F1")}%)");
+
+                float progress = (conditionIndex + 0.15f + 0.85f * sampleStep / ShortStirDurationSteps) / conditionCount;
+                if (UpdateProgress(progressTitle,
+                    $"[{conditionIndex + 1}/{conditionCount} {spec.Label}] 計測 {time}/{ShortStirDurationSeconds}s", progress))
+                {
+                    Debug.Log($"[{Tag207}] {spec.Label}: 計測中に中断しました (t={time}s)。");
+                    yield break;
+                }
+                yield return null;
+            }
+
+            result.MeasuredSeconds = ShortStirDurationSeconds;
+            result.Completed = true;
+        }
+
+        private static void Log207Summary(List<ConditionResult> results)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"[{Tag207} まとめ] 近傍標本={SampleParticleCount}粒 / 中心半径={F(CentreRadiusMm, "F0")}mm / "
+                + $"暴走開始=近傍>{RunawayNeighborThreshold} または maxCell>{RunawayMaxCellThreshold} / "
+                + $"0〜{ShortStirDurationSeconds}sのピーク（{F(ShortSampleIntervalSteps * Dt, "F2")}s刻み）");
+            foreach (ConditionResult r in results)
+            {
+                string onset = r.RunawayStartStep207.HasValue
+                    ? $"t={F(r.RunawayStartStep207.Value * Dt, "F2")}s" : "なし";
+                sb.AppendLine($"[{Tag207} まとめ] {r.Label} | 暴走開始={onset} | "
+                    + $"近傍maxピーク={r.PeakNeighborMax} maxCellピーク={r.PeakMaxCell} 中心比ピーク={F(r.MaxCentrePercent, "F1")}% | "
+                    + $"t=0s (近傍max={r.StartSpatial.NeighborMax} maxCell={r.StartSpatial.MaxCellCount} 中心比={F(r.StartSpatial.CentrePercent, "F1")}%, meltSteps={r.MeltSteps}) | "
+                    + $"t={r.MeasuredSeconds}s (近傍max={r.EndSpatial.NeighborMax} maxCell={r.EndSpatial.MaxCellCount} 中心比={F(r.EndSpatial.CentrePercent, "F1")}%)");
+            }
+            sb.AppendLine($"[{Tag207} まとめ] 環境: GPU={SystemInfo.graphicsDeviceName} / API={SystemInfo.graphicsDeviceType} / Unity={Application.unityVersion}");
+            Debug.Log(sb.ToString().TrimEnd());
         }
 
         private static float AdvanceOneStep(

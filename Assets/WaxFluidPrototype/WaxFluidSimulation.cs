@@ -783,6 +783,16 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.StirrerMaxStepDisplacement, ActiveStirrerMaxStepDisplacement);
         }
 
+#if UNITY_EDITOR
+        // 項目207 の計測条件用。へらの握り倍率と密度フェードをこの solver だけ上書きする。
+        internal void SetSpatulaGripForMeasurement(float gripScale, int fadeStartNeighbors, float fadeFloor)
+        {
+            SetStirrerGripScales(RodGripScale, gripScale);
+            solver.SetInt("_StirrerGripFadeStartNeighbors", fadeStartNeighbors);
+            solver.SetFloat("_StirrerGripFadeFloor", fadeFloor);
+        }
+#endif
+
         internal void SetSpoonWallAdhesionEnabled(bool enabled)
         {
             SpoonWallAdhesionEnabled = enabled;
