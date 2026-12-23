@@ -974,7 +974,7 @@ namespace Sealingwax.Prototype
                     builder.UseTexture(colorVolume, AccessFlags.Read);
                     if (hasGlitter) builder.UseTexture(glitterVolume, AccessFlags.Read);
                     builder.SetRenderAttachment(bake, 0, AccessFlags.Write);
-                    builder.SetRenderFunc(static (draw, context) => DrawRaymarch(draw, context));
+                    builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) => DrawRaymarch(draw, context));
                     PenBakeRecorded = true;
                 }
 
@@ -1011,7 +1011,7 @@ namespace Sealingwax.Prototype
                         data.ShaderPass = 1;
                     }
 #endif
-                    builder.SetRenderFunc(static (draw, context) => DrawRaymarch(draw, context));
+                    builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) => DrawRaymarch(draw, context));
                 }
             }
 
