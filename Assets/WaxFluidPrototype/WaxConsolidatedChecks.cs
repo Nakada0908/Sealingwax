@@ -153,6 +153,7 @@ namespace Sealingwax.Prototype
             new CheckStep("191a", "191a 在庫と状態遷移", WaxFluidDemo.RunInventoryTransitionChecks),
             new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
             new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
+            new CheckStep("192", "192 シートの全色保持", WaxSpoonFilmChecks.RunAllColorsCore),
         };
 
         private static IEnumerator<object> activeRun;

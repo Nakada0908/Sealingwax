@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -258,12 +259,19 @@ namespace Sealingwax.Prototype
 
         internal bool CapturePouredWax() => CapturePouredWax(false, 0, out _, out _);
 
+        internal bool CapturePouredWax(out int residuePortions, out Dictionary<Vector3Int, int> residueColors)
+        {
+            residueColors = new Dictionary<Vector3Int, int>();
+            return CapturePouredWax(false, 0, out residuePortions, out _, residueColors);
+        }
+
         internal bool TryCaptureSpoonPeel(out int portions, out WaxColorTotals colorUnits, int maxPeelPortions = int.MaxValue)
             => CapturePouredWax(true, maxPeelPortions, out portions, out colorUnits);
 
-        private bool CapturePouredWax(bool peelSpoon, int maxPeelPortions, out int peeledPortions, out WaxColorTotals peeledColorUnits)
+        private bool CapturePouredWax(bool peelSpoon, int maxPeelPortions, out int residuePortions,
+            out WaxColorTotals peeledColorUnits, Dictionary<Vector3Int, int> residueColors = null)
         {
-            peeledPortions = 0;
+            residuePortions = 0;
             peeledColorUnits = WaxColorTotals.Zero;
             if (!spoonActive || Count == 0)
             {
@@ -291,14 +299,20 @@ namespace Sealingwax.Prototype
                 if (positions[i].w >= OutsideTrayParticle) continue;
                 if (positions[i].w < 0.5f)
                 {
+                    residue++;
                     if (peelSpoon)
                     {
                         // All wax still in the spoon must be solid before peeling it away.
                         if (thermal[i].z < 0.5f) return false;
-                        residue++;
                         residueR += colors[i].x;
                         residueG += colors[i].y;
                         residueB += colors[i].z;
+                    }
+                    if (residueColors != null)
+                    {
+                        Vector3Int units = colors[i];
+                        residueColors.TryGetValue(units, out int count);
+                        residueColors[units] = count + 1;
                     }
                     continue;
                 }
@@ -313,9 +327,9 @@ namespace Sealingwax.Prototype
             if (peelSpoon)
             {
                 if (residue == 0 || residue > maxPeelPortions) return false;
-                peeledPortions = residue;
                 peeledColorUnits = new WaxColorTotals(residueR, residueG, residueB);
             }
+            residuePortions = residue;
             // A spoon peel can be collected from a batch that was never poured.
             if (poured == 0) return peelSpoon;
             CapturePouredBubbles(oldToNew);

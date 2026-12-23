@@ -66,9 +66,11 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
         float4 _ThinSheetContour; // Center XZ (mm), nominal radius (mm; <=0 uses full-top fallback), normalized seed.
         float4 _ThinSheetStyle;   // Coverage scale, grade thinness (0=Normal, 1=Thin), unused, unused.
-        float4 _ThinSheetMarbleA; // Optional multi-color marble slot 0 (linear RGB, fraction; <=0 disables).
-        float4 _ThinSheetMarbleB; // Optional multi-color marble slot 1 (linear RGB, fraction).
-        float4 _ThinSheetMarbleC; // Optional multi-color marble slot 2 (linear RGB, fraction).
+        float4 _ThinSheetMarbleA; // Optional multi-color marble slot 0 (linear RGB, cumulative fraction; <=0 disables).
+        float4 _ThinSheetMarbleB; // Optional multi-color marble slot 1 (linear RGB, cumulative fraction).
+        float4 _ThinSheetMarbleC; // Optional multi-color marble slot 2 (linear RGB, cumulative fraction).
+        StructuredBuffer<float4> _ThinSheetMarbleColors; // Same packing, all colors of sheets with >3 colors.
+        int _ThinSheetMarbleColorCount;
         float _DebugDisplayMode; // 0=normal, 1=hit mask, 2=hit depth, 3=geometry normal, 4=lighting normal.
         float4 _DebugLightDir; // xyz=normalized override light direction, w>0.5 enables override.
 
@@ -436,6 +438,50 @@ Shader "Sealingwax/Prototype Density Raymarch"
             return shapeMask;
         }
 
+        float3 EvaluateExtendedSheetMarble(float t)
+        {
+            // Find the color band in logarithmic time even when diffusion has made
+            // every residue particle a distinct color. This is a read-only GPU buffer.
+            uint lo = 0;
+            uint hi = (uint)_ThinSheetMarbleColorCount - 1;
+            [loop]
+            while (lo < hi)
+            {
+                uint mid = lo + (hi - lo) / 2;
+                if (t <= _ThinSheetMarbleColors[mid].a) hi = mid;
+                else lo = mid + 1;
+            }
+
+            float4 current = _ThinSheetMarbleColors[lo];
+            float start = 0.0;
+            // Keep smoothstep seams, but limit their width for small bands so no
+            // recorded color is hidden by overlapping transitions. At least the
+            // central 10% of each band retains the original color.
+            const float halfWidth = 0.08;
+            const float bandBlendShare = 0.45;
+            [branch]
+            if (lo > 0)
+            {
+                float4 previous = _ThinSheetMarbleColors[lo - 1];
+                start = previous.a;
+                float previousStart = 0.0;
+                [branch]
+                if (lo > 1) previousStart = _ThinSheetMarbleColors[lo - 2].a;
+                float width = min(halfWidth, bandBlendShare * min(start - previousStart, current.a - start));
+                if (t < start + width)
+                    return lerp(previous.rgb, current.rgb, smoothstep(start - width, start + width, t));
+            }
+            [branch]
+            if (lo + 1 < (uint)_ThinSheetMarbleColorCount)
+            {
+                float4 next = _ThinSheetMarbleColors[lo + 1];
+                float width = min(halfWidth, bandBlendShare * min(current.a - start, next.a - current.a));
+                if (t > current.a - width)
+                    return lerp(current.rgb, next.rgb, smoothstep(current.a - width, current.a + width, t));
+            }
+            return current.rgb;
+        }
+
         float3 EvaluateSheetColor(float2 worldXZ, float4 contour)
         {
             if (_ThinSheetMarbleA.a <= 0.0) return _ThinSheetColor.rgb;
@@ -446,13 +492,16 @@ Shader "Sealingwax/Prototype Density Raymarch"
             float field = 0.5 + 0.5 * sin(3.6 * (uv.x + warpX) + 1.8 * (uv.y + warpY) + seed * 3.1);
             float t = saturate(field + 0.16 * SheetFbm(uv * 3.4 - float2(seed * 0.6, seed * 1.2)));
 
+            [branch]
+            if (_ThinSheetMarbleColorCount > 3) return EvaluateExtendedSheetMarble(t);
+
             const float halfWidth = 0.08;
             float b0 = _ThinSheetMarbleA.a;
             float3 col = lerp(_ThinSheetMarbleA.rgb, _ThinSheetMarbleB.rgb,
                 smoothstep(b0 - halfWidth, b0 + halfWidth, t));
             if (_ThinSheetMarbleC.a > 0.0)
             {
-                float b1 = b0 + _ThinSheetMarbleB.a;
+                float b1 = _ThinSheetMarbleB.a;
                 col = lerp(col, _ThinSheetMarbleC.rgb,
                     smoothstep(b1 - halfWidth, b1 + halfWidth, t));
             }

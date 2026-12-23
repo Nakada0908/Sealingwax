@@ -14,9 +14,9 @@ namespace Sealingwax.Prototype
             var batch = new WaxBeadMelting();
             Require(batch.AddBatch(), "膜シート検証の仕込みに失敗しました。");
             DateTime created = new(2026, 12, 18, 0, 0, 0, DateTimeKind.Utc);
-            WaxSpoonFilm first = WaxSpoonFilm.TryCreate(batch, WaxSpoonFilm.MediumSizeMinParticles,
+            WaxSpoonFilm first = WaxSpoonFilmChecks.CreateFixtureFilm(batch, WaxSpoonFilm.MediumSizeMinParticles,
                 101, created);
-            WaxSpoonFilm second = WaxSpoonFilm.TryCreate(batch, WaxSpoonFilm.LargeSizeMinParticles,
+            WaxSpoonFilm second = WaxSpoonFilmChecks.CreateFixtureFilm(batch, WaxSpoonFilm.LargeSizeMinParticles,
                 102, created.AddSeconds(1));
             var stock = new WaxSpoonFilmStock();
             Require(first != null && second != null && stock.TryAdd(first)
