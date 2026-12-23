@@ -282,8 +282,6 @@ namespace Sealingwax.Prototype
             fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
             cutImprintHeight = cutImprintOffset = null;
             cutImprintHeightfield = null;
-            cutImprintPatternDepth = 0f;
-            cutImprintPatternName = null;
             TogglePress();
             AdjustStampOffset(0.5f);
             Require(stampOffset == 0f, "二度押し中にヘッドが横へ動きました。");

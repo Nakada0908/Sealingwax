@@ -75,16 +75,9 @@ namespace Sealingwax.Prototype
         [SerializeField, HideInInspector]
         private float powderRadius = WaxPowderCoating.DefaultRadius;
         [Header("ペン")]
-        [SerializeField] private WaxPenMode penMode = WaxPenMode.Freehand;
         [SerializeField] private WaxPenColor penColor = WaxPenColor.Gold;
         [SerializeField, Range(WaxFreehandPenLayer.MinRadius, WaxFreehandPenLayer.MaxRadius)]
         private float freehandPenRadius = WaxFreehandPenLayer.DefaultRadius;
-        [SerializeField] private bool freehandHeightFilter;
-        [SerializeField] private float freehandMinimumHeight;
-        [SerializeField] private WaxPenPattern penPattern = WaxPenPattern.StraightGroove;
-        [SerializeField] private WaxPenTarget penTarget = WaxPenTarget.Pattern;
-        [SerializeField, Range(WaxPenCoating.MinHeightTolerance, WaxPenCoating.MaxHeightTolerance)]
-        private float penHeightTolerance = WaxPenCoating.DefaultHeightTolerance;
         [Header("09-5 ペラペラとエンボスヒーター")]
         [SerializeField] private bool thinSheetKitUnlocked = true;
         [SerializeField] private int thinSheetColorIndex = WaxParticleColor.GoldIndex;
@@ -289,7 +282,6 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            densityRenderer.ExpirePendingPenBake();
             FlushRimObservation();
 
             // Record completed frame intervals before applying this frame's inputs.

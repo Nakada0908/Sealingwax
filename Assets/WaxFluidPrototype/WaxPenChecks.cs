@@ -1,7 +1,6 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
-using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -22,247 +21,36 @@ namespace Sealingwax.Prototype
         private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
-        private const string BakeMenu = "シーリングワックス/検証/個別チェック/ペン焼き込みの完了・期限と再試行（188・191c・193-2）";
-        private static IEnumerator<object> bakeTrial;
-        internal static bool IsBakeRunning => bakeTrial != null;
+        private const string Menu = "シーリングワックス/検証/個別チェック/ペンの溝吸着（203）";
+        private static readonly Vector2 Origin = new(StampOffset, 0f);
 
-        [MenuItem(BakeMenu)]
-        public static void RunBakeLifecycle()
-        {
-            if (!CanRunBakeLifecycle()) return;
-            bakeTrial = RunBakeLifecycleCore().GetEnumerator();
-            EditorApplication.update += TickBakeLifecycle;
-            AssemblyReloadEvents.beforeAssemblyReload += StopBakeLifecycle;
-            EditorApplication.playModeStateChanged += OnBakePlayModeChanged;
-        }
-
-        [MenuItem(BakeMenu, true)]
-        private static bool CanRunBakeLifecycle() => bakeTrial == null && !WaxConsolidatedChecks.IsRunning
+        [MenuItem(Menu, true)]
+        private static bool CanRun() => !WaxConsolidatedChecks.IsRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        private static void TickBakeLifecycle()
-        {
-            try
-            {
-                if (!bakeTrial.MoveNext()) StopBakeLifecycle();
-            }
-            catch (Exception error)
-            {
-                StopBakeLifecycle();
-                Debug.LogException(error);
-            }
-        }
-
-        private static void OnBakePlayModeChanged(PlayModeStateChange state)
-        {
-            if (state == PlayModeStateChange.ExitingEditMode) StopBakeLifecycle();
-        }
-
-        private static void StopBakeLifecycle()
-        {
-            EditorApplication.update -= TickBakeLifecycle;
-            AssemblyReloadEvents.beforeAssemblyReload -= StopBakeLifecycle;
-            EditorApplication.playModeStateChanged -= OnBakePlayModeChanged;
-            bakeTrial?.Dispose();
-            bakeTrial = null;
-        }
-
-        internal static IEnumerable<object> RunBakeLifecycleCore(Action<string> onJudgmentLine = null,
-            Func<string, float, bool> reportProgress = null)
-        {
-            if (reportProgress?.Invoke("ペン焼き込み・期限切れを検証中", 0f) == true) yield break;
-            foreach (object frame in CheckBakeLifecycle())
-            {
-                if (reportProgress?.Invoke("ペン焼き込み・期限切れを検証中", 0.5f) == true) yield break;
-                yield return frame;
-            }
-            onJudgmentLine?.Invoke("PASS 188 / 193-2 ペン焼き込みと期限切れ後の再試行");
-        }
-
-        private static IEnumerable<object> CheckBakeLifecycle()
-        {
-            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
-                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
-                "188 検証には Compute Shader と GPU 読み戻しが必要です。");
-            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
-            Require(shader != null, "188 流体ソルバーが見つかりません。");
-            using var fluid = new WaxFluidSimulation();
-            fluid.Initialize(shader);
-            LoadImprint(fluid);
-            var cameraObject = new GameObject("188 ペン焼き込み検証", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
-            var target = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
-            try
-            {
-                var camera = ConfigureCheckCamera(cameraObject, target);
-                using var renderer = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true };
-                Require(renderer.Error == null, renderer.Error);
-                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
-                Require(RenderPipeline.SupportsRenderRequest(camera, request), "188 URP の検証カメラを描画できません。");
-                var origin = new Vector2(StampOffset, 0f);
-                float stampHeight = Top + WaxFluidSimulation.Spacing + WaxFluidSimulation.ParticleRadius - WaxFluidSimulation.GrooveDepth;
-                var pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
-                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
-                var gold = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Gold, WaxPenPattern.StraightGroove,
-                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
-                var stalePen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
-                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance, WaxPenTarget.Both);
-                var oldPoint = origin + new Vector2(5f, 0f); // Wax at the side of the raised stripe.
-                var extraPoint = origin + new Vector2(-5f, 0f);
-                int oldIndex = TexelIndex(oldPoint);
-                int extraIndex = TexelIndex(extraPoint);
-
-                int TexelIndex(Vector2 point)
-                {
-                    Vector2 texel = (point - origin + Vector2.one * WaxFreehandPenLayer.HalfExtent) / WaxFreehandPenLayer.TexelSize;
-                    return Mathf.FloorToInt(texel.y) * WaxFreehandPenLayer.Resolution + Mathf.FloorToInt(texel.x);
-                }
-
-                Color32[] SeedOldStroke()
-                {
-                    renderer.PaintFreehandPen(origin, oldPoint, oldPoint, 1f, WaxPenColor.Ivory);
-                    return Pixels();
-                }
-
-                Color32[] Pixels() => renderer.FreehandPen.Texture.GetRawTextureData<Color32>().ToArray();
-
-                Color32[] original = SeedOldStroke();
-                Require(original[oldIndex].a == 255, "188 旧線の検証位置が塗られていません。");
-
-                // F toggles Enabled. Stop rendering entirely after the readback is issued.
-                renderer.TracePen(origin, pen);
-                Require(renderer.PenBakeBusy, "188 なぞり要求が受理されません。");
-                renderer.TracePen(origin, gold);
-                Require(renderer.Pen?.Color == WaxPenColor.Blue, "188 Busy 中の連打でなぞりが置き換わりました。");
-                renderer.PaintFreehandPen(origin, origin, origin, 1f, WaxPenColor.Gold);
-                Require(SamePixels(original, Pixels()), "188 Busy 中に自由描きが合成されました。");
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                renderer.Enabled = false;
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Color32[] blueBaked = Pixels();
-                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && renderer.FreehandPen.HasStrokes
-                    && HasBlueInk(blueBaked) && blueBaked[oldIndex].Equals(original[oldIndex]),
-                    "188 表示無効中に焼き込み結果が回収されません。");
-
-                // Toggle before even the first render. Rendering the bake must not draw the surface.
-                renderer.ClearPenCoatings();
-                original = SeedOldStroke();
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                Vector4[] disabledDisplay = ReadPixels<Vector4>(target);
-                renderer.Enabled = true;
-                renderer.TracePen(origin, gold);
-                renderer.Enabled = false;
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                Vector4[] bakeDisplay = ReadPixels<Vector4>(target);
-                for (int i = 0; i < bakeDisplay.Length; i++)
-                    Require(!ColorChanged(disabledDisplay[i], bakeDisplay[i]),
-                        "188 表示無効中の焼き込みが画面に蝋を描画しました。");
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Color32[] goldReference = Pixels();
-                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && renderer.FreehandPen.HasStrokes
-                    && !SamePixels(original, goldReference) && goldReference[oldIndex].Equals(original[oldIndex]),
-                    "188 表示無効中に要求された焼き込みが完了しません。");
-
-                // ResetTrial clears the coatings. A readback issued before that clear
-                // must never write into the next drawing, even if a new bake starts immediately.
-                renderer.TracePen(origin, stalePen);
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                Require(renderer.PenBakeBusy, "188 Reset 前の GPU 読み戻しが待機状態になりません。");
-                renderer.ClearSurfaceCoatings();
-                Require(!renderer.PenBakeBusy && !renderer.FreehandPen.HasStrokes && !renderer.Pen.HasValue,
-                    "188 Reset でペンの状態が初期化されません。");
-                LoadImprint(fluid);
-                SeedOldStroke();
-                renderer.TracePen(origin, gold);
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                // Both requests use the same GPU queue; leave the editor time to deliver any stale callback.
-                for (int i = 0; i < 4; i++) yield return null;
-                Color32[] afterReset = Pixels();
-                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && !HasBlueInk(afterReset)
-                    && !SamePixels(original, afterReset) && afterReset[oldIndex].Equals(original[oldIndex]),
-                    "188 Reset 前のなぞりが新しい描画へ混入しました。");
-
-                // Inject a readback failure after the real RenderGraph and GPU work.
-                renderer.FailNextPenBakeForChecks = true;
-                renderer.TracePen(origin, pen);
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Require(renderer.PenBakeError != null && !renderer.Pen.HasValue && SamePixels(afterReset, Pixels()),
-                    "188 読み戻し失敗で成功済みの描画が変化しました。");
-                renderer.PaintFreehandPen(origin, extraPoint, extraPoint, 1f, WaxPenColor.Ivory);
-                Color32[] beforeRetry = Pixels();
-                Require(beforeRetry[extraIndex].a == 255 && !SamePixels(afterReset, beforeRetry),
-                    "188 読み戻し失敗後に自由描きを再開できません。");
-                renderer.TracePen(origin, pen);
-                Require(renderer.PenBakeError == null && renderer.PenBakeBusy, "188 失敗後に新線を再試行できません。");
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Color32[] retried = Pixels();
-                Require(renderer.PenBakeError == null && !renderer.Pen.HasValue && HasBlueInk(retried)
-                    && retried[oldIndex].Equals(original[oldIndex]) && retried[extraIndex].Equals(beforeRetry[extraIndex]),
-                    "188 再試行した線と旧線を同じレイヤーに保持できません。");
-
-                // No camera render at all after accepting a new trace.
-                renderer.Enabled = false;
-                renderer.TracePen(origin, gold);
-                Require(renderer.PenBakeBusy, "193-2 なぞり要求が受理されません。");
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Require(!renderer.PenBakeBusy && !renderer.Pen.HasValue && renderer.PenBakeError != null
-                    && SamePixels(retried, Pixels()), "193-2 期限超過後の取消で旧線が失われたか Busy が残りました。");
-                renderer.PaintFreehandPen(origin, extraPoint, extraPoint, 1f, WaxPenColor.Blue);
-                Color32[] afterTimeoutStroke = Pixels();
-                Require(!SamePixels(retried, afterTimeoutStroke), "193-2 期限超過後に自由描きができません。");
-                renderer.TracePen(origin, gold);
-                Require(renderer.PenBakeBusy && renderer.PenBakeError == null, "193-2 期限超過後に再試行できません。");
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (object frame in WaitForBake(renderer)) yield return frame;
-                Require(renderer.PenBakeError == null && renderer.FreehandPen.HasStrokes,
-                    "193-2 期限超過後のなぞり再試行が失敗しました。");
-                retried = Pixels();
-                renderer.Enabled = true;
-                RenderPipeline.SubmitRenderRequest(camera, request);
-                Require(SamePixels(retried, Pixels()), "188 表示復帰で自動なぞりが二重合成されました。");
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(cameraObject);
-                UnityEngine.Object.DestroyImmediate(target);
-            }
-            Debug.Log("188 ペン焼き込み PASS");
-        }
-
-        private static IEnumerable<object> WaitForBake(WaxDensityFieldRenderer renderer)
-        {
-            double deadline = EditorApplication.timeSinceStartup + 10.0;
-            while (renderer.PenBakeBusy && EditorApplication.timeSinceStartup < deadline)
-                yield return null;
-            Require(!renderer.PenBakeBusy, "188 焼き込みの Busy が解除されません（10秒）。");
-        }
-
-        private static bool SamePixels(Color32[] a, Color32[] b)
-        {
-            if (a.Length != b.Length) return false;
-            for (int i = 0; i < a.Length; i++)
-                if (!a[i].Equals(b[i])) return false;
-            return true;
-        }
-
-        private static bool HasBlueInk(Color32[] pixels) => Array.Exists(pixels, pixel => pixel.a > 20 && pixel.b > pixel.r + 10);
-
         [MenuItem("シーリングワックス/検証/過去の検証/09-4 ペンのなぞり")]
+        public static void RunLegacy() => Run();
+
+        [MenuItem(Menu)]
         public static void Run()
         {
-            CheckLayerOrder();
+            if (!CanRun()) return;
+            foreach (object _ in RunCore(line => Debug.Log(line))) { }
+        }
+
+        internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
             Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsAsyncGPUReadback
                 && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
-                "検証には Compute Shader と GPU 読み戻しが必要です。");
+                "ペン検証には Compute Shader と GPU 読み戻しが必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Require(shader != null, "流体ソルバーが見つかりません。");
             using var fluid = new WaxFluidSimulation();
             fluid.Initialize(shader);
             LoadImprint(fluid);
 
-            var cameraObject = new GameObject("ペン検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var cameraObject = new GameObject("203 ペン吸着検証", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
             var target = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             WaxStampHead generated = null;
             try
@@ -274,62 +62,46 @@ namespace Sealingwax.Prototype
                 var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
                 Require(RenderPipeline.SupportsRenderRequest(camera, request), "URP の検証カメラを描画できません。");
 
-                // Deliberately set the head above the measured crest to exercise the relief measurement.
-                float stampHeight = Top + WaxFluidSimulation.Spacing + WaxFluidSimulation.ParticleRadius - WaxFluidSimulation.GrooveDepth;
-                var pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StraightGroove,
-                    StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance);
-                Require(pen.Target == WaxPenTarget.Pattern, "ペンの初期塗布対象が柄ではありません。");
-                Require(Mathf.Abs(pen.MinimumHeight - (Top - WaxPenCoating.DefaultHeightTolerance)) < 0.01f,
-                    "凹凸の断面から傾いた凸部の高さを取得できません。");
+                float stampHeight = Top + fluid.CollisionRadius - WaxFluidSimulation.GrooveDepth;
+                var picker = new WaxFreehandSurfacePicker();
+                picker.Build(fluid, Origin, stampHeight, WaxFluidDemo.VisualRadius, null, Tilt);
+                if (reportProgress?.Invoke("直線溝の吸着を検証中", 0f) == true) yield break;
+                CheckStraightStrokes(renderer, picker, fluid.GrooveWidth);
+                CheckNearestGroove(fluid, renderer, stampHeight);
+                onJudgmentLine?.Invoke("PASS 203 溝上・溝外・横断・欠け・最寄りの溝の吸着判定");
+                yield return null;
 
+                CheckColorsAndRadius(renderer, picker);
+                WaxFluidDemo.CheckPenCoatingGate(fluid, renderer, stampHeight, StampOffset, Tilt);
+                onJudgmentLine?.Invoke("PASS 203 色の重ね順・半径の範囲・表面コーティングゲート・全面消去");
+                yield return null;
+
+                if (reportProgress?.Invoke("ペン合成と柄ヘッドを検証中", 0.5f) == true) yield break;
+                renderer.ClearSurfaceCoatings();
                 var bare = Capture();
-                renderer.Pen = pen;
-                var patternOnly = Capture();
-                CheckTrace(pen, bare, patternOnly);
-                renderer.Pen = null;
-                renderer.Powder = new WaxPowderCoating(WaxPowderColor.Ivory, new Vector2(StampOffset, 0f), 11f);
+                renderer.Powder = new WaxPowderCoating(WaxPowderColor.Ivory, Origin, 11f);
                 var powder = Capture();
                 int grooveCenter = Size * (Size / 2) + Size / 2;
                 Require(ColorChanged(bare.Color[grooveCenter], powder.Color[grooveCenter]),
-                    "併用検証で溝にパウダーが付きません。");
-                renderer.Pen = pen;
-                CheckTrace(pen, powder, Capture());
+                    "併用検証で溝の途切れた蝋にパウダーが付きません。");
+                Paint(renderer, picker, new Vector2(-5f, 3.75f), new Vector2(5f, 3.75f), 0.8f);
+                CheckRenderedStroke(powder, Capture(), local => Mathf.Abs(local.x) < fluid.GrooveWidth * 0.5f + 0.15f
+                    && Mathf.Abs(local.y - 3.75f) < 0.95f);
+                renderer.ClearPenCoatings();
+                var erased = Capture();
+                for (int i = 0; i < erased.Color.Length; i++)
+                    Require(!ColorChanged(powder.Color[i], erased.Color[i]), "全面消去後にペンの色が残りました。");
+                Require(renderer.Powder.HasValue, "ペンの全面消去でパウダーも消えました。");
+                renderer.ClearSurfaceCoatings();
+                onJudgmentLine?.Invoke("PASS 203 ペンレイヤーの描画合成・パウダーとの併用と消去");
+                yield return null;
 
-                renderer.Powder = null;
-                renderer.Pen = null;
-                LoadImprint(fluid, forTargets: true);
-                var targetBare = Capture();
-                var targetPattern = CaptureTarget(WaxPenTarget.Pattern);
-                CheckTargets(targetBare, targetPattern, CaptureTarget(WaxPenTarget.Rim), CaptureTarget(WaxPenTarget.Both),
-                    CaptureTarget(WaxPenTarget.None));
-
-                renderer.Pen = null;
                 var head = WaxStampHead.LoadSnowflake(out generated);
                 fluid.SetStampMode(WaxStampMode.Product, head);
                 float productStampHeight = LoadProductImprint(fluid, head);
-                var productBare = Capture();
-                var productPen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StampHeightfield,
-                    StampOffset, 0f, productStampHeight, WaxPenCoating.DefaultHeightTolerance, WaxPenTarget.Pattern,
-                    head.Heightfield, head.MaximumDepth);
-                var productPattern = CaptureProductTarget(WaxPenTarget.Pattern);
-                CheckProductTargets(head, productPen, productBare, productPattern,
-                    CaptureProductTarget(WaxPenTarget.Rim), CaptureProductTarget(WaxPenTarget.Both),
-                    CaptureProductTarget(WaxPenTarget.None));
-
-                (Vector4[] Color, Vector2[] Depth) CaptureTarget(WaxPenTarget penTarget)
-                {
-                    renderer.Pen = WaxPenCoating.ReadImprint(fluid, pen.Color, pen.Pattern,
-                        StampOffset, Tilt, stampHeight, WaxPenCoating.DefaultHeightTolerance, penTarget);
-                    return Capture();
-                }
-
-                (Vector4[] Color, Vector2[] Depth) CaptureProductTarget(WaxPenTarget penTarget)
-                {
-                    renderer.Pen = WaxPenCoating.ReadImprint(fluid, WaxPenColor.Blue, WaxPenPattern.StampHeightfield,
-                        StampOffset, 0f, productStampHeight, WaxPenCoating.DefaultHeightTolerance, penTarget,
-                        head.Heightfield, head.MaximumDepth);
-                    return Capture();
-                }
+                picker.Build(fluid, Origin, productStampHeight, WaxFluidDemo.VisualRadius, head.Heightfield, 0f);
+                CheckProductStrokes(renderer, picker, head.Heightfield);
+                onJudgmentLine?.Invoke("PASS 203 柄ヘッドの経路に沿う吸着と範囲外の無着色");
 
                 (Vector4[] Color, Vector2[] Depth) Capture()
                 {
@@ -343,9 +115,242 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(target);
             }
-            Debug.Log("09-4 選んだ柄の凸部に青い線が付き、溝と欠けには付かず、パウダーと併用できることを確認しました。");
-            Debug.Log("09-6 ふち／柄／両方／なしの各設定で、選んだ対象にだけペンの色が付くことを確認しました。");
-            Debug.Log("09-6 柄ヘッド（雪の結晶）でも、選んだ対象にだけペンの色が付くことを確認しました。");
+        }
+
+        private static void CheckStraightStrokes(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker, float width)
+        {
+            const float radius = 0.6f;
+            var a = new Vector2(0f, 3f);
+            var b = new Vector2(0f, 4.5f);
+            Paint(renderer, picker, a, b, radius);
+            Require(renderer.FreehandPen.HasStrokes && Pixel(renderer, a).a == 255 && Pixel(renderer, b).a == 255
+                && Pixel(renderer, (a + b) * 0.5f).a == 255, "溝上のドラッグに途切れがあります。");
+            Color32[] before = Pixels(renderer);
+
+            // The side is solid wax at the same height as the crest. Proximity to the
+            // heightfield path is essential even where the wax is tall enough to paint.
+            Paint(renderer, picker, new Vector2(5f, 3f), new Vector2(5f, 4.5f), radius);
+            Require(SamePixels(before, Pixels(renderer)), "吸着範囲外のドラッグで既存の塗りが変わりました。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, new Vector2(5f, 3f), new Vector2(5f, 4.5f), radius);
+            Require(!renderer.FreehandPen.HasStrokes && PaintedCount(renderer) == 0, "溝のない蝋に色が付きました。");
+
+            // The point is outside the design strip but within the snap distance of its nearest edge.
+            var near = new Vector2(width * 0.5f + 0.25f, 3.75f);
+            float snapDistance = radius * WaxFreehandPenLayer.SnapRadiusMultiplier;
+            Require(picker.TrySnapToGroove(Origin + near, snapDistance, out Vector2Int snapped),
+                "溝から少し外れた位置が吸着しませんでした。");
+            Require(!picker.TrySnapToGroove(Origin + near,
+                WaxFreehandPenLayer.MinRadius * WaxFreehandPenLayer.SnapRadiusMultiplier, out _),
+                "ブラシ半径に合わせて吸着範囲が狭まりません。");
+            Vector2 snapPoint = LocalTexel(snapped.y * WaxFreehandPenLayer.Resolution + snapped.x);
+            Require(snapPoint.x > 0.6f && snapPoint.x < width * 0.5f
+                && (snapPoint - near).magnitude <= snapDistance, "ペンが最寄りの溝へ吸着しませんでした。");
+            Paint(renderer, picker, near, near, radius);
+            Require(Pixel(renderer, snapPoint).a == 255 && Pixel(renderer, near).a == 0,
+                "吸着先が塗れないか、溝の外側が塗れました。");
+
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, new Vector2(-5f, 3.75f), new Vector2(5f, 3.75f), radius);
+            Require(Pixel(renderer, new Vector2(0f, 3.75f)).a == 255 && PaintedCount(renderer) > 50,
+                "溝を横切る1ストロークで吸着範囲を通過しても色が付きません。");
+            RequirePaintOnly(renderer, local => Mathf.Abs(local.x) < width * 0.5f
+                && Mathf.Abs(local.y - 3.75f) <= radius + WaxFreehandPenLayer.TexelSize,
+                "横断ストロークが溝の外やドラッグから離れた位置を塗りました。");
+
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, new Vector2(0f, -12f), new Vector2(0f, 12f), radius);
+            Require(Pixel(renderer, new Vector2(0f, -3.75f)).a == 255
+                && Pixel(renderer, new Vector2(0f, 3.75f)).a == 255, "途切れの両側の柄を塗れません。");
+            Require(Pixel(renderer, Vector2.zero).a == 0
+                && Pixel(renderer, new Vector2(0f, ThroughChipZ)).a == 0
+                && Pixel(renderer, new Vector2(0f, ShallowChipZ)).a == 0,
+                "溝が途切れた箇所や欠けに直線が補間されました。");
+            RequirePaintOnly(renderer, local => Mathf.Abs(local.x) < width * 0.5f
+                && local.magnitude < WaxFluidSimulation.StampRadius, "長いストロークが柄の外へはみ出しました。");
+        }
+
+        private static void CheckNearestGroove(WaxFluidSimulation fluid, WaxDensityFieldRenderer renderer, float stampHeight)
+        {
+            // Two separate parallel grooves closer together than the brush radius.
+            const int size = WaxStampHeightfield.Size;
+            var depths = new ushort[size * size];
+            for (int z = 0; z < size; z++)
+            for (int x = 0; x < size; x++)
+            {
+                Vector2 local = WaxStampHeightfield.TexelCenter(x, z);
+                if (Mathf.Abs(local.y - 3.75f) < 1f && Mathf.Abs(Mathf.Abs(local.x) - 0.4f) < 0.15f)
+                    depths[z * size + x] = (ushort)Mathf.RoundToInt(0.3f / WaxStampHeightfield.DepthUnit);
+            }
+            Texture2D heightfield = WaxStampHeightfield.CreateTexture(depths, "203 nearest groove fixture");
+            try
+            {
+                var picker = new WaxFreehandSurfacePicker();
+                picker.Build(fluid, Origin, stampHeight, WaxFluidDemo.VisualRadius, heightfield, Tilt);
+                renderer.ClearPenCoatings();
+                var point = new Vector2(-0.1f, 3.75f);
+                const float radius = 0.9f;
+                Require(picker.TrySnapToGroove(Origin + point, radius * WaxFreehandPenLayer.SnapRadiusMultiplier,
+                    out Vector2Int snapped), "近接する二本の溝に吸着しません。");
+                Vector2 nearest = LocalTexel(snapped.y * WaxFreehandPenLayer.Resolution + snapped.x);
+                Require(nearest.x < 0f && Mathf.Abs(nearest.x + 0.25f) < WaxFreehandPenLayer.TexelSize,
+                    "二本のうち近い溝の端に吸着しません。");
+                Paint(renderer, picker, point, point, radius);
+                Require(Pixel(renderer, new Vector2(-0.4f, 3.75f)).a > 200
+                    && Pixel(renderer, new Vector2(0.4f, 3.75f)).a == 0, "隣の別の溝にも色が付きました。");
+                RequirePaintOnly(renderer, local => local.x < 0f
+                    && WaxStampHeightfield.Sample(heightfield, local) >= 0.05f, "吸着した溝以外も塗りました。");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(heightfield);
+            }
+        }
+
+        private static void CheckColorsAndRadius(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker)
+        {
+            var point = new Vector2(0f, 3.75f);
+            var other = new Vector2(0f, -3.75f);
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, point, point, 0.8f, WaxPenColor.Blue);
+            Color32 blue = Pixel(renderer, point);
+            Require(blue.Equals(new Color32(36, 117, 235, 255)), "青のペン色が変わりました。");
+            Paint(renderer, picker, other, other, 0.8f, WaxPenColor.Ivory);
+            Color32 ivory = Pixel(renderer, other);
+            Require(ivory.Equals(new Color32(240, 227, 194, 255)) && Pixel(renderer, point).Equals(blue),
+                "色変更で以前の線が変わりました。");
+            Paint(renderer, picker, point, point, 0.8f, WaxPenColor.Gold);
+            Require(Pixel(renderer, point).Equals(new Color32(250, 173, 61, 255)) && Pixel(renderer, other).Equals(ivory),
+                "後から描いた金色が上に重ならないか、別の線が変わりました。");
+
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, point, point, WaxFreehandPenLayer.MinRadius);
+            Color32[] small = Pixels(renderer);
+            int smallCount = PaintedCount(renderer);
+            Require(WaxFreehandPenLayer.MinRadius == 0.15f && smallCount > 0, "最小半径 0.15mm で塗れません。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, point, point, 0.01f);
+            Require(SamePixels(small, Pixels(renderer)), "ペン半径の下限が効きません。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, point, point, WaxFreehandPenLayer.MaxRadius);
+            Color32[] large = Pixels(renderer);
+            Require(WaxFreehandPenLayer.MaxRadius == 5f && PaintedCount(renderer) > smallCount * 10,
+                "最大半径 5.0mm の塗布範囲が最小半径より広がりません。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, point, point, 10f);
+            Require(SamePixels(large, Pixels(renderer)), "ペン半径の上限が効きません。");
+            renderer.ClearSurfaceCoatings();
+            Require(!renderer.FreehandPen.HasStrokes && PaintedCount(renderer) == 0, "全面消去で色が残りました。");
+        }
+
+        private static void CheckProductStrokes(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker,
+            Texture2D heightfield)
+        {
+            // A horizontal drag across the actual snowflake, with a much smaller brush than the head.
+            // Find a row with both a deep pattern and bare land using the original head data.
+            float row = 0f;
+            Vector2 pattern = default;
+            Vector2 land = default;
+            bool found = false;
+            for (float z = -6f; z <= 6f && !found; z += 0.5f)
+            {
+                bool hasPattern = false, hasLand = false;
+                for (float x = -8f; x <= 8f; x += 0.25f)
+                {
+                    var local = new Vector2(x, z);
+                    float depth = WaxStampHeightfield.Sample(heightfield, local);
+                    if (depth >= 0.30f)
+                    {
+                        pattern = local;
+                        hasPattern = true;
+                    }
+                    if (depth == 0f)
+                    {
+                        bool clear = true;
+                        for (int dz = -4; dz <= 4; dz++)
+                        for (int dx = -4; dx <= 4; dx++)
+                            clear &= WaxStampHeightfield.Sample(heightfield, local + new Vector2(dx, dz) * 0.25f) < 0.05f;
+                        if (clear)
+                        {
+                            land = local;
+                            hasLand = true;
+                        }
+                    }
+                }
+                if (hasPattern && hasLand)
+                {
+                    row = z;
+                    found = true;
+                }
+            }
+            Require(found, "検証用の柄と柄のない位置を取得できません。");
+            const float radius = 0.5f;
+            Paint(renderer, picker, land, land, radius);
+            Require(!renderer.FreehandPen.HasStrokes, "柄ヘッドの溝のない部分に色が付きました。");
+            Paint(renderer, picker, new Vector2(-9f, row), new Vector2(9f, row), radius);
+            Require(PaintedCount(renderer) > 20 && Pixel(renderer, pattern).a > 100 && Pixel(renderer, land).a == 0,
+                "柄ヘッドの柄に沿って色が付きません。");
+            RequirePaintOnly(renderer, local => WaxStampHeightfield.Sample(heightfield, local) >= 0.05f
+                && Mathf.Abs(local.y - row) <= radius * (1f + WaxFreehandPenLayer.SnapRadiusMultiplier),
+                "柄ヘッドの塗りが高さテクスチャの経路またはドラッグ範囲から外れました。");
+        }
+
+        private static void Paint(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker,
+            Vector2 start, Vector2 end, float radius, WaxPenColor color = WaxPenColor.Blue)
+            => renderer.PaintFreehandPen(Origin, Origin + start, Origin + end, radius, color, picker);
+
+        private static Color32[] Pixels(WaxDensityFieldRenderer renderer)
+            => renderer.FreehandPen.Texture.GetRawTextureData<Color32>().ToArray();
+
+        private static int PaintedCount(WaxDensityFieldRenderer renderer)
+            => renderer.FreehandPen.Texture == null ? 0 : Array.FindAll(Pixels(renderer), pixel => pixel.a > 0).Length;
+
+        private static Color32 Pixel(WaxDensityFieldRenderer renderer, Vector2 local)
+        {
+            Vector2 texel = (local + Vector2.one * WaxFreehandPenLayer.HalfExtent) / WaxFreehandPenLayer.TexelSize;
+            return renderer.FreehandPen.Texture.GetRawTextureData<Color32>()[
+                Mathf.FloorToInt(texel.y) * WaxFreehandPenLayer.Resolution + Mathf.FloorToInt(texel.x)];
+        }
+
+        private static Vector2 LocalTexel(int index)
+        {
+            const int resolution = WaxFreehandPenLayer.Resolution;
+            return new Vector2(index % resolution + 0.5f, index / resolution + 0.5f) * WaxFreehandPenLayer.TexelSize
+                - Vector2.one * WaxFreehandPenLayer.HalfExtent;
+        }
+
+        private static bool SamePixels(Color32[] a, Color32[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (!a[i].Equals(b[i])) return false;
+            return true;
+        }
+
+        private static void RequirePaintOnly(WaxDensityFieldRenderer renderer, Func<Vector2, bool> allowed, string message)
+        {
+            Color32[] pixels = Pixels(renderer);
+            for (int i = 0; i < pixels.Length; i++)
+                if (pixels[i].a > 0) Require(allowed(LocalTexel(i)), message);
+        }
+
+        private static void CheckRenderedStroke((Vector4[] Color, Vector2[] Depth) before,
+            (Vector4[] Color, Vector2[] Depth) after, Func<Vector2, bool> allowed)
+        {
+            const float pixelSize = 2f * HalfSize / Size;
+            int painted = 0;
+            for (int z = 0; z < Size; z++)
+            for (int x = 0; x < Size; x++)
+            {
+                int index = z * Size + x;
+                float depth = before.Depth[index].x;
+                Require(Mathf.Abs(depth - after.Depth[index].x) < 0.001f, "ペンで蝋の表面深度が変わりました。");
+                if (!ColorChanged(before.Color[index], after.Color[index])) continue;
+                var local = new Vector2((x + 0.5f) * pixelSize - HalfSize, (z + 0.5f) * pixelSize - HalfSize);
+                Require(depth > 0f && allowed(local), "塗りレイヤーの合成が柄や筆跡の範囲外へはみ出しました。");
+                if (after.Color[index].z > after.Color[index].x + 0.15f) painted++;
+            }
+            Require(painted > 50, $"青いペンの描画が不足しています。青のピクセル数 {painted}");
         }
 
         private static Camera ConfigureCheckCamera(GameObject cameraObject, RenderTexture target)
@@ -366,26 +371,7 @@ namespace Sealingwax.Prototype
             return camera;
         }
 
-        private static void CheckLayerOrder()
-        {
-            using var layer = new WaxFreehandPenLayer();
-            layer.SetOrigin(Vector2.zero);
-            layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
-            var trace = new NativeArray<Color32>(
-                WaxFreehandPenLayer.Resolution * WaxFreehandPenLayer.Resolution, Allocator.Temp);
-            int center = (WaxFreehandPenLayer.Resolution / 2) * WaxFreehandPenLayer.Resolution
-                + WaxFreehandPenLayer.Resolution / 2;
-            trace[center] = new Color32(250, 173, 61, 255);
-            Require(layer.CompositeTrace(trace), "自動なぞりを自由描きレイヤーへ合成できません。");
-            Color32 afterTrace = layer.Texture.GetRawTextureData<Color32>()[center];
-            Require(afterTrace.r > 240 && afterTrace.b < 80, "後から描いた自動なぞりが上になりません。");
-            layer.PaintSegment(Vector2.zero, Vector2.zero, 1f, WaxPenColor.Blue);
-            Color32 afterFreehand = layer.Texture.GetRawTextureData<Color32>()[center];
-            Require(afterFreehand.b > 220 && afterFreehand.r < 80, "後から描いた自由描きが上になりません。");
-            trace.Dispose();
-        }
-
-        private static void LoadImprint(WaxFluidSimulation fluid, bool forTargets = false)
+        private static void LoadImprint(WaxFluidSimulation fluid)
         {
             // A tilted stripe interrupted by a 3 mm trench, shallow chips and holes.
             // The high surface at the sides and beyond the stamp tests the pattern mask.
@@ -398,11 +384,9 @@ namespace Sealingwax.Prototype
                 float localX = x * spacing;
                 float worldZ = z * spacing;
                 float absZ = Mathf.Abs(worldZ);
-                // Indent the sides and keep the pattern clear of the perimeter in the target check.
-                if (forTargets && absZ <= 2.25f && Mathf.Abs(localX) > 5.25f) continue;
                 var chipOffset = new Vector2(localX, absZ - ThroughChipZ);
-                if (!forTargets && chipOffset.sqrMagnitude < 1.8f * 1.8f) continue;
-                bool crest = Mathf.Abs(localX) < 1.5f && absZ >= 1.5f && (!forTargets || absZ <= 11.25f);
+                if (chipOffset.sqrMagnitude < 1.8f * 1.8f) continue;
+                bool crest = Mathf.Abs(localX) < 1.5f && absZ >= 1.5f;
                 int layers = crest || Mathf.Abs(localX) >= 4.5f ? RaisedLayers : RaisedLayers - 3;
                 chipOffset.y = absZ - ShallowChipZ;
                 if (crest && chipOffset.sqrMagnitude < 1.4f * 1.4f) layers -= 2;
@@ -412,8 +396,9 @@ namespace Sealingwax.Prototype
             var colors = new Vector3Int[positions.Count];
             Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
-            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
-                "溝と欠けのある検証用の蝋を生成できません。");
+            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), "溝と欠けのある検証用の蝋を生成できません。");
+            fluid.Reset();
             fluid.ReadThermalSummary();
             Require(fluid.CanReleaseHead, "検証用の蝋が固まっていません。");
         }
@@ -440,8 +425,9 @@ namespace Sealingwax.Prototype
             var colors = new Vector3Int[positions.Count];
             Array.Fill(colors, WaxParticleColor.RedUnits);
             fluid.ResetMelting();
-            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature),
-                "柄ヘッド検証用の蝋を生成できません。");
+            Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors, WaxThermalModel.AmbientTemperature)
+                && fluid.CapturePouredWax(), "柄ヘッド検証用の蝋を生成できません。");
+            fluid.Reset();
             fluid.ReadThermalSummary();
             Require(fluid.CanReleaseHead, "柄ヘッド検証用の蝋が固まっていません。");
             float reliefTop = Bottom + (reliefLayers - 1) * spacing;
@@ -463,215 +449,80 @@ namespace Sealingwax.Prototype
             Vector3 delta = after - before;
             return delta.sqrMagnitude > tolerance * tolerance;
         }
+    }
 
-        private static void CheckTargets((Vector4[] Color, Vector2[] Depth) bare,
-            (Vector4[] Color, Vector2[] Depth) patternOnly, (Vector4[] Color, Vector2[] Depth) rimOnly,
-            (Vector4[] Color, Vector2[] Depth) both, (Vector4[] Color, Vector2[] Depth) none)
+    public sealed partial class WaxFluidDemo
+    {
+        internal static void CheckPenCoatingGate(WaxFluidSimulation simulation, WaxDensityFieldRenderer renderer,
+            float imprintHeight, float imprintOffset, float tilt)
         {
-            const float pixelSize = 2f * HalfSize / Size;
-            const float stampRadius = WaxFluidSimulation.StampRadius;
-            // Allow for one nominal voxel and the pixel sampling of the rendered silhouette.
-            const float maxRimDistance = 3f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
-            int paintedIndent = 0;
-            int paintedSide = 0;
-            for (int z = 0; z < Size; z++)
-            for (int x = 0; x < Size; x++)
+            var host = new GameObject("203 ペンゲート検証") { hideFlags = HideFlags.HideAndDontSave };
+            host.SetActive(false);
+            var demo = host.AddComponent<WaxFluidDemo>();
+            try
             {
-                int index = z * Size + x;
-                var localXZ = new Vector2((x + 0.5f) * pixelSize - HalfSize, (z + 0.5f) * pixelSize - HalfSize);
-                float depth = bare.Depth[index].x;
-                Vector4 bareColor = bare.Color[index];
-                bool paintedPattern = ColorChanged(bareColor, patternOnly.Color[index]);
-                bool paintedEdge = ColorChanged(bareColor, rimOnly.Color[index]);
-                Require(!paintedEdge || (depth > 0f && !paintedPattern
-                    && DistanceToWaxEdge(bare.Depth, x, z, pixelSize, maxRimDistance) <= maxRimDistance),
-                    "「ふち」でふちの外、または柄の凸部にペンの色が付きました。");
-                Require(!paintedPattern || localXZ.magnitude < stampRadius, "「柄」でふちにペンの色が付きました。");
+                demo.fluid = simulation;
+                demo.densityRenderer = renderer;
+                demo.cutImprintOffset = imprintOffset;
+                demo.cutImprintHeight = imprintHeight;
+                demo.cutImprintTilt = tilt * Mathf.Rad2Deg;
+                demo.fullPressAt = 0f;
+                demo.stampHeight = RaisedStampHeight;
+                var origin = new Vector2(imprintOffset, 0f);
+                var point = origin + new Vector2(0f, 3.75f);
+                demo.freehandSurfacePicker.Build(simulation, origin, imprintHeight, VisualRadius, null, tilt);
+                Require(demo.ConfirmSurfaceCoatingReady(), "固化・離型後のゲートが開きません。");
+                demo.PaintPenStroke(point, point);
+                Require(renderer.FreehandPen.HasStrokes, "通常のペン入口で色が付きません。");
 
-                Vector4 expectedBoth = paintedEdge ? rimOnly.Color[index] : patternOnly.Color[index];
-                Require(!ColorChanged(expectedBoth, both.Color[index]), "「両方」の描画がふちと柄を合わせた色と一致しません。");
-                Require(!ColorChanged(bareColor, none.Color[index]), "「なし」でペンの色が付きました。");
-                Require(Mathf.Abs(depth - rimOnly.Depth[index].x) < 0.001f && Mathf.Abs(depth - both.Depth[index].x) < 0.001f
-                    && Mathf.Abs(depth - none.Depth[index].x) < 0.001f, "塗布対象を変えると蝋の表面深度が変わりました。");
+                renderer.ClearPenCoatings();
+                demo.meltingMode = true;
+                RequireBlocked("溶解中");
+                demo.meltingMode = false;
+                demo.pressed = true;
+                RequireBlocked("押印中");
+                demo.pressed = false;
+                demo.releasing = true;
+                RequireBlocked("離型中");
+                demo.releasing = false;
+                demo.fullPressAt = -1f;
+                RequireBlocked("押し切り前");
+                demo.fullPressAt = 0f;
+                demo.stampHeight = RaisedStampHeight - 1f;
+                RequireBlocked("ヘッド下降中");
+                demo.stampHeight = RaisedStampHeight;
+                simulation.SetReheating(1);
+                RequireBlocked("再加熱中");
+                simulation.SetReheating(0);
+                simulation.SetAllParticleTemperaturesForDebug(WaxThermalModel.InitialWaxTemperature);
+                simulation.ReadThermalSummary();
+                RequireBlocked("未固化");
+                simulation.SetAllParticleTemperaturesForDebug(WaxThermalModel.AmbientTemperature);
+                simulation.ReadThermalSummary();
+                demo.cutResult = simulation.CutPattern(WaxCutPattern.Circle, imprintOffset, simulation.GrooveWidth,
+                    Array.Empty<Vector3>());
+                Require(demo.cutResult != null, "切り出しゲートの検証データがありません。");
+                demo.cutView = CutView.Part;
+                RequireBlocked("切り出し表示中");
+                demo.cutView = CutView.Original;
+                demo.PaintPenStroke(point, point);
+                Require(renderer.FreehandPen.HasStrokes, "ゲート復帰後にペンで塗れません。");
+                renderer.ClearSurfaceCoatings();
 
-                if (!paintedEdge || rimOnly.Color[index].z <= rimOnly.Color[index].x + 0.15f) continue;
-                float absZ = Mathf.Abs(localXZ.y);
-                if (absZ < 1.5f) paintedIndent++;
-                if (absZ > 4f && absZ < 7f) paintedSide++;
-            }
-            Require(paintedIndent > 100 && paintedSide > 100,
-                $"ふちの描画を確認できません。くぼんだ青いふち {paintedIndent}／側面の青いふち {paintedSide}");
-        }
-
-        private static void CheckProductTargets(WaxStampHead head, WaxPenCoating pen,
-            (Vector4[] Color, Vector2[] Depth) bare, (Vector4[] Color, Vector2[] Depth) patternOnly,
-            (Vector4[] Color, Vector2[] Depth) rimOnly, (Vector4[] Color, Vector2[] Depth) both,
-            (Vector4[] Color, Vector2[] Depth) none)
-        {
-            const float pixelSize = 2f * HalfSize / Size;
-            const float stampRadius = WaxFluidSimulation.StampRadius;
-            const float depthTolerance = 0.02f;
-            const float patternDepthThreshold = 0.05f;
-            const float maxRimDistance = 3f + WaxFluidSimulation.Spacing * 0.5f + pixelSize;
-            float dilation = Mathf.Max(pixelSize, WaxStampHeightfield.Pitch);
-            int paintedPatternCount = 0;
-            int paintedRimCount = 0;
-            for (int z = 0; z < Size; z++)
-            for (int x = 0; x < Size; x++)
-            {
-                int index = z * Size + x;
-                var localXZ = new Vector2((x + 0.5f) * pixelSize - HalfSize, (z + 0.5f) * pixelSize - HalfSize);
-                float depth = bare.Depth[index].x;
-                bool hasWax = depth > 0f;
-                float height = CameraY - depth;
-                Vector4 bareColor = bare.Color[index];
-                bool paintedPattern = ColorChanged(bareColor, patternOnly.Color[index]);
-                bool paintedEdge = ColorChanged(bareColor, rimOnly.Color[index]);
-
-                if (paintedPattern)
+                void RequireBlocked(string phase)
                 {
-                    Require(hasWax && localXZ.magnitude < stampRadius
-                        && MaxSampledDepth(head.Heightfield, localXZ, dilation) >= patternDepthThreshold - 0.01f
-                        && height >= pen.MinimumHeight - depthTolerance,
-                        "柄ヘッドの「柄」で範囲外、または盛り上がっていない箇所にペンの色が付きました。");
-                    if (patternOnly.Color[index].z > patternOnly.Color[index].x + 0.15f)
-                        paintedPatternCount++;
-                }
-                Require(!paintedEdge || (hasWax && !paintedPattern
-                    && DistanceToWaxEdge(bare.Depth, x, z, pixelSize, maxRimDistance) <= maxRimDistance),
-                    "柄ヘッドの「ふち」でふちの外、または柄の凸部にペンの色が付きました。");
-                if (paintedEdge && rimOnly.Color[index].z > rimOnly.Color[index].x + 0.15f)
-                    paintedRimCount++;
-
-                Vector4 expectedBoth = paintedEdge ? rimOnly.Color[index] : patternOnly.Color[index];
-                Require(!ColorChanged(expectedBoth, both.Color[index]), "柄ヘッドの「両方」の描画がふちと柄を合わせた色と一致しません。");
-                Require(!ColorChanged(bareColor, none.Color[index]), "柄ヘッドの「なし」でペンの色が付きました。");
-                Require(Mathf.Abs(depth - patternOnly.Depth[index].x) < 0.001f
-                    && Mathf.Abs(depth - rimOnly.Depth[index].x) < 0.001f
-                    && Mathf.Abs(depth - both.Depth[index].x) < 0.001f
-                    && Mathf.Abs(depth - none.Depth[index].x) < 0.001f,
-                    "柄ヘッドで塗布対象を変えると蝋の表面深度が変わりました。");
-            }
-            Require(paintedPatternCount > 100 && paintedRimCount > 100,
-                $"柄ヘッドの描画を確認できません。青い柄 {paintedPatternCount}／青いふち {paintedRimCount}");
-
-            // Verify the inner rim paint transition is gradual along open radial lines (+Z / -Z).
-            int centerColumn = Size / 2;
-            for (int sign = -1; sign <= 1; sign += 2)
-            {
-                float plateau = 0f;
-                int plateauSamples = 0;
-                for (int step = 0; step < Size / 2; step++)
-                {
-                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
-                    int index = z * Size + centerColumn;
-                    if (bare.Depth[index].x <= 0f) continue;
-                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
-                    if (radius < 10.5f || radius > 11.0f) continue;
-                    plateau += ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude;
-                    plateauSamples++;
-                }
-                Require(plateauSamples > 0 && plateau > 0.01f,
-                    "柄ヘッドの「ふち」の内側遷移を計測する平坦部を取得できません。");
-                plateau /= plateauSamples;
-
-                float innermostPainted = float.PositiveInfinity;
-                float outermostUnpainted = 0f;
-                for (int step = 0; step < Size / 2; step++)
-                {
-                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
-                    int index = z * Size + centerColumn;
-                    if (bare.Depth[index].x <= 0f) continue;
-                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
-                    if (radius < 7.0f || radius > 11.0f) continue;
-                    float fraction = ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude / plateau;
-                    if (fraction >= 0.95f && radius < innermostPainted) innermostPainted = radius;
-                }
-                for (int step = 0; step < Size / 2; step++)
-                {
-                    int z = sign > 0 ? Size / 2 + step : Size / 2 - 1 - step;
-                    int index = z * Size + centerColumn;
-                    if (bare.Depth[index].x <= 0f) continue;
-                    float radius = Mathf.Abs((z + 0.5f) * pixelSize - HalfSize);
-                    if (radius < 7.0f || radius >= innermostPainted) continue;
-                    float fraction = ((Vector3)(rimOnly.Color[index] - bare.Color[index])).magnitude / plateau;
-                    if (fraction <= 0.05f && radius > outermostUnpainted) outermostUnpainted = radius;
-                }
-                float transitionSpan = innermostPainted - outermostUnpainted;
-                Require(innermostPainted < float.PositiveInfinity && outermostUnpainted > 0f && transitionSpan >= 0.50f,
-                    $"柄ヘッドの「ふち」の内側遷移が急峻すぎます。幅 {transitionSpan:F2} mm");
-            }
-        }
-
-        private static float MaxSampledDepth(Texture2D heightfield, Vector2 localXZ, float step)
-        {
-            float maximum = 0f;
-            for (int dz = -1; dz <= 1; dz++)
-            for (int dx = -1; dx <= 1; dx++)
-                maximum = Mathf.Max(maximum, WaxStampHeightfield.Sample(heightfield, localXZ + new Vector2(dx * step, dz * step)));
-            return maximum;
-        }
-
-        private static float DistanceToWaxEdge(Vector2[] depth, int x, int z, float pixelSize, float maxDistance)
-        {
-            int reach = Mathf.CeilToInt(maxDistance / pixelSize + 0.5f);
-            int nearestSquared = (reach + 1) * (reach + 1);
-            for (int row = Mathf.Max(0, z - reach); row <= Mathf.Min(Size - 1, z + reach); row++)
-            {
-                int dz = row - z;
-                int rowStart = row * Size;
-                for (int column = Mathf.Max(0, x - reach); column <= Mathf.Min(Size - 1, x + reach); column++)
-                {
-                    int dx = column - x;
-                    int distanceSquared = dx * dx + dz * dz;
-                    if (distanceSquared < nearestSquared && depth[rowStart + column].x <= 0f)
-                        nearestSquared = distanceSquared;
+                    Require(!demo.CanApplySurfaceCoating, $"{phase}にコーティングのゲートが開きました。");
+                    demo.PaintPenStroke(point, point);
+                    Require(!renderer.FreehandPen.HasStrokes, $"{phase}にペンの色が付きました。");
                 }
             }
-            return (Mathf.Sqrt(nearestSquared) - 0.5f) * pixelSize;
-        }
-
-        private static void CheckTrace(WaxPenCoating pen, (Vector4[] Color, Vector2[] Depth) before,
-            (Vector4[] Color, Vector2[] Depth) after)
-        {
-            const float pixelSize = 2f * HalfSize / Size;
-            const float depthTolerance = 0.02f;
-            float slope = Mathf.Tan(Tilt);
-            int paintedCrest = 0, groove = 0, throughChip = 0, shallowChip = 0, outsidePattern = 0, outsideStamp = 0;
-            for (int z = 0; z < Size; z++)
-            for (int x = 0; x < Size; x++)
+            finally
             {
-                int index = z * Size + x;
-                float localX = (x + 0.5f) * pixelSize - HalfSize;
-                float localZ = (z + 0.5f) * pixelSize - HalfSize;
-                float absX = Mathf.Abs(localX);
-                float absZ = Mathf.Abs(localZ);
-                float depth = before.Depth[index].x;
-                bool hasWax = depth > 0f;
-                float height = CameraY - depth - slope * localX;
-                bool changed = ColorChanged(before.Color[index], after.Color[index]);
-                bool inside = absX < pen.Width * 0.5f && localX * localX + localZ * localZ
-                    < WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius;
-                Require(Mathf.Abs(depth - after.Depth[index].x) < 0.001f, "ペンでなぞると蝋の表面深度が変わりました。");
-                Require(!changed || (hasWax && inside && height >= pen.MinimumHeight - depthTolerance),
-                    "柄の範囲外、または盛り上がっていない箇所にペンの色が付きました。");
-
-                if (absX > 5.2f && absX < 6f && absZ < 4f && hasWax && height >= pen.MinimumHeight)
-                {
-                    Require(!changed, "柄の外にある高い蝋にペンの色が付きました。");
-                    outsidePattern++;
-                }
-                if (absX >= 0.35f) continue;
-                if (absZ > 3f && absZ < 4.25f && hasWax && changed && after.Color[index].z > after.Color[index].x + 0.15f)
-                    paintedCrest++;
-                if (absZ < 0.4f && hasWax && height < Top - 1f && !changed) groove++;
-                if (Mathf.Abs(absZ - ThroughChipZ) < 0.4f && !hasWax && !changed) throughChip++;
-                if (Mathf.Abs(absZ - ShallowChipZ) < 0.4f && hasWax && height < Top - 0.8f && !changed) shallowChip++;
-                if (absZ > 12.75f && absZ < 13.5f && hasWax && height >= pen.MinimumHeight && !changed) outsideStamp++;
+                // The enclosing check owns the shared renderer and simulation.
+                demo.densityRenderer = null;
+                demo.fluid = null;
+                UnityEngine.Object.DestroyImmediate(host);
             }
-            Require(paintedCrest > 50 && groove > 20 && throughChip > 20 && shallowChip > 20
-                && outsidePattern > 100 && outsideStamp > 20,
-                $"描画を確認できません。青い凸部 {paintedCrest}／溝 {groove}／穴 {throughChip}／浅い欠け {shallowChip}／柄の外 {outsidePattern}／ヘッドの外 {outsideStamp}");
         }
     }
 }

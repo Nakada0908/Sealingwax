@@ -19,7 +19,6 @@ namespace Sealingwax.Prototype
             private const float MinRangeSigma = 0.125f; // In normalized density units, at full edge strength.
             private const float SpoonMeniscusWidth = 0.65f; // mm
             private const string SpoonContactKeyword = "WAX_SPOON_CONTACT";
-            private const float PenRimWidth = 3f; // mm (provisional, widened 1.5x in item 67)
             private readonly Vector4 spoonShape;
             private readonly Vector4 spoonContact;
             private readonly float inverseRestDensity;
@@ -65,12 +64,6 @@ namespace Sealingwax.Prototype
                 internal static readonly int WaxCellGrid = Shader.PropertyToID("_WaxCellGrid");
                 internal static readonly int WaxCellOrigin = Shader.PropertyToID("_WaxCellOrigin");
                 internal static readonly int ParticleCount = Shader.PropertyToID("_ParticleCount");
-                internal static readonly int PenHeightfield = Shader.PropertyToID("_PenHeightfield");
-                internal static readonly int PenPatternMode = Shader.PropertyToID("_PenPatternMode");
-                internal static readonly int PenRimWidth = Shader.PropertyToID("_PenRimWidth");
-                internal static readonly int PenTint = Shader.PropertyToID("_PenTint");
-                internal static readonly int PenTrace = Shader.PropertyToID("_PenTrace");
-                internal static readonly int PenBakeBounds = Shader.PropertyToID("_PenBakeBounds");
                 internal static readonly int FreehandPenTex = Shader.PropertyToID("_FreehandPenTex");
                 internal static readonly int FreehandPenBounds = Shader.PropertyToID("_FreehandPenBounds");
                 internal static readonly int PowderBrush = Shader.PropertyToID("_PowderBrush");
@@ -175,11 +168,6 @@ namespace Sealingwax.Prototype
             private float rimWidth;
             private float rimStrength;
             private float densityThreshold;
-            private bool traceRim;
-            internal bool PenBakePending;
-            internal bool PenBakeRecorded;
-            internal RTHandle PenBakeTarget;
-            internal bool DisplayEnabled;
             private WaxFluidSimulation matteFluid;
             private Vector4 matteRim; // Width (zero disables), solidification temperature, spoon active, particle radius.
             private bool? hasCoatings;
@@ -298,7 +286,6 @@ namespace Sealingwax.Prototype
                     fluid.MayHaveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
                 properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
                 properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
-                properties.SetFloat(Id.PenRimWidth, PenRimWidth);
                 properties.SetFloat("_SpoonCurvature", spoonShape.x);
                 properties.SetVector("_SpoonSpout", new Vector4(
                     WaxFluidSimulation.SpoonSpoutDepth,
@@ -347,25 +334,15 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.DebugLightDir, lightDir);
             }
 
-            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxPenCoating? pen,
-                WaxFreehandPenLayer freehandPen = null)
+            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxFreehandPenLayer freehandPen)
             {
-                bool hasFreehand = freehandPen != null && freehandPen.HasStrokes && freehandPen.Texture != null;
-                bool applied = powder.HasValue || pen.HasValue || hasFreehand;
+                bool hasPen = freehandPen != null && freehandPen.HasStrokes && freehandPen.Texture != null;
+                bool applied = powder.HasValue || hasPen;
                 if (!applied && hasCoatings == false) return;
                 hasCoatings = applied;
                 (powder?.ShaderVectors ?? default).ApplyTo(properties, Id.PowderBrush, Id.PowderTint);
-                (pen?.ShaderVectors ?? default).ApplyTo(properties, Id.PenTrace, Id.PenTint);
-                bool useHeightfield = pen.HasValue && pen.Value.Pattern == WaxPenPattern.StampHeightfield
-                    && pen.Value.Heightfield != null;
-                properties.SetTexture(Id.PenHeightfield, useHeightfield ? pen.Value.Heightfield : Texture2D.blackTexture);
-                properties.SetFloat(Id.PenPatternMode, useHeightfield ? 1f : 0f);
-                properties.SetTexture(Id.FreehandPenTex, hasFreehand ? freehandPen.Texture : Texture2D.blackTexture);
-                properties.SetVector(Id.FreehandPenBounds, hasFreehand ? freehandPen.ShaderBounds : Vector4.zero);
-                if (freehandPen != null)
-                    properties.SetVector(Id.PenBakeBounds, new Vector4(freehandPen.Origin.x, freehandPen.Origin.y,
-                        WaxFreehandPenLayer.Extent, 0f));
-                traceRim = pen?.Target is WaxPenTarget.Rim or WaxPenTarget.Both;
+                properties.SetTexture(Id.FreehandPenTex, hasPen ? freehandPen.Texture : Texture2D.blackTexture);
+                properties.SetVector(Id.FreehandPenBounds, hasPen ? freehandPen.ShaderBounds : Vector4.zero);
             }
 
             internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(properties);
@@ -565,7 +542,6 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Volume;
                 internal float FootprintThreshold;
                 internal float RimWidth;
-                internal float PenRimWidth;
                 internal float PressedSurfacePolish;
                 internal float PressedRimPolish;
                 internal bool PressedSurfaceActive;
@@ -851,7 +827,7 @@ namespace Sealingwax.Prototype
                 bool smoothRimHeight = RimHeightSmoothing > 0f;
                 outlineDiagnosticReady = CaptureRimDiagnostics && smoothOutline;
                 heightDiagnosticReady = CaptureRimDiagnostics && smoothRimHeight;
-                bool shadeEdge = traceRim || matteRim.x > 0f;
+                bool shadeEdge = matteRim.x > 0f;
                 BufferHandle edgeDistances = roundRim || shadeEdge || polishSurface || polishRim
                     ? AddEdgeDistancePass(graph, grid, volume, roundRim) : default;
                 TextureHandle scratch = default;
@@ -966,7 +942,7 @@ namespace Sealingwax.Prototype
                             (Texture)capture.Source, (Texture)capture.Destination));
                 }
                 TextureHandle capture = default;
-                if (CaptureDepth && DisplayEnabled)
+                if (CaptureDepth)
                 {
                     // The validation camera uses a non-MSAA target at full resolution.
                     var color = graph.GetTextureDesc(resources.activeColorTexture);
@@ -981,49 +957,12 @@ namespace Sealingwax.Prototype
                         new ImportResourceParams { clearOnFirstUse = true, clearColor = Color.clear });
                 }
 #endif
-                if (PenBakePending)
-                {
-                    var bakeDesc = new TextureDesc(WaxFreehandPenLayer.Resolution, WaxFreehandPenLayer.Resolution)
-                    {
-                        colorFormat = GraphicsFormat.R8G8B8A8_UNorm,
-                        filterMode = FilterMode.Point,
-                        msaaSamples = MSAASamples.None
-                    };
-                    RenderingUtils.ReAllocateHandleIfNeeded(ref PenBakeTarget, bakeDesc, "Wax pen trace bake");
-                    TextureHandle bake = graph.ImportTexture(PenBakeTarget,
-                        new ImportResourceParams { clearOnFirstUse = true, clearColor = Color.clear });
-                    using var builder = graph.AddRasterRenderPass<DrawData>("Wax density: bake pen trace", out var data);
-                    data.Material = material;
-                    data.Properties = properties;
-                    data.Grid = grid;
-                    data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
-                    data.SheetMarbleColors = marbleColors;
-                    data.Volume = volume;
-                    data.ColorVolume = colorVolume;
-                    data.GlitterVolume = hasGlitter ? glitterVolume : volume;
-                    data.ShaderPass = 2;
-                    data.FormedStamp = FormedStamp;
-                    data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
-                    data.Bubbles = bubbles;
-                    data.BubbleCapacity = bubbleCapacity;
-                    builder.UseBuffer(grid, AccessFlags.Read);
-                    builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
-                    if (hasExtendedMarble) builder.UseBuffer(marbleColors, AccessFlags.Read);
-                    builder.UseTexture(volume, AccessFlags.Read);
-                    builder.UseTexture(colorVolume, AccessFlags.Read);
-                    if (hasGlitter) builder.UseTexture(glitterVolume, AccessFlags.Read);
-                    builder.SetRenderAttachment(bake, 0, AccessFlags.Write);
-                    builder.SetRenderFunc(static (DrawData draw, RasterGraphContext context) => DrawRaymarch(draw, context));
-                    PenBakeRecorded = true;
-                }
-
-                if (!DisplayEnabled) return;
                 using (var builder = graph.AddRasterRenderPass<DrawData>("Wax density: raymarch and shade", out var data))
                 {
                     data.Material = material;
                     data.Properties = properties;
                     data.Grid = grid;
-                    // The fallback is only safe when neither ink nor matte shading reads the buffer.
+                    // The fallback is only safe when matte shading does not read the buffer.
                     data.EdgeDistances = shadeEdge ? edgeDistances : dispatch;
                     data.SheetMarbleColors = marbleColors;
                     data.Volume = volume;
@@ -1131,7 +1070,6 @@ namespace Sealingwax.Prototype
                     data.FootprintThreshold = footprintThreshold;
                     data.EdgeDistances = edgeDistances;
                     data.RimWidth = rimWidth;
-                    data.PenRimWidth = traceRim ? PenRimWidth : 0f;
                     data.PressedSurfacePolish = PressedSurfacePolish;
                     data.PressedRimPolish = PressedRimPolish;
                     data.PressedSurfaceActive = roundRim && PressedSurfaceActive;
@@ -1142,7 +1080,6 @@ namespace Sealingwax.Prototype
                     {
                         var cmd = context.cmd;
                         cmd.SetComputeFloatParam(rim.Compute, Id.RimWidth, rim.RimWidth);
-                        cmd.SetComputeFloatParam(rim.Compute, Id.PenRimWidth, rim.PenRimWidth);
                         cmd.SetComputeVectorParam(rim.Compute, Id.MatteRim, rim.MatteRim);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedSurfacePolish, rim.PressedSurfacePolish);
                         cmd.SetComputeFloatParam(rim.Compute, Id.PressedRimPolish, rim.PressedRimPolish);

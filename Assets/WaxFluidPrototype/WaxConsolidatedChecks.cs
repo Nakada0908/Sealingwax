@@ -156,7 +156,7 @@ namespace Sealingwax.Prototype
             new CheckStep("191b-6", "炉上のこぼれ廃棄（191b）", WaxSpoonStationChecks.RunOutsideTraySpillCore),
             new CheckStep("191b-7", "放出中の攪拌密度フェード（191b）", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
             new CheckStep("192", "シートの全色保持（192）", WaxSpoonFilmChecks.RunAllColorsCore),
-            new CheckStep("193-2", "ペン焼き込みの完了・期限と再試行（188・191c・193-2）", WaxPenChecks.RunBakeLifecycleCore),
+            new CheckStep("203", "ペンの溝吸着・描画合成（203）", WaxPenChecks.RunCore),
             new CheckStep("197", "近傍探索グリッド範囲（197）", WaxSpoonStationChecks.RunGridRangeCore),
             new CheckStep("199-1", "グルーの攪拌による濁り（199）", WaxGlueCloudinessChecks.CheckStirring),
             new CheckStep("199-2", "グルーの濁りの保持（199）", WaxGlueCloudinessChecks.CheckPersistence),
@@ -177,7 +177,6 @@ namespace Sealingwax.Prototype
             && !WaxRimConditionChecks.IsRunning
             && !WaxRimSweepChecks.IsRunning
             && !WaxFloatingParticlesChecks.IsRunning
-            && !WaxPenChecks.IsBakeRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]

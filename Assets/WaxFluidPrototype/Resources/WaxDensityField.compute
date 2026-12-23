@@ -79,7 +79,6 @@ float _BlurRangeScale;
 float _FootprintThreshold;
 float _RimWidth;
 float _RimStrength;
-float _PenRimWidth;
 float4 _PressedSurface; // X offset, center height, slope, signed exclusion (groove half-width or negative pattern radius).
 bool _PressedSurfaceActive;
 bool _ProtectPatternSurface;
@@ -497,8 +496,6 @@ float EdgeSearchReach()
 {
     float width = RimWidthInVoxels();
     // Leave an extra voxel at the inner edge for the raymarch's bilinear lookup.
-    if (_PenRimWidth > 0.0)
-        width = max(width, _PenRimWidth / _WaxGrid[0].w + 1.0);
     if (_MatteRim.x > 0.0)
         width = max(width, _MatteRim.x / _WaxGrid[0].w + 1.0);
     if (_PressedSurfacePolish > 0.0)
