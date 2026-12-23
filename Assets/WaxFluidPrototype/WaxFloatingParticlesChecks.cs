@@ -257,17 +257,22 @@ namespace Sealingwax.Prototype
                 if (step % ChunkSteps == 0) yield return null;
             }
             fluid.SetSpoonPose(0f, 0f);
-            for (int step = 1; step <= 300; step++)
+            const int settlingSteps = 300;
+            var previousPositions = new Vector4[fluid.Count];
+            for (int step = 1; step <= settlingSteps; step++)
             {
                 spoonTemp = WaxThermalModel.AmbientTemperature
                     + (spoonTemp - WaxThermalModel.AmbientTemperature) * Mathf.Exp(-WaxThermalModel.SpoonCoolingExchange * Step);
                 fluid.SetSpoonTemperature(spoonTemp);
                 fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f);
+                if (step == settlingSteps - ChunkSteps)
+                    fluid.Positions.GetData(previousPositions, 0, 0, previousPositions.Length);
                 if (step % ChunkSteps == 0) yield return null;
             }
 
             int poured = fluid.ReadPouredCount();
-            int totalFloating = CountFloatingStaticParticles(fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY);
+            int totalFloating = CountFloatingStaticParticles(fluid, out int pouredFloating, out int spoonFloating,
+                out float maxFloatingY, previousPositions, onJudgmentLine);
             bool passed = poured > 0 && pouredFloating == 0 && spoonFloating == 0 && totalFloating == 0;
             done(Report(passed,
                 $"冷却注ぎ通し(5ビーズ, 75°×5s→0°×2.5s): 流出={poured}/{fluid.Count}, "
@@ -464,13 +469,20 @@ namespace Sealingwax.Prototype
         }
 
         private static int CountFloatingStaticParticles(
-            WaxFluidSimulation fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY)
+            WaxFluidSimulation fluid, out int pouredFloating, out int spoonFloating, out float maxFloatingY,
+            Vector4[] previousPositions = null, Action<string> onJudgmentLine = null)
         {
             pouredFloating = 0;
             spoonFloating = 0;
             maxFloatingY = 0f;
             int count = fluid.Count;
-            if (count == 0) return 0;
+            if (count == 0)
+            {
+                if (previousPositions != null)
+                    ReportFloatingClassification(fluid, Array.Empty<Vector4>(), Array.Empty<Vector4>(),
+                        previousPositions, new List<int>(), onJudgmentLine);
+                return 0;
+            }
 
             var positions = new Vector4[count];
             var velocities = new Vector4[count];
@@ -518,6 +530,7 @@ namespace Sealingwax.Prototype
 
             PropagateSupport(positions, thermal, contained, supportSq, supported, queue);
 
+            var candidates = previousPositions != null ? new List<int>() : null;
             for (int i = 0; i < count; i++)
             {
                 float speed = new Vector3(velocities[i].x, velocities[i].y, velocities[i].z).magnitude;
@@ -528,15 +541,88 @@ namespace Sealingwax.Prototype
                     {
                         spoonFloating++;
                         maxFloatingY = Mathf.Max(maxFloatingY, positions[i].y);
+                        candidates?.Add(i);
                     }
                 }
                 else if (positions[i].y > floorY + 2f * spacing)
                 {
                     pouredFloating++;
                     maxFloatingY = Mathf.Max(maxFloatingY, positions[i].y);
+                    candidates?.Add(i);
                 }
             }
+            if (candidates != null)
+                ReportFloatingClassification(fluid, positions, thermal, previousPositions, candidates, onJudgmentLine);
             return pouredFloating + spoonFloating;
+        }
+
+        [Flags]
+        private enum DirectContact
+        {
+            None = 0,
+            Solid = 1,
+            Liquid = 2,
+            Surface = 4
+        }
+
+        private static void ReportFloatingClassification(WaxFluidSimulation fluid, Vector4[] positions,
+            Vector4[] thermal, Vector4[] previousPositions, List<int> candidates, Action<string> onJudgmentLine)
+        {
+            float spacing = fluid.ParticleSpacing;
+            float radius = fluid.CollisionRadius;
+            float supportSq = fluid.NeighborSupport * fluid.NeighborSupport;
+            float floorY = WaxFluidSimulation.DomainMin.y + radius;
+            float rimLimit = WaxFluidSimulation.SpoonRadius - radius;
+            Matrix4x4 worldToSpoon = fluid.SpoonToWorld.inverse;
+            float displacementThreshold = StaticSpeedThreshold * ChunkSteps * Step;
+            // 固体/液体 × 直下の接触フラグの組合せ × 実変位が静止閾値内/外。
+            var counts = new int[2, (int)(DirectContact.Solid | DirectContact.Liquid | DirectContact.Surface) + 1, 2];
+            foreach (int i in candidates)
+            {
+                Vector3 position = positions[i];
+                DirectContact contact = DirectContact.None;
+                for (int j = 0; j < positions.Length; j++)
+                {
+                    if (j == i || positions[j].w >= WaxFluidSimulation.OutsideTrayParticle) continue;
+                    Vector3 delta = position - (Vector3)positions[j];
+                    float horizontalSq = delta.x * delta.x + delta.z * delta.z;
+                    if (delta.y <= 0f || horizontalSq > spacing * spacing || delta.sqrMagnitude >= supportSq) continue;
+                    contact |= thermal[j].z > 0.5f ? DirectContact.Solid : DirectContact.Liquid;
+                }
+                if (position.y >= WaxFluidSimulation.DomainMin.y && position.y <= floorY + 0.001f)
+                    contact |= DirectContact.Surface;
+                if (fluid.SpoonActive)
+                {
+                    Vector3 local = worldToSpoon.MultiplyPoint3x4(position);
+                    if (new Vector2(local.x, local.z).magnitude <= rimLimit + 0.01f
+                        && local.y >= WaxMeltingStage.Floor(local.x, local.z)
+                        && local.y <= SpoonFloorLocal(local.x, local.z, radius) + 0.25f * spacing)
+                        contact |= DirectContact.Surface;
+                }
+
+                int phase = thermal[i].z > 0.5f ? 0 : 1;
+                int movement = Vector3.Distance(position, previousPositions[i]) < displacementThreshold ? 0 : 1;
+                counts[phase, (int)contact, movement]++;
+            }
+
+            var phases = new List<string>();
+            for (int phase = 0; phase < counts.GetLength(0); phase++)
+            {
+                int total = 0;
+                var contacts = new List<string>();
+                for (int contact = 0; contact < counts.GetLength(1); contact++)
+                {
+                    int stationary = counts[phase, contact, 0];
+                    int moving = counts[phase, contact, 1];
+                    total += stationary + moving;
+                    contacts.Add($"{(DirectContact)contact}={stationary}/{moving}");
+                }
+                phases.Add($"{(phase == 0 ? "固体" : "液体")}={total}[{string.Join(" | ", contacts)}]");
+            }
+            string line = $"[184 分類] 冷却注ぎ通し: 候補={candidates.Count}, "
+                + $"実変位({ChunkSteps}step/{ChunkSteps * Step:F2}s, <{displacementThreshold:F3}mm)=静止/移動, {string.Join(", ", phases)}";
+            onJudgmentLine?.Invoke(line);
+            Debug.Log(line);
         }
 
         private static Vector4[] Thermal(WaxFluidSimulation fluid)

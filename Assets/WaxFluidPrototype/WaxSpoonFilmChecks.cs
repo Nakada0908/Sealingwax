@@ -290,8 +290,9 @@ namespace Sealingwax.Prototype
                 Require(fluid.TryAppendParticles(positions.ToArray(), positions.Count, colors.ToArray()),
                     "192: 検証用残量の準備に失敗しました。");
                 fluid.SetInventoryCheckPourCounts(1, 1);
-                Require(fluid.CapturePouredWax(out int capturedResidue, out var capturedColors)
-                    && capturedResidue == residueCount && capturedColors.Count == colorCount,
+                bool captured = fluid.CapturePouredWax(out int capturedResidue, out var capturedColors);
+                ReportCapturedColors(colorCount, expected, capturedColors, onJudgmentLine);
+                Require(captured && capturedResidue == residueCount && capturedColors.Count == colorCount,
                     "192: 残量の抽出で流出済み粒子が混入したか、残量が欠落しました。");
                 WaxSpoonFilm film = WaxSpoonFilm.TryCreate(batch, capturedColors, 192, DateTime.UtcNow);
                 CheckRecordedAndPlacedColors(film, expected, residueCount);
@@ -312,6 +313,30 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke($"PASS Fine 最大 {maxResidue} 色: 全色・全比率を配置まで保持");
         }
 
+        private static void ReportCapturedColors(int colorCount, Dictionary<Vector3Int, int> expected,
+            Dictionary<Vector3Int, int> capturedColors, Action<string> onJudgmentLine)
+        {
+            var differences = new List<string>();
+            foreach (var pair in expected)
+            {
+                if (!capturedColors.TryGetValue(pair.Key, out int count))
+                    differences.Add($"RGB={pair.Key} 期待={pair.Value} 捕捉=なし");
+                else if (count != pair.Value)
+                    differences.Add($"RGB={pair.Key} 期待={pair.Value} 捕捉={count}");
+            }
+            foreach (var pair in capturedColors)
+            {
+                if (!expected.ContainsKey(pair.Key))
+                    differences.Add($"RGB={pair.Key} 期待=なし 捕捉={pair.Value}");
+            }
+            string result = differences.Count == 0 ? "一致" : $"不一致 {string.Join(", ", differences)}";
+            string line = $"[192 前段照合] {colorCount}色: 整数RGBヒストグラム {result}";
+            if (onJudgmentLine != null) onJudgmentLine(line);
+            else Debug.Log(line);
+        }
+
+        private static string Float32Bits(float value) => $"0x{BitConverter.ToInt32(BitConverter.GetBytes(value), 0):X8}";
+
         private static void CheckRecordedAndPlacedColors(WaxSpoonFilm film,
             Dictionary<Vector3Int, int> expected, int residueCount)
         {
@@ -320,8 +345,13 @@ namespace Sealingwax.Prototype
             var remaining = new Dictionary<Vector3Int, int>(expected);
             foreach (WaxSpoonFilmColor part in film.Colors)
             {
-                Require(remaining.TryGetValue(part.Units, out int count)
-                    && part.Fraction == count / (float)residueCount, "192: 記録されたRGBまたは比率が残量と一致しません。");
+                if (!remaining.TryGetValue(part.Units, out int count))
+                    Require(false, $"192: 記録されたRGBが残量と一致しません。RGB={part.Units}");
+                // 比較式はそのまま評価し、失敗時に float32 に丸めた両辺のビットを記録する。
+                if (!(part.Fraction == count / (float)residueCount))
+                    Require(false, $"192: 記録された比率が残量と一致しません。RGB={part.Units}, "
+                        + $"count={count}, residueCount={residueCount}, "
+                        + $"actualBits={Float32Bits(part.Fraction)}, expectedBits={Float32Bits(count / (float)residueCount)}");
                 remaining.Remove(part.Units);
             }
             var underlay = new WaxSpoonFilmPlacement(film, 0f, WaxThinSheetPlacement.DefaultThickness,
@@ -336,9 +366,12 @@ namespace Sealingwax.Prototype
                 foreach (Vector4 part in data.MarbleColors)
                 {
                     var units = WaxParticleColor.ToUnits(new Color(part.x, part.y, part.z));
-                    Require(remaining.TryGetValue(units, out int count) && part.w > start
-                        && Mathf.Abs(part.w - start - count / (float)residueCount) < 1e-6f,
-                        "192: 配置への転送でRGBまたは比率が欠落・変化しました。");
+                    if (!remaining.TryGetValue(units, out int count))
+                        Require(false, $"192: 配置への転送でRGBが欠落・変化しました。RGB={units}");
+                    if (!(part.w > start && Mathf.Abs(part.w - start - count / (float)residueCount) < 1e-6f))
+                        Require(false, $"192: 配置への転送で比率が欠落・変化しました。RGB={units}, "
+                            + $"count={count}, residueCount={residueCount}, "
+                            + $"actualBits={Float32Bits(part.w - start)}, expectedBits={Float32Bits(count / (float)residueCount)}");
                     remaining.Remove(units);
                     start = part.w;
                 }
