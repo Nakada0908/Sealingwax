@@ -50,6 +50,8 @@ def vector3(source, name):
 
 
 AMBIENT = number(THERMAL, "AmbientTemperature")
+COOLING_TAIL_TEMPERATURE = number(THERMAL, "CoolingTailTemperature")
+COOLING_TAIL_SPEED = number(THERMAL, "CoolingTailSpeed")
 SOLIDIFICATION_OFFSET = number(THERMAL, "SolidificationOffset")
 AIR = number(THERMAL, "DefaultAirCooling")
 BULK = number(THERMAL, "DefaultBulkCooling")
@@ -167,12 +169,19 @@ def check_spoon_pose():
     return passed
 
 
+def cooling_tail(temperature, target, after, seconds):
+    # Additional loss to ambient, using the unscaled step and only on cooling.
+    tail = np.maximum(AMBIENT, np.minimum(after, temperature - COOLING_TAIL_SPEED * seconds))
+    return np.where((temperature <= COOLING_TAIL_TEMPERATURE) & (target < temperature), tail, after)
+
+
 def spoon_exchange(temperature, spoon_temperature, gap, seconds):
     spoon_temperature = min(spoon_temperature, LIMIT)
     contact = np.where(spoon_temperature > temperature, 1., np.clip(1 - gap / CONTACT, 0, 1))
     rate = LEGACY_AIR + SPOON_EXCHANGE * contact
     target = AMBIENT + (spoon_temperature - AMBIENT) * SPOON_EXCHANGE * contact / rate
-    return np.minimum(LIMIT, target + (temperature - target) * np.exp(-rate * seconds))
+    after = np.minimum(LIMIT, target + (temperature - target) * np.exp(-rate * seconds))
+    return cooling_tail(temperature, target, after, seconds)
 
 
 def check_spoon_heating(melting):
@@ -233,15 +242,17 @@ def cooling_rates(t, melting, exposure, tray, contact, fresh):
             tray * contact * np.where(fresh, BASE_FACTOR + (1 - BASE_FACTOR) * warm, 1.))
 
 
-def thermal_exchange(t, base, external, contact, heat=0., ratio=BASE_RATIO, cooling=BASE_COOLING):
+def thermal_exchange(t, base, external, contact, heat=0., ratio=BASE_RATIO, cooling=BASE_COOLING, scale=1.):
     # Integrate at the previous tray temperature. Only the tray's share of
     # the heat goes into the signed integer accumulator, including reverse flow.
     rate = external + contact
     target = AMBIENT + ((base - AMBIENT) * contact + heat) / rate
-    x = rate * STEP
+    thermal_step = STEP * scale
+    x = rate * thermal_step
     after = np.minimum(LIMIT, target + (t - target) * np.exp(-x))
+    after = cooling_tail(t, target, after, STEP)
     mean = t + (target - t) * x * (0.5 - x * (1/6 - x/24))
-    units = np.rint((mean - base) * contact * STEP * HEAT_SCALE)
+    units = np.rint((mean - base) * contact * thermal_step * HEAT_SCALE)
     total = np.clip(units, -HEAT_LIMIT, HEAT_LIMIT).sum(dtype=np.int64)
     base += total / (HEAT_SCALE * BATCH * ratio)
     base = AMBIENT + (base - AMBIENT) * np.exp(-cooling * STEP)
@@ -530,7 +541,8 @@ def check_post_landing_cooling(wax, temperature, timed):
 
 
 def check_cooling_times(melting, solid):
-    # Compare fixed, contact-free layers at the same initial temperature.
+    # All solidification thresholds are at or above 50°C, so first arrival at
+    # those thresholds still uses the former exponential contact-free curves.
     surface_seconds = np.log((INITIAL - AMBIENT) / (solid - AMBIENT)) / AIR
     core = AMBIENT + (INITIAL - AMBIENT) * np.exp(-BULK * surface_seconds)
     # Preset wax only, away from the tray. Fresh pours use the slower rates below.
@@ -575,6 +587,89 @@ def check_cooling_times(melting, solid):
     return passed
 
 
+def check_cooling_tail():
+    start = COOLING_TAIL_TEMPERATURE
+    speed = COOLING_TAIL_SPEED
+    max_steps = int(np.ceil((start - AMBIENT) / (speed * STEP)))
+    resources = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
+    passed = (start == 50. and speed > 0. and AMBIENT == 25.
+              and 'solver.SetFloat("_CoolingTailTemperature", WaxThermalModel.CoolingTailTemperature)' in resources
+              and 'solver.SetFloat("_CoolingTailSpeed", WaxThermalModel.CoolingTailSpeed)' in resources
+              and "thermal.x <= _CoolingTailTemperature && target < thermal.x" in SHADER
+              and "max(_AmbientTemperature, min(temperature, thermal.x - _CoolingTailSpeed * _Step))" in SHADER)
+    completion = []
+    for scale in (1., PRESS_WINDOW_COOLING_SCALE):
+        # Each coefficient can dominate the minimum cooling rate until the
+        # exponential step becomes smaller than the unscaled linear step.
+        t = np.full(3, start)
+        rates = np.array([AIR, BULK, FRESH_AIR * AIR_FACTOR])
+        decay = np.exp(-rates * (STEP * scale))
+        expected = t.copy()
+        first = np.zeros(3, dtype=int)
+        expected_first = np.zeros(3, dtype=int)
+        base = AMBIENT
+        for step in range(1, max_steps + 2):
+            previous = t.copy()
+            t, base = thermal_exchange(t, base, rates, 0., scale=scale)
+            ordinary = AMBIENT + (previous - AMBIENT) * decay
+            expected_step = np.maximum(AMBIENT, np.minimum(ordinary, previous - speed * STEP))
+            expected_ordinary = AMBIENT + (expected - AMBIENT) * decay
+            expected = np.maximum(AMBIENT, np.minimum(expected_ordinary, expected - speed * STEP))
+            passed &= (np.all(t >= AMBIENT) and np.all(t <= previous)
+                       and np.allclose(t, expected_step, rtol=0, atol=1e-10)
+                       and np.allclose(t, expected, rtol=0, atol=1e-10))
+            first[(first == 0) & (t == AMBIENT)] = step
+            expected_first[(expected_first == 0) & (expected == AMBIENT)] = step
+        passed &= (np.all(first > 0) and np.array_equal(first, expected_first)
+                   and np.all(t == AMBIENT))
+        completion.append(", ".join(f"{actual * STEP:.3f} (expected {reference * STEP:.3f})"
+                                    for actual, reference in zip(first, expected_first)))
+
+    # A faster coefficient still wins, and net heating from a warm tray or spoon is unchanged.
+    maximum = number(THERMAL, "MaximumCoolingRate")
+    fast, _ = thermal_exchange(np.array([start]), AMBIENT, maximum, 0.)
+    old_fast = AMBIENT + (start - AMBIENT) * np.exp(-maximum * STEP)
+    t = np.array([40.])
+    warmed, _ = thermal_exchange(t, 70., AIR, MARBLE)
+    target = (AMBIENT * AIR + 70. * MARBLE) / (AIR + MARBLE)
+    old_warm = target + (t - target) * np.exp(-(AIR + MARBLE) * STEP)
+    spoon_warmed = spoon_exchange(t, LIMIT, 0., STEP)
+    spoon_target = (AMBIENT * LEGACY_AIR + LIMIT * SPOON_EXCHANGE) / (LEGACY_AIR + SPOON_EXCHANGE)
+    old_spoon_warm = spoon_target + (t - spoon_target) * np.exp(-(LEGACY_AIR + SPOON_EXCHANGE) * STEP)
+    passed &= (old_fast < start - speed * STEP and np.allclose(fast, old_fast, rtol=0, atol=1e-10)
+               and np.all(warmed > t) and np.allclose(warmed, old_warm, rtol=0, atol=1e-10)
+               and np.all(spoon_warmed > t) and np.allclose(spoon_warmed, old_spoon_warm, rtol=0, atol=1e-10))
+    print(f"202-1 cooling tail: {'PASS' if passed else 'FAIL'} {start:g}→{AMBIENT:g}°C at ≥{speed:g}°C/s, "
+          f"air/bulk/fresh normal {completion[0]} s, hold {completion[1]} s, faster cooling and heating preserved")
+    return passed
+
+
+def check_above_cooling_tail():
+    start = 55.
+    end = COOLING_TAIL_TEMPERATURE
+    passed = True
+    times = []
+    for scale in (1., PRESS_WINDOW_COOLING_SCALE):
+        for rate in (AIR, BULK, AIR + MARBLE):
+            expected_steps = int(np.ceil(np.log((start - AMBIENT) / (end - AMBIENT)) / (rate * STEP * scale)))
+            t = np.array([start])
+            base = AMBIENT
+            first = None
+            for step in range(1, expected_steps + 2):
+                t, base = thermal_exchange(t, base, rate, 0., scale=scale)
+                expected = AMBIENT + (start - AMBIENT) * np.exp(-rate * step * STEP * scale)
+                passed &= np.allclose(t, expected, rtol=0, atol=1e-10)
+                if t[0] <= end:
+                    first = step
+                    break
+            passed &= first == expected_steps
+            if rate == AIR:
+                times.append(float('nan') if first is None else first * STEP)
+    print(f"202-2 above cooling tail: {'PASS' if passed else 'FAIL'} {start:g}→{end:g}°C, "
+          f"air normal/hold {times[0]:.3f}/{times[1]:.3f}s, both match the former exponential step and crossing time")
+    return passed
+
+
 def check_heat_transfer():
     # Asymmetric neighborhoods, solid/liquid temperatures, a spoon pair in
     # range of the poured group, and an isolated particle. No external baths.
@@ -605,11 +700,18 @@ def check_heat_transfer():
         target = (BULK * AMBIENT + MARBLE * start) / (BULK + MARBLE)
         mean = target + (t - target) * -expm1(-(BULK + MARBLE)*STEP) / ((BULK + MARBLE)*STEP)
         air_loss = BULK * STEP * (mean - AMBIENT).sum()
-        residual = (after - old).sum() + BATCH * BASE_RATIO * (base - start) + air_loss
-        conserved = abs(residual) < len(t) / HEAT_SCALE and (base - start) * (old.mean() - start) > 0
+        expected = target + (t - target) * np.exp(-(BULK + MARBLE) * STEP)
+        # The coldest particle can receive additional ambient cooling on the cold tray.
+        tail_loss = 0.
+        if start == AMBIENT:
+            tail_loss = max(0., expected[0] - (t[0] - COOLING_TAIL_SPEED * STEP))
+            expected[0] -= tail_loss
+        residual = (after - old).sum() + BATCH * BASE_RATIO * (base - start) + air_loss + tail_loss
+        conserved = (abs(residual) < len(t) / HEAT_SCALE and (base - start) * (old.mean() - start) > 0
+                     and np.allclose(after, expected, rtol=0, atol=1e-10))
         passed &= conserved
         print(f"22 wax + tray balance: {'PASS' if conserved else 'FAIL'} {start:g}→{base:.7f}°C "
-              f"residual={residual:.8f} particle·°C")
+              f"residual={residual:.8f} particle·°C, tail loss={tail_loss:.8f}")
     # No contact on the next step: only the tray loses heat to the room.
     _, idle = thermal_exchange(np.array([80.]), 45., AIR, 0.)
     passed &= np.isclose(idle, AMBIENT + (45 - AMBIENT) * np.exp(-BASE_COOLING * STEP), atol=1e-10, rtol=0)
@@ -888,7 +990,8 @@ def check_balance(waxes, hot):
         r = cache[wax]
         print(f"129 marble {name} pour={wax.melting + 10.:g}°C (melt+10, solid={wax.solid:g}°C) {BATCH} particles: "
               f"first={r.first:.3f}s half={r.half:.3f}s full={r.full:.3f}s "
-              f"mean(solid+5/solid)={r.mean_plus5:.3f}/{r.mean_solid:.3f}s tray={BASE_INITIAL:g}→{r.base:.2f}°C")
+              f"mean(solid+5/solid)={r.mean_plus5:.3f}/{r.mean_solid:.3f}s tray={BASE_INITIAL:g}→{r.base:.2f}°C; "
+              f"tail ≤{COOLING_TAIL_TEMPERATURE:g}°C: ≥{COOLING_TAIL_SPEED:g}°C/s while cooling")
     return passed
 
 
@@ -1038,7 +1141,8 @@ def check_bubble_gate_and_heater(waxes):
     def rim_step(temp, tray_contact):
         rate = LEGACY_AIR + heater_exchange + MARBLE * tray_contact
         target = (AMBIENT * LEGACY_AIR + LIMIT * heater_exchange + BASE_INITIAL * MARBLE * tray_contact) / rate
-        return min(LIMIT, target + (temp - target) * np.exp(-rate * STEP))
+        after = min(LIMIT, target + (temp - target) * np.exp(-rate * STEP))
+        return float(cooling_tail(temp, target, after, STEP))
 
     # 1) 短時間照射 (0.20s): フチ表面の配置気泡が除去され、温度が上昇する（まだ再溶融前）。
     t_surface = 45.0
@@ -1568,17 +1672,7 @@ def check_press_window_cooling_hold(waxes):
     )
 
     def scaled_step(t, base, external, contact, scale, cooling=BASE_COOLING):
-        rate = external + contact
-        target = AMBIENT + (base - AMBIENT) * contact / rate
-        thermal_step = STEP * scale
-        x = rate * thermal_step
-        after = np.minimum(LIMIT, target + (t - target) * np.exp(-x))
-        mean = t + (target - t) * x * (0.5 - x * (1 / 6 - x / 24))
-        units = np.rint((mean - base) * contact * thermal_step * HEAT_SCALE)
-        total = np.clip(units, -HEAT_LIMIT, HEAT_LIMIT).sum(dtype=np.int64)
-        base += total / (HEAT_SCALE * BATCH * BASE_RATIO)
-        base = AMBIENT + (base - AMBIENT) * np.exp(-cooling * STEP)
-        return after, np.clip(base, AMBIENT, LIMIT)
+        return thermal_exchange(t, base, external, contact, cooling=cooling, scale=scale)
 
     # 1) 1ステップ ΔT 比（外気のみ／大理石／シリコン／ヘッド接触）
     tenacious = waxes["Tenacious"]
@@ -1595,7 +1689,8 @@ def check_press_window_cooling_hold(waxes):
         ratios[label] = float((t_hold[0] - 80.) / (t_full[0] - 80.))
     ratio_ok = all(abs(r - PRESS_WINDOW_COOLING_SCALE) <= 0.005 for r in ratios.values())
 
-    # 2) 熱収支（scale = 0.25 でも蝋 + 台の残差 < 1 / HEAT_SCALE）
+    # 2) 熱収支（scale = 0.25 でも蝋 + 台の残差 < 粒子数 / HEAT_SCALE）。
+    # 45℃の粒子で冷却下限が従来式を上回る場合だけ追加放熱があり、その下限は scale の対象外。
     t_old = np.array([45., 52., 61.])
     t_after, b_after = scaled_step(t_old, BASE_INITIAL, BULK, MARBLE, PRESS_WINDOW_COOLING_SCALE, cooling=0.)
     rate = BULK + MARBLE
@@ -1603,8 +1698,11 @@ def check_press_window_cooling_hold(waxes):
     thermal_step = STEP * PRESS_WINDOW_COOLING_SCALE
     mean = target + (t_old - target) * -expm1(-rate * thermal_step) / (rate * thermal_step)
     air_loss = BULK * thermal_step * (mean - AMBIENT).sum()
-    residual = float((t_after - t_old).sum() + BATCH * BASE_RATIO * (b_after - BASE_INITIAL) + air_loss)
-    balance_ok = abs(residual) < len(t_old) / HEAT_SCALE
+    expected = target + (t_old - target) * np.exp(-rate * thermal_step)
+    tail_loss = max(0., expected[0] - (t_old[0] - COOLING_TAIL_SPEED * STEP))
+    expected[0] -= tail_loss
+    residual = float((t_after - t_old).sum() + BATCH * BASE_RATIO * (b_after - BASE_INITIAL) + air_loss + tail_loss)
+    balance_ok = abs(residual) < len(t_old) / HEAT_SCALE and np.allclose(t_after, expected, rtol=0, atol=1e-10)
 
     # 3) 1.5秒押印降下（大理石＋終盤0.4秒ヘッド接触）での温度低下比較と窓終了後の通常復帰
     def simulate_press(hold_enabled):
@@ -2095,6 +2193,8 @@ def main():
     flow_pass = check_fresh_floor(waxes["Tenacious"])
     all_land_liquid = all_merge = True
     cooling_pass = SOLIDIFICATION_OFFSET == 10
+    cooling_pass &= check_cooling_tail()
+    cooling_pass &= check_above_cooling_tail()
     curve_pass = (LIMIT == number(THERMAL, "MaximumTemperatureLimit") == 100
                   and waxes["Tenacious"] == waxes["GlitterTenacious"]
                   and np.all(waxes["Tenacious"].viscosity(temperatures) > waxes["Runny"].viscosity(temperatures)))

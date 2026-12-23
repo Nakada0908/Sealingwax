@@ -1346,7 +1346,10 @@ namespace Sealingwax.Prototype
                 double heat = Math.Round((mean - tray) * contact * dt * WaxThermalModel.BaseHeatScale)
                     / WaxThermalModel.BaseHeatScale;
                 tray = room + (tray - room + heat / capacity) * Math.Exp(-fluid.BaseCooling * dt);
-                wax = target + (wax - target) * decay;
+                double next = target + (wax - target) * decay;
+                if (wax <= WaxThermalModel.CoolingTailTemperature && target < wax)
+                    next = Math.Max(room, Math.Min(next, wax - WaxThermalModel.CoolingTailSpeed * dt));
+                wax = next;
                 if (wax <= end) return step;
             }
             throw new InvalidOperationException("単粒子の接触冷却が120秒以内に目標温度に達しません。");

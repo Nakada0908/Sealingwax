@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -18,6 +19,149 @@ namespace Sealingwax.Prototype
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Require(shader != null, "流体ソルバーが見つかりません。");
             return shader;
+        }
+
+        [MenuItem("シーリングワックス/検証/個別チェック/低温域の冷却（202）")]
+        public static void RunCoolingTail()
+        {
+            foreach (object _ in CheckCoolingTail(Debug.Log)) { }
+            foreach (object _ in CheckAboveCoolingTail(Debug.Log)) { }
+            Debug.Log("202 低温域の冷却: PASS 2 / FAIL 0");
+        }
+
+        internal static IEnumerable<object> CheckCoolingTail(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(HeatSolver());
+            fluid.SetHeatTransfer(false, 0f);
+            SetCoolingTailTestRates(fluid, WaxThermalModel.DefaultAirCooling);
+            const float start = WaxThermalModel.CoolingTailTemperature;
+            const float room = WaxThermalModel.AmbientTemperature;
+            const float speed = WaxThermalModel.CoolingTailSpeed;
+            int maxSteps = Mathf.CeilToInt((start - room) / (speed * Dt)) + 1;
+            var completion = new List<float>();
+
+            foreach (bool hold in new[] { false, true })
+            {
+                float scale = hold ? WaxFluidSimulation.PressWindowCoolingScale : 1f;
+                float decay = Mathf.Exp(-fluid.AirCooling * (Dt * scale));
+                // 単精度のステップを積み重ね、冷却係数とホールドごとの常温到達を求める。
+                var trajectory = new List<float> { start };
+                for (int step = 1; step <= maxSteps; step++)
+                {
+                    float next = ExpectedAmbientCoolingTail(trajectory[step - 1], decay);
+                    trajectory.Add(next);
+                    if (next == room) break;
+                }
+                Require(trajectory[trajectory.Count - 1] == room, "[202-1] 期待軌跡が常温に達しません。");
+                int expectedSteps = trajectory.Count - 1;
+                PrepareCoolingTailParticle(fluid, start, hold);
+                int firstAmbient = -1;
+                float previous = start;
+                for (int step = 1; step <= expectedSteps + 1; step++)
+                {
+                    fluid.Step(false, Raised, 0f);
+                    float temperature = ReadTemperature(fluid);
+                    float expected = trajectory[Mathf.Min(step, expectedSteps)];
+                    Require(fluid.LastStepCoolingScale == scale
+                        && temperature >= room && temperature <= previous
+                        && Mathf.Abs(temperature - ExpectedAmbientCoolingTail(previous, decay)) < 0.001f
+                        && Mathf.Abs(temperature - expected) < 0.001f,
+                        $"[202-1] hold={hold} {step}step: {temperature:F5}℃、期待{expected:F5}℃。");
+                    if (temperature == room && firstAmbient < 0) firstAmbient = step;
+                    previous = temperature;
+                    if (step % 60 == 0)
+                    {
+                        float progress = (step / (float)(expectedSteps + 1) + (hold ? 1f : 0f)) / 2f;
+                        if (reportProgress?.Invoke($"50℃から常温まで（ホールド={hold}）", progress) == true) yield break;
+                        yield return null;
+                    }
+                }
+                Require(firstAmbient >= expectedSteps - 1 && firstAmbient <= expectedSteps + 1 && previous == room,
+                    $"[202-1] hold={hold} 常温到達が{firstAmbient * Dt:F3}秒、期待{expectedSteps * Dt:F3}秒。");
+                completion.Add(firstAmbient * Dt);
+            }
+
+            // 既存の係数による冷却が下限を上回る場合はそのまま採用する。
+            SetCoolingTailTestRates(fluid, WaxThermalModel.MaximumCoolingRate);
+            PrepareCoolingTailParticle(fluid, start, false);
+            fluid.Step(false, Raised, 0f);
+            float fast = room + (start - room) * Mathf.Exp(-fluid.AirCooling * Dt);
+            Require(fast < start - speed * Dt && Mathf.Abs(ReadTemperature(fluid) - fast) < 0.001f,
+                "[202-1] 冷却下限より速い既存の冷却が維持されません。");
+
+            // 50℃以下でも、温かい台からの加熱量は従来と同じ。
+            fluid.SetCoolingRates(WaxThermalModel.DefaultAirCooling, WaxThermalModel.DefaultBulkCooling,
+                WaxThermalModel.DefaultMarbleExchange, WaxThermalModel.DefaultSiliconeMatExchange, WaxThermalModel.DefaultHeadExchange);
+            fluid.SetBaseThermal(70f, WaxThermalModel.DefaultBaseCapacityRatio, 0f);
+            const float cold = 40f;
+            PrepareCoolingTailParticle(fluid, cold, false);
+            float rate = fluid.AirCooling + fluid.MarbleExchange;
+            float target = (room * fluid.AirCooling + 70f * fluid.MarbleExchange) / rate;
+            float warmed = target + (cold - target) * Mathf.Exp(-rate * Dt);
+            fluid.Step(false, Raised, 0f);
+            Require(warmed > cold && Mathf.Abs(ReadTemperature(fluid) - warmed) < 0.001f,
+                "[202-1] 50℃以下で従来の加熱量が変わりました。");
+            onJudgmentLine?.Invoke($"PASS 202-1 {start:F0}→{room:F0}℃ 冷却下限{speed:F1}℃/秒、"
+                + $"通常/押印窓 {completion[0]:F3}/{completion[1]:F3}秒、常温下限・高速冷却・加熱も確認");
+        }
+
+        private static float ExpectedAmbientCoolingTail(float temperature, float decay)
+        {
+            const float room = WaxThermalModel.AmbientTemperature;
+            float ordinary = room + (temperature - room) * decay;
+            float linear = temperature - WaxThermalModel.CoolingTailSpeed * Dt;
+            return Mathf.Max(room, Mathf.Min(ordinary, linear));
+        }
+
+        internal static IEnumerable<object> CheckAboveCoolingTail(Action<string> onJudgmentLine = null,
+            Func<string, float, bool> reportProgress = null)
+        {
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(HeatSolver());
+            fluid.SetHeatTransfer(false, 0f);
+            SetCoolingTailTestRates(fluid, WaxThermalModel.DefaultAirCooling);
+            const float start = 55f;
+            const float end = WaxThermalModel.CoolingTailTemperature;
+            const float room = WaxThermalModel.AmbientTemperature;
+            PrepareCoolingTailParticle(fluid, start, false);
+            int expectedSteps = (int)Math.Ceiling(Math.Log((start - room) / (end - room)) / (fluid.AirCooling * Dt));
+            for (int step = 1; step <= expectedSteps + 1; step++)
+            {
+                fluid.Step(false, Raised, 0f);
+                float temperature = ReadTemperature(fluid);
+                double expected = room + (start - room) * Math.Exp(-fluid.AirCooling * step * Dt);
+                Require(fluid.LastStepCoolingScale == 1f && Math.Abs(temperature - expected) < 0.001f,
+                    $"[202-2] {step}step: {temperature:F5}℃、従来式{expected:F5}℃。");
+                if (temperature <= end)
+                {
+                    Require(Math.Abs(step - expectedSteps) <= 1, "[202-2] 50℃への到達時間が従来式と異なります。");
+                    onJudgmentLine?.Invoke($"PASS 202-2 {start:F0}→{end:F0}℃ {step * Dt:F3}秒（従来式 {expectedSteps * Dt:F3}秒）");
+                    yield break;
+                }
+                if (step % 60 == 0)
+                {
+                    if (reportProgress?.Invoke("55℃から50℃まで", step / (float)(expectedSteps + 1)) == true) yield break;
+                    yield return null;
+                }
+            }
+            throw new InvalidOperationException("[202-2] 従来式の所要時間で50℃に達しません。");
+        }
+
+        private static void SetCoolingTailTestRates(WaxFluidSimulation fluid, float air) =>
+            fluid.SetCoolingRates(air, WaxThermalModel.DefaultBulkCooling, 0f, 0f, WaxThermalModel.DefaultHeadExchange);
+
+        private static void PrepareCoolingTailParticle(WaxFluidSimulation fluid, float temperature, bool hold)
+        {
+            if (hold)
+            {
+                // プリセットの押印待ちで、本番の冷却ホールドを有効にする。
+                fluid.Reset(usePresetAmount: true, presetParticleLimit: 1);
+                fluid.Positions.SetData(new[] { new Vector4(6f, Radius, 0f, 1f) });
+            }
+            else PrepareDepositedParticle(fluid, temperature, Radius);
+            fluid.ThermalState.SetData(new[] { new Vector4(temperature, 1f, 1f, 1f) });
         }
 
         [MenuItem("シーリングワックス/検証/過去の検証/15 流出後の冷却と粒子間熱伝導")]
@@ -101,14 +245,23 @@ namespace Sealingwax.Prototype
         private static void CheckMountedCooling(WaxFluidSimulation fluid)
         {
             // 通常は取り付け時に速度も消える。タイマーを敢えて注入し、二度押しの除外を分離する。
-            PrepareDepositedParticle(fluid, 50f, Radius);
-            fluid.ThermalState.SetData(new[] { new Vector4(50f, 1f, 1f, 1f) });
+            // 50℃より上で冷却緩和の除外を調べ、続けて低温域の冷却下限も確認する。
+            PrepareDepositedParticle(fluid, 55f, Radius);
+            fluid.ThermalState.SetData(new[] { new Vector4(55f, 1f, 1f, 1f) });
             var cut = fluid.CutPattern(WaxCutPattern.Circle, 0f, fluid.GrooveWidth, Array.Empty<Vector3>());
             Require(fluid.TryMountPart(cut, Raised, Raised), "二度押しの検証粒子を取り付けられません。");
             fluid.ReleaseCheckVelocities.SetData(new[] { new Vector4(0f, 0f, 0f, 1.5f) });
             fluid.Step(true, Raised, 0f);
-            float rate = MeasuredCoolingRate(50f, ReadTemperature(fluid));
+            float rate = MeasuredCoolingRate(55f, ReadTemperature(fluid));
             Require(Mathf.Abs(rate - fluid.AirCooling) <= 0.005f, "二度押し中に冷却緩和が働いています。");
+            float decay = Mathf.Exp(-fluid.AirCooling * Dt);
+            foreach (float temperature in new[] { WaxThermalModel.CoolingTailTemperature, 40f })
+            {
+                fluid.SetAllParticleTemperaturesForDebug(temperature);
+                fluid.Step(true, Raised, 0f);
+                Require(Mathf.Abs(ReadTemperature(fluid) - ExpectedAmbientCoolingTail(temperature, decay)) < 0.001f,
+                    "二度押し中の低温冷却下限が不正です。");
+            }
         }
 
         private static void CheckBaseExchange(WaxFluidSimulation fluid)
@@ -141,10 +294,22 @@ namespace Sealingwax.Prototype
                 double mean = target + (60 - target) * (1 - Math.Exp(-rate * Dt)) / (rate * Dt);
                 double airLoss = count * fluid.BulkCooling * Dt * (mean - room);
                 double waxChange = 0;
-                foreach (Vector4 state in states) waxChange += state.x - 60.0;
+                double tailLoss = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    waxChange += states[i].x - 60.0;
+                    // 25℃の台では35℃側に低温冷却下限が働く場合がある。
+                    // 下限が支配した分だけ室温への追加放熱として収支に含める。
+                    if (start == room && i % 2 == 0)
+                    {
+                        double exchanged = states[i].x + WaxThermalModel.CoolingTailSpeed * Dt;
+                        double ordinary = target + (exchanged - target) * Math.Exp(-rate * Dt);
+                        tailLoss += Math.Max(0, ordinary - states[i].x);
+                    }
+                }
                 float after = fluid.ReadBaseTemperature();
                 double trayChange = (after - start) * fluid.BaseCapacityRatio * WaxBeadMelting.DefaultBatchParticles;
-                double error = waxChange + trayChange + airLoss;
+                double error = waxChange + trayChange + airLoss + tailLoss;
                 // Includes single-precision readback of 70°C times the full tray capacity.
                 Require(Math.Abs(error) < 0.05 && (after - start) * (60f - start) > 0f,
                     $"蝋＋台の熱収支が不正です（差 {error:F5} 粒子・℃）。");
@@ -239,9 +404,14 @@ namespace Sealingwax.Prototype
                 // E=0・台なし、上層の器も室温。既知の外部放熱を戻して伝導単独で照合する。
                 float rate = p[i].w == 0f ? WaxThermalModel.LegacyAirExchange : fluid.BulkCooling;
                 const float room = WaxThermalModel.AmbientTemperature;
+                float conducted = t[i] + lambda * Dt * delta;
+                float ordinary = room + (conducted - room) * Mathf.Exp(-rate * Dt);
                 float exchanged = room + (thermal[i].x - room) * Mathf.Exp(rate * Dt);
+                if (conducted <= WaxThermalModel.CoolingTailTemperature
+                    && ordinary > conducted - WaxThermalModel.CoolingTailSpeed * Dt)
+                    exchanged = thermal[i].x + WaxThermalModel.CoolingTailSpeed * Dt;
                 error += exchanged - t[i];
-                Require(Mathf.Abs(exchanged - (t[i] + lambda * Dt * delta)) < 0.001f,
+                Require(Mathf.Abs(exchanged - conducted) < 0.001f,
                     $"伝導のGPU値が対称交換式と一致しません（λ={lambda} 粒子{i}）。");
             }
             Require(Mathf.Abs(error) < 0.001f, $"断熱時の温度総和が変化しました（差 {error:F6}℃）。");
@@ -293,6 +463,7 @@ namespace Sealingwax.Prototype
             Array kinds = Enum.GetValues(typeof(WaxKind));
             Debug.Log($"[129 冷却作業時間] 条件：標準トレイ={fluid.BaseKind}（初温{WaxThermalModel.DefaultBaseTemperature:F0}℃）、"
                 + $"標準注ぎ量={WaxBeadMelting.BeadsPerBatch}ビーズ（{WaxBeadMelting.DefaultBatchParticles}粒子）、"
+                + $"{WaxThermalModel.CoolingTailTemperature:F0}℃以下の冷却下限={WaxThermalModel.CoolingTailSpeed:F1}℃/秒、"
                 + "注ぎ温度=各種類の融点+10℃、4秒注ぎ終わりをt=0として押印せず自然冷却を0.10秒刻みで計測（診断のみ）。");
             int completed = 0;
             try
