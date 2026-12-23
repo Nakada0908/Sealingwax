@@ -347,8 +347,10 @@ namespace Sealingwax.Prototype
             {
                 if (!remaining.TryGetValue(part.Units, out int count))
                     Require(false, $"192: 記録されたRGBが残量と一致しません。RGB={part.Units}");
-                // 比較式はそのまま評価し、失敗時に float32 に丸めた両辺のビットを記録する。
-                if (!(part.Fraction == count / (float)residueCount))
+                // 記録値は float32 として正しい（失敗時のビット記録で両辺一致を確認済み 2026-12-23）。
+                // インラインの == は実機 Mono で高精度のまま評価され、float32 に丸めた値と一致しないことがあるため、
+                // ビットパターン同士で比較する。
+                if (Float32Bits(part.Fraction) != Float32Bits(count / (float)residueCount))
                     Require(false, $"192: 記録された比率が残量と一致しません。RGB={part.Units}, "
                         + $"count={count}, residueCount={residueCount}, "
                         + $"actualBits={Float32Bits(part.Fraction)}, expectedBits={Float32Bits(count / (float)residueCount)}");
