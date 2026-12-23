@@ -462,7 +462,7 @@ namespace Sealingwax.Prototype
 
         private sealed class CpuSpatialGrid
         {
-            private readonly Vector3 domainMin;
+            private readonly Vector3 gridMin;
             private readonly Vector3Int gridSize;
             private readonly float supportSq;
             private readonly float inverseSupport;
@@ -471,9 +471,9 @@ namespace Sealingwax.Prototype
             private readonly int[] next;
             private readonly List<int> occupiedCells = new();
 
-            public CpuSpatialGrid(Vector3 domainMin, Vector3Int gridSize, float support, int capacity)
+            public CpuSpatialGrid(Vector3 gridMin, Vector3Int gridSize, float support, int capacity)
             {
-                this.domainMin = domainMin;
+                this.gridMin = gridMin;
                 this.gridSize = gridSize;
                 supportSq = support * support;
                 inverseSupport = 1f / support;
@@ -486,9 +486,9 @@ namespace Sealingwax.Prototype
 
             private Vector3Int CellOf(Vector3 p)
             {
-                int cx = Mathf.Clamp(Mathf.FloorToInt((p.x - domainMin.x) * inverseSupport), 0, gridSize.x - 1);
-                int cy = Mathf.Clamp(Mathf.FloorToInt((p.y - domainMin.y) * inverseSupport), 0, gridSize.y - 1);
-                int cz = Mathf.Clamp(Mathf.FloorToInt((p.z - domainMin.z) * inverseSupport), 0, gridSize.z - 1);
+                int cx = Mathf.Clamp(Mathf.FloorToInt((p.x - gridMin.x) * inverseSupport), 0, gridSize.x - 1);
+                int cy = Mathf.Clamp(Mathf.FloorToInt((p.y - gridMin.y) * inverseSupport), 0, gridSize.y - 1);
+                int cz = Mathf.Clamp(Mathf.FloorToInt((p.z - gridMin.z) * inverseSupport), 0, gridSize.z - 1);
                 return new Vector3Int(cx, cy, cz);
             }
 
@@ -898,7 +898,7 @@ namespace Sealingwax.Prototype
 
                 var positionBuffer = new Vector4[targetParticleCount];
                 var spatialGrid = new CpuSpatialGrid(
-                    WaxFluidSimulation.DomainMin,
+                    WaxFluidSimulation.GridMin,
                     fluid.GridSize,
                     fluid.NeighborSupport,
                     targetParticleCount);

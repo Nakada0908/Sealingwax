@@ -224,6 +224,9 @@ namespace Sealingwax.Prototype
 
         internal static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
+        // 近傍探索は炉上のスプーンも支持半径の余白込みで収める。
+        internal static readonly Vector3 GridMin = new(-66f, 0f, -31f);
+        internal static readonly Vector3 GridMax = new(31f, 42f, 48f);
 
         private ComputeShader solver;
         private Texture2D testStampHeightfield;
