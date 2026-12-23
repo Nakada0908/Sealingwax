@@ -21,7 +21,7 @@ namespace Sealingwax.Prototype
         private const float Top = Bottom + (RaisedLayers - 1) * WaxFluidSimulation.Spacing;
         private const float ThroughChipZ = 6.75f;
         private const float ShallowChipZ = 9.75f;
-        private const string Menu = "シーリングワックス/検証/個別チェック/203 ペンの溝吸着";
+        private const string Menu = "シーリングワックス/検証/個別チェック/203 ペンの溝吸着と自由塗り";
         private static readonly Vector2 Origin = new(StampOffset, 0f);
 
         [MenuItem(Menu, true)]
@@ -65,10 +65,12 @@ namespace Sealingwax.Prototype
                 float stampHeight = Top + fluid.CollisionRadius - WaxFluidSimulation.GrooveDepth;
                 var picker = new WaxFreehandSurfacePicker();
                 picker.Build(fluid, Origin, stampHeight, WaxFluidDemo.VisualRadius, null, Tilt);
-                if (reportProgress?.Invoke("直線溝の吸着を検証中", 0f) == true) yield break;
+                if (reportProgress?.Invoke("直線溝の吸着と自由塗りを検証中", 0f) == true) yield break;
                 CheckStraightStrokes(renderer, picker, fluid.GrooveWidth);
                 CheckNearestGroove(fluid, renderer, stampHeight);
-                onJudgmentLine?.Invoke("PASS 203 溝上・溝外・横断・欠け・最寄りの溝の吸着判定");
+                CheckFreehandStrokes(renderer, picker);
+                onJudgmentLine?.Invoke("PASS 203 溝上・溝近傍・横断・欠け・最寄りの溝の吸着判定");
+                onJudgmentLine?.Invoke("PASS 203 自由塗り・円盤内のふち塗り・円盤外と蝋のない場所の無着色");
                 yield return null;
 
                 CheckColorsAndRadius(renderer, picker);
@@ -84,9 +86,16 @@ namespace Sealingwax.Prototype
                 int grooveCenter = Size * (Size / 2) + Size / 2;
                 Require(ColorChanged(bare.Color[grooveCenter], powder.Color[grooveCenter]),
                     "併用検証で溝の途切れた蝋にパウダーが付きません。");
-                Paint(renderer, picker, new Vector2(-5f, 3.75f), new Vector2(5f, 3.75f), 0.8f);
-                CheckRenderedStroke(powder, Capture(), local => Mathf.Abs(local.x) < fluid.GrooveWidth * 0.5f + 0.15f
+                float nearEdge = fluid.GrooveWidth * 0.5f + 0.25f;
+                Paint(renderer, picker, new Vector2(-nearEdge, 3.75f), new Vector2(nearEdge, 3.75f), 0.8f);
+                var snapped = Capture();
+                CheckRenderedStroke(powder, snapped, local => Mathf.Abs(local.x) < fluid.GrooveWidth * 0.5f + 0.15f
                     && Mathf.Abs(local.y - 3.75f) < 0.95f);
+                Paint(renderer, picker, new Vector2(5f, 3f), new Vector2(5f, 4.5f), 0.8f);
+                Paint(renderer, picker, new Vector2(4.5f, 11.25f), new Vector2(5f, 11.25f), 0.8f);
+                CheckRenderedStroke(snapped, Capture(), local => local.magnitude < WaxFluidSimulation.StampRadius
+                    && ((Mathf.Abs(local.x - 5f) < 0.95f && local.y > 2.05f && local.y < 5.45f)
+                        || (local.x > 3.55f && local.x < 5.95f && Mathf.Abs(local.y - 11.25f) < 0.95f)));
                 renderer.ClearPenCoatings();
                 var erased = Capture();
                 for (int i = 0; i < erased.Color.Length; i++)
@@ -101,7 +110,7 @@ namespace Sealingwax.Prototype
                 float productStampHeight = LoadProductImprint(fluid, head);
                 picker.Build(fluid, Origin, productStampHeight, WaxFluidDemo.VisualRadius, head.Heightfield, 0f);
                 CheckProductStrokes(renderer, picker, head.Heightfield);
-                onJudgmentLine?.Invoke("PASS 203 柄ヘッドの経路に沿う吸着と範囲外の無着色");
+                onJudgmentLine?.Invoke("PASS 203 柄ヘッドの経路に沿う吸着・柄のない面への自由塗り");
 
                 (Vector4[] Color, Vector2[] Depth) Capture()
                 {
@@ -125,15 +134,7 @@ namespace Sealingwax.Prototype
             Paint(renderer, picker, a, b, radius);
             Require(renderer.FreehandPen.HasStrokes && Pixel(renderer, a).a == 255 && Pixel(renderer, b).a == 255
                 && Pixel(renderer, (a + b) * 0.5f).a == 255, "溝上のドラッグに途切れがあります。");
-            Color32[] before = Pixels(renderer);
-
-            // The side is solid wax at the same height as the crest. Proximity to the
-            // heightfield path is essential even where the wax is tall enough to paint.
-            Paint(renderer, picker, new Vector2(5f, 3f), new Vector2(5f, 4.5f), radius);
-            Require(SamePixels(before, Pixels(renderer)), "吸着範囲外のドラッグで既存の塗りが変わりました。");
             renderer.ClearPenCoatings();
-            Paint(renderer, picker, new Vector2(5f, 3f), new Vector2(5f, 4.5f), radius);
-            Require(!renderer.FreehandPen.HasStrokes && PaintedCount(renderer) == 0, "溝のない蝋に色が付きました。");
 
             // The point is outside the design strip but within the snap distance of its nearest edge.
             var near = new Vector2(width * 0.5f + 0.25f, 3.75f);
@@ -154,20 +155,62 @@ namespace Sealingwax.Prototype
             Paint(renderer, picker, new Vector2(-5f, 3.75f), new Vector2(5f, 3.75f), radius);
             Require(Pixel(renderer, new Vector2(0f, 3.75f)).a == 255 && PaintedCount(renderer) > 50,
                 "溝を横切る1ストロークで吸着範囲を通過しても色が付きません。");
-            RequirePaintOnly(renderer, local => Mathf.Abs(local.x) < width * 0.5f
+            Require(Pixel(renderer, new Vector2(-5f, 3.75f)).a == 255
+                && Pixel(renderer, new Vector2(5f, 3.75f)).a == 255 && Pixel(renderer, near).a == 0,
+                "横断ストロークで吸着と自由塗りが切り替わりません。");
+            RequirePaintOnly(renderer, local => Mathf.Abs(local.x) <= 5f + radius
                 && Mathf.Abs(local.y - 3.75f) <= radius + WaxFreehandPenLayer.TexelSize,
-                "横断ストロークが溝の外やドラッグから離れた位置を塗りました。");
+                "横断ストロークがドラッグから離れた位置を塗りました。");
 
             renderer.ClearPenCoatings();
             Paint(renderer, picker, new Vector2(0f, -12f), new Vector2(0f, 12f), radius);
             Require(Pixel(renderer, new Vector2(0f, -3.75f)).a == 255
                 && Pixel(renderer, new Vector2(0f, 3.75f)).a == 255, "途切れの両側の柄を塗れません。");
-            Require(Pixel(renderer, Vector2.zero).a == 0
-                && Pixel(renderer, new Vector2(0f, ThroughChipZ)).a == 0
-                && Pixel(renderer, new Vector2(0f, ShallowChipZ)).a == 0,
-                "溝が途切れた箇所や欠けに直線が補間されました。");
+            Require(Pixel(renderer, Vector2.zero).a > 200
+                && Pixel(renderer, new Vector2(0f, ShallowChipZ)).a > 200,
+                "溝が途切れた箇所や浅い欠けの蝋に自由塗りができません。");
+            Require(Pixel(renderer, new Vector2(0f, ThroughChipZ)).a == 0,
+                "蝋のない欠けにも色が付きました。");
             RequirePaintOnly(renderer, local => Mathf.Abs(local.x) < width * 0.5f
-                && local.magnitude < WaxFluidSimulation.StampRadius, "長いストロークが柄の外へはみ出しました。");
+                && local.magnitude < WaxFluidSimulation.StampRadius, "長いストロークが塗布範囲の外へはみ出しました。");
+        }
+
+        private static void CheckFreehandStrokes(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker)
+        {
+            const float radius = 0.6f;
+            var start = new Vector2(5f, 3f);
+            var end = new Vector2(5f, 4.5f);
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, start, end, radius);
+            Require(renderer.FreehandPen.HasStrokes && Pixel(renderer, start).a == 255
+                && Pixel(renderer, end).a == 255 && Pixel(renderer, (start + end) * 0.5f).a == 255,
+                "吸着範囲外のドラッグ位置に自由塗りができません。");
+            RequirePaintOnly(renderer, local =>
+                (local - new Vector2(start.x, Mathf.Clamp(local.y, start.y, end.y))).sqrMagnitude < radius * radius,
+                "自由塗りがドラッグ位置からブラシ半径を超えてはみ出しました。");
+
+            renderer.ClearPenCoatings();
+            // The fixture has wax beyond the stamp disc, including near the end of the groove.
+            var outside = new Vector2(0f, WaxFluidSimulation.StampRadius + 0.25f);
+            Require(picker.SampleHeight(Origin.x + outside.x, Origin.y + outside.y) > 0f,
+                "円盤外の検証位置に蝋がありません。");
+            Paint(renderer, picker, outside, outside + Vector2.up, 0.8f);
+            Paint(renderer, picker, new Vector2(5f, 12.5f), new Vector2(6f, 12.5f), 0.8f);
+            Paint(renderer, picker, new Vector2(10f, 0f), new Vector2(10f, 1f), 0.8f);
+            Require(!renderer.FreehandPen.HasStrokes && PaintedCount(renderer) == 0,
+                "円盤外または蝋のない位置のドラッグで色が付きました。");
+
+            // A freehand brush crossing the disc edge must still paint the part inside.
+            var rim = new Vector2(5f, 11.25f);
+            Paint(renderer, picker, new Vector2(4.5f, rim.y), rim, 0.8f);
+            Require(Pixel(renderer, rim).a == 255, "成形円盤のふちに色が付きません。");
+            RequirePaintOnly(renderer, local => local.sqrMagnitude
+                < WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius, "ブラシが円盤外へはみ出しました。");
+
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, new Vector2(7f, 0f), new Vector2(7.5f, 0f), 3f);
+            Require(Pixel(renderer, new Vector2(7f, 0f)).a > 200 && Pixel(renderer, new Vector2(10f, 0f)).a == 0,
+                "自由塗りのブラシが蝋の境界を越えました。");
         }
 
         private static void CheckNearestGroove(WaxFluidSimulation fluid, WaxDensityFieldRenderer renderer, float stampHeight)
@@ -285,14 +328,23 @@ namespace Sealingwax.Prototype
             }
             Require(found, "検証用の柄と柄のない位置を取得できません。");
             const float radius = 0.5f;
-            Paint(renderer, picker, land, land, radius);
-            Require(!renderer.FreehandPen.HasStrokes, "柄ヘッドの溝のない部分に色が付きました。");
-            Paint(renderer, picker, new Vector2(-9f, row), new Vector2(9f, row), radius);
-            Require(PaintedCount(renderer) > 20 && Pixel(renderer, pattern).a > 100 && Pixel(renderer, land).a == 0,
-                "柄ヘッドの柄に沿って色が付きません。");
+            Paint(renderer, picker, pattern, pattern, radius);
+            Require(Pixel(renderer, pattern).a > 100, "柄ヘッドの柄に沿って色が付きません。");
             RequirePaintOnly(renderer, local => WaxStampHeightfield.Sample(heightfield, local) >= 0.05f
-                && Mathf.Abs(local.y - row) <= radius * (1f + WaxFreehandPenLayer.SnapRadiusMultiplier),
-                "柄ヘッドの塗りが高さテクスチャの経路またはドラッグ範囲から外れました。");
+                && (local - pattern).magnitude <= radius * (1f + WaxFreehandPenLayer.SnapRadiusMultiplier),
+                "柄への吸着で高さテクスチャの経路またはブラシ範囲から外れました。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, land, land, radius);
+            Require(Pixel(renderer, land).a > 200, "柄ヘッドの溝のない部分に自由塗りができません。");
+            RequirePaintOnly(renderer, local => (local - land).sqrMagnitude < radius * radius,
+                "柄ヘッドの自由塗りがブラシ範囲から外れました。");
+            renderer.ClearPenCoatings();
+            Paint(renderer, picker, new Vector2(-9f, row), new Vector2(9f, row), radius);
+            Require(PaintedCount(renderer) > 20 && Pixel(renderer, pattern).a > 100 && Pixel(renderer, land).a > 200,
+                "柄ヘッドの横断ストロークで吸着と自由塗りが切り替わりません。");
+            float reach = radius * (1f + WaxFreehandPenLayer.SnapRadiusMultiplier);
+            RequirePaintOnly(renderer, local => Mathf.Abs(local.x) <= 9f + reach && Mathf.Abs(local.y - row) <= reach,
+                "柄ヘッドの塗りがドラッグ範囲から外れました。");
         }
 
         private static void Paint(WaxDensityFieldRenderer renderer, WaxFreehandSurfacePicker picker,

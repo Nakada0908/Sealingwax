@@ -101,7 +101,7 @@ namespace Sealingwax.Prototype
             if (ShowingCutBuffers) DrawLabel("ペンで塗るには「切り出し前」に戻してください。");
             else if (densityRenderer.Error != null) DrawLabel(densityRenderer.Error, wrappedLabelStyle);
             else if (!ready) DrawLabel("押印した蝋を冷やし、ヘッドを上げるとドラッグで塗れます。");
-            else DrawLabel("柄の溝に沿って左ドラッグすると、ペン先が近くの溝に吸着して塗れます。", wrappedLabelStyle);
+            else DrawLabel("左ドラッグで塗れます。近くに溝があれば吸着し、溝から離れた場所は自由に塗れます。", wrappedLabelStyle);
         }
 
         private bool IsPointerOverGuiPanel(Vector2 screenPosition)

@@ -156,7 +156,7 @@ namespace Sealingwax.Prototype
             new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
             new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
             new CheckStep("192", "192 シートの全色保持", WaxSpoonFilmChecks.RunAllColorsCore),
-            new CheckStep("203", "203 ペンの溝吸着・描画合成", WaxPenChecks.RunCore),
+            new CheckStep("203", "203 ペンの溝吸着・自由塗り・描画合成", WaxPenChecks.RunCore),
             new CheckStep("197", "197 近傍探索グリッド範囲", WaxSpoonStationChecks.RunGridRangeCore),
             new CheckStep("199-1", "199 グルーの攪拌による濁り", WaxGlueCloudinessChecks.CheckStirring),
             new CheckStep("199-2", "199 グルーの濁りの保持", WaxGlueCloudinessChecks.CheckPersistence),
