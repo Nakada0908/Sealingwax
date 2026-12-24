@@ -12,6 +12,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 using Debug = UnityEngine.Debug;
+using RimProfile = Sealingwax.Prototype.WaxSealCrossSectionChecks.RimProfile;
 
 namespace Sealingwax.Prototype
 {
@@ -31,6 +32,7 @@ namespace Sealingwax.Prototype
     public static class WaxRimStepOriginChecks
     {
         private const string Menu = "シーリングワックス/検証/個別チェック/157 段差の初出段階";
+        private const string RimMenu = "シーリングワックス/検証/個別チェック/221 ふち段別切り分け計測";
         private const string Tag = "157";
 
         private const double TickBudgetMs = 50.0;
@@ -226,30 +228,41 @@ namespace Sealingwax.Prototype
         }
 
         [MenuItem(Menu, true)]
+        [MenuItem(RimMenu, true)]
         private static bool CanRun() =>
             activeRun == null
+            && !WaxSealCrossSectionChecks.IsRunning
             && !WaxRimConditionChecks.IsRunning
             && !WaxRimSweepChecks.IsRunning
             && !WaxConsolidatedChecks.IsRunning
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]
-        public static void Run()
+        public static void Run() => Start(false);
+
+        [MenuItem(RimMenu)]
+        private static void RunRim() => Start(true);
+
+        private static void Start(bool measureRim)
         {
             if (!CanRun()) return;
+            string tag = measureRim ? "221" : WaxRimStepOriginChecks.Tag;
             Require(!EditorApplication.isPlayingOrWillChangePlaymode,
-                $"[{Tag}] Play 停止中に実行してください。");
+                $"[{tag}] Play 停止中に実行してください。");
             Require(SystemInfo.supportsComputeShaders
                 && SystemInfo.supportsAsyncGPUReadback
                 && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat),
-                $"[{Tag}] Compute Shader・GPU 読み戻し・ARGBFloat 描画が必要です。");
+                $"[{tag}] Compute Shader・GPU 読み戻し・ARGBFloat 描画が必要です。");
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
-            Require(shader != null && lit != null, $"[{Tag}] 流体またはスプーンのシェーダーが見つかりません。");
+            Require(shader != null && lit != null, $"[{tag}] 流体またはスプーンのシェーダーが見つかりません。");
 
-            Debug.Log($"[{Tag}] 計測開始: ふち段差の初出段階（B-5条件3相当: {Beads}粒/待{WaitSeconds:F0}s、半径 {RadialEvalMinMm:F2}〜{RadialEvalMaxMm:F2}mm、Tick駆動）");
+            if (measureRim)
+                Debug.Log("[221] ふち段別切り分け計測開始（157条件・雪の結晶製品ヘッド・gap 1.1mm・256方位）");
+            else
+                Debug.Log($"[{tag}] 計測開始: ふち段差の初出段階（B-5条件3相当: {Beads}粒/待{WaitSeconds:F0}s、半径 {RadialEvalMinMm:F2}〜{RadialEvalMaxMm:F2}mm、Tick駆動）");
 
-            activeRun = RunRoutine(shader, lit).GetEnumerator();
+            activeRun = RunRoutine(shader, lit, measureRim: measureRim).GetEnumerator();
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
@@ -331,8 +344,14 @@ namespace Sealingwax.Prototype
         private static IEnumerable<object> RunRoutine(
             ComputeShader shader, Shader lit,
             Action<string> onSummary = null,
-            Func<string, float, bool> reportProgress = null)
+            Func<string, float, bool> reportProgress = null,
+            bool measureRim = false)
         {
+            string tag = measureRim ? "221" : WaxRimStepOriginChecks.Tag;
+            float targetGap = measureRim ? WaxSealCrossSectionChecks.TargetGap : WaxRimStepOriginChecks.TargetGap;
+            if (measureRim && !Application.isBatchMode)
+                reportProgress = (info, progress) => EditorUtility.DisplayCancelableProgressBar(
+                    "221 ふち段別切り分け計測", info, progress);
             var tickWatch = Stopwatch.StartNew();
             var directions = new Vector2[AzimuthCount];
             for (int i = 0; i < AzimuthCount; i++)
@@ -387,10 +406,10 @@ namespace Sealingwax.Prototype
                 var paletteIndices = new int[Beads];
                 for (int i = 0; i < Beads; i++)
                     paletteIndices[i] = WaxParticleColor.DefaultBeadPaletteIndex(i % WaxBeadMelting.BeadsPerBatch);
-                Require(batch.AddBatch(paletteIndices: paletteIndices), $"[{Tag}] ビーズバッチを準備できません。");
+                Require(batch.AddBatch(paletteIndices: paletteIndices), $"[{tag}] ビーズバッチを準備できません。");
                 for (int bead = 0; bead < Beads; bead++)
                     Require(stage.Emit(bead, 0, fluid.PortionsPerBead, pourTemperature, batch),
-                        $"[{Tag}] 計測用のビーズを準備できません ({bead + 1}/{Beads})。");
+                        $"[{tag}] 計測用のビーズを準備できません ({bead + 1}/{Beads})。");
 
                 int maxAsyncSteps = MaxAsyncStepsPerTick(fluid.Count);
 
@@ -408,7 +427,7 @@ namespace Sealingwax.Prototype
                             0.05f * ((i + 1) / (float)settleSteps),
                             reportProgress))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました。");
+                            Debug.Log($"[{tag}] 計測を中断しました。");
                             yield break;
                         }
                         yield return null;
@@ -443,7 +462,7 @@ namespace Sealingwax.Prototype
                             0.05f + 0.15f * (step / (float)pourSteps),
                             reportProgress))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました。");
+                            Debug.Log($"[{tag}] 計測を中断しました。");
                             yield break;
                         }
                         yield return null;
@@ -455,14 +474,14 @@ namespace Sealingwax.Prototype
                 yield return null;
                 tickWatch.Restart();
 
-                Require(fluid.CapturePouredWax(), $"[{Tag}] 注ぎ後の蝋が流出しません。");
+                Require(fluid.CapturePouredWax(), $"[{tag}] 注ぎ後の蝋が流出しません。");
                 fluid.Reset();
                 fluid.SetSpoonPose(0f, 0f, 0f);
 
                 yield return null;
                 tickWatch.Restart();
 
-                // 押印降下（目標ギャップ 1.8mm、待ち0秒）
+                // 押印降下（待ち0秒）
                 fluid.ReadPressStart(0f, 0f);
                 float height = RaisedHeight;
                 int pressStep = 0;
@@ -471,14 +490,14 @@ namespace Sealingwax.Prototype
                 stepsThisTick = 0;
                 while (pressStep < MaxPressSteps)
                 {
-                    float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, PressSpeed);
-                    float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                    float speed = WaxFluidDemo.PressApproachSpeed(height, targetGap, PressSpeed);
+                    float candidate = Mathf.MoveTowards(height, targetGap, speed * Dt);
                     float nextHeight = fluid.Step(true, candidate, 0f, 0f, false);
                     pressStep++;
                     if (fluid.PressWindowBoostActive) pressBoostSteps++;
                     stepsThisTick++;
 
-                    bool reachedGap = nextHeight <= TargetGap;
+                    bool reachedGap = nextHeight <= targetGap;
                     bool blockedBySolid = nextHeight > candidate + 1e-4f && Mathf.Abs(nextHeight - height) < 1e-4f;
                     if (blockedBySolid) stagnantSteps++;
                     else stagnantSteps = 0;
@@ -490,10 +509,10 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress(
                             "押印降下中 gap=" + F(height, "F2") + "mm",
-                            0.20f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - TargetGap)),
+                            0.20f + 0.15f * Mathf.Clamp01((RaisedHeight - height) / (RaisedHeight - targetGap)),
                             reportProgress))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました。");
+                            Debug.Log($"[{tag}] 計測を中断しました。");
                             yield break;
                         }
                         yield return null;
@@ -506,7 +525,7 @@ namespace Sealingwax.Prototype
                 tickWatch.Restart();
 
                 float pressFinalHeight = height;
-                fluid.EvaluateProductForming(TargetGap);
+                fluid.EvaluateProductForming(targetGap);
                 fluid.ReadThermalSummary(measureHeadContact: true);
 
                 // 冷却保持（離型条件到達まで）
@@ -514,7 +533,7 @@ namespace Sealingwax.Prototype
                 while (!fluid.CanReleaseHead && holdSteps < MaxHoldSteps)
                 {
                     for (int i = 0; i < HoldPollSteps && holdSteps < MaxHoldSteps; i++, holdSteps++)
-                        height = fluid.Step(true, TargetGap, 0f, 0f, false);
+                        height = fluid.Step(true, targetGap, 0f, 0f, false);
                     fluid.ReadThermalSummary(measureHeadContact: true);
 
                     if (tickWatch.Elapsed.TotalMilliseconds >= TickBudgetMs || fluid.Count >= 12000)
@@ -525,7 +544,7 @@ namespace Sealingwax.Prototype
                                 fluid.SolidFraction / Mathf.Max(1e-4f, fluid.HeadReleaseSolidFraction)),
                             reportProgress))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました。");
+                            Debug.Log($"[{tag}] 計測を中断しました。");
                             yield break;
                         }
                         yield return null;
@@ -535,7 +554,7 @@ namespace Sealingwax.Prototype
                 bool releaseReady = fluid.CanReleaseHead;
                 if (!releaseReady)
                 {
-                    Debug.LogWarning($"[{Tag}] 離型条件未到達のまま離型へ進みます: "
+                    Debug.LogWarning($"[{tag}] 離型条件未到達のまま離型へ進みます: "
                         + "保持=" + F(holdSteps * Dt, "F1") + "s 固化率=" + F(fluid.SolidFraction, "F4"));
                 }
 
@@ -553,7 +572,7 @@ namespace Sealingwax.Prototype
                     {
                         if (UpdateProgress("ヘッド離型上昇中 height=" + F(height, "F1") + "mm", 0.65f, reportProgress))
                         {
-                            Debug.Log($"[{Tag}] 計測を中断しました。");
+                            Debug.Log($"[{tag}] 計測を中断しました。");
                             yield break;
                         }
                         yield return null;
@@ -568,11 +587,11 @@ namespace Sealingwax.Prototype
                 // 2) 同一フレームで GPU 形状法線・GPU 照明法線・最終深度・全密度段階を取得（新規 UAV なし）
                 if (UpdateProgress("GPU 法線・深度・密度段階を取得中", 0.68f, reportProgress))
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました。");
+                    Debug.Log($"[{tag}] 計測を中断しました。");
                     yield break;
                 }
 
-                host = new GameObject($"{Tag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+                host = new GameObject($"{tag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
                 target = new RenderTexture(RenderTargetSize, RenderTargetSize, 24,
                     RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
                 var camera = host.GetComponent<Camera>();
@@ -582,11 +601,23 @@ namespace Sealingwax.Prototype
                 camera.backgroundColor = Color.clear;
                 camera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
                 Require(RenderPipeline.SupportsRenderRequest(camera, request),
-                    $"[{Tag}] URP の描画リクエストに対応していません。");
+                    $"[{tag}] URP の描画リクエストに対応していません。");
 
                 density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
                 Require(density.Error == null, density.Error);
                 density.SetPressedSurface(pressFinalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+
+                if (measureRim)
+                {
+                    Require(fluid.FormedStamp != null && pressFinalHeight == targetGap,
+                        $"[221] 成形比較に必要な押印面がありません。gap={F(pressFinalHeight)}mm 成形={fluid.PatternFormingOutcome}");
+                    Debug.Log($"[221] 粒子={fluid.Count} 実gap={F(pressFinalHeight)}mm 成形={fluid.PatternFormingOutcome} 離型可={releaseReady}");
+                    stageCaptures = CreateStageCaptures();
+                    foreach (object frame in MeasureRim(fluid, density, camera, request, lit,
+                        stageCaptures, tickWatch, reportProgress))
+                        yield return frame;
+                    yield break;
+                }
 
                 // Render 1: Pass 0 で GPU 形状法線（CaptureDepth=false のまま先に実行）
                 density.DebugDisplayMode = WaxRaymarchDebugDisplayMode.GeometryNormal;
@@ -607,7 +638,7 @@ namespace Sealingwax.Prototype
                 stageCaptures = CreateStageCaptures();
                 density.SetDensityStageCaptures(stageCaptures);
                 NativeArray<Vector2> depthTemp = WaxImprintChecks.ReadImprintDepth(
-                    camera, request, density, Tag, out int depthSize);
+                    camera, request, density, tag, out int depthSize);
                 depthCopy = new NativeArray<Vector2>(depthTemp.Length, Allocator.Persistent);
                 depthTemp.CopyTo(depthCopy);
                 density.SetDensityStageCaptures(null);
@@ -667,7 +698,7 @@ namespace Sealingwax.Prototype
                     stageCaptures[spec.SlotIndex] = null;
                     if (cancelled)
                     {
-                        Debug.Log($"[{Tag}] 計測を中断しました。");
+                        Debug.Log($"[{tag}] 計測を中断しました。");
                         yield break;
                     }
 
@@ -688,7 +719,7 @@ namespace Sealingwax.Prototype
                 // 4) 段階D（最終描画深度 + GPU 形状/照明法線）
                 if (UpdateProgress("段階D（最終描画深度）を集計中", 0.96f, reportProgress))
                 {
-                    Debug.Log($"[{Tag}] 計測を中断しました。");
+                    Debug.Log($"[{tag}] 計測を中断しました。");
                     yield break;
                 }
                 StageStats stageD = AnalyzeDepthStage(
@@ -727,6 +758,374 @@ namespace Sealingwax.Prototype
                     UnityEngine.Object.DestroyImmediate(target);
                 }
             }
+        }
+
+        private const int RimDirections = RimProfile.Directions;
+        private const int RimSamples = 310; // 10.50〜25.95mm（157の視野内で外縁まで）
+        private static readonly string[] RimStages = { "0_raw", "1_blur", "2_polish", "3_outline_height", "4_forming", "6_bubble" };
+
+        private static IEnumerable<object> MeasureRim(
+            WaxFluidSimulation fluid, WaxDensityFieldRenderer density, Camera camera,
+            UniversalRenderPipeline.SingleCameraRequest request, Shader lit, RTHandle[] captures,
+            Stopwatch watch, Func<string, float, bool> progress)
+        {
+            var directions = new Vector2[RimDirections];
+            for (int a = 0; a < directions.Length; a++)
+            {
+                float angle = 2f * Mathf.PI * a / RimDirections;
+                directions[a] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            }
+            var radii = new float[RimSamples];
+            for (int k = 0; k < radii.Length; k++) radii[k] = RadialEvalMinMm + k * RadialStepMm;
+
+            var stamp = fluid.FormedStamp;
+            var particles = Positions(fluid);
+            var particleProfile = new RimProfile("particles", radii, stamp.Plane.y);
+            var profiles = new List<RimProfile> { particleProfile };
+            watch.Restart();
+            for (int a = 0; a < directions.Length; a++)
+            {
+                SampleParticles(particles, fluid.CollisionRadius, directions[a], radii, particleProfile.Heights[a]);
+                if (watch.Elapsed.TotalMilliseconds < TickBudgetMs) continue;
+                if (UpdateProgress("粒子断面", 0.68f + 0.02f * a / RimDirections, progress)) yield break;
+                yield return null;
+                watch.Restart();
+            }
+
+            density.EnableDepthCapture();
+            density.EnableGridCapture();
+            Vector4[] referenceGrid = null;
+            var contributions = new ShoulderSample[RimDirections][];
+            for (int blend = 0; blend <= 1; blend++)
+            {
+                string prefix = blend == 0 ? "A_" : "B_";
+                density.FormedStampBlendOverride = blend;
+                density.SetDensityStageCaptures(captures);
+                var ray = new RimProfile(prefix + "ray", radii, stamp.Plane.y);
+                SampleRay(camera, request, density, directions, radii, ray);
+                density.SetDensityStageCaptures(null);
+                Vector4[] grid = density.CapturedGridData;
+                Require(grid[0].w > 0f && grid[1].y > 2f, "[221] 密度格子を取得できません。");
+                if (referenceGrid == null) referenceGrid = grid;
+                else Require(grid[0].Equals(referenceGrid[0]) && grid[1].Equals(referenceGrid[1]),
+                    "[221] A/B の密度格子が一致しません。");
+
+                var visible = new RimProfile(prefix + "ray_head", radii, stamp.Plane.y);
+                SampleWithHead(camera, request, density, lit, directions, radii, visible);
+                yield return null;
+                watch.Restart();
+
+                for (int si = 0; si < VolumeStages.Length; si++)
+                {
+                    int slot = VolumeStages[si].SlotIndex;
+                    var profile = new RimProfile(prefix + RimStages[si], radii, stamp.Plane.y);
+                    float span = 0.14f / VolumeStages.Length;
+                    float start = 0.70f + 0.14f * blend + span * si;
+                    NativeArray<Vector4> volume = default;
+                    bool cancelled = false;
+                    try
+                    {
+                        foreach (object frame in ReadbackDensityVolumeAsync(captures[slot].rt, profile.Name,
+                            start, span, watch, (ok, data, stopped) =>
+                            {
+                                cancelled = stopped;
+                                if (ok) volume = data;
+                            }, progress))
+                            yield return frame;
+                        if (cancelled) yield break;
+                        Require(volume.IsCreated, $"[221] {profile.Name} の読み戻しに失敗しました。");
+                        float voxel = grid[0].w;
+                        float top = grid[0].y + (Mathf.Min(VolumeHeight, Mathf.RoundToInt(grid[1].y)) - 2f) * voxel;
+                        float bottom = Mathf.Max(WaxFluidSimulation.DomainMin.y, grid[0].y + voxel);
+                        var sampler = new WaxRimCrossSectionMeasurement.CrossingSampler(
+                            volume, VolumeWidth, VolumeHeight, VolumeDepth, grid, density.DensityThreshold,
+                            RadialStepMm, radii.Length);
+                        for (int a = 0; a < directions.Length; a++)
+                        {
+                            for (int k = 0; k < radii.Length; k++)
+                                profile.Heights[a][k] = sampler.TopCrossing(directions[a], radii[k], top, bottom, voxel * 0.25f);
+                            if (watch.Elapsed.TotalMilliseconds < TickBudgetMs) continue;
+                            if (UpdateProgress(profile.Name + " 断面", start + span, progress)) yield break;
+                            yield return null;
+                            watch.Restart();
+                        }
+                        if (blend == 1 && slot == 3)
+                            ReadShoulder(density, stamp, volume, grid, directions, radii, contributions);
+                    }
+                    finally
+                    {
+                        if (volume.IsCreated) volume.Dispose();
+                    }
+                    profiles.Add(profile);
+                }
+                profiles.Add(ray);
+                profiles.Add(visible);
+            }
+            if (UpdateProgress("段別集計", 0.98f, progress)) yield break;
+            Debug.Log($"[221] R={F(FormedStampRadiusMm)}mm P={F(stamp.Plane.y)}mm voxel={F(referenceGrid[0].w)}mm "
+                + $"iso={F(density.DensityThreshold)} 粒子半径={F(fluid.CollisionRadius)}mm r=10.50〜25.95mm/0.05mm "
+                + "0°=+X 90°=+Z A=blend0 B=blend1 ray=ヘッド非表示 ray_head=表示");
+            ReportRim(profiles, radii, contributions, stamp, referenceGrid[0].w);
+        }
+
+        // 粒子球の鉛直上端を取る。各方向への投影で交差し得る半径だけを調べる。
+        private static void SampleParticles(Vector4[] particles, float radius, Vector2 direction,
+            float[] radii, float[] heights)
+        {
+            foreach (Vector4 p in particles)
+            {
+                if (p.w >= WaxFluidSimulation.DiscardedParticle) continue;
+                float along = p.x * direction.x + p.z * direction.y;
+                float across = p.x * direction.y - p.z * direction.x;
+                float reachSq = radius * radius - across * across;
+                if (reachSq < 0f) continue;
+                float reach = Mathf.Sqrt(reachSq);
+                int first = Mathf.Max(0, Mathf.CeilToInt((along - reach - radii[0]) / RadialStepMm));
+                int last = Mathf.Min(radii.Length - 1, Mathf.FloorToInt((along + reach - radii[0]) / RadialStepMm));
+                for (int k = first; k <= last; k++)
+                {
+                    float delta = radii[k] - along;
+                    float y = p.y + Mathf.Sqrt(Mathf.Max(0f, reachSq - delta * delta));
+                    if (!float.IsFinite(heights[k]) || y > heights[k]) heights[k] = y;
+                }
+            }
+        }
+
+        private static void SampleRay(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+            WaxDensityFieldRenderer density, Vector2[] directions, float[] radii, RimProfile profile)
+        {
+            var depth = WaxImprintChecks.ReadImprintDepth(camera, request, density, "221", out int size);
+            float pixel = 2f * ViewHalfHeight / size;
+            float center = 0.5f * size - 0.5f;
+            for (int a = 0; a < directions.Length; a++)
+                for (int k = 0; k < radii.Length; k++)
+                    profile.Heights[a][k] = WaxSealCrossSectionChecks.DepthHeightAt(
+                        depth, size, pixel, center, directions[a], radii[k]);
+        }
+
+        // 製品の離型後の円柱ガイドを検証カメラだけに描画する。Pass 1 の遮蔽画素は欠測。
+        private static void SampleWithHead(Camera camera, UniversalRenderPipeline.SingleCameraRequest request,
+            WaxDensityFieldRenderer density, Shader lit, Vector2[] directions, float[] radii, RimProfile profile)
+        {
+            GameObject guide = null;
+            Material material = null;
+            try
+            {
+                guide = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                guide.hideFlags = HideFlags.HideAndDontSave;
+                guide.GetComponent<Collider>().enabled = false;
+                // 開いているシーンの描画物を混ぜないよう、未使用のレイヤーだけをカメラに渡す。
+                int freeLayers = ~0;
+                foreach (Renderer renderer in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                    if (renderer.gameObject != guide) freeLayers &= ~(1 << renderer.gameObject.layer);
+                Require(freeLayers != 0, "[221] ガイドの描画に使える空きレイヤーがありません。");
+                int layer = 31;
+                while ((freeLayers & (1 << layer)) == 0) layer--;
+                guide.layer = layer;
+                guide.transform.position = Vector3.up * (RaisedHeight + WaxFluidSimulation.StampThickness * 0.5f);
+                guide.transform.localScale = new Vector3(2f * FormedStampRadiusMm,
+                    WaxFluidSimulation.StampThickness * 0.5f, 2f * FormedStampRadiusMm);
+                material = new Material(lit) { hideFlags = HideFlags.HideAndDontSave };
+                guide.GetComponent<MeshRenderer>().sharedMaterial = material;
+                camera.cullingMask = 1 << guide.layer;
+                SampleRay(camera, request, density, directions, radii, profile);
+            }
+            finally
+            {
+                camera.cullingMask = 0;
+                if (guide != null) UnityEngine.Object.DestroyImmediate(guide);
+                if (material != null) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        private readonly struct ShoulderSample
+        {
+            internal readonly float Fill, Connection, Redistribution, ConnectionNow, Applied;
+            internal readonly bool Connected;
+
+            internal ShoulderSample(float fill, Vector4 saved, float now, float applied)
+            {
+                Fill = fill;
+                Connection = saved.y;
+                Redistribution = saved.x - saved.y;
+                Connected = saved.z > 0.5f;
+                ConnectionNow = now;
+                Applied = applied;
+            }
+        }
+
+        private static void ReadShoulder(WaxDensityFieldRenderer density, WaxFormedStamp stamp,
+            NativeArray<Vector4> volume, Vector4[] grid, Vector2[] directions, float[] radii, ShoulderSample[][] rows)
+        {
+            // 既存の formingBalance を読み取るだけ。製品側に検証用 API や UAV を増設しない。
+            const System.Reflection.BindingFlags flags =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            object pass = typeof(WaxDensityFieldRenderer).GetField("pass", flags)?.GetValue(density);
+            var buffer = pass?.GetType().GetField("formingBalance", flags)?.GetValue(pass) as GraphicsBuffer;
+            Require(buffer != null, "[221] 既存の成形収支を取得できません。");
+            var saved = new Vector4[buffer.count];
+            buffer.GetData(saved);
+            int width = Mathf.RoundToInt(grid[1].x);
+            int height = Mathf.RoundToInt(grid[1].y);
+            int depth = Mathf.RoundToInt(grid[1].z);
+            float voxel = grid[0].w;
+            Require(saved[0].x == grid[0].x && saved[0].y == grid[0].z && saved[0].z == voxel
+                && saved[0].w == width && saved[1].w == depth && 3 + width * depth <= saved.Length,
+                "[221] 成形収支の格子が stage 3 と一致しません。");
+
+            var columns = new ShoulderSample[width * depth];
+            for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            {
+                var local = new Vector2(grid[0].x + (x + 0.5f) * voxel - stamp.Plane.x,
+                    grid[0].z + (z + 0.5f) * voxel);
+                float r = local.magnitude;
+                if (r < stamp.Plane.w || r >= 18.5f) continue;
+                int column = z * width + x;
+                Vector4 entry = saved[3 + column];
+                Vector2 edge = local * ((stamp.Plane.w - 0.5f * WaxStampHeightfield.Pitch) / r);
+                float fill = WaxStampHeightfield.Sample(stamp.LocalFill, edge);
+                if (entry.z <= 0.5f && entry.x == 0f && entry.y == 0f)
+                {
+                    columns[column] = new ShoulderSample(fill, entry, 0f, 0f);
+                    continue;
+                }
+                // ApplyFormedStamp と同じ柱中心の接続量。凍結値は再分配の分離にだけ使う。
+                float top = FormingTop(volume, grid[0], height, x, z, density.DensityThreshold);
+                float plane = stamp.Plane.y + stamp.Plane.z * local.x;
+                float u = Mathf.Clamp01((r - stamp.Plane.w - 0.5f * voxel) / 1.8f);
+                float weight = Mathf.SmoothStep(0f, 1f, fill / 0.05f) * (1f - u * u * (3f - 2f * u));
+                float now = Mathf.Clamp(weight * (plane - top), -top, 1.5f);
+                float applied = top > 0f ? Mathf.Max(0f, top + now + (entry.x - entry.y)) - top : 0f;
+                columns[column] = new ShoulderSample(fill, entry, now, applied);
+            }
+            for (int a = 0; a < directions.Length; a++)
+            {
+                rows[a] = new ShoulderSample[radii.Length];
+                for (int k = 0; k < radii.Length; k++)
+                {
+                    Vector2 point = directions[a] * radii[k];
+                    int x = Mathf.FloorToInt((point.x - grid[0].x) / voxel);
+                    int z = Mathf.FloorToInt((point.y - grid[0].z) / voxel);
+                    if (x >= 0 && z >= 0 && x < width && z < depth) rows[a][k] = columns[z * width + x];
+                }
+            }
+        }
+
+        // FormingColumnTop は上からの交差と異なり、床につながる最初の層だけを使う。
+        private static float FormingTop(NativeArray<Vector4> volume, Vector4 grid, int height,
+            int x, int z, float threshold)
+        {
+            int first = Mathf.Max(0, Mathf.CeilToInt(-grid.y / grid.w - 0.5f));
+            float previous = 0f;
+            for (int y = first; y < height; y++)
+            {
+                float center = grid.y + (y + 0.5f) * grid.w;
+                float value = volume[(z * VolumeHeight + y) * VolumeWidth + x].x;
+                if (value >= threshold) previous = value;
+                else if (previous >= threshold)
+                {
+                    float lift = Mathf.Clamp01((previous - threshold) / Mathf.Max(1e-5f, previous - value));
+                    return Mathf.Max(0f, center + (lift - 1f) * grid.w);
+                }
+                else if (center >= grid.w) break;
+            }
+            return 0f;
+        }
+
+        private static void ReportRim(List<RimProfile> profiles, float[] radii, ShoulderSample[][] contributions,
+            WaxFormedStamp stamp, float voxel)
+        {
+            Debug.Log("[221] 高さ・半径はmm。ピークはr≥Rの最高点。立上りはピークまで連続非減少の始点。"
+                + "谷はピーク手前の局所最小のうち最深のもの。深さは低い側の隣接肩からの落差、幅は半深位置間。"
+                + "谷なしはNA、谷深さ増分ではピークがある場合のみ0扱い。");
+            foreach (RimProfile profile in profiles) profile.Summarize();
+            int stride = VolumeStages.Length + 2;
+            for (int i = 1; i <= stride; i++)
+            {
+                profiles[i].Compare(profiles[i - 1]);
+                profiles[i + stride].Compare(profiles[i == 1 ? 0 : i + stride - 1]);
+                profiles[i + stride].Compare(profiles[i]);
+            }
+
+            string folder = System.IO.Path.Combine("Library", "Wax221",
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
+            System.IO.Directory.CreateDirectory(folder);
+            using (var writer = System.IO.File.CreateText(System.IO.Path.Combine(folder, "metrics.csv")))
+            {
+                writer.WriteLine("stage,deg,outer_r,r_peak_minus_R,H_peak_minus_P,r_rise,r_valley,depth,half_depth_width,H_valley_minus_P,below_P");
+                foreach (RimProfile profile in profiles) profile.WriteMetrics(writer);
+            }
+            using (var writer = System.IO.File.CreateText(System.IO.Path.Combine(folder, "profiles.csv")))
+            {
+                writer.Write("deg,r");
+                foreach (RimProfile profile in profiles) writer.Write("," + profile.Name);
+                writer.WriteLine(",edgeFill_mm,connected,connection,redistribution,connectionNow,applied");
+                for (int a = 0; a < RimDirections; a++)
+                for (int k = 0; k < radii.Length; k++)
+                {
+                    writer.Write(F(360d * a / RimDirections, "F4") + "," + F(radii[k], "F2"));
+                    foreach (RimProfile profile in profiles) writer.Write("," + F(profile.Heights[a][k], "F5"));
+                    ShoulderSample s = contributions[a][k];
+                    writer.WriteLine($",{F(s.Fill, "F5")},{(s.Connected ? 1 : 0)},{F(s.Connection, "F5")},"
+                        + $"{F(s.Redistribution, "F5")},{F(s.ConnectionNow, "F5")},{F(s.Applied, "F5")}");
+                }
+            }
+            LogShoulder(contributions, radii, stamp, voxel);
+            Debug.Log($"[221] 全方位の断面・寄与と測定値を保存しました。{System.IO.Path.GetFullPath(folder)}");
+        }
+
+        private static void LogShoulder(ShoulderSample[][] rows, float[] radii, WaxFormedStamp stamp, float voxel)
+        {
+            int missing = 0, noFill = 0, disconnected = 0, noConnection = 0;
+            var missingFlags = new double[rows.Length];
+            var missingAngles = new List<string>();
+            var log = new StringBuilder();
+            float limit = stamp.Plane.w + 0.5f * voxel + 1.8f;
+            for (int a = 0; a < rows.Length; a++)
+            {
+                float angle = 2f * Mathf.PI * a / rows.Length;
+                Vector2 edge = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle))
+                    * (stamp.Plane.w - 0.5f * WaxStampHeightfield.Pitch);
+                float fill = WaxStampHeightfield.Sample(stamp.LocalFill, edge);
+                bool connected = false, corrected = false;
+                float connection = 0f, redistribution = 0f, now = 0f;
+                for (int k = 0; k < radii.Length && radii[k] < 18.5f; k++)
+                {
+                    if (radii[k] < stamp.Plane.w) continue;
+                    ShoulderSample s = rows[a][k];
+                    if (Mathf.Abs(s.Connection) > Mathf.Abs(connection)) connection = s.Connection;
+                    if (Mathf.Abs(s.Redistribution) > Mathf.Abs(redistribution)) redistribution = s.Redistribution;
+                    if (Mathf.Abs(s.ConnectionNow) > Mathf.Abs(now)) now = s.ConnectionNow;
+                    if (radii[k] >= limit) continue;
+                    connected |= s.Connected;
+                    corrected |= Mathf.Abs(s.Applied) > 1e-5f;
+                }
+                if (fill == 0f) noFill++;
+                if (!connected) disconnected++;
+                if (Mathf.Abs(now) <= 1e-5f) noConnection++;
+                if (!corrected)
+                {
+                    missing++;
+                    missingFlags[a] = 1d;
+                    missingAngles.Add(F(360d * a / rows.Length, "F4"));
+                }
+                if (a % 32 == 0) log.AppendLine("[221 寄与] θ° edgeFill connection redistribution connectionNow 欠損(1=補正なし) / mm・符号付き絶対最大");
+                log.AppendLine($"{F(360d * a / rows.Length, "F4")} {F(fill)} {F(connection)} {F(redistribution)} {F(now)} {(corrected ? 0 : 1)}");
+                if (a % 32 == 31)
+                {
+                    Debug.Log(log.ToString());
+                    log.Clear();
+                }
+            }
+            Array.Sort(missingFlags);
+            Debug.Log($"[221] 欠損角率={F(100d * missing / rows.Length, "F2")}% ({missing}/{rows.Length}) "
+                + $"接続帯 R〜{F(limit)}mm に |適用量|>0.00001mm の柱がない方位。"
+                + $"端の充填なし={noFill} 接続柱なし={disconnected} connectionNowほぼゼロ={noConnection}\n"
+                + $"欠損(0/1) 中央値={F(WaxSealCrossSectionChecks.PercentileSorted(missingFlags, 0.5))} "
+                + $"p10={F(WaxSealCrossSectionChecks.PercentileSorted(missingFlags, 0.1))} "
+                + $"p90={F(WaxSealCrossSectionChecks.PercentileSorted(missingFlags, 0.9))} "
+                + $"欠損方位(°)={(missing == 0 ? "なし" : string.Join(" ", missingAngles))}");
         }
 
         private static NativeArray<Vector4> ReadRenderTargetLinear(
@@ -961,7 +1360,7 @@ namespace Sealingwax.Prototype
             {
                 Vector2 dir = directions[a];
                 for (int k = 0; k < TotalRadialSamples; k++)
-                    heights[k] = DepthHeightAt(depth, size, pixel, center, dir, radii[k]);
+                    heights[k] = WaxSealCrossSectionChecks.DepthHeightAt(depth, size, pixel, center, dir, radii[k]);
 
                 StepEvent ev = AnalyzeRadialProfile(
                     heights, radii, usable, residuals,
@@ -1062,28 +1461,6 @@ namespace Sealingwax.Prototype
                 MaxOf(normalDiffsDeg),
                 MedianOf(geomNormalYs),
                 globalMaxGeomY);
-        }
-
-        // WaxRimTipMeasurement.HeightAt と同一の双線形補間（4隅の有効性を要求）
-        private static float DepthHeightAt(
-            NativeArray<Vector2> depth, int size, float pixel, float center, Vector2 direction, float radius)
-        {
-            float tx = direction.x * (radius / pixel) + center;
-            float ty = direction.y * (radius / pixel) + center;
-            int x = Mathf.FloorToInt(tx);
-            int z = Mathf.FloorToInt(ty);
-            if (x < 0 || z < 0 || x + 1 >= size || z + 1 >= size) return float.NaN;
-            int index = z * size + x;
-            float a = depth[index].x;
-            float b = depth[index + 1].x;
-            float c = depth[index + size].x;
-            float d = depth[index + size + 1].x;
-            if (a <= 0f || b <= 0f || c <= 0f || d <= 0f
-                || !float.IsFinite(a) || !float.IsFinite(b) || !float.IsFinite(c) || !float.IsFinite(d))
-                return float.NaN;
-            float fx = tx - x;
-            float fy = ty - z;
-            return CameraY - Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
         }
 
         private static bool TrySampleDecodedNormal(
