@@ -573,9 +573,10 @@ namespace Sealingwax.Prototype
         private void DrawInventoryDetailPanel(float contentWidth)
         {
             // Keep the detail in the scroll layout so its position follows the grids on every event.
-            Rect boxRect = GUILayout.BeginVertical(inventoryDetailPanelStyle,
+            // GUILayout.BeginVertical returns void; VerticalScope exposes the group rect for the background.
+            using var detailScope = new GUILayout.VerticalScope(inventoryDetailPanelStyle,
                 GUILayout.Width(contentWidth), GUILayout.MinHeight(168f));
-            DrawSolidRect(boxRect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
+            DrawSolidRect(detailScope.rect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
 
             if (selectedInventoryWaxKind is WaxKind kind)
             {
@@ -596,8 +597,6 @@ namespace Sealingwax.Prototype
                 GUILayout.Label($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
                 GUILayout.Label($"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
             }
-
-            GUILayout.EndVertical();
         }
 
         private void DrawSelectedThinSheetDetail(int palette)
