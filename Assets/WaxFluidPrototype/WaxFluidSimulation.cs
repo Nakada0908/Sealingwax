@@ -542,10 +542,14 @@ namespace Sealingwax.Prototype
         // In the 1.5 g sweep, 97% with solid contact lost a relief section for Runny on silicone.
         // 98% kept all five sections in both waxes on both substrates and saved 0.20–0.75 s.
         internal const float DefaultHeadReleaseSolidFraction = 0.98f;
+        internal const float HeadReleaseTemperatureCeiling = 40f;
         internal float HeadReleaseSolidFraction { get; private set; } = DefaultHeadReleaseSolidFraction;
-        // A partial-solid release requires a sample at the current 05-3 head pose.
-        internal bool CanReleaseHead => Count > 0 && (SolidCount == Count || (HeadReleaseSolidFraction < 1f
-            && SolidFraction >= HeadReleaseSolidFraction && HeadContactSolidFraction == 1f));
+        private bool releasedHeadContactSolid;
+        internal bool CanReleaseHead => Count > 0 && (SolidCount == Count
+            || (HeadReleaseSolidFraction < 1f && DoublePressSource == null
+                && (HeadContactSolidFraction == 1f || (!previousStampActive && releasedHeadContactSolid))
+                && (SolidFraction >= HeadReleaseSolidFraction
+                    || (ThermalPouredCount > 0 && PouredTemperature <= HeadReleaseTemperatureCeiling))));
 
         internal void SetHeadReleaseSolidFraction(float fraction) => HeadReleaseSolidFraction = Mathf.Clamp01(fraction);
         internal int ReheatSide { get; private set; }
@@ -856,6 +860,7 @@ namespace Sealingwax.Prototype
         {
             if (side != 0)
             {
+                releasedHeadContactSolid = false;
                 fixedPoolSurface = null;
                 InvalidateFormedStamp("再加熱");
             }
@@ -954,6 +959,7 @@ namespace Sealingwax.Prototype
         // when neither the tray nor any particle can heat it back through the melting point.
         internal void ReadPressStart(float tiltRadians, float offset)
         {
+            releasedHeadContactSolid = false;
             InvalidateSolidStampSample();
             ResetPatternForming();
             ReadThermalSummary();
@@ -982,6 +988,10 @@ namespace Sealingwax.Prototype
             using var stepScope = StepMarker.Auto();
             RefreshProductHeightfield();
             bool active = stampActive && !spoonActive;
+            // 05-3 samples the contact layer just before lifting. Once the head is raised,
+            // coating rechecks the current thermal summary without a head pose.
+            if (releasing && !wasReleasing) releasedHeadContactSolid = HeadContactSolidFraction == 1f;
+            else if (active && !releasing) releasedHeadContactSolid = false;
             float slope = Mathf.Tan(stampTiltRadians);
             InvalidateFormedPose(slope, stampOffset);
             simulationClockSeconds += StepSeconds;

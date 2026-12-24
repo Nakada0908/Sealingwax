@@ -513,6 +513,7 @@ namespace Sealingwax.Prototype
             TrappedAir.Reset();
             previousStampActive = false;
             wasReleasing = false;
+            releasedHeadContactSolid = false;
             headReleaseTravel = 0f;
             ResetPressWindowBoostState();
             ResetWettingPhaseState();
