@@ -184,6 +184,7 @@ namespace Sealingwax.Prototype
         internal void InstantEmbossMeltForDebug()
         {
             if (Count == 0) return;
+            InvalidateSolidStampSample();
             fixedPoolSurface = null;
             InvalidateFormedStamp("エンボス即時加熱（デバッグ）");
             if (!EmbossHeaterUsed) SetEmbossHeaterUsedForGate(true);
@@ -206,6 +207,7 @@ namespace Sealingwax.Prototype
         internal void InstantCoolPressedWaxForDebug()
         {
             if (spoonActive || Count == 0) return;
+            InvalidateSolidStampSample();
             if (ReheatSide != 0) SetReheating(0);
             if (embossHeatingActive) SetEmbossHeating(false);
             if (RimEmbossHeaterActive) SetRimEmbossHeater(false);
@@ -226,6 +228,7 @@ namespace Sealingwax.Prototype
 
         private void RefreshParticlePhases(float? temperature = null)
         {
+            InvalidateSolidStampSample();
             fixedPoolSurface = null;
             InvalidateFormedStamp("粒子の再設定");
             // 注ぎ済みの印と露出度を保つ。固化・再流動のしきい値の間では直前の相も保つ。
