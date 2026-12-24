@@ -39,7 +39,7 @@ namespace Sealingwax.Prototype
         private const int MaxMeltSteps = 3000;
         private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight;
         private const float PressSpeed = WaxFluidDemo.DefaultPressSpeed;
-        private const float TargetGap = 1.1f;
+        internal const float TargetGap = 1.1f;
         private const int MaxPressSteps = 4 * 120;
         private const int StopStagnantSteps = 6;
         private const int MaxHoldSteps = WaxHeadReleaseChecks.MaximumWaitSteps;
@@ -1011,8 +1011,180 @@ namespace Sealingwax.Prototype
                 volumeInfo);
         }
 
-        // WaxRimStepOriginChecks.DepthHeightAt と同一の4隅有効チェック付き双線形補間
-        private static float DepthHeightAt(
+        // 221: 157 の密度断面と 168 の描画深度を共通の放射格子で集計する。
+        internal sealed class RimProfile
+        {
+            internal const int Directions = 256;
+            private const float Radius = WaxFluidSimulation.StampRadius;
+            private readonly float[] radii;
+            private readonly float plane;
+            private readonly RimMetrics[] metrics = new RimMetrics[Directions];
+            internal readonly string Name;
+            internal readonly float[][] Heights = new float[Directions][];
+
+            internal RimProfile(string name, float[] radii, float plane)
+            {
+                Name = name;
+                this.radii = radii;
+                this.plane = plane;
+                for (int a = 0; a < Directions; a++)
+                {
+                    Heights[a] = new float[radii.Length];
+                    Array.Fill(Heights[a], float.NaN);
+                }
+            }
+
+            private sealed class RimMetrics
+            {
+                internal float Outer = float.NaN;
+                internal float PeakOffset = float.NaN;
+                internal float PeakAbovePlane = float.NaN;
+                internal float Rise = float.NaN;
+                internal float ValleyRadius = float.NaN;
+                internal float ValleyDepth = float.NaN;
+                internal float ValleyWidth = float.NaN;
+                internal float ValleyAbovePlane = float.NaN;
+            }
+
+            private RimMetrics Measure(float[] h)
+            {
+                var result = new RimMetrics();
+                int peak = -1;
+                for (int k = 0; k < h.Length; k++)
+                {
+                    if (!float.IsFinite(h[k])) continue;
+                    result.Outer = radii[k];
+                    if (radii[k] >= Radius && (peak < 0 || h[k] > h[peak])) peak = k;
+                }
+                if (peak < 0) return result;
+                result.PeakOffset = radii[peak] - Radius;
+                result.PeakAbovePlane = h[peak] - plane;
+                int start = peak;
+                while (start > 0 && h[start - 1] <= h[start]) start--;
+                if (h[start] < h[peak]) result.Rise = radii[start];
+
+                // 欠測をまたがず、下降→底（平坦部を含む）→上昇を満たす谷だけを採用。
+                for (int left = 1; left < peak; left++)
+                {
+                    if (!(h[left - 1] > h[left])) continue;
+                    int right = left;
+                    while (right < peak && h[right + 1] == h[left]) right++;
+                    if (right == peak || !(h[right + 1] > h[left])) continue;
+                    int inner = left - 1;
+                    int outer = right + 1;
+                    while (inner > 0 && h[inner - 1] >= h[inner]) inner--;
+                    while (outer < peak && h[outer + 1] >= h[outer]) outer++;
+                    float depth = Mathf.Min(h[inner], h[outer]) - h[left];
+                    if (float.IsFinite(result.ValleyDepth) && depth <= result.ValleyDepth) continue;
+                    float half = h[left] + depth * 0.5f;
+                    result.ValleyRadius = (radii[left] + radii[right]) * 0.5f;
+                    result.ValleyAbovePlane = h[left] - plane;
+                    result.ValleyDepth = depth;
+                    result.ValleyWidth = HalfDepthRadius(h, right, 1, half) - HalfDepthRadius(h, left, -1, half);
+                }
+                return result;
+            }
+
+            private float HalfDepthRadius(float[] h, int k, int direction, float half)
+            {
+                while (h[k + direction] < half) k += direction;
+                int next = k + direction;
+                return Mathf.Lerp(radii[k], radii[next], (half - h[k]) / (h[next] - h[k]));
+            }
+
+            internal void Summarize()
+            {
+                int valleys = 0, below = 0, clipped = 0;
+                for (int a = 0; a < Directions; a++)
+                {
+                    RimMetrics m = metrics[a] = Measure(Heights[a]);
+                    if (float.IsFinite(m.ValleyDepth)) valleys++;
+                    if (m.ValleyAbovePlane < 0f) below++;
+                    if (m.Outer == radii[radii.Length - 1]) clipped++;
+                }
+                var sb = new StringBuilder($"[221 {Name}] 谷={valleys}/{Directions} P未満={below}/{valleys} 視野端到達={clipped}\n");
+                AppendStats(sb, "外縁", m => m.Outer);
+                AppendStats(sb, "r_peak−R", m => m.PeakOffset);
+                AppendStats(sb, "H_peak−P", m => m.PeakAbovePlane);
+                AppendStats(sb, "立上りr", m => m.Rise);
+                AppendStats(sb, "谷r", m => m.ValleyRadius);
+                AppendStats(sb, "谷深さ", m => m.ValleyDepth);
+                AppendStats(sb, "谷半深幅", m => m.ValleyWidth);
+                AppendStats(sb, "谷底−P", m => m.ValleyAbovePlane);
+                Debug.Log(sb.ToString());
+            }
+
+            private void AppendStats(StringBuilder sb, string label, Func<RimMetrics, float> select)
+            {
+                var values = new List<double>(Directions);
+                int min = 0, max = 0;
+                for (int a = 0; a < Directions; a++)
+                {
+                    float value = select(metrics[a]);
+                    if (!float.IsFinite(value)) continue;
+                    if (values.Count == 0 || value < select(metrics[min])) min = a;
+                    if (values.Count == 0 || value > select(metrics[max])) max = a;
+                    values.Add(value);
+                }
+                if (values.Count == 0)
+                {
+                    sb.AppendLine(label + " NA");
+                    return;
+                }
+                values.Sort();
+                double[] sorted = values.ToArray();
+                sb.AppendLine($"{label} n={sorted.Length} 中央値={F(PercentileSorted(sorted, 0.5))} "
+                    + $"p10={F(PercentileSorted(sorted, 0.1))} p90={F(PercentileSorted(sorted, 0.9))} "
+                    + $"min={F(sorted[0])}@{Degrees(min)}° max={F(sorted[sorted.Length - 1])}@{Degrees(max)}°");
+            }
+
+            private static string Degrees(int a) => F(360d * a / Directions, "F4");
+
+            internal void Compare(RimProfile before)
+            {
+                float delta = float.NaN, radius = float.NaN, deepest = float.NaN;
+                int direction = 0, deepDirection = 0, lost = 0, gained = 0, paired = 0;
+                for (int a = 0; a < Directions; a++)
+                {
+                    for (int k = 0; k < radii.Length; k++)
+                    {
+                        float old = before.Heights[a][k], current = Heights[a][k];
+                        if (float.IsFinite(old) && !float.IsFinite(current)) lost++;
+                        if (!float.IsFinite(old) && float.IsFinite(current)) gained++;
+                        float change = current - old;
+                        if (!float.IsFinite(change)) continue;
+                        paired++;
+                        if (float.IsFinite(delta) && Mathf.Abs(change) <= Mathf.Abs(delta)) continue;
+                        delta = change;
+                        radius = radii[k];
+                        direction = a;
+                    }
+                    if (!float.IsFinite(metrics[a].PeakOffset) || !float.IsFinite(before.metrics[a].PeakOffset)) continue;
+                    float depth = float.IsFinite(metrics[a].ValleyDepth) ? metrics[a].ValleyDepth : 0f;
+                    float previous = float.IsFinite(before.metrics[a].ValleyDepth) ? before.metrics[a].ValleyDepth : 0f;
+                    if (float.IsFinite(deepest) && depth - previous <= deepest) continue;
+                    deepest = depth - previous;
+                    deepDirection = a;
+                }
+                Debug.Log($"[221 {before.Name}→{Name}] 最大|ΔH|の符号付き差={F(delta)}mm r={F(radius)}mm "
+                    + $"θ={Degrees(direction)}° 谷深さ最大増分={F(deepest)}mm θ={Degrees(deepDirection)}° "
+                    + $"共通={paired} 消失={lost} 新規={gained}");
+            }
+
+            internal void WriteMetrics(System.IO.TextWriter writer)
+            {
+                for (int a = 0; a < Directions; a++)
+                {
+                    RimMetrics m = metrics[a];
+                    writer.WriteLine($"{Name},{Degrees(a)},{F(m.Outer)},{F(m.PeakOffset)},{F(m.PeakAbovePlane)},"
+                        + $"{F(m.Rise)},{F(m.ValleyRadius)},{F(m.ValleyDepth)},{F(m.ValleyWidth)},"
+                        + $"{F(m.ValleyAbovePlane)},{(float.IsFinite(m.ValleyAbovePlane) ? (m.ValleyAbovePlane < 0f ? "1" : "0") : "NA")}");
+                }
+            }
+        }
+
+        // 4隅有効チェック付き双線形補間
+        internal static float DepthHeightAt(
             NativeArray<Vector2> depth, int size, float pixel, float center, Vector2 direction, float radius)
         {
             float tx = direction.x * (radius / pixel) + center;
@@ -1068,7 +1240,7 @@ namespace Sealingwax.Prototype
             return new DistributionStats(n, total, median, iqr, stdDev, sorted[0], sorted[n - 1]);
         }
 
-        private static double PercentileSorted(double[] sorted, double fraction)
+        internal static double PercentileSorted(double[] sorted, double fraction)
         {
             if (sorted == null || sorted.Length == 0) return double.NaN;
             if (sorted.Length == 1) return sorted[0];
