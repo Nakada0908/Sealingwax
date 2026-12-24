@@ -29,8 +29,10 @@ namespace Sealingwax.Prototype
             velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
             scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
             lambdas = new ComputeBuffer(Capacity, sizeof(float));
-            // Initial and subsequent dispatches each use an XYZ triplet.
-            solidSupportDispatch = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 6, sizeof(uint));
+            // Initial and subsequent chunk dispatches use separate buffers: the
+            // GraphicsBuffer DispatchIndirect overload takes no args offset.
+            solidSupportDispatch = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint));
+            solidSupportDispatchNext = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint));
             groundedPoolFlag = new ComputeBuffer(1, sizeof(uint));
             // Each grid has a second list containing only solid particles in the same cell.
             int solidFlagIndex = cellCount * 2;
@@ -136,6 +138,7 @@ namespace Sealingwax.Prototype
             resetSolidSupportDispatch = solver.FindKernel("ResetSolidSupportDispatch");
             solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatch", solidSupportDispatch);
             solver.SetBuffer(resetSolidSupportDispatch, "_PourCount", pourCount);
+            solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatchNext", solidSupportDispatchNext);
             initSolidSupport = Bind("InitSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Lambdas", lambdas));
             solver.SetBuffer(initSolidSupport, "_SolidSupportDispatch", solidSupportDispatch);
@@ -145,6 +148,7 @@ namespace Sealingwax.Prototype
             solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);
             finishSolidSupportChunk = solver.FindKernel("FinishSolidSupportChunk");
             solver.SetBuffer(finishSolidSupportChunk, "_SolidSupportDispatch", solidSupportDispatch);
+            solver.SetBuffer(finishSolidSupportChunk, "_SolidSupportDispatchNext", solidSupportDispatchNext);
             solver.SetBuffer(finishSolidSupportChunk, "_PourCount", pourCount);
             findGroundedPool = Bind("FindGroundedPool", ("_Positions", Positions), ("_GroundedPoolFlag", groundedPoolFlag));
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
@@ -244,6 +248,7 @@ namespace Sealingwax.Prototype
             scratch?.Release();
             lambdas?.Release();
             solidSupportDispatch?.Release();
+            solidSupportDispatchNext?.Release();
             groundedPoolFlag?.Release();
             cellHeads?.Release();
             next?.Release();

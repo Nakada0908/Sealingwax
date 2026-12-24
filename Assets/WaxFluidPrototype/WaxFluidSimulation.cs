@@ -446,6 +446,7 @@ namespace Sealingwax.Prototype
         private int propagateSolidSupport;
         private int finishSolidSupportChunk;
         private GraphicsBuffer solidSupportDispatch;
+        private GraphicsBuffer solidSupportDispatchNext;
         private int clearGrid;
         private int fillGrid;
         private int calculateLambda;
@@ -1147,11 +1148,11 @@ namespace Sealingwax.Prototype
                 for (int chunk = 0; chunk < supportPasses; chunk += SolidSupportChunkPasses)
                 {
                     int end = Mathf.Min(chunk + SolidSupportChunkPasses, supportPasses);
-                    int argsOffset = chunk == 0 ? 0 : 3 * sizeof(uint);
+                    GraphicsBuffer chunkArgs = chunk == 0 ? solidSupportDispatch : solidSupportDispatchNext;
                     for (int pass = chunk; pass < end; pass++)
                     {
                         solver.SetInt(ShaderId.SupportPass, pass & 1);
-                        solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch, argsOffset);
+                        solver.DispatchIndirect(propagateSolidSupport, chunkArgs);
                     }
                     if (end < supportPasses)
                         solver.Dispatch(finishSolidSupportChunk, 1, 1, 1);

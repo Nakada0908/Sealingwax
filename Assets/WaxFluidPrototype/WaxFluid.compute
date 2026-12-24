@@ -43,6 +43,7 @@ StructuredBuffer<int> _PredictCellHeads;
 StructuredBuffer<int> _PredictNext;
 StructuredBuffer<float> _PredictSupport;
 RWBuffer<uint> _SolidSupportDispatch;
+RWBuffer<uint> _SolidSupportDispatchNext;
 RWStructuredBuffer<uint> _GroundedPoolFlag;
 RWStructuredBuffer<int> _PourCount;
 RWStructuredBuffer<int4> _ColorUnits; // RGB units, glue cloudiness (see WaxGlueColor.hlsl).
@@ -611,9 +612,9 @@ void ResetSolidSupportDispatch(uint id : SV_DispatchThreadID)
     _SolidSupportDispatch[0] = 0u;
     _SolidSupportDispatch[1] = 1u;
     _SolidSupportDispatch[2] = 1u;
-    _SolidSupportDispatch[3] = 0u;
-    _SolidSupportDispatch[4] = 1u;
-    _SolidSupportDispatch[5] = 1u;
+    _SolidSupportDispatchNext[0] = 0u;
+    _SolidSupportDispatchNext[1] = 1u;
+    _SolidSupportDispatchNext[2] = 1u;
     _PourCount[SupportChangedIndex] = 0;
 }
 
@@ -713,7 +714,7 @@ void PropagateSolidSupport(uint id : SV_DispatchThreadID)
 void FinishSolidSupportChunk(uint id : SV_DispatchThreadID)
 {
     // Keep the initial dispatch intact for the liquid-only / re-solidification check.
-    _SolidSupportDispatch[3] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;
+    _SolidSupportDispatchNext[0] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;
     _PourCount[SupportChangedIndex] = 0;
 }
 
