@@ -2036,8 +2036,11 @@ def check_floating_solid_support(waxes):
         and prop_uav == 5
         and passes == 64
         and new_buffer_count == 22  # 187B-1: one uint grounded-pool flag.
-        and graphics_buffer_count == 1
-        and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 6, sizeof(uint))" in resources_cs
+        and graphics_buffer_count == 2  # 211: split for the no-offset GraphicsBuffer DispatchIndirect overload.
+        and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs
+        and "solidSupportDispatchNext = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs
+        and 'solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatchNext", solidSupportDispatchNext);' in resources_cs
+        and 'solver.SetBuffer(finishSolidSupportChunk, "_SolidSupportDispatchNext", solidSupportDispatchNext);' in resources_cs
         and "new ComputeBuffer(PourCountBufferLength + 1, sizeof(int))" in resources_cs
         and number(FLUID, "PourCountBufferLength") == 5
         and 'solver.SetBuffer(resetSolidSupportDispatch, "_PourCount", pourCount);' in resources_cs
@@ -2055,13 +2058,14 @@ def check_floating_solid_support(waxes):
         and "_SolidSupportDispatch[0] = 0u;" in SHADER
         and "_SolidSupportDispatch[1] = 1u;" in SHADER
         and "_SolidSupportDispatch[2] = 1u;" in SHADER
-        and "_SolidSupportDispatch[3] = 0u;" in SHADER
-        and "_SolidSupportDispatch[4] = 1u;" in SHADER
-        and "_SolidSupportDispatch[5] = 1u;" in SHADER
+        and "_SolidSupportDispatchNext[0] = 0u;" in SHADER
+        and "_SolidSupportDispatchNext[1] = 1u;" in SHADER
+        and "_SolidSupportDispatchNext[2] = 1u;" in SHADER
+        and "RWBuffer<uint> _SolidSupportDispatchNext;" in SHADER
         and "static const uint SupportChangedIndex = 5u;" in SHADER
         and SHADER.count("_PourCount[SupportChangedIndex] = 0;") == 2
         and "if (found) InterlockedOr(_PourCount[SupportChangedIndex], 1);" in SHADER
-        and "_SolidSupportDispatch[3] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;" in SHADER
+        and "_SolidSupportDispatchNext[0] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;" in SHADER
         and "if (_ThermalState[id].z <= 0.5 || particle.w >= WaxOutsideTray)" in SHADER
         and "InterlockedOr(supportGroupHasSolid, 1u);" in SHADER
         and "if (lane == 0u && supportGroupHasSolid != 0u)" in SHADER
@@ -2087,9 +2091,9 @@ def check_floating_solid_support(waxes):
         and "Mathf.Min(SolidSupportPropagationPasses, 2 * (Count / 2))" in FLUID
         and "chunk += SolidSupportChunkPasses" in FLUID
         and "Mathf.Min(chunk + SolidSupportChunkPasses, supportPasses)" in FLUID
-        and "int argsOffset = chunk == 0 ? 0 : 3 * sizeof(uint);" in FLUID
+        and "GraphicsBuffer chunkArgs = chunk == 0 ? solidSupportDispatch : solidSupportDispatchNext;" in FLUID
         and "solver.SetInt(ShaderId.SupportPass, pass & 1);" in FLUID
-        and "solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch, argsOffset);" in FLUID
+        and "solver.DispatchIndirect(propagateSolidSupport, chunkArgs);" in FLUID
         and re.search(r"if \(end < supportPasses\)\s*solver.Dispatch\(finishSolidSupportChunk, 1, 1, 1\);", FLUID)
         is not None
         and "WaxFloatingParticlesChecks.RunCore" in consolidated_cs
