@@ -55,7 +55,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float4 _PowderTint;
         Texture2D<float4> _FreehandPenTex;
         SamplerState sampler_FreehandPenTex;
-        float4 _FreehandPenBounds; // Seal-local origin XZ (mm), inverse extent (1/mm), disc radius (0 when inactive).
+        float4 _FreehandPenBounds; // Seal-local origin XZ (mm), inverse extent (1/mm), texture resolution (0 when inactive).
         float4 _ThinSheet; // Center X, thickness in mm (zero disables unless z > 0.5), full-top mode flag (>0.5), bonded/pressed flag.
         float4 _ThinSheetColor; // Linear RGB of the thin sheet color; alpha is coverage in full-top mode.
         float4 _ThinSheetContour; // Center XZ (mm), nominal radius (mm; <=0 uses full-top fallback), normalized seed.
@@ -1049,14 +1049,15 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float2 freehandOffset = worldHit.xz - _FreehandPenBounds.xy;
                 float2 freehandUV = freehandOffset * _FreehandPenBounds.z + 0.5;
-                if (dot(freehandOffset, freehandOffset) < _FreehandPenBounds.w * _FreehandPenBounds.w
-                    && all(freehandUV > 0.0) && all(freehandUV < 1.0))
+                if (all(freehandUV >= 0.0) && all(freehandUV < 1.0))
                 {
-                    float4 freehand = _FreehandPenTex.SampleLevel(sampler_FreehandPenTex, freehandUV, 0);
-                    float freehandFacing = smoothstep(-0.25, 0.0, normal.y);
-                    float freehandAlpha = saturate(freehand.a) * freehandFacing;
-                    if (freehandAlpha > 0.0)
+                    // Keep bilinear filtering inside the painted texels without bleeding onto land or gaps.
+                    int2 texel = int2(freehandUV * _FreehandPenBounds.w);
+                    if (_FreehandPenTex.Load(int3(texel, 0)).a > 0.0)
                     {
+                        float4 freehand = _FreehandPenTex.SampleLevel(sampler_FreehandPenTex, freehandUV, 0);
+                        float freehandFacing = smoothstep(-0.25, 0.0, normal.y);
+                        float freehandAlpha = saturate(freehand.a) * freehandFacing;
                         color = color * (1.0 - freehandAlpha) + freehand.rgb * freehandFacing;
                         glitter *= 1.0 - freehandAlpha;
                     }
