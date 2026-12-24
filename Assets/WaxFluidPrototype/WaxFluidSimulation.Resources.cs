@@ -197,6 +197,11 @@ namespace Sealingwax.Prototype
                 if (!groundedPoolReadbackRequest.done) groundedPoolReadbackRequest.WaitForCompletion();
                 groundedPoolReadbackPending = false;
             }
+            if (solidStampHeightPending)
+            {
+                if (!solidStampHeightRequest.done) solidStampHeightRequest.WaitForCompletion();
+                solidStampHeightPending = false;
+            }
             if (airReadbackPending)
             {
                 if (!airReadback.done) airReadback.WaitForCompletion();

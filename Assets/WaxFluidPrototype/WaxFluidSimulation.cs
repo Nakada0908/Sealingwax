@@ -947,17 +947,11 @@ namespace Sealingwax.Prototype
             solver.SetInt(ShaderId.MountedPartCount, MountedPartCount);
         }
 
-        private float ReadLimitedStampHeight(float candidate)
-        {
-            solver.Dispatch(findSolidStampHeight, 1, 1, 1);
-            using (StampHeightWait.Auto()) solidStampHeight.GetData(solidStampReadback);
-            return Mathf.Max(candidate, solidStampReadback[0]);
-        }
-
         // Called after the thin-sheet heater has finished. Only cache an entirely fixed pool
         // when neither the tray nor any particle can heat it back through the melting point.
         internal void ReadPressStart(float tiltRadians, float offset)
         {
+            InvalidateSolidStampSample();
             ResetPatternForming();
             ReadThermalSummary();
             fixedPoolSurface = null;
@@ -975,7 +969,8 @@ namespace Sealingwax.Prototype
             if (spoonActive || Count == 0) return candidate;
             RefreshProductHeightfield();
             SetStampFootprint(Mathf.Tan(tiltRadians), offset);
-            return ReadLimitedStampHeight(candidate);
+            solver.Dispatch(findSolidStampHeight, 1, 1, 1);
+            return Mathf.Max(candidate, ReadSolidStampHeight());
         }
 
         internal float Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f,
@@ -999,10 +994,18 @@ namespace Sealingwax.Prototype
                 else
                     fixedPoolSurface = null;
             }
+            bool sameFootprint = previousStampActive && slope == previousStampSlope
+                && stampOffset == previousStampOffset && GrooveWidth == previousGrooveWidth;
+            // The tray's XZ clamp runs after head projection. Keep the footprint inside
+            // the walls so that clamp cannot move an unprojected particle under the head.
+            float footprintRadius = StampRadius + CollisionRadius;
+            bool footprintInsideTray = stampOffset - footprintRadius > DomainMin.x + CollisionRadius
+                && stampOffset + footprintRadius < DomainMax.x - CollisionRadius;
+            UpdateSolidStampReadbackState(active && sameFootprint && !releasing && !wasReleasing
+                && !fixedPoolSurface.HasValue && footprintInsideTray && stampHeight <= previousStampHeight);
             // With an unchanged footprint, a stationary or rising head keeps existing solids
             // at or below the stop zone. Newly frozen particles were below the face while liquid.
-            bool checkHeight = active && !fixedPoolSurface.HasValue && (!previousStampActive || stampHeight < previousStampHeight
-                || slope != previousStampSlope || stampOffset != previousStampOffset || GrooveWidth != previousGrooveWidth);
+            bool checkHeight = active && !fixedPoolSurface.HasValue && (!sameFootprint || stampHeight < previousStampHeight);
 #if UNITY_EDITOR
             bool profilePasses = ProfileStepPasses;
             System.Diagnostics.Stopwatch passWatch = null;
@@ -1070,9 +1073,9 @@ namespace Sealingwax.Prototype
 #endif
             if (checkHeight && Count > 0)
             {
-                // One current-step scalar, including newly frozen particles, before any motion.
+                // Sample after cooling so the stop includes newly frozen particles, before any motion.
                 LastStepCheckedSolidStampHeight = true;
-                stampHeight = ReadLimitedStampHeight(stampHeight);
+                stampHeight = ResolveSolidStampHeight(stampHeight, slope);
                 solver.SetFloat(ShaderId.StampHeight, stampHeight);
             }
             if (Count > 0 && active && !releasing)

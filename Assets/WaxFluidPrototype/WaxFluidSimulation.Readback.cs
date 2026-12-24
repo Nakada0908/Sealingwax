@@ -19,6 +19,14 @@ namespace Sealingwax.Prototype
         private bool groundedPoolReadbackPending;
         private (int version, double clock) groundedPoolReadbackState;
         private (int version, double clock, bool grounded)? groundedPoolGateSample;
+        // FindSolidStampHeight rounds up to a 0.1 mm bin. Allow for float roundoff as well.
+        private const float SolidStampProjectionClearance = SolidStampZoneDepth - 0.1001f;
+        private const float MaxSolidStampHoldSampleAge = 4 * StepSeconds;
+        private AsyncGPUReadbackRequest solidStampHeightRequest;
+        private bool solidStampHeightPending;
+        private (double clock, float appliedHeight)? solidStampHeightSubmission;
+        private (double clock, float appliedHeight, float limit)? solidStampSample;
+        private (int version, int count, int mountedCount) solidStampReadbackState;
         private AsyncGPUReadbackRequest headContactReadbackRequest;
         private Vector4[] headContactPositions;
         private (float height, float slope, float offset, float width)? headContactReadbackPose;
@@ -97,6 +105,82 @@ namespace Sealingwax.Prototype
             solver.Dispatch(findGroundedPool, 1, 1, 1);
             groundedPoolFlag.GetData(groundedPoolFlagReadback);
             groundedPoolGateSample = (stateVersion, simulationClockSeconds, groundedPoolFlagReadback[0] != 0);
+        }
+
+        private void InvalidateSolidStampSample()
+        {
+            solidStampSample = null;
+            solidStampHeightSubmission = null;
+        }
+
+        private void UpdateSolidStampReadbackState(bool continuousPress)
+        {
+            var state = (stateVersion, Count, MountedPartCount);
+            if (!continuousPress || state != solidStampReadbackState) InvalidateSolidStampSample();
+            solidStampReadbackState = state;
+        }
+
+        private void PollSolidStampHeight()
+        {
+            if (!solidStampHeightPending || !solidStampHeightRequest.done) return;
+            solidStampHeightPending = false;
+            var submission = solidStampHeightSubmission;
+            solidStampHeightSubmission = null;
+            // An exact read at contact may have superseded a request still in flight.
+            if (submission is not { } sent || (solidStampSample is { } latest && sent.clock <= latest.clock)) return;
+            if (solidStampHeightRequest.hasError) solidStampSample = null;
+            else solidStampSample = (sent.clock, sent.appliedHeight, solidStampHeightRequest.GetData<float>()[0]);
+        }
+
+        private float ReadSolidStampHeight()
+        {
+            using (StampHeightWait.Auto()) solidStampHeight.GetData(solidStampReadback);
+            return solidStampReadback[0];
+        }
+
+        private float ResolveSolidStampHeight(float candidate, float slope)
+        {
+            solver.Dispatch(findSolidStampHeight, 1, 1, 1);
+            PollSolidStampHeight();
+            bool supportsAsync = SystemInfo.supportsAsyncGPUReadback;
+            if (supportsAsync && solidStampSample is { } sample)
+            {
+                float age = (float)(simulationClockSeconds - sample.clock);
+                float descentSpeed = Mathf.Max(0f, previousStampHeight - candidate) / StepSeconds;
+                float sweptHeight = Mathf.Max(sample.appliedHeight, candidate + descentSpeed * age);
+
+                // At the same footprint, stationary solids already contributed to the sample.
+                // Since then, moving and newly frozen particles come from positions projected
+                // under the highest intervening face, or up to the tray floor at the low edge.
+                float floorLimit = DomainMin.y + 2f * CollisionRadius
+                    + Mathf.Abs(slope) * (StampRadius + CollisionRadius) - SolidStampProjectionClearance;
+                float possibleStop = Mathf.Max(sample.limit,
+                    Mathf.Max(floorLimit, sweptHeight - SolidStampProjectionClearance));
+                bool clearToDescend = candidate >= possibleStop;
+                // Keep a confirmed stop briefly while the next result is in flight. Solids
+                // can lose support, so refresh promptly even when the head stays at one height.
+                bool holdingConfirmedStop = candidate < sample.limit && previousStampHeight == sample.limit
+                    && Mathf.Max(floorLimit, sample.appliedHeight - SolidStampProjectionClearance) <= sample.limit
+                    && age <= MaxSolidStampHoldSampleAge;
+                if (clearToDescend || holdingConfirmedStop)
+                {
+                    float height = Mathf.Max(candidate, sample.limit);
+                    if (!solidStampHeightPending)
+                    {
+                        solidStampHeightRequest = AsyncGPUReadback.Request(solidStampHeight);
+                        solidStampHeightSubmission = (simulationClockSeconds, height);
+                        solidStampHeightPending = true;
+                    }
+                    solidStampReadback[0] = sample.limit;
+                    return height;
+                }
+            }
+
+            // Resolve uncertain contact at the original histogram height, including at target gap.
+            float limit = ReadSolidStampHeight();
+            float exactHeight = Mathf.Max(candidate, limit);
+            if (supportsAsync) solidStampSample = (simulationClockSeconds, exactHeight, limit);
+            return exactHeight;
         }
 
         // Like color totals, sample the active prefix without synchronizing the running GPU each frame.
