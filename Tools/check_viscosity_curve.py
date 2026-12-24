@@ -592,7 +592,7 @@ def check_cooling_tail():
     speed = COOLING_TAIL_SPEED
     max_steps = int(np.ceil((start - AMBIENT) / (speed * STEP)))
     resources = (ASSETS / "WaxFluidSimulation.Resources.cs").read_text(encoding="utf-8")
-    passed = (start == 50. and speed > 0. and AMBIENT == 25.
+    passed = (start == 55. and speed > 0. and AMBIENT == 25.
               and 'solver.SetFloat("_CoolingTailTemperature", WaxThermalModel.CoolingTailTemperature)' in resources
               and 'solver.SetFloat("_CoolingTailSpeed", WaxThermalModel.CoolingTailSpeed)' in resources
               and "thermal.x <= _CoolingTailTemperature && target < thermal.x" in SHADER
@@ -645,7 +645,7 @@ def check_cooling_tail():
 
 
 def check_above_cooling_tail():
-    start = 55.
+    start = 60.
     end = COOLING_TAIL_TEMPERATURE
     passed = True
     times = []

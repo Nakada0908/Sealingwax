@@ -10,8 +10,9 @@ namespace Sealingwax.Prototype
     {
         // 仮の温度 (℃)、熱交換速度 (/秒)、粘度の無次元係数。
         internal const float AmbientTemperature = 25f;
-        // 項目202: 低温域の冷却速度の下限 (℃/秒)。50→25℃を25秒で終える暫定値（ユーザーが 5.0 は速すぎるとして 1.0 を指定、2026-12-23）。
-        internal const float CoolingTailTemperature = 50f;
+        // 項目202: 低温域の冷却速度の下限 (℃/秒)。ユーザーが 5.0 は速すぎるとして 1.0 を指定（2026-12-23）。
+        // 項目212: 開始温度を 50→55℃ に引き上げ（ユーザーの実プレイ感覚、2026-12-24）。55→25℃を30秒で終える。
+        internal const float CoolingTailTemperature = 55f;
         internal const float CoolingTailSpeed = 1.0f;
         private const float SolidificationOffset = 10f;
         internal const float InitialWaxTemperature = 80f;
