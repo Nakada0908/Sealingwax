@@ -84,6 +84,10 @@ namespace Sealingwax.Prototype
         }
 
         private GUISkin panelSkin;
+        private Texture2D panelBackground;
+        private Texture2D buttonBackground;
+        private Texture2D hoverBackground;
+        private Texture2D pressedBackground;
         private GUIStyle wrappedLabelStyle;
         private GUIStyle summaryLabelStyle;
         private GUIStyle summaryValueStyle;
@@ -93,10 +97,56 @@ namespace Sealingwax.Prototype
         private float scrollTop;
         private float scrollBottom;
 
+        private static Texture2D CreatePanelBackground(float shade)
+        {
+            var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            texture.SetPixel(0, 0, new Color(shade, shade, shade, 1f));
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        private static void SetPanelState(GUIStyleState state, Texture2D background)
+        {
+            state.textColor = Color.white;
+            state.background = background;
+#if UNITY_EDITOR
+            state.scaledBackgrounds = Array.Empty<Texture2D>();
+#endif
+        }
+
+        private void SetPanelButtonStyle(GUIStyle style)
+        {
+            SetPanelState(style.normal, buttonBackground);
+            SetPanelState(style.hover, hoverBackground);
+            SetPanelState(style.active, pressedBackground);
+            SetPanelState(style.focused, buttonBackground);
+            SetPanelState(style.onNormal, pressedBackground);
+            SetPanelState(style.onHover, pressedBackground);
+            SetPanelState(style.onActive, pressedBackground);
+            SetPanelState(style.onFocused, pressedBackground);
+        }
+
         private void PreparePanelStyles()
         {
-            if (panelSkin == GUI.skin) return;
-            panelSkin = GUI.skin;
+            panelSkin = Instantiate(GUI.skin);
+            panelSkin.hideFlags = HideFlags.HideAndDontSave;
+            panelBackground = CreatePanelBackground(0.19f);
+            buttonBackground = CreatePanelBackground(0.34f);
+            hoverBackground = CreatePanelBackground(0.42f);
+            pressedBackground = CreatePanelBackground(0.24f);
+            SetPanelState(panelSkin.label.normal, null);
+            SetPanelState(panelSkin.box.normal, panelBackground);
+            SetPanelButtonStyle(panelSkin.button);
+            // IMGUI toolbars can use separate styles for the ends and middle of a button row.
+            foreach (string name in new[] { "buttonleft", "buttonmid", "buttonright" })
+            {
+                GUIStyle style = panelSkin.FindStyle(name);
+                if (style != null) SetPanelButtonStyle(style);
+            }
+
             wrappedLabelStyle = new GUIStyle(panelSkin.label) { wordWrap = true };
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
             summaryLabelStyle = new GUIStyle(statusStyle) { alignment = TextAnchor.MiddleCenter };
@@ -107,7 +157,7 @@ namespace Sealingwax.Prototype
                 alignment = TextAnchor.MiddleCenter,
                 padding = new RectOffset(6, 6, 2, 2)
             };
-            workbenchLabelStyle.normal.textColor = Color.white;
+            workbenchLabelStyle.normal.background = Texture2D.whiteTexture;
         }
 
         private Vector2 BeginPanelScroll(Vector2 scroll, float panelHeight)
@@ -179,7 +229,8 @@ namespace Sealingwax.Prototype
 
         private void OnGUI()
         {
-            PreparePanelStyles();
+            if (panelSkin == null) PreparePanelStyles();
+            GUI.skin = panelSkin;
             UpdateFpsReadout();
             if (closeView && startupError == null && fluid != null)
             {
@@ -308,7 +359,8 @@ namespace Sealingwax.Prototype
                 controlTab = ControlTab.Work;
                 controlsScroll = Vector2.zero;
             }
-            var tab = (ControlTab)GUILayout.Toolbar((int)controlTab, meltingMode ? MeltingTabs : StampTabs);
+            var tab = (ControlTab)GUILayout.Toolbar((int)controlTab, meltingMode ? MeltingTabs : StampTabs,
+                panelSkin.button);
             if (tab != controlTab)
             {
                 controlTab = tab;

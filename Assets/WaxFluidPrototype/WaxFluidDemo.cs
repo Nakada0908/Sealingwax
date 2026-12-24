@@ -358,6 +358,11 @@ namespace Sealingwax.Prototype
 
         private void OnDestroy()
         {
+            Destroy(panelSkin);
+            Destroy(panelBackground);
+            Destroy(buttonBackground);
+            Destroy(hoverBackground);
+            Destroy(pressedBackground);
             ReleaseResources();
         }
 
