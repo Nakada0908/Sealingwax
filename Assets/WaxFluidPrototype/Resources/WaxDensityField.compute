@@ -40,7 +40,7 @@ static const uint FormingColumnOffset = 3u; // Grid, volume balance, connection/
 static const float FormingShoulderRadius = 18.5; // Widened from 16.0 to restore the redistribution capacity lost when item 63 moved the support outward/narrower (09-11 residual was −17.37 mm³ with the allocation saturated at the 0.5 mm cap); sized from the redistribution weight integral (∫w dA 162.93 → 307.44 mm², predicted deliverable ≈ 79 mm³ vs max historical demand ≈ 63.4 mm³); FindBounds derives its range from this constant.
 static const float FormingShoulderLimit = 0.5; // mm per column for redistribution.
 static const float FormingConnectionLimit = 1.5; // mm upward connection cap so steep rims do not leave a cliff at the head edge.
-static const float FormingConnectionWidth = 1.8; // Connection band width starting just outside the forming disk.
+static const float FormingConnectionWidth = 1.2; // Connection band width starting just outside the forming disk.
 static const float FormingRedistributionStart = 13.0; // Redistribution support [13.0, FormingShoulderRadius]; weight is zero inside this radius.
 
 StructuredBuffer<float4> _WaxPositions;
