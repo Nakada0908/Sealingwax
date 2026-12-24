@@ -452,9 +452,16 @@ Shader "Sealingwax/Prototype Density Raymarch"
             if (_ThinSheetMarbleA.a <= 0.0) return _ThinSheetColor.rgb;
             float2 uv = (worldXZ - contour.xy) / max(contour.z, 1.0);
             float seed = contour.w;
-            float warpX = 0.38 * SheetFbm(uv * 2.1 + float2(seed * 0.9, seed * 1.4));
-            float warpY = 0.38 * SheetFbm(uv * 2.3 + float2(seed * 1.7 + 11.3, seed * 0.5 + 4.7));
-            float field = 0.5 + 0.5 * sin(3.6 * (uv.x + warpX) + 1.8 * (uv.y + warpY) + seed * 3.1);
+            float u0 = seed / 100.0;
+            float angle = frac(u0 * 5.399) * 3.14159265;
+            float2 dir = float2(cos(angle), sin(angle));
+            float2 perp = float2(-dir.y, dir.x);
+            float u = dot(uv, dir);
+            float v = dot(uv, perp);
+            float freq = lerp(2.2, 5.0, frac(u0 * 3.771));
+            float warpAmt = lerp(0.15, 0.6, frac(u0 * 7.913));
+            float warp = SheetFbm(float2(v * 2.0, u * 0.7) + float2(seed * 0.9, seed * 1.4));
+            float field = 0.5 + 0.5 * sin(freq * (u + warpAmt * warp) + seed * 3.1);
             float t = saturate(field + 0.16 * SheetFbm(uv * 3.4 - float2(seed * 0.6, seed * 1.2)));
 
             [branch]

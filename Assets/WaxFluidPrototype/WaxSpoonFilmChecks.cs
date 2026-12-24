@@ -198,26 +198,51 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke($"PASS 187A CPUマーブル: {vertexCount}頂点の色が一致（最大誤差 {maxError:G9}、許容誤差 {tolerance:G9}）");
         }
 
-        // Freeze the pre-187A WaxMeltingStage implementation as the editor-only reference.
-        private static float LegacyFilmMarbleValue(float x, float z, float phase)
+        // 項目220 で柄の仕様変更に合わせて再凍結。187A・187B の比較用に独立した計算を保持する。
+        private readonly struct LegacyFilmMarbleParameters
         {
-            float warp = 0.18f * Mathf.Sin(7f * z + phase)
-                + 0.07f * Mathf.Sin(11f * z - 3f * x + 1.7f * phase);
-            return Mathf.Sin(8f * (x + warp) + phase)
-                + 0.22f * Mathf.Sin(5f * z + 4f * x - 0.6f * phase);
+            public readonly float Phase;
+            public readonly float Cos;
+            public readonly float Sin;
+            public readonly float FreqScale;
+            public readonly float WarpScale;
+
+            public LegacyFilmMarbleParameters(int seed)
+            {
+                Phase = unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+                float u0 = WaxSheetSizes.NormalizeSeed(seed) / 100f;
+                float angle = Frac(u0 * 5.399f) * Mathf.PI;
+                Cos = Mathf.Cos(angle);
+                Sin = Mathf.Sin(angle);
+                FreqScale = Mathf.Lerp(0.6f, 1.4f, Frac(u0 * 3.771f));
+                WarpScale = Mathf.Lerp(0.5f, 1.6f, Frac(u0 * 7.913f));
+            }
+
+            private static float Frac(float value) => value - Mathf.Floor(value);
+        }
+
+        private static float LegacyFilmMarbleValue(float x, float z, LegacyFilmMarbleParameters parameters)
+        {
+            float phase = parameters.Phase;
+            float xr = parameters.Cos * x - parameters.Sin * z;
+            float zr = parameters.Sin * x + parameters.Cos * z;
+            float warp = parameters.WarpScale * (0.18f * Mathf.Sin(7f * zr + phase)
+                + 0.07f * Mathf.Sin(11f * zr - 3f * xr + 1.7f * phase));
+            return Mathf.Sin(parameters.FreqScale * 8f * (xr + warp) + phase)
+                + 0.22f * Mathf.Sin(5f * zr + 4f * xr - 0.6f * phase);
         }
 
         private static float[] LegacyFilmMarbleSamples(int seed)
         {
             const int grid = 64;
-            float phase = unchecked((uint)seed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
+            var parameters = new LegacyFilmMarbleParameters(seed);
             var samples = new List<float>();
             for (int row = 0; row < grid; row++)
             for (int column = 0; column < grid; column++)
             {
                 float x = (column + 0.5f) * 2f / grid - 1f;
                 float z = (row + 0.5f) * 2f / grid - 1f;
-                if (x * x + z * z <= 1f) samples.Add(LegacyFilmMarbleValue(x, z, phase));
+                if (x * x + z * z <= 1f) samples.Add(LegacyFilmMarbleValue(x, z, parameters));
             }
             samples.Sort();
             return samples.ToArray();
@@ -227,8 +252,8 @@ namespace Sealingwax.Prototype
         {
             Color color = WaxParticleColor.ToColor(film.Colors[0].Units);
             if (samples == null) return color;
-            float phase = unchecked((uint)film.MarbleSeed * 0x9e3779b9u) / (float)uint.MaxValue * 2f * Mathf.PI;
-            float value = LegacyFilmMarbleValue(x, z, phase);
+            var parameters = new LegacyFilmMarbleParameters(film.MarbleSeed);
+            float value = LegacyFilmMarbleValue(x, z, parameters);
             int rank = Array.BinarySearch(samples, value);
             if (rank < 0) rank = ~rank;
             float fraction = rank / (float)samples.Length;
