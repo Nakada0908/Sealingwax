@@ -110,7 +110,7 @@ namespace Sealingwax.Prototype
             }
             if (!compact)
             {
-                DrawLabel("目安は全体固化率とヘッド接触層の完全固化です。100%設定は全粒子で判定します。", wrappedLabelStyle);
+                DrawLabel($"ヘッド接触層が完全に固まり、全体の固化率が目安に達するか、注いだ蝋の平均が{WaxFluidSimulation.HeadReleaseTemperatureCeiling:F0}℃以下になると離型の目安です。100%設定は全粒子で判定します。", wrappedLabelStyle);
                 DrawLabel("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
                 DrawLabel("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
                 DrawLabel(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);
@@ -256,7 +256,7 @@ namespace Sealingwax.Prototype
                     + $"空気 {fluid.TrappedAir.AirVolume:F1}mm³／局所重心 {fluid.TrappedAir.AirLocalCenter}", this);
             }
             fluid.ReadThermalSummary(pressed && !meltingMode && !DoublePressActive);
-            string releaseCriterion = ReleaseThreshold >= 1f ? "all_particles" : "total_and_head_contact_layer";
+            string releaseCriterion = ReleaseThreshold >= 1f ? "all_particles" : "total_or_poured_temperature_and_head_contact_layer";
             string contactFraction = DumpFraction(fluid.HeadContactSolidFraction);
             var lastRelease = lastReleaseSolidification;
             var timing = frameWindow.Summarize();
@@ -336,6 +336,7 @@ namespace Sealingwax.Prototype
                 + FormattableString.Invariant($"base_initial_c={fluid.BaseInitialTemperature:F2} base_c={fluid.BaseTemperature:F3} base_capacity_ratio={fluid.BaseCapacityRatio:F3} base_cooling_per_s={fluid.BaseCooling:F4}\n")
                 + FormattableString.Invariant($"fresh_pour_cooling={fluid.FreshPourCooling} heat_conduction_per_s={fluid.HeatConduction:F2}\n")
                 + FormattableString.Invariant($"release_criterion={releaseCriterion} release_ready={fluid.CanReleaseHead} release_min_solid_fraction={ReleaseThreshold:F2} solid_fraction={fluid.SolidFraction:F4} head_contact_solid_fraction={contactFraction}\n")
+                + FormattableString.Invariant($"release_poured_temperature_ceiling_c={WaxFluidSimulation.HeadReleaseTemperatureCeiling:F1} poured_temperature_c={fluid.PouredTemperature:F2} thermal_poured_count={fluid.ThermalPouredCount}\n")
                 + $"last_release_min_solid_fraction={DumpFraction(lastRelease?.threshold)} last_release_solid_fraction={DumpFraction(lastRelease?.total)} last_release_head_contact_solid_fraction={DumpFraction(lastRelease?.contact)}\n"
                 + FormattableString.Invariant($"stamp_mode={fluid.StampModeCode} groove_ends_closed={fluid.ClosedGrooveEnds} trapped_air_pressure_strength={fluid.TrappedAirPressureStrength:F2}\n")
                 + $"pattern_forming_outcome={formingOutcome} {formingHeights} pattern_forming_surface_alive={fluid.FormedStamp != null} pattern_forming_display_mode={mode}{formingInvalidator}{formingStep}\n"

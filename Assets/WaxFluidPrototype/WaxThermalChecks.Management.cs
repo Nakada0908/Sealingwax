@@ -680,11 +680,12 @@ namespace Sealingwax.Prototype
                 if (float.IsNaN(firstSolid) && fluid.SolidCount > 0) firstSolid = (elapsed + hold) * Dt;
                 if (float.IsNaN(wait) && fluid.CanReleaseHead)
                 {
-                    Require(fluid.SolidCount == fluid.Count || (fluid.SolidFraction >= 0.98f
-                        && fluid.HeadContactSolidFraction == 1f), "未固化のまま離型可能になりました。");
+                    Require(fluid.SolidCount == fluid.Count || (fluid.HeadContactSolidFraction == 1f
+                        && (fluid.SolidFraction >= 0.98f || (fluid.ThermalPouredCount > 0
+                            && fluid.PouredTemperature <= 40f))), "離型条件を満たす前に離型可能になりました。");
                     wait = hold * Dt;
                     baseAtRelease = fluid.BaseTemperature;
-                    release = $"全体 {fluid.SolidFraction:P2}、接触層 {fluid.HeadContactSolidCount}/{fluid.HeadContactCount}";
+                    release = $"全体 {fluid.SolidFraction:P2}、注いだ蝋の平均 {fluid.PouredTemperature:F1}℃、接触層 {fluid.HeadContactSolidCount}/{fluid.HeadContactCount}";
                 }
                 if (fluid.SolidCount == fluid.Count) break;
                 Require(hold < WaxHeadReleaseChecks.MaximumWaitSteps, "05-3の観測上限120秒で全固化しません。");

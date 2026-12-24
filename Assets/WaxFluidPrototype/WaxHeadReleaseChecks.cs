@@ -1,4 +1,5 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -285,6 +286,81 @@ namespace Sealingwax.Prototype
                 SameColors(cooledColors, Colors(fluid));
                 CheckBatchTotals(fluid);
             }
+        }
+
+        internal static IEnumerable<object> CheckTemperatureRelease(
+            System.Action<string> onJudgmentLine, System.Func<string, float, bool> reportProgress)
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            fluid.SetWaxKind(WaxKind.Runny);
+            fluid.ResetSolidificationTrial();
+            fluid.SetAllParticleTemperaturesForDebug(WaxThermalModel.InitialWaxTemperature);
+            fluid.Step(true, SweepHeight, 0f);
+            fluid.ReadThermalSummary(true);
+            int hold = 0;
+            while (fluid.PouredTemperature > 40f)
+            {
+                Require(hold < MaximumWaitSteps, "[213] 120秒以内に注いだ蝋が40℃まで冷えません。");
+                for (int i = 0; i < SweepSampleSteps; i++) fluid.Step(true, SweepHeight, 0f);
+                hold += SweepSampleSteps;
+                fluid.ReadThermalSummary(true);
+                if (hold % 60 == 0)
+                {
+                    if (reportProgress?.Invoke("1.5gの押印を冷却中", hold / (float)MaximumWaitSteps) == true) yield break;
+                    yield return null;
+                }
+            }
+            Require(fluid.ThermalPouredCount > 0 && fluid.HeadContactSolidFraction == 1f && fluid.CanReleaseHead,
+                "[213] 標準の押印で平均40℃到達時に離型できません。");
+            onJudgmentLine?.Invoke($"PASS 213 標準1.5g 押し切り後 {hold * WaxFluidSimulation.StepSeconds:F2}秒で平均{fluid.PouredTemperature:F2}℃、離型可");
+            CheckTemperatureBoundary(fluid);
+            onJudgmentLine?.Invoke("PASS 213 台の外に未固化の蝋がある場合は41℃で待機、40℃で離型可、上昇後も塗布可");
+        }
+
+        private static void CheckTemperatureBoundary(WaxFluidSimulation fluid)
+        {
+            // 台の外に5%を移し、池の温度だけを変えて境界を検証する。
+            var positions = Positions(fluid);
+            var thermal = new Vector4[fluid.Count];
+            int outside = fluid.Count / 20;
+            for (int i = 0; i < outside; i++)
+            {
+                positions[i] = new Vector4(32f, 0f, 0f, WaxFluidSimulation.OutsideTrayParticle);
+                thermal[i] = new Vector4(80f, -1f, 0f, 0f);
+            }
+            fluid.Positions.SetData(positions);
+
+            void SetPoolTemperature(float temperature)
+            {
+                for (int i = outside; i < thermal.Length; i++) thermal[i] = new Vector4(temperature, 1f, 1f, 0f);
+                fluid.ThermalState.SetData(thermal);
+                fluid.ReadThermalSummary(true);
+            }
+
+            SetPoolTemperature(41f);
+            Require(fluid.SolidFraction < 0.98f && fluid.HeadContactSolidFraction == 1f && !fluid.CanReleaseHead,
+                "[213] 平均41℃で離型可能になりました。");
+            SetPoolTemperature(40f);
+            Require(fluid.PouredTemperature == 40f && fluid.Temperature > 40f && fluid.CanReleaseHead,
+                "[213] 台の外の温かい蝋が平均40℃での離型を妨げています。");
+            fluid.SetHeadReleaseSolidFraction(1f);
+            Require(!fluid.CanReleaseHead, "[213] 100%設定で未固化の蝋が離型可能になりました。");
+            fluid.SetHeadReleaseSolidFraction(WaxFluidSimulation.DefaultHeadReleaseSolidFraction);
+            fluid.ReadThermalSummary();
+            Require(!fluid.CanReleaseHead, "[213] 接触層の確認前に離型可能になりました。");
+            fluid.ReadThermalSummary(true);
+            // こぼれた蝋が廃棄される前に、上昇開始と完了の両方を通す。
+            LiftStep(fluid, SweepHeight, SweepSpeed, true);
+            fluid.Step(false, WaxFluidDemo.RaisedStampHeight, 0f, releasing: true);
+            fluid.ReadPouredCount();
+            fluid.ReadThermalSummary();
+            Require(fluid.SolidFraction < 0.98f && fluid.CanReleaseHead,
+                "[213] ヘッドを上げた後の塗布判定で離型条件が失われました。");
+            fluid.SetReheating(1);
+            Require(!fluid.CanReleaseHead, "[213] 再加熱で前回の接触層の判定が残っています。");
         }
 
         private static void CheckReleaseSweep(WaxFluidSimulation fluid)
