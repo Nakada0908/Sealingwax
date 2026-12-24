@@ -1898,6 +1898,7 @@ def check_long_solid_support():
     np.fill_diagonal(adjacency, False)
     expected_edges = np.abs(np.arange(len(positions))[:, None] - np.arange(len(positions))[None, :]) == 1
     passes = int(number(FLUID, "SolidSupportPropagationPasses"))
+    chunk_passes = int(number(FLUID, "SolidSupportChunkPasses"))
 
     def propagate(solid, pass_count):
         supported = solid & (positions[:, 1] <= radius + 0.001)
@@ -1916,6 +1917,42 @@ def check_long_solid_support():
     print(f"191c long solid support: {'PASS' if passed else 'FAIL'} "
           f"edges={len(positions)-1} passes={passes} supported={supported.sum()}/{len(positions)} "
           f"tip_predict_drift={predict_drift[-1]:.6f}mm cut_supported={cut_support.sum()}")
+
+    # 210: compare each chunked result with the full pass budget. A change
+    # only in the first pass of a chunk must keep the next chunk enabled.
+    def propagate_chunks(solid):
+        current = solid & (positions[:len(solid), 1] <= radius + 0.001)
+        if not np.any(solid):
+            return current, 0
+        neighbors = adjacency[:len(solid), :len(solid)]
+        budget = min(passes, 2 * (len(solid) // 2))
+        executed = 0
+        while executed < budget:
+            changed = False
+            for _ in range(min(chunk_passes, budget - executed)):
+                nxt = current | (solid & (neighbors @ current))
+                changed |= not np.array_equal(current, nxt)
+                current = nxt
+                executed += 1
+            if not changed:
+                break
+        return current, executed
+
+    chunk_ok = chunk_passes == 8
+    for bridge, expected in [(0, 8), (2, 16), (8, 16), (9, 16), (None, 64)]:
+        phase = np.ones(len(positions), dtype=bool)
+        if bridge is not None:
+            phase[bridge] = False
+        result, executed = propagate_chunks(phase)
+        chunk_ok &= executed == expected and np.array_equal(result, propagate(phase, passes))
+    liquid, executed = propagate_chunks(np.zeros(len(positions), dtype=bool))
+    chunk_ok &= executed == 0 and not np.any(liquid)
+    short = np.ones(11, dtype=bool)
+    result, executed = propagate_chunks(short)
+    chunk_ok &= executed == 10 and np.all(result)
+    print(f"210 solid support chunks: {'PASS' if chunk_ok else 'FAIL'} "
+          f"chunk={chunk_passes} liquid=0 unsupported=8 cut=16 long=64 short=10")
+    passed &= chunk_ok
     # 193-3: one anchor, then exactly 65 neighbor edges. At a right-angle
     # turn the diagonal distance exceeds the support radius, so no shortcut exists.
     for bent in (False, True):
@@ -1996,20 +2033,35 @@ def check_floating_solid_support(waxes):
     wired = (
         predict_uav == 5
         and init_uav == 4
-        and prop_uav == 4
+        and prop_uav == 5
         and passes == 64
         and new_buffer_count == 22  # 187B-1: one uint grounded-pool flag.
         and graphics_buffer_count == 1
-        and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs
+        and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 6, sizeof(uint))" in resources_cs
+        and "new ComputeBuffer(PourCountBufferLength + 1, sizeof(int))" in resources_cs
+        and number(FLUID, "PourCountBufferLength") == 5
+        and 'solver.SetBuffer(resetSolidSupportDispatch, "_PourCount", pourCount);' in resources_cs
+        and '("_Scratch", scratch), ("_PourCount", pourCount)' in resources_cs
+        and 'finishSolidSupportChunk = solver.FindKernel("FinishSolidSupportChunk");' in resources_cs
+        and 'solver.SetBuffer(finishSolidSupportChunk, "_SolidSupportDispatch", solidSupportDispatch);' in resources_cs
+        and 'solver.SetBuffer(finishSolidSupportChunk, "_PourCount", pourCount);' in resources_cs
         and 'solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatch", solidSupportDispatch);' in resources_cs
         and 'solver.SetBuffer(initSolidSupport, "_SolidSupportDispatch", solidSupportDispatch);' in resources_cs
         and "#pragma kernel ResetSolidSupportDispatch" in SHADER
         and "#pragma kernel InitSolidSupport" in SHADER
         and "#pragma kernel PropagateSolidSupport" in SHADER
+        and "#pragma kernel FinishSolidSupportChunk" in SHADER
         and "RWBuffer<uint> _SolidSupportDispatch;" in SHADER
         and "_SolidSupportDispatch[0] = 0u;" in SHADER
         and "_SolidSupportDispatch[1] = 1u;" in SHADER
         and "_SolidSupportDispatch[2] = 1u;" in SHADER
+        and "_SolidSupportDispatch[3] = 0u;" in SHADER
+        and "_SolidSupportDispatch[4] = 1u;" in SHADER
+        and "_SolidSupportDispatch[5] = 1u;" in SHADER
+        and "static const uint SupportChangedIndex = 5u;" in SHADER
+        and SHADER.count("_PourCount[SupportChangedIndex] = 0;") == 2
+        and "if (found) InterlockedOr(_PourCount[SupportChangedIndex], 1);" in SHADER
+        and "_SolidSupportDispatch[3] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;" in SHADER
         and "if (_ThermalState[id].z <= 0.5 || particle.w >= WaxOutsideTray)" in SHADER
         and "InterlockedOr(supportGroupHasSolid, 1u);" in SHADER
         and "if (lane == 0u && supportGroupHasSolid != 0u)" in SHADER
@@ -2032,7 +2084,14 @@ def check_floating_solid_support(waxes):
         and "solver.Dispatch(initSolidSupport, particleGroups, 1, 1);" in FLUID
         and re.search(r"solver.Dispatch\(resetSolidSupportDispatch, 1, 1, 1\);\s*"
                       r"solver.Dispatch\(initSolidSupport, particleGroups, 1, 1\);", FLUID) is not None
-        and "solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch);" in FLUID
+        and "Mathf.Min(SolidSupportPropagationPasses, 2 * (Count / 2))" in FLUID
+        and "chunk += SolidSupportChunkPasses" in FLUID
+        and "Mathf.Min(chunk + SolidSupportChunkPasses, supportPasses)" in FLUID
+        and "int argsOffset = chunk == 0 ? 0 : 3 * sizeof(uint);" in FLUID
+        and "solver.SetInt(ShaderId.SupportPass, pass & 1);" in FLUID
+        and "solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch, argsOffset);" in FLUID
+        and re.search(r"if \(end < supportPasses\)\s*solver.Dispatch\(finishSolidSupportChunk, 1, 1, 1\);", FLUID)
+        is not None
         and "WaxFloatingParticlesChecks.RunCore" in consolidated_cs
         and "!WaxFloatingParticlesChecks.IsRunning" in consolidated_cs
     )

@@ -4,6 +4,7 @@
 #pragma kernel ResetSolidSupportDispatch
 #pragma kernel InitSolidSupport
 #pragma kernel PropagateSolidSupport
+#pragma kernel FinishSolidSupportChunk
 #pragma kernel FindGroundedPool
 #pragma kernel ClearGrid
 #pragma kernel FillGrid
@@ -600,12 +601,20 @@ float4 ProjectToContainer(uint id, float4 particle)
 // -----------------------------------------------------------------------------
 // Solid ground-connectivity support propagation (reuses _Lambdas and _Scratch.w).
 // -----------------------------------------------------------------------------
+// The first five _PourCount entries are CPU-visible counters. This extra slot
+// is GPU-only and stays set across both directions of the ping-pong.
+static const uint SupportChangedIndex = 5u;
+
 [numthreads(1, 1, 1)]
 void ResetSolidSupportDispatch(uint id : SV_DispatchThreadID)
 {
     _SolidSupportDispatch[0] = 0u;
     _SolidSupportDispatch[1] = 1u;
     _SolidSupportDispatch[2] = 1u;
+    _SolidSupportDispatch[3] = 0u;
+    _SolidSupportDispatch[4] = 1u;
+    _SolidSupportDispatch[5] = 1u;
+    _PourCount[SupportChangedIndex] = 0;
 }
 
 groupshared uint supportGroupHasSolid;
@@ -632,7 +641,7 @@ void InitSolidSupport(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     // Phase changes have already run in this step. Any eligible solid enables
-    // the full particle range for every propagation pass.
+    // the full particle range for the first chunk.
     if (lane == 0u && supportGroupHasSolid != 0u)
         InterlockedMax(_SolidSupportDispatch[0], ((uint)_ParticleCount + 63u) / 64u);
 }
@@ -693,9 +702,19 @@ void PropagateSolidSupport(uint id : SV_DispatchThreadID)
         }
     }
 
+    // Only a previously unsupported solid can change, and only from 0 to 1.
+    if (found) InterlockedOr(_PourCount[SupportChangedIndex], 1);
     float result = found ? 1.0 : 0.0;
     if (readLambda) _Scratch[id] = float4(0.0, 0.0, 0.0, result);
     else _Lambdas[id] = result;
+}
+
+[numthreads(1, 1, 1)]
+void FinishSolidSupportChunk(uint id : SV_DispatchThreadID)
+{
+    // Keep the initial dispatch intact for the liquid-only / re-solidification check.
+    _SolidSupportDispatch[3] = _PourCount[SupportChangedIndex] != 0 ? _SolidSupportDispatch[0] : 0u;
+    _PourCount[SupportChangedIndex] = 0;
 }
 
 // A grounded connected component exists exactly when at least one tray particle

@@ -216,6 +216,7 @@ namespace Sealingwax.Prototype
         // At nominal lattice spacing this covers 32 mm in Fine and 48 mm in Standard.
         // A winding path may be longer; do not infer graph distance from the end-to-end distance.
         internal const int SolidSupportPropagationPasses = 64;
+        private const int SolidSupportChunkPasses = 8;
         // 項目150（B1 暫定値）: 押印ウィンドウ限定ブースト（隙間 ≤ 6mm の降下中のみ反復回数と粘度補正下限を引き上げる）。
         internal const bool DefaultPressWindowBoostEnabled = true;
         internal const float PressWindowGapThresholdMm = 6.0f;
@@ -443,6 +444,7 @@ namespace Sealingwax.Prototype
         private int resetSolidSupportDispatch;
         private int initSolidSupport;
         private int propagateSolidSupport;
+        private int finishSolidSupportChunk;
         private GraphicsBuffer solidSupportDispatch;
         private int clearGrid;
         private int fillGrid;
@@ -1141,10 +1143,18 @@ namespace Sealingwax.Prototype
                 // A graph with Count vertices needs at most Count - 1 edges. Round
                 // up to an even pass count so Predict always reads the final _Lambdas.
                 int supportPasses = Mathf.Min(SolidSupportPropagationPasses, 2 * (Count / 2));
-                for (int pass = 0; pass < supportPasses; pass++)
+                // Even chunks leave the current support in _Lambdas at every boundary.
+                for (int chunk = 0; chunk < supportPasses; chunk += SolidSupportChunkPasses)
                 {
-                    solver.SetInt(ShaderId.SupportPass, pass & 1);
-                    solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch);
+                    int end = Mathf.Min(chunk + SolidSupportChunkPasses, supportPasses);
+                    int argsOffset = chunk == 0 ? 0 : 3 * sizeof(uint);
+                    for (int pass = chunk; pass < end; pass++)
+                    {
+                        solver.SetInt(ShaderId.SupportPass, pass & 1);
+                        solver.DispatchIndirect(propagateSolidSupport, solidSupportDispatch, argsOffset);
+                    }
+                    if (end < supportPasses)
+                        solver.Dispatch(finishSolidSupportChunk, 1, 1, 1);
                 }
             }
             solver.Dispatch(predict, particleGroups, 1, 1);
