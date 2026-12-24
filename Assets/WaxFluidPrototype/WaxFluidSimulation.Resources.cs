@@ -29,7 +29,8 @@ namespace Sealingwax.Prototype
             velocities = new ComputeBuffer(Capacity, sizeof(float) * 4);
             scratch = new ComputeBuffer(Capacity, sizeof(float) * 4);
             lambdas = new ComputeBuffer(Capacity, sizeof(float));
-            solidSupportDispatch = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint));
+            // Initial and subsequent dispatches each use an XYZ triplet.
+            solidSupportDispatch = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 6, sizeof(uint));
             groundedPoolFlag = new ComputeBuffer(1, sizeof(uint));
             // Each grid has a second list containing only solid particles in the same cell.
             int solidFlagIndex = cellCount * 2;
@@ -38,7 +39,8 @@ namespace Sealingwax.Prototype
             System.Array.Fill(emptyHeads, -1, 0, solidFlagIndex);
             cellHeads.SetData(emptyHeads);
             next = new ComputeBuffer(Capacity * 2, sizeof(int));
-            pourCount = new ComputeBuffer(PourCountBufferLength, sizeof(int));
+            // Reserve one GPU-only slot after the readback counters for SupportChangedIndex.
+            pourCount = new ComputeBuffer(PourCountBufferLength + 1, sizeof(int));
             ColorUnits = new ComputeBuffer(Capacity, WaxParticleColor.BufferStride);
             const int exchangeDeltasPerParticle = 6; // Color R, G, B (+0..+2), glitter gold, silver, aurora (+3..+5), as in WaxFluid.compute.
             exchangeDeltas = new ComputeBuffer(Capacity * exchangeDeltasPerParticle, sizeof(int));
@@ -133,13 +135,17 @@ namespace Sealingwax.Prototype
             SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
             resetSolidSupportDispatch = solver.FindKernel("ResetSolidSupportDispatch");
             solver.SetBuffer(resetSolidSupportDispatch, "_SolidSupportDispatch", solidSupportDispatch);
+            solver.SetBuffer(resetSolidSupportDispatch, "_PourCount", pourCount);
             initSolidSupport = Bind("InitSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Lambdas", lambdas));
             solver.SetBuffer(initSolidSupport, "_SolidSupportDispatch", solidSupportDispatch);
             propagateSolidSupport = Bind("PropagateSolidSupport", ("_Positions", Positions), ("_ThermalState", ThermalState),
-                ("_Lambdas", lambdas), ("_Scratch", scratch));
+                ("_Lambdas", lambdas), ("_Scratch", scratch), ("_PourCount", pourCount));
             solver.SetBuffer(propagateSolidSupport, "_PredictCellHeads", cellHeads);
             solver.SetBuffer(propagateSolidSupport, "_PredictNext", next);
+            finishSolidSupportChunk = solver.FindKernel("FinishSolidSupportChunk");
+            solver.SetBuffer(finishSolidSupportChunk, "_SolidSupportDispatch", solidSupportDispatch);
+            solver.SetBuffer(finishSolidSupportChunk, "_PourCount", pourCount);
             findGroundedPool = Bind("FindGroundedPool", ("_Positions", Positions), ("_GroundedPoolFlag", groundedPoolFlag));
             predict = Bind("Predict", ("_Positions", Positions), ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ));

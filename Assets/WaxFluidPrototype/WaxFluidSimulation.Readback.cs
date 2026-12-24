@@ -378,7 +378,7 @@ namespace Sealingwax.Prototype
             nextPourReadbackTime = Time.unscaledTime + PourReadbackInterval;
             if (SystemInfo.supportsAsyncGPUReadback)
             {
-                pourReadback = AsyncGPUReadback.Request(pourCount);
+                pourReadback = AsyncGPUReadback.Request(pourCount, PourCountBufferLength * sizeof(int), 0);
                 pourReadbackVersion = stateVersion;
                 pourReadbackPending = true;
             }
