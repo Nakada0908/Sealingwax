@@ -22,6 +22,7 @@ namespace Sealingwax.Prototype
         private GUIStyle inventoryBadgeStyle;
         private GUIStyle inventoryCountStyle;
         private GUIStyle inventoryDetailTitleStyle;
+        private GUIStyle inventoryDetailPanelStyle;
 
         private void EnsureInventoryResources()
         {
@@ -67,6 +68,10 @@ namespace Sealingwax.Prototype
                 inventoryDetailTitleStyle = new GUIStyle(statusStyle)
                 {
                     fontSize = 14
+                };
+                inventoryDetailPanelStyle = new GUIStyle
+                {
+                    padding = new RectOffset(12, 12, 10, 10)
                 };
             }
         }
@@ -567,9 +572,10 @@ namespace Sealingwax.Prototype
 
         private void DrawInventoryDetailPanel(float contentWidth)
         {
-            Rect boxRect = GUILayoutUtility.GetRect(contentWidth, 168f);
+            // Keep the detail in the scroll layout so its position follows the grids on every event.
+            Rect boxRect = GUILayout.BeginVertical(inventoryDetailPanelStyle,
+                GUILayout.Width(contentWidth), GUILayout.MinHeight(168f));
             DrawSolidRect(boxRect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
-            GUILayout.BeginArea(new Rect(boxRect.x + 12f, boxRect.y + 10f, boxRect.width - 24f, boxRect.height - 20f));
 
             if (selectedInventoryWaxKind is WaxKind kind)
             {
@@ -587,11 +593,11 @@ namespace Sealingwax.Prototype
             else
             {
                 GUILayout.Label("シート在庫が空です", inventoryDetailTitleStyle);
-                DrawLabel($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
-                DrawLabel($"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
+                GUILayout.Label($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
+                GUILayout.Label($"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
             }
 
-            GUILayout.EndArea();
+            GUILayout.EndVertical();
         }
 
         private void DrawSelectedThinSheetDetail(int palette)
@@ -605,7 +611,7 @@ namespace Sealingwax.Prototype
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
             GUILayout.Label("選択中の旧ペラペラ（下地の配置対象）", inventoryDetailTitleStyle);
-            DrawLabel($"色：{WaxParticleColor.PaletteName(palette)} 100%／配置サイズ：{WaxSheetSizes.Label(sheetSize)}（{WaxSheetSizes.DiameterMm(sheetSize):F0}mm）");
+            GUILayout.Label($"色：{WaxParticleColor.PaletteName(palette)} 100%／配置サイズ：{WaxSheetSizes.Label(sheetSize)}（{WaxSheetSizes.DiameterMm(sheetSize):F0}mm）");
             bool previousEnabled = GUI.enabled;
             GUI.enabled = CanPlaceThinSheet;
             if (GUILayout.Button("下地に載せる（エンボス用）", GUILayout.Width(240f), GUILayout.Height(26f)))
@@ -635,7 +641,7 @@ namespace Sealingwax.Prototype
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
             GUILayout.Label("選択中のシート（配置対象）", inventoryDetailTitleStyle);
-            DrawLabel($"サイズ：{WaxSheetSizes.Label(film.Size)}（{WaxSheetSizes.DiameterMm(film.Size):F0}mm）／生成時残量：{film.ResidueParticleCount:N0} 粒子");
+            GUILayout.Label($"サイズ：{WaxSheetSizes.Label(film.Size)}（{WaxSheetSizes.DiameterMm(film.Size):F0}mm）／生成時残量：{film.ResidueParticleCount:N0} 粒子");
 
             // Color chips + fraction percentages sorted by share descending.
             var (sorted, labels) = GetOrCreateFilmColorDisplay(film);
@@ -697,11 +703,11 @@ namespace Sealingwax.Prototype
             float melt = WaxThermalModel.MeltingTemperature(kind);
             float solid = WaxThermalModel.SolidificationTemperature(kind);
             float remelt = WaxThermalModel.RemeltingTemperature(kind);
-            DrawLabel($"融点 {melt:F0}℃／固化 {solid:F0}℃以下／再流動 {remelt:F0}℃以上");
+            GUILayout.Label($"融点 {melt:F0}℃／固化 {solid:F0}℃以下／再流動 {remelt:F0}℃以上");
             GUILayout.Space(6f);
             if (fluid.Kind == kind)
             {
-                DrawLabel("現在この種類の蝋を選択しています。");
+                GUILayout.Label("現在この種類の蝋を選択しています。");
             }
             else
             {
@@ -710,7 +716,7 @@ namespace Sealingwax.Prototype
                 if (GUILayout.Button("この種類の蝋を使う", GUILayout.Width(180f), GUILayout.Height(26f)))
                     SelectWaxKind(kind);
                 GUI.enabled = previousEnabled;
-                if (!CanSelectWaxKind) DrawLabel("仕込み中は種類を変更できません。");
+                if (!CanSelectWaxKind) GUILayout.Label("仕込み中は種類を変更できません。");
             }
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
