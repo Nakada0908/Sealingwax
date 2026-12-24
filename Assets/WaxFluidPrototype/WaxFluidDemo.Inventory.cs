@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         private readonly Dictionary<int, Texture2D> waxKindIconCache = new();
         private readonly List<WaxSpoonFilm> staleFilmIcons = new();
         private Texture2D inventoryWhiteTexture;
+        private Rect inventoryDetailPanelRect;
         private Vector2 inventoryScroll;
         private GUIStyle inventorySlotLabelStyle;
         private GUIStyle inventoryBadgeStyle;
@@ -573,10 +574,14 @@ namespace Sealingwax.Prototype
         private void DrawInventoryDetailPanel(float contentWidth)
         {
             // Keep the detail in the scroll layout so its position follows the grids on every event.
-            // BeginVertical returns void, so take the group rect from GetLastRect for the background.
+            // GetLastRect is not allowed right after BeginVertical, so the background uses the
+            // group rect captured after EndVertical on the previous event (correct by Repaint).
+            if (Event.current.type == EventType.Repaint && inventoryDetailPanelRect.width > 0f)
+            {
+                DrawSolidRect(inventoryDetailPanelRect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
+            }
             GUILayout.BeginVertical(inventoryDetailPanelStyle,
                 GUILayout.Width(contentWidth), GUILayout.MinHeight(168f));
-            DrawSolidRect(GUILayoutUtility.GetLastRect(), new Color(0.11f, 0.11f, 0.13f, 0.95f));
 
             if (selectedInventoryWaxKind is WaxKind kind)
             {
@@ -599,6 +604,7 @@ namespace Sealingwax.Prototype
             }
 
             GUILayout.EndVertical();
+            inventoryDetailPanelRect = GUILayoutUtility.GetLastRect();
         }
 
         private void DrawSelectedThinSheetDetail(int palette)
