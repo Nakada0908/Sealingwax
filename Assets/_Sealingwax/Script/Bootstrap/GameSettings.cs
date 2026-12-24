@@ -3,6 +3,8 @@ using UnityEngine.SceneManagement;
 
 public class GameSettings : MonoBehaviour
 {
+    [SerializeField] private string firstSceneName = "WaxFluidTrial";
+
     private void Start()
     {
         QualitySettings.vSyncCount = 0;
@@ -21,7 +23,7 @@ public class GameSettings : MonoBehaviour
 
         if (activeSceneName == "Bootstrap")
         {
-            MySceneManager.Instance.InitializeGame("Title");
+            MySceneManager.Instance.InitializeGame(firstSceneName);
         }
 
         Destroy(gameObject);
