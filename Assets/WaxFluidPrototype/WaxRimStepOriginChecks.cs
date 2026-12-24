@@ -761,6 +761,7 @@ namespace Sealingwax.Prototype
         }
 
         private const int RimDirections = RimProfile.Directions;
+        private const float FormingConnectionWidthMm = 1.2f;
         private const int RimSamples = 310; // 10.50〜25.95mm（157の視野内で外縁まで）
         private static readonly string[] RimStages = { "0_raw", "1_blur", "2_polish", "3_outline_height", "4_forming", "6_bubble" };
 
@@ -993,7 +994,7 @@ namespace Sealingwax.Prototype
                 // ApplyFormedStamp と同じ柱中心の接続量。凍結値は再分配の分離にだけ使う。
                 float top = FormingTop(volume, grid[0], height, x, z, density.DensityThreshold);
                 float plane = stamp.Plane.y + stamp.Plane.z * local.x;
-                float u = Mathf.Clamp01((r - stamp.Plane.w - 0.5f * voxel) / 1.8f);
+                float u = Mathf.Clamp01((r - stamp.Plane.w - 0.5f * voxel) / FormingConnectionWidthMm);
                 float weight = Mathf.SmoothStep(0f, 1f, fill / 0.05f) * (1f - u * u * (3f - 2f * u));
                 float now = Mathf.Clamp(weight * (plane - top), -top, 1.5f);
                 float applied = top > 0f ? Mathf.Max(0f, top + now + (entry.x - entry.y)) - top : 0f;
@@ -1081,7 +1082,7 @@ namespace Sealingwax.Prototype
             var missingFlags = new double[rows.Length];
             var missingAngles = new List<string>();
             var log = new StringBuilder();
-            float limit = stamp.Plane.w + 0.5f * voxel + 1.8f;
+            float limit = stamp.Plane.w + 0.5f * voxel + FormingConnectionWidthMm;
             for (int a = 0; a < rows.Length; a++)
             {
                 float angle = 2f * Mathf.PI * a / rows.Length;

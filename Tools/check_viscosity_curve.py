@@ -2249,6 +2249,17 @@ def check_floating_solid_support(waxes):
     return passed
 
 
+def check_forming_connection_width():
+    density_compute = (ASSETS / "Resources" / "WaxDensityField.compute").read_text(encoding="utf-8")
+    rim_checks = (ASSETS / "WaxRimStepOriginChecks.cs").read_text(encoding="utf-8")
+    shader_width = number(density_compute, "FormingConnectionWidth")
+    check_width = number(rim_checks, "FormingConnectionWidthMm")
+    passed = shader_width == check_width
+    print(f"221 forming connection width: {'PASS' if passed else 'FAIL'} "
+          f"compute={shader_width:g} mm check={check_width:g} mm")
+    return passed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bubble-traces", type=Path, help="directory of pre-14 CPU candidate CSV files")
@@ -2330,7 +2341,10 @@ def main():
     floating_pass = check_floating_solid_support(waxes)
     long_support_pass = check_long_solid_support()
     gui_pass = check_gui_product_separation()
-    return 0 if passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass and long_support_pass and gui_pass else 1
+    connection_width_pass = check_forming_connection_width()
+    return 0 if (passed and bubble_pass and balance_pass and wetting_pass and stirrer_pass
+                 and stirrer_fade_pass and cooling_hold_pass and mix_scale_pass and floating_pass
+                 and long_support_pass and gui_pass and connection_width_pass) else 1
 
 
 if __name__ == "__main__":
