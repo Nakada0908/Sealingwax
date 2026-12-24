@@ -339,13 +339,15 @@ namespace Sealingwax.Prototype
                     grooveComponents[index] = OutsideSurface;
                     continue;
                 }
+                float landAtX = landHeight + slope * local.x;
                 if (local.sqrMagnitude >= stampRadius * stampRadius)
                 {
-                    grooveComponents[index] = Rim;
+                    // Outside the head, only wax raised above the press plane counts as the
+                    // rim; the thin skirt spread along the desk stays unpaintable land.
+                    grooveComponents[index] = surface >= landAtX + fluid.ParticleSpacing * 0.5f ? Rim : Land;
                     continue;
                 }
 
-                float landAtX = landHeight + slope * local.x;
                 float depth = imprintHeightfield != null
                     ? WaxStampHeightfield.Sample(imprintHeightfield, local)
                     : Mathf.Abs(local.x) < fluid.GrooveWidth * 0.5f ? WaxFluidSimulation.GrooveDepth : 0f;
