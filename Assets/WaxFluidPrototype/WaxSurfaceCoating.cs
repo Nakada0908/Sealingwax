@@ -240,6 +240,9 @@ namespace Sealingwax.Prototype
         private const float HalfExtent = WaxFreehandPenLayer.HalfExtent;
         private const float Extent = WaxFreehandPenLayer.Extent;
         private const float CellSize = Extent / GridSize;
+        private const int RimAzimuthBins = 720;
+        private const float RimPeakFraction = 0.5f;
+        private const float RimPeakMinReliefMm = 0.05f;
         // Same recess threshold used by the former TracePen heightfield mask.
         private const float PatternDepthThreshold = 0.05f; // mm
         // Positive IDs identify connected grooves. Only the rim and labeled grooves accept paint.
@@ -253,6 +256,7 @@ namespace Sealingwax.Prototype
         private Vector2 origin;
         private float maxHeight;
         private int[] grooveComponents;
+        private readonly float[] peakRelief = new float[RimAzimuthBins];
         private float fallbackHeight;
 
         internal bool IsValid { get; private set; }
@@ -328,6 +332,23 @@ namespace Sealingwax.Prototype
             float shoulderRadius = stampRadius - fluid.ParticleSpacing;
             WaxFormedStamp formed = fluid.FormedStamp;
             bool hasFormedPattern = formed != null && formed.Heightfield == imprintHeightfield;
+            const float radiansPerBin = 2f * Mathf.PI / RimAzimuthBins;
+            for (int bin = 0; bin < RimAzimuthBins; bin++)
+            {
+                float angle = bin * radiansPerBin;
+                var dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float peak = 0f;
+                for (float r = stampRadius; r <= HalfExtent; r += CellSize)
+                {
+                    Vector2 offset = dir * r;
+                    float surface = SampleHeight(origin.x + offset.x, origin.y + offset.y);
+                    if (surface <= 0f) continue;
+                    float relief = surface - (landHeight + slope * offset.x);
+                    peak = Mathf.Max(peak, relief);
+                }
+                peakRelief[bin] = peak;
+            }
+
             for (int z = 0; z < resolution; z++)
             for (int x = 0; x < resolution; x++)
             {
@@ -342,9 +363,13 @@ namespace Sealingwax.Prototype
                 float landAtX = landHeight + slope * local.x;
                 if (local.sqrMagnitude >= stampRadius * stampRadius)
                 {
-                    // Outside the head, only wax raised above the press plane counts as the
-                    // rim; the thin skirt spread along the desk stays unpaintable land.
-                    grooveComponents[index] = surface >= landAtX + fluid.ParticleSpacing * 0.5f ? Rim : Land;
+                    // Outside the head, use the nearest azimuth's peak above the press plane
+                    // so the lower slope and skirt stay unpaintable even where the rim is low.
+                    float angle = Mathf.Atan2(local.y, local.x);
+                    int bin = (Mathf.RoundToInt(angle / radiansPerBin) + RimAzimuthBins) % RimAzimuthBins;
+                    float peak = peakRelief[bin];
+                    grooveComponents[index] = peak > RimPeakMinReliefMm
+                        && surface - landAtX > RimPeakFraction * peak ? Rim : Land;
                     continue;
                 }
 
