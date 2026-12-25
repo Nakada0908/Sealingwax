@@ -196,12 +196,72 @@ namespace Sealingwax.Prototype
             Require(Pixel(renderer, shoulder).a == 255, "スタンプ内側の盛り上がった肩に色が付きません。");
 
             renderer.ClearPenCoatings();
-            var nearGroove = new Vector2(0f, WaxFluidSimulation.StampRadius + 0.25f);
+            // The fixture's raised stripe runs to the edge along +Z. The outer band
+            // rises along the first ray, and the stripe drops away along the second.
+            const float cellSize = WaxFreehandPenLayer.Extent / 128;
+            const float pitch = WaxFreehandPenLayer.TexelSize;
+            const int resolution = WaxFreehandPenLayer.Resolution;
+            const float halfExtent = WaxFreehandPenLayer.HalfExtent;
+            float slope = Mathf.Tan(Tilt);
+            float landHeight = Top - WaxFluidSimulation.GrooveDepth + WaxFluidDemo.VisualRadius;
+            const float risingRay = 73.5f;
+            const float fallingRay = 85.5f;
+            Vector2 innerSlope = default;
+            Vector2 skirt = default;
+            Vector2 start = default;
+            foreach (float degrees in new[] { risingRay, fallingRay, 90f })
+            {
+                float angle = degrees * Mathf.Deg2Rad;
+                var dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float peakRelief = 0f;
+                float peakRadius = 0f;
+                for (float r = WaxFluidSimulation.StampRadius; r <= halfExtent; r += cellSize)
+                {
+                    Vector2 local = dir * r;
+                    float surface = picker.SampleHeight(Origin.x + local.x, Origin.y + local.y);
+                    float relief = surface - (landHeight + slope * local.x);
+                    if (surface <= 0f || relief <= peakRelief) continue;
+                    peakRelief = relief;
+                    peakRadius = r;
+                }
+                Require(peakRelief > 0.05f, "検証用のふちのピークが見つかりません。");
+
+                // Compare at texel centers in this bin, where the mask samples the surface.
+                for (int z = resolution / 2; z < resolution; z++)
+                {
+                    float localZ = (z + 0.5f) * pitch - halfExtent;
+                    int x = Mathf.FloorToInt((halfExtent + localZ * dir.x / dir.y) / pitch);
+                    Vector2 local = LocalTexel(z * resolution + x);
+                    if (local.magnitude < WaxFluidSimulation.StampRadius
+                        || Mathf.Abs(Mathf.Atan2(local.y, local.x) * Mathf.Rad2Deg - degrees) >= 0.25f)
+                        continue;
+                    float surface = picker.SampleHeight(Origin.x + local.x, Origin.y + local.y);
+                    if (surface <= 0f) continue;
+                    float relief = surface - (landHeight + slope * local.x);
+                    bool expected = relief > 0.5f * peakRelief;
+                    Require(picker.CanPaintAt(Origin + local) == expected,
+                        "ふちの塗布判定が方位ごとのピーク比と一致しません。");
+                    if (expected && degrees == 90f && start == default) start = local;
+                    if (relief <= 0f || expected) continue;
+                    if (degrees == risingRay && local.magnitude < peakRadius && innerSlope == default)
+                        innerSlope = local;
+                    if (degrees == fallingRay && local.magnitude > peakRadius)
+                        skirt = local;
+                }
+            }
+
+            Require(innerSlope != default && skirt != default, "ピークの半分以下の内側斜面または裾が見つかりません。");
+            Paint(renderer, picker, innerSlope, innerSlope, 0.8f);
+            Paint(renderer, picker, skirt, skirt, 0.8f);
+            Require(!renderer.FreehandPen.HasStrokes && PaintedCount(renderer) == 0,
+                "ピークの半分以下の内側斜面または裾に色が付きました。");
+
             var peak = new Vector2(0f, 15.6f);
-            Require(picker.CanPaintAt(Origin + nearGroove)
-                && !picker.TrySnapToGroove(Origin + nearGroove, 1.2f, out _), "ふちで溝に吸着しました。");
-            Paint(renderer, picker, nearGroove, peak, 0.8f);
-            Require(Pixel(renderer, nearGroove).a == 255 && Pixel(renderer, peak).a == 255
+            Require(start != default && picker.CanPaintAt(Origin + peak), "ふちのピークが塗布可能と判定されません。");
+            Require(!picker.TrySnapToGroove(Origin + start, 1.2f, out _)
+                && !picker.TrySnapToGroove(Origin + peak, 1.2f, out _), "ふちで溝に吸着しました。");
+            Paint(renderer, picker, start, peak, 0.8f);
+            Require(Pixel(renderer, start).a == 255 && Pixel(renderer, peak).a == 255
                 && Pixel(renderer, new Vector2(0f, 12.25f)).a == 0, "ふちの自由塗りが途切れたか溝に広がりました。");
             Paint(renderer, picker, peak, peak, 3f);
             Require(Pixel(renderer, outside).a == 0, "ふちのブラシが円盤外へはみ出しました。");
