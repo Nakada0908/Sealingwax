@@ -177,6 +177,7 @@ namespace Sealingwax.Prototype
             new CheckStep("237a", "237a 共通SKUと色の購入", WaxShopPurchaseChecks.RunCore),
             new CheckStep("237b", "237b 商品拡張・特注色・種類買い・モールド購入", WaxShopExtendedChecks.RunCore),
             new CheckStep("238a", "238a 在庫ロットの調合", WaxBlendingChecks.RunCore),
+            new CheckStep("238b", "238b 目標色からの調合逆算", WaxBlendGuideChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
