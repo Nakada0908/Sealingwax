@@ -3,6 +3,13 @@ using System.Collections.Generic;
 
 namespace Sealingwax.Prototype
 {
+    internal sealed class WaxMouldDefinition
+    {
+        internal string MouldId;
+        internal long PriceYen;
+        internal bool IsDefaultOwned;
+    }
+
     internal static class WaxShopCatalog
     {
         internal sealed class Sku
@@ -28,6 +35,20 @@ namespace Sealingwax.Prototype
             new("blue", 3, 30),
             new("green", 4, 30),
             new("black", WaxParticleColor.BlackIndex, 30),
+            new("pink", 6, 30),
+            new("purple", 7, 30),
+            new("orange", 8, 30),
+            new("brown", 9, 20),
+        });
+
+        // モールドの暫定価格（円）。
+        internal static readonly IReadOnlyList<WaxMouldDefinition> AllMoulds = Array.AsReadOnly(new WaxMouldDefinition[]
+        {
+            new() { MouldId = "octagon", PriceYen = 0, IsDefaultOwned = true },
+            new() { MouldId = "heart", PriceYen = 600 },
+            new() { MouldId = "star", PriceYen = 600 },
+            new() { MouldId = "sunflower", PriceYen = 800 },
+            new() { MouldId = "duck", PriceYen = 800 },
         });
 
         internal const WaxKind Kind = WaxKind.Tenacious;
@@ -40,6 +61,13 @@ namespace Sealingwax.Prototype
         {
             foreach (var sku in Colours)
                 if (sku.ColourId == colourId) return sku;
+            return null;
+        }
+
+        internal static WaxMouldDefinition FindMould(string mouldId)
+        {
+            foreach (var mould in AllMoulds)
+                if (mould.MouldId == mouldId) return mould;
             return null;
         }
     }
