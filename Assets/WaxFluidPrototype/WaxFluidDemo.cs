@@ -244,8 +244,7 @@ namespace Sealingwax.Prototype
 #if !UNITY_EDITOR
                 fluid.ResetMelting();
 #endif
-                snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
-                fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
+                ApplyProductStampHead();
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);
                 fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);

@@ -346,6 +346,9 @@ namespace Sealingwax.Prototype
             fluid = null;
             WaxStampHead.DestroyGenerated(generatedSnowflakeHead);
             generatedSnowflakeHead = snowflakeHead = null;
+            WaxStampHead.DestroyGenerated(generatedPatternHead);
+            generatedPatternHead = patternHead = null;
+            loadedPatternHeadId = null;
             sphereVertices?.Dispose();
             sphereVertices = null;
             sphereIndices?.Dispose();

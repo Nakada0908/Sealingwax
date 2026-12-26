@@ -437,6 +437,44 @@ namespace Sealingwax.Prototype
 
         private WaxStampHead snowflakeHead;
         private WaxStampHead generatedSnowflakeHead;
+        private WaxStampHead patternHead;
+        private WaxStampHead generatedPatternHead;
+        private string loadedPatternHeadId;
+
+        private void ApplyProductStampHead()
+        {
+            var equipped = WaxHeadCatalog.EquippedDefinition(productState);
+            if (!string.IsNullOrEmpty(equipped.PatternResource))
+            {
+                if (patternHead == null || loadedPatternHeadId != equipped.HeadId)
+                {
+                    var nextHead = WaxHeadPatternLoader.LoadPatternHead(equipped, out var nextGenerated);
+                    if (nextHead != null)
+                    {
+                        fluid.SetStampMode(WaxStampMode.Product, nextHead);
+                        WaxStampHead.DestroyGenerated(generatedPatternHead);
+                        patternHead = nextHead;
+                        generatedPatternHead = nextGenerated;
+                        loadedPatternHeadId = equipped.HeadId;
+                        return;
+                    }
+                }
+                else
+                {
+                    fluid.SetStampMode(WaxStampMode.Product, patternHead);
+                    return;
+                }
+            }
+
+            snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
+            fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
+            if (generatedPatternHead != null)
+            {
+                WaxStampHead.DestroyGenerated(generatedPatternHead);
+                generatedPatternHead = patternHead = null;
+                loadedPatternHeadId = null;
+            }
+        }
 
         private static string FormatStampPatternName(WaxStampMode mode, string displayName) => mode switch
         {
@@ -466,8 +504,7 @@ namespace Sealingwax.Prototype
 
             if (mode == WaxStampMode.Product)
             {
-                snowflakeHead ??= WaxStampHead.LoadSnowflake(out generatedSnowflakeHead);
-                fluid.SetStampMode(WaxStampMode.Product, snowflakeHead);
+                ApplyProductStampHead();
             }
             else
             {

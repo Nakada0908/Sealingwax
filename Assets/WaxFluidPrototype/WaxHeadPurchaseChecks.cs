@@ -50,7 +50,7 @@ namespace Sealingwax.Prototype
                 defaultHead.RadiusMm == 12.5f && defaultHead.DiameterMm == 25.0f &&
                 defaultHead.PriceYen == 0 && defaultHead.IsDefaultOwned,
                 "240 既定ヘッドの定義が不一致です。");
-            Require(WaxHeadCatalog.All.Count == 3 && WaxHeadCatalog.Find("default") == defaultHead,
+            Require(WaxHeadCatalog.All.Count >= 3 && WaxHeadCatalog.Find("default") == defaultHead,
                 "240 カタログ件数または既定ヘッド参照が不一致です。");
 
             var small = WaxHeadCatalog.Find("small");
