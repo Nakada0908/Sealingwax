@@ -91,7 +91,7 @@ namespace Sealingwax.Prototype
             Require(fast < start - speed * Dt && Mathf.Abs(ReadTemperature(fluid) - fast) < 0.001f,
                 "[202-1] 冷却下限より速い既存の冷却が維持されません。");
 
-            // 50℃以下でも、温かい台からの加熱量は従来と同じ。
+            // 冷却下限の開始温度（CoolingTailTemperature）以下でも、温かい台からの加熱量は従来と同じ。
             fluid.SetCoolingRates(WaxThermalModel.DefaultAirCooling, WaxThermalModel.DefaultBulkCooling,
                 WaxThermalModel.DefaultMarbleExchange, WaxThermalModel.DefaultSiliconeMatExchange, WaxThermalModel.DefaultHeadExchange);
             fluid.SetBaseThermal(70f, WaxThermalModel.DefaultBaseCapacityRatio, 0f);
@@ -216,9 +216,12 @@ namespace Sealingwax.Prototype
                 var velocity = new Vector4[1];
                 fluid.ReleaseCheckVelocities.GetData(velocity, 0, 0, 1);
                 // Tenacious: fully exposed, cold tray, 5–15°C above melt.
-                float hot = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(75f, 85f, before));
-                float expected = WaxThermalModel.FreshAirCooling * Mathf.Lerp(0.30f, 1f, hot)
-                    + (tray == WaxBaseKind.Marble ? 0.15f : 0.09f) * Mathf.Lerp(0.09f, 1f, hot);
+                float melt = WaxThermalModel.MeltingTemperature(WaxKind.Tenacious);
+                float hot = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(
+                    melt + WaxThermalModel.FreshSlowOffset, melt + WaxThermalModel.FreshHotOffset, before));
+                float expected = WaxThermalModel.FreshAirCooling * Mathf.Lerp(WaxThermalModel.FreshAirFactor, 1f, hot)
+                    + (tray == WaxBaseKind.Marble ? WaxThermalModel.DefaultMarbleExchange : WaxThermalModel.DefaultSiliconeMatExchange)
+                    * Mathf.Lerp(WaxThermalModel.FreshBaseFactor, 1f, hot);
                 string report = $"[15] 飛行中 {air:F3}/秒、流出2秒後の{tray}密着時 {fresh:F3}/秒（期待 {expected:F3}）、w={velocity[0].w:F2}";
                 Require(velocity[0].w == -timer[0].w
                     && Mathf.Abs(fresh - expected) <= 0.005f, report);

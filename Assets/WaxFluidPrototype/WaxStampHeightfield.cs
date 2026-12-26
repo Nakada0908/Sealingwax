@@ -51,20 +51,5 @@ namespace Sealingwax.Prototype
 
             ushort Read(int column, int row) => pixels[Mathf.Clamp(row, 0, Size - 1) * Size + Mathf.Clamp(column, 0, Size - 1)];
         }
-
-        internal static float MaximumDepth(Texture2D texture)
-        {
-            if (!IsCompatible(texture)) return 0f;
-            var pixels = texture.GetPixelData<ushort>(0);
-            ushort maximum = 0;
-            for (int z = 0; z < Size; z++)
-            for (int x = 0; x < Size; x++)
-            {
-                if (TexelCenter(x, z).sqrMagnitude >= Radius * Radius) continue;
-                ushort depth = pixels[z * Size + x];
-                if (depth > maximum) maximum = depth;
-            }
-            return maximum * DepthUnit;
-        }
     }
 }

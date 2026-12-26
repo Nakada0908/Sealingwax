@@ -743,7 +743,7 @@ namespace Sealingwax.Prototype
             }
             Require(fluid.CanReleaseHead, "押印した蝋が120秒以内に固まりません。");
 
-            const float raisedHeight = 28f;
+            const float raisedHeight = WaxFluidDemo.RaisedStampHeight;
             while (height < raisedHeight)
             {
                 height = Mathf.MoveTowards(height, raisedHeight, travelPerStep);

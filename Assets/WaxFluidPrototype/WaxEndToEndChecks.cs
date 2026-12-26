@@ -9,7 +9,7 @@ namespace Sealingwax.Prototype
 {
     public static class WaxEndToEndChecks
     {
-        private const float RaisedHeight = 28f;
+        private const float RaisedHeight = WaxFluidDemo.RaisedStampHeight;
         private const float HeadSpeed = WaxFluidDemo.AirTrialPressSpeed;
 
         [MenuItem("シーリングワックス/検証/過去の検証/06〜08/08-2 通し検証とビルド")]

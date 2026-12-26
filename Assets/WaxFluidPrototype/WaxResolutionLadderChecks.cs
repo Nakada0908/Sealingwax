@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
         private const string Tag = "134b";
 
         private const float Dt = WaxFluidSimulation.StepSeconds;
-        private const float PatternDepthMm = 0.60f; // 雪の結晶ヘッドの柄深さ (mm)
+        private const float PatternDepthMm = WaxStampTestPattern.Depth; // 雪の結晶ヘッドの柄深さ (mm)
         private const float PourMargin = 10f; // 項目132と同一：融点 + 10℃（Tenacious = 80℃）
         private const float SettleDuration = 1.0f;
         private const float PourDuration = 4.0f;
@@ -38,7 +38,7 @@ namespace Sealingwax.Prototype
         // Tick 駆動の1フレームあたり CPU 時間予算（目安 50ms）
         private const double TickBudgetMs = 50.0;
 
-        // 軸A（5ビーズ相当）の安全上限：0.375mm (40,000粒) まで実測し、0.25mm (135,000粒) は実行不可として記録。
+        // 軸A（5ビーズ相当）の安全上限（項目134cで 40,000粒級以上の 0.375mm／0.25mm は呼び出し側でスキップ済み）。
         private const int AxisAParticleLimit = 50000;
 
         // 軸B（同一粒子数）の設定：約5,000粒に揃え、暖機後の固定ステップで10ステップごとに同期してバッチ実時間を測る。
