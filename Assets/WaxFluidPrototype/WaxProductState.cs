@@ -191,6 +191,11 @@ namespace Sealingwax.Prototype
         internal HashSet<string> OwnedMouldIds = new();
         internal WaxRequestProgress RequestProgress = new();
         internal bool TutorialCompleted;
+        [JsonProperty(Required = Required.Default)] internal long GameTimeSeconds;
+        [System.ComponentModel.DefaultValue(true)]
+        [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Populate)]
+        internal bool ClockRunning = true;
+        [JsonProperty(Required = Required.Default)] internal WaxScreenId CurrentScreen;
         internal WaxRandomShopState RandomShopState = new();
         internal bool FirstGrantDone;
         internal long NextLotId = 1;

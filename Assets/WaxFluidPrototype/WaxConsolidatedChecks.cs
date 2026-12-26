@@ -171,6 +171,7 @@ namespace Sealingwax.Prototype
             new CheckStep("234b", "234b 完成品の簡易買取", WaxBuybackChecks.RunCore),
             new CheckStep("237a", "237a 共通SKUと色の購入", WaxShopPurchaseChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
+            new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
