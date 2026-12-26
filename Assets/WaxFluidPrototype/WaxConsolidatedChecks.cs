@@ -164,6 +164,7 @@ namespace Sealingwax.Prototype
             new CheckStep("202-1", "202 50℃以下の有限時間冷却", WaxThermalChecks.CheckCoolingTail),
             new CheckStep("202-2", "202 50℃より上の冷却曲線", WaxThermalChecks.CheckAboveCoolingTail),
             new CheckStep("213", "213 注いだ蝋の平均40℃での離型と塗布", WaxHeadReleaseChecks.CheckTemperatureRelease),
+            new CheckStep("232", "232 製品レイヤー基盤", WaxProductFoundationChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

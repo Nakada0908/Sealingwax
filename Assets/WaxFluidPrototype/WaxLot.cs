@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+using Newtonsoft.Json;
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    [JsonObject(MemberSerialization.OptIn, ItemRequired = Required.Always)]
+    internal sealed class WaxLot
+    {
+        [JsonProperty] internal long LotId { get; private set; }
+        [JsonProperty] internal string ShapeId { get; private set; }
+        [JsonProperty] internal decimal AmountGrams { get; private set; }
+        [JsonProperty] internal WaxColorTotals ColourTotals { get; private set; }
+        [JsonProperty] internal WaxGlitterKind GlitterKind { get; private set; }
+        [JsonProperty] internal long GlitterUnits { get; private set; }
+        [JsonProperty] internal bool IsReuse { get; private set; }
+        [JsonProperty("KindRatios")] private Dictionary<WaxKind, decimal> kindRatios;
+
+        internal IReadOnlyDictionary<WaxKind, decimal> KindRatios => kindRatios;
+        private decimal ParticleCount => AmountGrams / WaxBeadMelting.GramsPerParticle;
+        internal Color MeanColor
+        {
+            get
+            {
+                decimal count = ParticleCount;
+                if (count == Math.Truncate(count)) return ColourTotals.MeanColor((long)count);
+
+                // 分割で粒子換算量に端数が出た場合も、平均色の分母には実際の量を使う。
+                double scale = 1.0 / ((double)count * WaxParticleColor.Units);
+                return new Color((float)(ColourTotals.R * scale), (float)(ColourTotals.G * scale),
+                    (float)(ColourTotals.B * scale));
+            }
+        }
+
+        internal decimal GlitterConcentration => AmountGrams == 0m ? 0m : GlitterUnits / ParticleCount;
+
+        internal WaxLot(long lotId, string shapeId, decimal amountGrams, WaxColorTotals colourTotals,
+            WaxKind kind, WaxGlitterKind glitterKind, long glitterUnits, bool isReuse)
+        {
+            LotId = lotId;
+            ShapeId = shapeId;
+            AmountGrams = amountGrams;
+            ColourTotals = colourTotals;
+            kindRatios = new Dictionary<WaxKind, decimal> { [kind] = 1m };
+            GlitterKind = glitterKind;
+            GlitterUnits = glitterUnits;
+            IsReuse = isReuse;
+        }
+
+        [JsonConstructor]
+        private WaxLot() { }
+
+        internal bool Add(WaxLot other)
+        {
+            if (ShapeId != other.ShapeId || ColourTotals != other.ColourTotals ||
+                GlitterKind != other.GlitterKind || IsReuse != other.IsReuse ||
+                kindRatios.Count != other.kindRatios.Count) return false;
+
+            foreach (var pair in kindRatios)
+            {
+                if (!other.kindRatios.TryGetValue(pair.Key, out decimal ratio) || ratio != pair.Value)
+                    return false;
+            }
+
+            decimal amount = AmountGrams + other.AmountGrams;
+            long glitter = checked(GlitterUnits + other.GlitterUnits);
+            ColourTotals = new WaxColorTotals(
+                checked(ColourTotals.R + other.ColourTotals.R),
+                checked(ColourTotals.G + other.ColourTotals.G),
+                checked(ColourTotals.B + other.ColourTotals.B));
+            AmountGrams = amount;
+            GlitterUnits = glitter;
+            return true;
+        }
+
+        internal bool TryConsume(decimal amountGrams)
+            => Split(amountGrams, out _, out _);
+
+        internal WaxLot Split(long newLotId, decimal amountGrams)
+        {
+            if (!Split(amountGrams, out WaxColorTotals colour, out long glitter)) return null;
+            return new WaxLot
+            {
+                LotId = newLotId,
+                ShapeId = ShapeId,
+                AmountGrams = amountGrams,
+                ColourTotals = colour,
+                kindRatios = new Dictionary<WaxKind, decimal>(kindRatios),
+                GlitterKind = GlitterKind,
+                GlitterUnits = glitter,
+                IsReuse = IsReuse
+            };
+        }
+
+        // 取り分だけを整数に丸め、残りは差分で求めて色とラメの総量を保つ。
+        private bool Split(decimal amountGrams, out WaxColorTotals colour, out long glitter)
+        {
+            colour = default;
+            glitter = 0;
+            if (amountGrams <= 0m || amountGrams > AmountGrams) return false;
+
+            decimal fraction = amountGrams / AmountGrams;
+            colour = new WaxColorTotals(
+                (long)Math.Round(ColourTotals.R * fraction),
+                (long)Math.Round(ColourTotals.G * fraction),
+                (long)Math.Round(ColourTotals.B * fraction));
+            glitter = (long)Math.Round(GlitterUnits * fraction);
+            AmountGrams -= amountGrams;
+            ColourTotals -= colour;
+            GlitterUnits -= glitter;
+            return true;
+        }
+    }
+}
