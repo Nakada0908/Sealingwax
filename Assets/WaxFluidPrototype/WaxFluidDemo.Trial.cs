@@ -41,12 +41,13 @@ namespace Sealingwax.Prototype
 
         private WaxFinishedPiece CaptureFinishedPiece()
         {
+            var head = WaxHeadCatalog.EquippedDefinition(productState);
             var piece = new WaxFinishedPiece
             {
                 PieceId = productState.NextPieceId++,
                 CreatedSeq = finishTransactionId,
-                HeadId = "default",
-                SizeMm = WaxFinishedPiece.SnapshotSizeMm,
+                HeadId = head.HeadId,
+                SizeMm = head.DiameterMm,
                 ColourTotals = fluid.ReadColorTotals(),
                 MarbleSeed = densityRenderer.PoolFilmSheet?.Film.MarbleSeed
                     ?? densityRenderer.SpoonFilmSheet?.Film.MarbleSeed
