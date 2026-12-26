@@ -48,6 +48,21 @@ namespace Sealingwax.Prototype
             IsReuse = isReuse;
         }
 
+        internal static WaxLot CreateMixed(long lotId, string shapeId, decimal amountGrams,
+            WaxColorTotals colourTotals, IReadOnlyDictionary<WaxKind, decimal> kindRatios,
+            WaxGlitterKind glitterKind, long glitterUnits, bool isReuse)
+            => new WaxLot
+            {
+                LotId = lotId,
+                ShapeId = shapeId,
+                AmountGrams = amountGrams,
+                ColourTotals = colourTotals,
+                kindRatios = new Dictionary<WaxKind, decimal>(kindRatios),
+                GlitterKind = glitterKind,
+                GlitterUnits = glitterUnits,
+                IsReuse = isReuse
+            };
+
         [JsonConstructor]
         private WaxLot() { }
 
