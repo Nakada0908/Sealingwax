@@ -176,6 +176,7 @@ namespace Sealingwax.Prototype
             internal static readonly int GlitterExchangeEnabled = Shader.PropertyToID("_GlitterExchangeEnabled");
             internal static readonly int StirMixScale = Shader.PropertyToID("_StirMixScale");
             internal static readonly int PourMixScale = Shader.PropertyToID("_PourMixScale");
+            internal static readonly int GridStartIndex = Shader.PropertyToID("_GridStartIndex");
             internal static readonly int PreviousGridCount = Shader.PropertyToID("_PreviousGridCount");
             internal static readonly int Predicted = Shader.PropertyToID("_Predicted");
             internal static readonly int SpoonTemperature = Shader.PropertyToID("_SpoonTemperature");
@@ -1309,14 +1310,14 @@ namespace Sealingwax.Prototype
                 if (gridAppendPending)
                 {
                     int appendedCount = Count - previousGridCount;
-                    solver.SetInt("_GridStartIndex", previousGridCount);
+                    solver.SetInt(ShaderId.GridStartIndex, previousGridCount);
                     try
                     {
                         solver.Dispatch(fillGrid, (appendedCount + ThreadsPerGroup - 1) / ThreadsPerGroup, 1, 1);
                     }
                     finally
                     {
-                        solver.SetInt("_GridStartIndex", 0);
+                        solver.SetInt(ShaderId.GridStartIndex, 0);
                     }
                     previousGridCount = Count;
                     previousGridGroups = particleGroups;
