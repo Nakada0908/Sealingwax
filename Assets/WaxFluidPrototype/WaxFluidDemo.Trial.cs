@@ -46,15 +46,17 @@ namespace Sealingwax.Prototype
                 PieceId = productState.NextPieceId++,
                 CreatedSeq = finishTransactionId,
                 HeadId = "default",
-                SizeMm = WaxFluidSimulation.StampRadius * 2f,
+                SizeMm = WaxFinishedPiece.SnapshotSizeMm,
                 ColourTotals = fluid.ReadColorTotals(),
                 MarbleSeed = densityRenderer.PoolFilmSheet?.Film.MarbleSeed
                     ?? densityRenderer.SpoonFilmSheet?.Film.MarbleSeed
                     ?? densityRenderer.ThinSheet?.Seed ?? 0,
-                // 塗布レイヤーは合成済みの画素を保持し、主色の記録は持たない。
-                PenColor = null,
                 Location = WaxPieceLocation.Hand
             };
+            var formed = fluid.FormedStamp;
+            var surface = new WaxFreehandSurfacePicker();
+            surface.BuildHeights(fluid, new Vector2(formed.Plane.x, 0f), formed.Plane.y, VisualRadius);
+            piece.CaptureAppearance(formed, surface, densityRenderer.FreehandPen);
             if (fluid.HasGlitter)
             {
                 var units = new Vector3Int[fluid.Count];
