@@ -166,6 +166,7 @@ namespace Sealingwax.Prototype
             new CheckStep("213", "213 注いだ蝋の平均40℃での離型と塗布", WaxHeadReleaseChecks.CheckTemperatureRelease),
             new CheckStep("232", "232 製品レイヤー基盤", WaxProductFoundationChecks.RunCore),
             new CheckStep("233", "233 完成品の確定と保持", WaxFluidDemo.RunFinishedPieceChecks),
+            new CheckStep("233a", "233a 工房の材料予約・投入・復帰", WaxWorkshopAdapterChecks.RunCore),
             new CheckStep("234a", "234a ワックスの無料補充", WaxFreeRefillChecks.RunCore),
             new CheckStep("234b", "234b 完成品の簡易買取", WaxBuybackChecks.RunCore),
             new CheckStep("237a", "237a 共通SKUと色の購入", WaxShopPurchaseChecks.RunCore),
