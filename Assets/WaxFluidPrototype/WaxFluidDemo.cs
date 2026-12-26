@@ -239,6 +239,7 @@ namespace Sealingwax.Prototype
                 meltingMode = true;
 #endif
                 thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
+                LoadProductState(new WaxProductSave());
                 fluid.Initialize(fluidShader);
 #if !UNITY_EDITOR
                 fluid.ResetMelting();
@@ -493,7 +494,13 @@ namespace Sealingwax.Prototype
             if (fullPressAt < 0f)
             {
                 fullPressAt = simulatedTime;
-                if (!DoublePressActive && cutResult == null) fluid.EvaluateProductForming(minimumStampHeight);
+                if (!DoublePressActive && cutResult == null)
+                {
+                    bool hadStamp = fluid.FormedStamp != null;
+                    fluid.EvaluateProductForming(minimumStampHeight);
+                    if (!hadStamp && fluid.FormedStamp != null)
+                        finishTransactionId = productState.NextTransactionId;
+                }
                 QueueRimObservation("押し切り直後", 1);
             }
             if (captureAtFullPress)

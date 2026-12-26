@@ -8,6 +8,61 @@ namespace Sealingwax.Prototype
         private int? freeParticleCount;
         private WaxKind preparedWaxKind;
         private string beadReturnMessage;
+        private WaxProductState productState;
+        private WaxProductTransactions productTransactions;
+        private long finishTransactionId;
+
+        private void LoadProductState(WaxProductSave save)
+        {
+            productState = save.Load();
+            productTransactions = new WaxProductTransactions(productState, save);
+        }
+
+        private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
+            && stampHeight >= RaisedStampHeight;
+
+        private bool TryFinishPiece()
+        {
+            if (!CanFinishPiece || SheetReturnBlocked) return false;
+
+            bool committed = productTransactions.TryCommit(finishTransactionId, () =>
+            {
+                productState.FinishedPieces.Add(CaptureFinishedPiece());
+                productState.NextTransactionId++;
+                return true;
+            });
+            if (!committed) return false;
+
+            // 通常の押印リセットは注いだ蝋を再現するため、空のスプーンへ戻る経路を使う。
+            meltingMode = true;
+            ResetTrial(keepBaseHeat: true, preserveSpoonFilm: true);
+            return true;
+        }
+
+        private WaxFinishedPiece CaptureFinishedPiece()
+        {
+            var piece = new WaxFinishedPiece
+            {
+                PieceId = productState.NextPieceId++,
+                CreatedSeq = finishTransactionId,
+                HeadId = "default",
+                SizeMm = WaxFluidSimulation.StampRadius * 2f,
+                ColourTotals = fluid.ReadColorTotals(),
+                MarbleSeed = densityRenderer.PoolFilmSheet?.Film.MarbleSeed
+                    ?? densityRenderer.SpoonFilmSheet?.Film.MarbleSeed
+                    ?? densityRenderer.ThinSheet?.Seed ?? 0,
+                // 塗布レイヤーは合成済みの画素を保持し、主色の記録は持たない。
+                PenColor = null,
+                Location = WaxPieceLocation.Hand
+            };
+            if (fluid.HasGlitter)
+            {
+                var units = new Vector3Int[fluid.Count];
+                fluid.GlitterUnits.GetData(units, 0, 0, units.Length);
+                piece.RecordGlitter(units);
+            }
+            return piece;
+        }
 
         private bool HasUnpressedPouredPoolState => !meltingMode && fluid.HasPouredInitialState
             && !fluid.IsTrappedAirTrial && !DoublePressActive
