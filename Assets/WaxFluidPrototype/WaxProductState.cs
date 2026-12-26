@@ -181,6 +181,7 @@ namespace Sealingwax.Prototype
     internal sealed class WaxProductState
     {
         internal long MoneyYen;
+        [JsonProperty(Required = Required.Default)] internal long SaleRollCounter;
         internal List<WaxLot> Lots = new();
         [JsonProperty(Required = Required.Default)] internal WaxLot WorkshopBatch;
         [JsonProperty(Required = Required.Default)] internal bool WorkshopBatchLoaded;
