@@ -28,6 +28,7 @@ namespace Sealingwax.Prototype
         private static readonly string InventoryEmptySizeBandsText =
             $"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+";
         private readonly PanelText<int> inventorySheetHeaderText = new();
+        private readonly PanelText<int> finishedPieceCountText = new();
         private readonly PanelText<int> inventoryThinSheetHeaderText = new();
         private readonly PanelText<decimal> inventoryWaxHeaderText = new();
         private readonly PanelText<decimal>[] inventoryWaxCountText = new PanelText<decimal>[WaxKindStock.AllKinds.Length];
@@ -429,6 +430,8 @@ namespace Sealingwax.Prototype
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("インベントリ（Tab で開閉）", inventoryDetailTitleStyle);
+            int held = productState.FinishedPieces.Count(piece => piece.Location == WaxPieceLocation.Hand);
+            GUILayout.Label(finishedPieceCountText.Get(held, static count => $"完成品 {count}件"), statusStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("閉じる (Tab)", InventoryCloseButtonOptions))
                 ToggleInventory();

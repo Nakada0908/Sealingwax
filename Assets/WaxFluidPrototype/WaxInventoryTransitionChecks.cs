@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -125,38 +126,9 @@ namespace Sealingwax.Prototype
             {
                 if (reportProgress?.Invoke(name, completed / (float)(checks.Length + 1)) == true)
                     yield break;
-                var host = new GameObject("191a " + name) { hideFlags = HideFlags.HideAndDontSave };
-                host.SetActive(false);
-                var demo = host.AddComponent<WaxFluidDemo>();
-                try
-                {
-                    using var simulation = new WaxFluidSimulation();
-                    simulation.Initialize(shader);
-                    demo.fluid = simulation;
-                    demo.beadMelting = new WaxBeadMelting(simulation.PortionsPerBead);
-                    demo.thinSheetStock = new WaxThinSheetStock(simulation.PortionsPerBead);
-                    demo.demoCamera = host.AddComponent<Camera>();
-                    demo.stamp = new GameObject("stamp");
-                    demo.stamp.transform.SetParent(host.transform, false);
-                    using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);
-                    using var density = new WaxDensityFieldRenderer(demo.demoCamera, simulation);
-                    using var stage = new WaxMeltingStage(host.transform, lit, simulation);
-                    Require(density.Error == null, density.Error);
-                    demo.surfaceRenderer = surface;
-                    demo.densityRenderer = density;
-                    demo.meltingStage = stage;
+                foreach (var demo in InventoryCheckDemo("191a " + name, shader, lit))
                     check(demo);
-                    onJudgmentLine?.Invoke("PASS " + name);
-                }
-                finally
-                {
-                    // The using declarations own the test resources.
-                    demo.fluid = null;
-                    demo.surfaceRenderer = null;
-                    demo.densityRenderer = null;
-                    demo.meltingStage = null;
-                    UnityEngine.Object.DestroyImmediate(host);
-                }
+                onJudgmentLine?.Invoke("PASS " + name);
                 completed++;
                 yield return null;
             }
@@ -164,6 +136,141 @@ namespace Sealingwax.Prototype
                 yield break;
             WaxSpoonFilmChecks.Run();
             onJudgmentLine?.Invoke("PASS Standard/Fine 同質量の残量サイズと在庫境界");
+        }
+
+        internal static IEnumerable<object> RunFinishedPieceChecks(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("完成品の確定と保持", 0f) == true) yield break;
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            Require(SystemInfo.supportsComputeShaders && shader != null && lit != null,
+                "233 成形検証に必要なシェーダーを使用できません。");
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            WaxStampHead generated = null;
+            try
+            {
+                var head = WaxStampHead.LoadSnowflake(out generated);
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                foreach (var demo in InventoryCheckDemo("233 完成品の確定と保持", shader, lit))
+                {
+                    demo.LoadProductState(save);
+                    demo.fluid.SetStampMode(WaxStampMode.Product, head);
+                    foreach (var step in demo.CheckFinishedPiece(save, onJudgmentLine, reportProgress))
+                        yield return step;
+                }
+            }
+            finally
+            {
+                WaxStampHead.DestroyGenerated(generated);
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private IEnumerable<object> CheckFinishedPiece(WaxProductSave save, Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            // 09-11 の十分な蝋の配置を、注ぎ済みの粒子として通常の捕捉経路に渡す。
+            WaxPatternFormingChecks.PrepareFormingPile(fluid);
+            var positions = Positions(fluid);
+            float temperature = fluid.Temperature;
+            var glitter = new Vector3Int[positions.Length];
+            for (int i = 0; i < positions.Length; i++)
+            {
+                positions[i].w = 1f;
+                glitter[i] = new Vector3Int(1, 2, 0);
+            }
+            fluid.ResetMelting();
+            Require(fluid.TryAppendParticles(positions, positions.Length, temperature: temperature, glitter: glitter)
+                && fluid.CapturePouredWax(), "233 注いだ蝋を捕捉できません。");
+            fluid.Reset();
+            var batchColour = fluid.ExpectedColorUnits;
+            int before = productState.FinishedPieces.Count;
+            Require(!CanFinishPiece, "233 押印前に確定できます。");
+
+            gapIndex = Array.IndexOf(LoweredStampHeights, WaxFluidSimulation.RimPressGap);
+            TogglePress();
+            for (int i = 0; i < WaxPatternFormingChecks.MaxPressSteps && fullPressAt < 0f; i++)
+            {
+                Advance();
+                if (i % 8 == 7) yield return null;
+            }
+            Require(fluid.FormedStamp != null && !CanFinishPiece, "233 成形または押印中の確定条件が不正です。");
+            fluid.ReadThermalSummary(measureHeadContact: true);
+            for (int i = 0; i < WaxHeadReleaseChecks.MaximumWaitSteps && !fluid.CanReleaseHead; i++)
+            {
+                Advance();
+                if (i % 8 != 7) continue;
+                fluid.ReadThermalSummary(measureHeadContact: true);
+                if (reportProgress?.Invoke("押印した蝋を冷却中", i / (float)WaxHeadReleaseChecks.MaximumWaitSteps) == true)
+                    yield break;
+                yield return null;
+            }
+            Require(fluid.CanReleaseHead, "233 離型の目安に到達しません。");
+            TogglePress();
+            Require(releasing && !CanFinishPiece, "233 離型中に確定できます。");
+            for (int i = 0; i < WaxPatternFormingChecks.MaxPressSteps && releasing; i++)
+            {
+                Advance();
+                if (i % 8 == 7) yield return null;
+            }
+            Require(CanFinishPiece && fluid.ReadColorTotals() == batchColour, "233 離型後の確定条件または色合計が不正です。");
+            Require(TryFinishPiece() && productState.FinishedPieces.Count == before + 1,
+                "233 完成品が1件増えません。");
+            var piece = productState.FinishedPieces[before];
+            Require(piece.ColourTotals == batchColour && piece.Location == WaxPieceLocation.Hand
+                && piece.HeadId == "default" && piece.SizeMm == WaxFluidSimulation.StampRadius * 2f
+                && piece.GlitterKind == WaxGlitterKind.Silver && piece.GlitterUnits == 3L * positions.Length
+                && piece.MarbleSeed == 0 && piece.PenColor == null, "233 完成品の記録が一致しません。");
+            onJudgmentLine?.Invoke("PASS 233 離型後に完成品が1件増加し、色合計とラメの記録が一致");
+            Require(!TryFinishPiece() && productState.FinishedPieces.Count == before + 1
+                && productState.IsCommitted(finishTransactionId) && save.Generation == 1,
+                "233 二重確定または取引IDの記録漏れです。");
+            onJudgmentLine?.Invoke("PASS 233 二重確定の防止");
+            Require(fluid.FormedStamp == null && fluid.Count == 0 && !fluid.HasPouredInitialState,
+                "233 机に成形済みスタンプまたはプールが残っています。");
+            onJudgmentLine?.Invoke("PASS 233 成形済みスタンプとプールの除去");
+            var loaded = save.Load();
+            Require(loaded.FinishedPieces.Count == before + 1 && loaded.FinishedPieces[before].ColourTotals == batchColour
+                && loaded.FinishedPieces[before].GlitterUnits == piece.GlitterUnits
+                && loaded.IsCommitted(finishTransactionId), "233 再読込後の完成品または取引が一致しません。");
+            onJudgmentLine?.Invoke("PASS 233 再読込後の完成品件数と色合計の一致");
+        }
+
+        private static IEnumerable<WaxFluidDemo> InventoryCheckDemo(string name, ComputeShader shader, Shader lit)
+        {
+            var host = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave };
+            host.SetActive(false);
+            var demo = host.AddComponent<WaxFluidDemo>();
+            try
+            {
+                using var simulation = new WaxFluidSimulation();
+                simulation.Initialize(shader);
+                demo.fluid = simulation;
+                demo.beadMelting = new WaxBeadMelting(simulation.PortionsPerBead);
+                demo.thinSheetStock = new WaxThinSheetStock(simulation.PortionsPerBead);
+                demo.demoCamera = host.AddComponent<Camera>();
+                demo.stamp = new GameObject("stamp");
+                demo.stamp.transform.SetParent(host.transform, false);
+                using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);
+                using var density = new WaxDensityFieldRenderer(demo.demoCamera, simulation);
+                using var stage = new WaxMeltingStage(host.transform, lit, simulation);
+                Require(density.Error == null, density.Error);
+                demo.surfaceRenderer = surface;
+                demo.densityRenderer = density;
+                demo.meltingStage = stage;
+                yield return demo;
+            }
+            finally
+            {
+                // The using declarations own the test resources.
+                demo.fluid = null;
+                demo.surfaceRenderer = null;
+                demo.densityRenderer = null;
+                demo.meltingStage = null;
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         private void PrepareInventoryCheckPour(int residue, int normal, int spilled = 0,

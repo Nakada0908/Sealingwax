@@ -23,7 +23,7 @@ namespace Sealingwax.Prototype
         private const float InitialTemperature = 95f;
         private const float OffsetPileX = 9f;
         private const int LocalSectors = 8;
-        private const int MaxPressSteps = 4 * 120;
+        internal const int MaxPressSteps = 4 * 120;
         private static readonly string[] DensityStageNames =
         {
             "スプラット・正規化後", "ぼかし後", "ふち補正後", "輪郭・高さワープ後",
@@ -75,6 +75,13 @@ namespace Sealingwax.Prototype
             trials = null;
         }
 
+        internal static void PrepareFormingPile(WaxFluidSimulation fluid, bool lowAmount = false,
+            int? presetParticleLimit = null)
+        {
+            fluid.Reset(lowAmount: lowAmount, usePresetAmount: true, presetParticleLimit: presetParticleLimit);
+            fluid.SetAllParticleTemperaturesForDebug(InitialTemperature);
+        }
+
         private static IEnumerable<object> RunTrials(ComputeShader shader)
         {
             var host = new GameObject($"{Tag} 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
@@ -105,8 +112,7 @@ namespace Sealingwax.Prototype
                 foreach (bool sufficient in new[] { true, false })
                 {
                     string trial = sufficient ? "A（十分）" : "B（不足）";
-                    fluid.Reset(lowAmount: !sufficient, usePresetAmount: true, presetParticleLimit: reducedCount);
-                    fluid.SetAllParticleTemperaturesForDebug(InitialTemperature);
+                    PrepareFormingPile(fluid, !sufficient, reducedCount);
                     fluid.ReadPressStart(0f, 0f);
                     float height = Raised;
                     for (int steps = 0; height > Gap && steps < MaxPressSteps; steps++)
@@ -269,8 +275,7 @@ namespace Sealingwax.Prototype
                 foreach (float pileOffset in new[] { 0f, OffsetPileX })
                 {
                     string trial = pileOffset == 0f ? "中央" : FormattableString.Invariant($"山を+Xへ{pileOffset:F1} mm");
-                    fluid.Reset(usePresetAmount: true);
-                    fluid.SetAllParticleTemperaturesForDebug(InitialTemperature);
+                    PrepareFormingPile(fluid);
                     if (pileOffset != 0f)
                     {
                         // Move only the trial's initial pile; the product head remains at the origin.
