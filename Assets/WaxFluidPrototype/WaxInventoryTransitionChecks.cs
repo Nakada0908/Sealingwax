@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -141,11 +142,34 @@ namespace Sealingwax.Prototype
         internal static IEnumerable<object> RunFinishedPieceChecks(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
-            if (reportProgress?.Invoke("完成品の確定と保持", 0f) == true) yield break;
+            return RunFinishedPieceTrial("233 完成品の確定と保持", reportProgress,
+                (demo, save, initial) => demo.CheckFinishedPiece(save, initial, onJudgmentLine));
+        }
+
+        internal static IEnumerable<object> RunAppearanceSnapshotChecks(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            foreach (bool painted in new[] { false, true })
+            {
+                string name = painted ? "244 ペン塗布あり" : "244 ペン塗布なし";
+                foreach (var step in RunFinishedPieceTrial(name, reportProgress, (demo, save, initial) =>
+                {
+                    demo.CheckAppearanceSnapshot(save, initial.pieces, painted);
+                    onJudgmentLine?.Invoke($"PASS {name} 高さ・被覆率・主色・保存バイト列・2回の読込後の件数");
+                }))
+                    yield return step;
+                yield return null;
+            }
+        }
+
+        private static IEnumerable<object> RunFinishedPieceTrial(string name, Func<string, float, bool> reportProgress,
+            Action<WaxFluidDemo, WaxProductSave, (int pieces, int particles, WaxColorTotals colour)> check)
+        {
+            if (reportProgress?.Invoke(name, 0f) == true) yield break;
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
             var lit = Shader.Find("Universal Render Pipeline/Lit");
             Require(SystemInfo.supportsComputeShaders && shader != null && lit != null,
-                "233 成形検証に必要なシェーダーを使用できません。");
+                "成形検証に必要なシェーダーを使用できません。");
             string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             WaxStampHead generated = null;
@@ -153,12 +177,14 @@ namespace Sealingwax.Prototype
             {
                 var head = WaxStampHead.LoadSnowflake(out generated);
                 var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
-                foreach (var demo in InventoryCheckDemo("233 完成品の確定と保持", shader, lit))
+                foreach (var demo in InventoryCheckDemo(name, shader, lit))
                 {
                     demo.LoadProductState(save);
                     demo.fluid.SetStampMode(WaxStampMode.Product, head);
-                    foreach (var step in demo.CheckFinishedPiece(save, onJudgmentLine, reportProgress))
+                    var initial = demo.PrepareFinishedPiece();
+                    foreach (var step in demo.PressAndReleaseForCheck(reportProgress))
                         yield return step;
+                    if (demo.CanFinishPiece) check(demo, save, initial);
                 }
             }
             finally
@@ -168,8 +194,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private IEnumerable<object> CheckFinishedPiece(WaxProductSave save, Action<string> onJudgmentLine,
-            Func<string, float, bool> reportProgress)
+        private (int pieces, int particles, WaxColorTotals colour) PrepareFinishedPiece()
         {
             // 09-11 の十分な蝋の配置を、注ぎ済みの粒子として通常の捕捉経路に渡す。
             WaxPatternFormingChecks.PrepareFormingPile(fluid);
@@ -185,10 +210,12 @@ namespace Sealingwax.Prototype
             Require(fluid.TryAppendParticles(positions, positions.Length, temperature: temperature, glitter: glitter)
                 && fluid.CapturePouredWax(), "233 注いだ蝋を捕捉できません。");
             fluid.Reset();
-            var batchColour = fluid.ExpectedColorUnits;
-            int before = productState.FinishedPieces.Count;
             Require(!CanFinishPiece, "233 押印前に確定できます。");
+            return (productState.FinishedPieces.Count, positions.Length, fluid.ExpectedColorUnits);
+        }
 
+        private IEnumerable<object> PressAndReleaseForCheck(Func<string, float, bool> reportProgress)
+        {
             gapIndex = Array.IndexOf(LoweredStampHeights, WaxFluidSimulation.RimPressGap);
             TogglePress();
             for (int i = 0; i < WaxPatternFormingChecks.MaxPressSteps && fullPressAt < 0f; i++)
@@ -215,13 +242,20 @@ namespace Sealingwax.Prototype
                 Advance();
                 if (i % 8 == 7) yield return null;
             }
-            Require(CanFinishPiece && fluid.ReadColorTotals() == batchColour, "233 離型後の確定条件または色合計が不正です。");
+            Require(CanFinishPiece, "233 離型後の確定条件が不正です。");
+        }
+
+        private void CheckFinishedPiece(WaxProductSave save, (int pieces, int particles, WaxColorTotals colour) initial,
+            Action<string> onJudgmentLine)
+        {
+            var (before, particleCount, batchColour) = initial;
+            Require(fluid.ReadColorTotals() == batchColour, "233 離型後の色合計が不正です。");
             Require(TryFinishPiece() && productState.FinishedPieces.Count == before + 1,
                 "233 完成品が1件増えません。");
             var piece = productState.FinishedPieces[before];
             Require(piece.ColourTotals == batchColour && piece.Location == WaxPieceLocation.Hand
                 && piece.HeadId == "default" && piece.SizeMm == WaxFluidSimulation.StampRadius * 2f
-                && piece.GlitterKind == WaxGlitterKind.Silver && piece.GlitterUnits == 3L * positions.Length
+                && piece.GlitterKind == WaxGlitterKind.Silver && piece.GlitterUnits == 3L * particleCount
                 && piece.MarbleSeed == 0 && piece.PenColor == null, "233 完成品の記録が一致しません。");
             onJudgmentLine?.Invoke("PASS 233 離型後に完成品が1件増加し、色合計とラメの記録が一致");
             Require(!TryFinishPiece() && productState.FinishedPieces.Count == before + 1
@@ -236,6 +270,59 @@ namespace Sealingwax.Prototype
                 && loaded.FinishedPieces[before].GlitterUnits == piece.GlitterUnits
                 && loaded.IsCommitted(finishTransactionId), "233 再読込後の完成品または取引が一致しません。");
             onJudgmentLine?.Invoke("PASS 233 再読込後の完成品件数と色合計の一致");
+        }
+
+        private void CheckAppearanceSnapshot(WaxProductSave save, int before, bool painted)
+        {
+            const int size = WaxFinishedPiece.SnapshotResolution;
+            const int middle = size / 2;
+            var formed = fluid.FormedStamp;
+            var origin = new Vector2(formed.Plane.x, 0f);
+            freehandSurfacePicker.Build(fluid, origin, formed.Plane.y, VisualRadius, formed.Heightfield,
+                stampTiltDegrees * Mathf.Deg2Rad);
+            if (painted)
+            {
+                densityRenderer.PaintFreehandPen(origin, origin, origin, WaxFreehandPenLayer.DefaultRadius,
+                    WaxPenColor.Blue, freehandSurfacePicker);
+                Require(densityRenderer.FreehandPen.HasStrokes, "244 中央の柄に塗布できません。");
+            }
+
+            // 確定すると成形面とペン層が消えるため、先にセル中心の実測値を取る。
+            const float pitch = WaxFinishedPiece.SnapshotSizeMm / size;
+            var center = new Vector2(pitch * 0.5f, pitch * 0.5f);
+            float fill = WaxStampHeightfield.Sample(formed.LocalFill, center);
+            float centerHeight = fill > 0f
+                ? formed.Plane.y + formed.Plane.z * center.x + Mathf.Min(WaxStampHeightfield.Sample(formed.Heightfield, center), fill)
+                : freehandSurfacePicker.SampleHeight(origin.x + center.x, center.y);
+            float rimHeight = freehandSurfacePicker.SampleHeight(origin.x + (middle - 0.5f) * pitch,
+                8.5f * pitch);
+            Require(centerHeight > 0f && rimHeight > 0f, "244 中央またはふちの高さを取得できません。");
+            Require(TryFinishPiece() && productState.FinishedPieces.Count == before + 1, "244 確定に失敗しました。");
+            var piece = productState.FinishedPieces[before];
+            Require(piece.HeightMapBase64 != null && piece.PenMapBase64 != null, "244 外観マップがありません。");
+            var heights = WaxFinishedPiece.RestoreHeightMap(piece.HeightMapBase64);
+            Require(Mathf.Abs(heights[middle, middle] - centerHeight) <= 0.01f
+                && Mathf.Abs(heights[middle + 8, size - 1] - rimHeight) <= 0.01f,
+                "244 中央またはふちの復元高さが実測値と一致しません。");
+            var paint = WaxFinishedPiece.RestorePenMap(piece.PenMapBase64);
+            int coverage = 0;
+            foreach (Color32 cell in paint) coverage += cell.a;
+            Require(painted ? coverage > 0 && piece.PenColor == WaxPenColor.Blue
+                && paint[middle, middle].Equals(new Color32(36, 117, 235, 255))
+                : coverage == 0 && piece.PenColor == null, "244 被覆率または主色が一致しません。");
+
+            byte[] heightBytes = Convert.FromBase64String(piece.HeightMapBase64);
+            byte[] penBytes = Convert.FromBase64String(piece.PenMapBase64);
+            for (int i = 0; i < 2; i++)
+            {
+                LoadProductState(save);
+                Require(productState.FinishedPieces.Count == before + 1, "244 読込後の完成品件数が変わりました。");
+                var loaded = productState.FinishedPieces[before];
+                Require(loaded.PieceId == piece.PieceId && loaded.PenColor == piece.PenColor
+                    && heightBytes.SequenceEqual(Convert.FromBase64String(loaded.HeightMapBase64))
+                    && penBytes.SequenceEqual(Convert.FromBase64String(loaded.PenMapBase64)),
+                    "244 読込後の外観データが一致しません。");
+            }
         }
 
         private static IEnumerable<WaxFluidDemo> InventoryCheckDemo(string name, ComputeShader shader, Shader lit)

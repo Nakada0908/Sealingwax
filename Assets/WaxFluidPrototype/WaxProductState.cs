@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using Newtonsoft.Json;
+using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
@@ -8,6 +10,11 @@ namespace Sealingwax.Prototype
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
     internal sealed class WaxFinishedPiece
     {
+        internal const int SnapshotResolution = 64;
+        internal const float SnapshotSizeMm = WaxStampHeightfield.Diameter;
+        private const float HeightUnitMm = 0.01f;
+        private const int CellCount = SnapshotResolution * SnapshotResolution;
+
         internal long PieceId;
         internal string HeadId;
         internal float SizeMm;
@@ -16,8 +23,118 @@ namespace Sealingwax.Prototype
         internal WaxGlitterKind GlitterKind;
         [JsonProperty(Required = Required.Default)] internal long GlitterUnits;
         [JsonProperty(Required = Required.Default)] internal WaxPenColor? PenColor;
+        [JsonProperty(Required = Required.Default)] internal string HeightMapBase64;
+        [JsonProperty(Required = Required.Default)] internal string PenMapBase64;
         internal WaxPieceLocation Location;
         internal long CreatedSeq;
+
+        internal void CaptureAppearance(WaxFormedStamp formed, WaxFreehandSurfacePicker surface, WaxFreehandPenLayer pen)
+        {
+            var heights = new byte[CellCount * 2];
+            for (int z = 0; z < SnapshotResolution; z++)
+            for (int x = 0; x < SnapshotResolution; x++)
+            {
+                var local = new Vector2(x + 0.5f, z + 0.5f) * (SizeMm / SnapshotResolution)
+                    - Vector2.one * (SizeMm * 0.5f);
+                float fill = WaxStampHeightfield.Sample(formed.LocalFill, local);
+                float height = fill > 0f
+                    ? formed.Plane.y + formed.Plane.z * local.x
+                        + Mathf.Min(WaxStampHeightfield.Sample(formed.Heightfield, local), fill)
+                    : surface.SampleHeight(formed.Plane.x + local.x, local.y);
+                // 面のない位置は 0。各行は X 順、行の並びは Z 順で、下位バイトを先に格納する。
+                ushort units = (ushort)Mathf.Clamp(Mathf.RoundToInt(height / HeightUnitMm), 0, ushort.MaxValue);
+                int index = (z * SnapshotResolution + x) * 2;
+                heights[index] = (byte)units;
+                heights[index + 1] = (byte)(units >> 8);
+            }
+            HeightMapBase64 = Convert.ToBase64String(heights);
+            var paint = new byte[CellCount * 4];
+            PenColor = pen.HasStrokes ? CapturePaint(pen, formed.Plane.x, paint) : null;
+            PenMapBase64 = Convert.ToBase64String(paint);
+        }
+
+        private static WaxPenColor? CapturePaint(WaxFreehandPenLayer pen, float stampOffset, byte[] paint)
+        {
+            const int pitch = (int)(SnapshotSizeMm / WaxFreehandPenLayer.TexelSize) / SnapshotResolution;
+            const int resolution = WaxFreehandPenLayer.Resolution;
+            var lowerLeft = new Vector2(stampOffset, 0f) - pen.Origin
+                + Vector2.one * (WaxFreehandPenLayer.HalfExtent - SnapshotSizeMm * 0.5f);
+            int left = Mathf.RoundToInt(lowerLeft.x / WaxFreehandPenLayer.TexelSize);
+            int bottom = Mathf.RoundToInt(lowerLeft.y / WaxFreehandPenLayer.TexelSize);
+            var pixels = pen.Texture.GetRawTextureData<Color32>();
+            Vector3 weightedRgb = Vector3.zero;
+            int totalCoverage = 0;
+            for (int z = 0; z < SnapshotResolution; z++)
+            for (int x = 0; x < SnapshotResolution; x++)
+            {
+                Vector3 rgb = Vector3.zero;
+                int alpha = 0;
+                for (int dz = 0; dz < pitch; dz++)
+                for (int dx = 0; dx < pitch; dx++)
+                {
+                    int px = left + x * pitch + dx;
+                    int pz = bottom + z * pitch + dz;
+                    if (px < 0 || px >= resolution || pz < 0 || pz >= resolution) continue;
+                    Color32 pixel = pixels[pz * resolution + px];
+                    rgb += new Vector3(pixel.r, pixel.g, pixel.b);
+                    alpha += pixel.a;
+                }
+                int coverage = Mathf.RoundToInt(alpha / (float)(pitch * pitch));
+                if (coverage == 0) continue;
+                // ペン層は乗算済み RGB。セル内の合計をアルファ合計で割って塗布色に戻す。
+                rgb *= 255f / alpha;
+                int index = (z * SnapshotResolution + x) * 4;
+                paint[index] = (byte)Mathf.RoundToInt(rgb.x);
+                paint[index + 1] = (byte)Mathf.RoundToInt(rgb.y);
+                paint[index + 2] = (byte)Mathf.RoundToInt(rgb.z);
+                paint[index + 3] = (byte)coverage;
+                weightedRgb += new Vector3(paint[index], paint[index + 1], paint[index + 2]) * coverage;
+                totalCoverage += coverage;
+            }
+            if (totalCoverage == 0) return null;
+            Vector3 mean = weightedRgb / (255f * totalCoverage);
+            float bestDistance = float.MaxValue;
+            WaxPenColor best = WaxPenColor.Gold;
+            foreach (WaxPenColor color in Enum.GetValues(typeof(WaxPenColor)))
+            {
+                float distance = (WaxFreehandPenLayer.ColorRgb(color) - mean).sqrMagnitude;
+                if (distance >= bestDistance) continue;
+                bestDistance = distance;
+                best = color;
+            }
+            return best;
+        }
+
+        // 項目233以前の完成品にはマップがない。復元した配列の添字は [z, x]。
+        internal static float[,] RestoreHeightMap(string base64)
+        {
+            if (base64 == null) return null;
+            byte[] bytes = Convert.FromBase64String(base64);
+            if (bytes.Length != CellCount * 2) throw new FormatException("高さマップの長さが不正です。");
+            var heights = new float[SnapshotResolution, SnapshotResolution];
+            for (int z = 0; z < SnapshotResolution; z++)
+            for (int x = 0; x < SnapshotResolution; x++)
+            {
+                int index = (z * SnapshotResolution + x) * 2;
+                heights[z, x] = (bytes[index] | (bytes[index + 1] << 8)) * HeightUnitMm;
+            }
+            return heights;
+        }
+
+        internal static Color32[,] RestorePenMap(string base64)
+        {
+            if (base64 == null) return null;
+            byte[] bytes = Convert.FromBase64String(base64);
+            if (bytes.Length != CellCount * 4) throw new FormatException("ペンマップの長さが不正です。");
+            var paint = new Color32[SnapshotResolution, SnapshotResolution];
+            for (int z = 0; z < SnapshotResolution; z++)
+            for (int x = 0; x < SnapshotResolution; x++)
+            {
+                int index = (z * SnapshotResolution + x) * 4;
+                paint[z, x] = new Color32(bytes[index], bytes[index + 1], bytes[index + 2], bytes[index + 3]);
+            }
+            return paint;
+        }
 
         internal void RecordGlitter(UnityEngine.Vector3Int[] units)
         {

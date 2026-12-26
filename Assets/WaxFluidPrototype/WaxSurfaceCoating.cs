@@ -173,7 +173,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static Vector3 ColorRgb(WaxPenColor color) => color switch
+        internal static Vector3 ColorRgb(WaxPenColor color) => color switch
         {
             WaxPenColor.Ivory => new Vector3(0.94f, 0.89f, 0.76f),
             WaxPenColor.Blue => new Vector3(0.14f, 0.46f, 0.92f),
@@ -267,6 +267,14 @@ namespace Sealingwax.Prototype
         internal void Build(WaxFluidSimulation fluid, Vector2 originXZ, float referenceHeight, float particleRadius,
             Texture2D imprintHeightfield, float tiltRadians)
         {
+            BuildHeights(fluid, originXZ, referenceHeight, particleRadius);
+            if (IsValid)
+                BuildPaintMask(fluid, imprintHeightfield, referenceHeight + particleRadius - fluid.CollisionRadius,
+                    Mathf.Tan(tiltRadians));
+        }
+
+        internal void BuildHeights(WaxFluidSimulation fluid, Vector2 originXZ, float referenceHeight, float particleRadius)
+        {
             origin = originXZ;
             fallbackHeight = referenceHeight;
             maxHeight = Mathf.Max(referenceHeight, 1f) + 0.5f;
@@ -319,8 +327,6 @@ namespace Sealingwax.Prototype
 
             maxHeight = Mathf.Max(referenceHeight, highest) + 0.5f;
             IsValid = true;
-            BuildPaintMask(fluid, imprintHeightfield, referenceHeight + particleRadius - fluid.CollisionRadius,
-                Mathf.Tan(tiltRadians));
         }
 
         private void BuildPaintMask(WaxFluidSimulation fluid, Texture2D imprintHeightfield, float landHeight, float slope)
