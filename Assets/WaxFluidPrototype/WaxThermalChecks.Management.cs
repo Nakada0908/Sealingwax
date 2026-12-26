@@ -102,7 +102,7 @@ namespace Sealingwax.Prototype
             float warmed = target + (cold - target) * Mathf.Exp(-rate * Dt);
             fluid.Step(false, Raised, 0f);
             Require(warmed > cold && Mathf.Abs(ReadTemperature(fluid) - warmed) < 0.001f,
-                "[202-1] 50℃以下で従来の加熱量が変わりました。");
+                "[202-1] 冷却下限の開始温度以下で従来の加熱量が変わりました。");
             onJudgmentLine?.Invoke($"PASS 202-1 {start:F0}→{room:F0}℃ 冷却下限{speed:F1}℃/秒、"
                 + $"通常/押印窓 {completion[0]:F3}/{completion[1]:F3}秒、常温下限・高速冷却・加熱も確認");
         }
