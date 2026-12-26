@@ -170,6 +170,7 @@ namespace Sealingwax.Prototype
             new CheckStep("234a", "234a ワックスの無料補充", WaxFreeRefillChecks.RunCore),
             new CheckStep("234b", "234b 完成品の簡易買取", WaxBuybackChecks.RunCore),
             new CheckStep("235a", "235a 通常依頼の納品と機能解放", WaxRequestChecks.RunCore),
+            new CheckStep("235b", "235b チュートリアルと8色初回付与", WaxTutorialChecks.RunCore),
             new CheckStep("237a", "237a 共通SKUと色の購入", WaxShopPurchaseChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
