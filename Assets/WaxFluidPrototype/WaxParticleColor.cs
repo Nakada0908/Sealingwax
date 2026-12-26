@@ -103,13 +103,17 @@ namespace Sealingwax.Prototype
         // 仮: 表示・検証の許容差 (g)。交換自体は整数の加減算で総量を厳密に保存する。
         internal const decimal ToleranceGrams = 0.000001m;
 
-        // 既存2色（値不変）＋追加4色（線形RGB・暫定値）。パレット定義の単一ソース。
+        // パレットの線形RGB。既存の色番号を維持するため、新色は末尾に追加する。
         internal static readonly Color Red = new(0.55f, 0.024f, 0.085f);
         internal static readonly Color Gold = new(0.83f, 0.51f, 0.08f);
         internal static readonly Color White = new(0.85f, 0.83f, 0.78f);
         internal static readonly Color Blue = new(0.04f, 0.10f, 0.55f);
         internal static readonly Color Green = new(0.06f, 0.45f, 0.12f);
         internal static readonly Color Black = new(0.02f, 0.02f, 0.02f);
+        internal static readonly Color Pink = new(1.00f, 0.48f, 0.67f);
+        internal static readonly Color Purple = new(0.55f, 0.35f, 0.85f);
+        internal static readonly Color Orange = new(1.00f, 0.55f, 0.15f);
+        internal static readonly Color Brown = new(0.45f, 0.28f, 0.15f);
 
         internal const int RedIndex = 0;
         internal const int GoldIndex = 1;
@@ -123,6 +127,10 @@ namespace Sealingwax.Prototype
             new("青", Blue),
             new("緑", Green),
             new("黒", Black),
+            new("ピンク", Pink),
+            new("紫", Purple),
+            new("オレンジ", Orange),
+            new("茶", Brown),
         };
 
         internal static int PaletteCount => Palette.Length;

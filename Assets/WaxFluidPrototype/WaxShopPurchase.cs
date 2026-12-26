@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace Sealingwax.Prototype
 {
     internal static class WaxShopPurchase
@@ -10,32 +12,47 @@ namespace Sealingwax.Prototype
 
         internal static bool TryBuyColour(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, string colourId, int pieces)
+            => TryBuyColourKind(state, transactions, transactionId, colourId, WaxKind.Tenacious, pieces);
+
+        internal static bool IsKindForSale(WaxKind kind)
+            => kind is WaxKind.Runny or WaxKind.Tenacious or WaxKind.Sunflower or WaxKind.GlueGun;
+
+        internal static bool TryBuyColourKind(WaxProductState state, WaxProductTransactions transactions,
+            long transactionId, string colourId, WaxKind kind, int pieces)
         {
+            if (!IsKindForSale(kind)) return false;
             var sku = WaxShopCatalog.Find(colourId);
             if (PriceFor(sku, pieces) is not long price) return false;
 
-            // 残高の確認から確定まで、他の取引による状態の変更を防ぐ。
             lock (state)
             {
-                if (!state.UnlockedColourIds.Contains(colourId) || price > state.MoneyYen) return false;
-
-                return transactions.TryCommit(transactionId, () =>
-                {
-                    state.MoneyYen -= price;
-                    var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
-                    var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * pieces);
-                    var purchase = new WaxLot(state.NextLotId, WaxShopCatalog.ShapeId,
-                        WaxBeadMelting.GramsPerBead * pieces, totals, WaxShopCatalog.Kind,
-                        WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
-
-                    foreach (var lot in state.Lots)
-                        if (lot.Add(purchase)) return true;
-
-                    state.Lots.Add(purchase);
-                    state.NextLotId++;
-                    return true;
-                });
+                if (!state.UnlockedColourIds.Contains(colourId)) return false;
+                var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
+                return TryBuyWax(state, transactions, transactionId, units, kind, pieces, price);
             }
+        }
+
+        // 呼び出し元で state をロックし、残高確認から取引確定までを一続きに行う。
+        internal static bool TryBuyWax(WaxProductState state, WaxProductTransactions transactions,
+            long transactionId, Vector3Int units, WaxKind kind, int pieces, long price)
+        {
+            if (price > state.MoneyYen) return false;
+
+            return transactions.TryCommit(transactionId, () =>
+            {
+                state.MoneyYen -= price;
+                var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * pieces);
+                var purchase = new WaxLot(state.NextLotId, WaxShopCatalog.ShapeId,
+                    WaxBeadMelting.GramsPerBead * pieces, totals, kind,
+                    WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
+
+                foreach (var lot in state.Lots)
+                    if (lot.Add(purchase)) return true;
+
+                state.Lots.Add(purchase);
+                state.NextLotId++;
+                return true;
+            });
         }
     }
 }
