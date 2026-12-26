@@ -159,6 +159,7 @@ namespace Sealingwax.Prototype
     {
         internal string Name;
         internal WaxColorTotals ColourTotals;
+        [JsonProperty(Required = Required.Default)] internal long ParticleCount;
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
