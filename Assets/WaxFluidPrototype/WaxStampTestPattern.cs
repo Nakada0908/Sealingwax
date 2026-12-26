@@ -27,17 +27,6 @@ namespace Sealingwax.Prototype
                 WidthEnd = widthEnd;
             }
 
-            internal bool Contains(Vector2 point)
-            {
-                Vector2 along = (End - Start).normalized;
-                Vector2 local = point - Start;
-                float distance = Vector2.Dot(local, along);
-                return distance >= 0f && distance <= (End - Start).magnitude
-                    && Mathf.Abs(local.x * along.y - local.y * along.x) <= 0.5f * Width;
-            }
-
-            internal float DistanceTo(Vector2 point) => DistanceTo(point, out _);
-
             internal float DistanceTo(Vector2 point, out float s)
             {
                 Vector2 ab = End - Start;
@@ -105,8 +94,6 @@ namespace Sealingwax.Prototype
                 }
             }
         }
-
-        internal static float Sample(Texture2D texture, Vector2 local) => WaxStampHeightfield.Sample(texture, local);
 
         private static Vector2 Direction(float degrees)
         {

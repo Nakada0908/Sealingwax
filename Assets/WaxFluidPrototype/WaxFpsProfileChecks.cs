@@ -42,7 +42,7 @@ namespace Sealingwax.Prototype
         private const float CameraOrthoSize = 20f;
         private const int WarmupFrames = 5;
         private const int MeasuredFrames = 30;
-        private const double FrameBudgetMs = 1000.0 / 60.0; // 16.667 ms
+        private const double FrameBudgetMs = WaxFluidFrameWindow.BudgetMs; // 16.667 ms
         private const double TickBudgetMs = 50.0;
 
         private static IEnumerator<object> activeRun;

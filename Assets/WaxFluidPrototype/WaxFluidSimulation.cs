@@ -64,8 +64,8 @@ namespace Sealingwax.Prototype
         internal const float SpatulaInfluenceFlatRadius = 3.5f;
         internal const float SpatulaStirrerDrag = 160f;
         internal const float StirrerLength = 12f;
-        // 項目173／177／179: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率、既定値・調整範囲）。
-        // 既定は棒 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 2.0 倍（Fine 0.50mm で 1.00mm = 120mm/s = 1.0×NeighborSupport）。
+        // 項目173／177／179／208: 攪拌道具から粒子が1ステップで受け取る変位の道具別上限（粒子間隔倍率、既定値・調整範囲）。
+        // 既定は棒 1.0 倍（Fine 0.50mm で 0.50mm = 60mm/s）、へらは 1.5 倍（Fine 0.50mm で 0.75mm = 90mm/s = 0.75×NeighborSupport）。
         internal const float StirrerMaxStepDisplacementSpacing = 1.0f;
         internal const float SpatulaMaxStepDisplacementSpacing = 1.5f;
         internal const float MinStirrerGripScale = 0f;
