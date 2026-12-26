@@ -46,6 +46,20 @@ namespace Sealingwax.Prototype
         private readonly PanelText<double> rimHeaterElapsedText = new();
         private readonly PanelText<(int kind, int size, bool consumed)> sheetPlacementStatusText = new();
         private readonly PanelText<(int residue, int size, int destination, int normal)> spoonFilmResidueDebugText = new();
+        private readonly PanelText<int> addBeadsButtonText = new();
+        private readonly PanelText<int> beadCountTotalText = new();
+        private readonly PanelText<(int palette, int count)>[] beadCountPaletteText =
+            new PanelText<(int palette, int count)>[WaxParticleColor.PaletteCount];
+        private readonly PanelText<int> openInventoryButtonText = new();
+        private readonly PanelText<string> selectedSheetColorText = new();
+        private readonly PanelText<string> poolFilmPlaceButtonText = new();
+        private readonly PanelText<(int size, bool consumed)> poolFilmPlacedText = new();
+        private readonly PanelText<(int size, int colors)> thinSheetTargetText = new();
+        private readonly PanelText<int> thinSheetStockText = new();
+        private readonly PanelText<int> debugAddSheetText = new();
+        private readonly int[] cachedBeadPaletteIndices = new int[WaxBeadMelting.MaximumBeads];
+        private int cachedBeadPaletteCount = -1;
+        private string cachedBeadPaletteText;
         private string spoonPeelMessage;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
@@ -250,15 +264,7 @@ namespace Sealingwax.Prototype
             }
             else if (beadMelting.HasBatch)
             {
-                paletteTextBuilder.Clear();
-                paletteTextBuilder.Append("ビーズの初期色：");
-                for (int bead = 0; bead < beadMelting.ActiveBeadCount; bead++)
-                {
-                    if (bead > 0) paletteTextBuilder.Append('・');
-                    paletteTextBuilder.Append(WaxParticleColor.PaletteName(beadMelting.BeadPaletteIndex(bead)));
-                }
-                paletteTextBuilder.Append("（同じ物性）");
-                DrawLabel(paletteTextBuilder.ToString(), wrappedLabelStyle);
+                DrawLabel(GetBeadPaletteText(), wrappedLabelStyle);
             }
             GUI.enabled = operationsEnabled && !beadMelting.HasBatch;
             DrawDropPositionControls();
@@ -270,10 +276,11 @@ namespace Sealingwax.Prototype
             DrawAddedGlitterChoice(WaxGlitterKind.Silver, "銀", "銀（選択中）");
             DrawAddedGlitterChoice(WaxGlitterKind.Aurora, "オーロラ", "オーロラ（選択中）");
             GUILayout.EndHorizontal();
-            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && SelectedBeadTotal > 0
-                && waxKindStock.CanConsume(fluid.Kind, SelectedBeadTotal)
-                && SelectedBeadTotal * fluid.PortionsPerBead <= fluid.Capacity - fluid.Count;
-            if (DrawButton($"ビーズを入れる（{SelectedBeadTotal}粒）") && PrepareBeadBatch())
+            int selectedBeadTotal = SelectedBeadTotal;
+            GUI.enabled = operationsEnabled && !beadMelting.HasBatch && selectedBeadTotal > 0
+                && waxKindStock.CanConsume(fluid.Kind, selectedBeadTotal)
+                && selectedBeadTotal * fluid.PortionsPerBead <= fluid.Capacity - fluid.Count;
+            if (DrawButton(addBeadsButtonText.Get(selectedBeadTotal, static total => $"ビーズを入れる（{total}粒）")) && PrepareBeadBatch())
             {
                 UpdateTrialPresentation();
                 ResetMeasurements();
@@ -371,19 +378,63 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
         }
 
+        private string GetBeadPaletteText()
+        {
+            int count = beadMelting.ActiveBeadCount;
+            bool unchanged = cachedBeadPaletteText != null && cachedBeadPaletteCount == count;
+            if (unchanged)
+            {
+                for (int bead = 0; bead < count; bead++)
+                {
+                    if (cachedBeadPaletteIndices[bead] != beadMelting.BeadPaletteIndex(bead))
+                    {
+                        unchanged = false;
+                        break;
+                    }
+                }
+            }
+            if (unchanged) return cachedBeadPaletteText;
+
+            paletteTextBuilder.Clear();
+            paletteTextBuilder.Append("ビーズの初期色：");
+            for (int bead = 0; bead < count; bead++)
+            {
+                int palette = beadMelting.BeadPaletteIndex(bead);
+                cachedBeadPaletteIndices[bead] = palette;
+                if (bead > 0) paletteTextBuilder.Append('・');
+                paletteTextBuilder.Append(WaxParticleColor.PaletteName(palette));
+            }
+            paletteTextBuilder.Append("（同じ物性）");
+            cachedBeadPaletteCount = count;
+            cachedBeadPaletteText = paletteTextBuilder.ToString();
+            return cachedBeadPaletteText;
+        }
+
         private void DrawBeadCountControls()
         {
-            DrawLabel($"色ごとの粒数　合計 {SelectedBeadTotal}/{WaxBeadMelting.MaximumBeads}粒");
+            int selectedBeadTotal = SelectedBeadTotal;
+            DrawLabel(beadCountTotalText.Get(selectedBeadTotal,
+                static total => $"色ごとの粒数　合計 {total}/{WaxBeadMelting.MaximumBeads}粒"));
             bool enabled = GUI.enabled;
             for (int palette = 0; palette < WaxParticleColor.PaletteCount; palette++)
             {
                 GUILayout.BeginHorizontal();
-                DrawLabel($"{WaxParticleColor.PaletteName(palette)}　{selectedBeadCounts[palette]}粒",
+                beadCountPaletteText[palette] ??= new();
+                DrawLabel(beadCountPaletteText[palette].Get((palette, selectedBeadCounts[palette]),
+                    static v => $"{WaxParticleColor.PaletteName(v.palette)}　{v.count}粒"),
                     useValueWidth: true, index: palette);
                 GUI.enabled = enabled && selectedBeadCounts[palette] > 0;
-                if (DrawButton("－")) RemoveSelectedBead(palette);
-                GUI.enabled = enabled && SelectedBeadTotal < WaxBeadMelting.MaximumBeads;
-                if (DrawButton("＋")) AddSelectedBead(palette);
+                if (DrawButton("－"))
+                {
+                    RemoveSelectedBead(palette);
+                    selectedBeadTotal = SelectedBeadTotal;
+                }
+                GUI.enabled = enabled && selectedBeadTotal < WaxBeadMelting.MaximumBeads;
+                if (DrawButton("＋"))
+                {
+                    AddSelectedBead(palette);
+                    selectedBeadTotal = SelectedBeadTotal;
+                }
                 GUI.enabled = enabled;
                 GUILayout.EndHorizontal();
             }
@@ -423,7 +474,8 @@ namespace Sealingwax.Prototype
             GUI.enabled = enabled;
             if (SpoonFilmResidueDebugText is string residueDebug)
                 DrawLabel(residueDebug, wrappedLabelStyle);
-            if (DrawButton($"Tab インベントリを開く（シート {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚）"))
+            if (DrawButton(openInventoryButtonText.Get(spoonFilmStock.Count,
+                static count => $"Tab インベントリを開く（シート {count}/{WaxSpoonFilmStock.Capacity}枚）")))
                 ToggleInventory();
             GUI.enabled = enabled && CanCollectSpoonPeel;
             if (DrawButton("道具でスプーンの固化蝋を削り取って混合へ")) CollectSpoonPeel();
@@ -479,7 +531,7 @@ namespace Sealingwax.Prototype
                 for (int i = rowStart; i < rowEnd; i++)
                 {
                     string name = WaxParticleColor.PaletteName(i);
-                    if (DrawButton(selectedSheetColor == i ? $"{name}（選択中）" : name))
+                    if (DrawButton(selectedSheetColor == i ? selectedSheetColorText.Get(name, static n => $"{n}（選択中）") : name))
                     {
                         thinSheetColorIndex = i;
                         selectedInventoryThinSheetPalette = null;
@@ -505,20 +557,22 @@ namespace Sealingwax.Prototype
                 GUI.enabled = enabled && CanPlacePoolFilm;
                 string label = densityRenderer.HasUnderlaySheet
                     ? "膜を池に載せる（全面・下敷き配置中は不可）"
-                    : $"膜を池に載せる（全面・対象：{sizeLabel}／Tab で変更）";
+                    : poolFilmPlaceButtonText.Get(sizeLabel, static size => $"膜を池に載せる（全面・対象：{size}／Tab で変更）");
                 if (DrawButton(label)) PlacePoolFilm();
                 GUI.enabled = enabled;
             }
             else if (!placed.Consumed)
             {
-                DrawLabel($"池の上の膜（全面）：{WaxSheetSizes.Label(placed.Size)}（{WaxSheetSizes.DiameterMm(placed.Size):F0}mm・押印で上面に反映／押印前なら戻せます）", wrappedLabelStyle);
+                DrawLabel(poolFilmPlacedText.Get(((int)placed.Size, false), static v =>
+                    $"池の上の膜（全面）：{WaxSheetSizes.Label((WaxSheetSize)v.size)}（{WaxSheetSizes.DiameterMm((WaxSheetSize)v.size):F0}mm・押印で上面に反映／押印前なら戻せます）"), wrappedLabelStyle);
                 GUI.enabled = enabled && CanReturnPoolFilm;
                 if (DrawButton("膜を戻す")) ReturnPoolFilm();
                 GUI.enabled = enabled;
             }
             else
             {
-                DrawLabel($"池の上の膜（全面）：押印済み（{WaxSheetSizes.Label(placed.Size)} {WaxSheetSizes.DiameterMm(placed.Size):F0}mm）");
+                DrawLabel(poolFilmPlacedText.Get(((int)placed.Size, true), static v =>
+                    $"池の上の膜（全面）：押印済み（{WaxSheetSizes.Label((WaxSheetSize)v.size)} {WaxSheetSizes.DiameterMm((WaxSheetSize)v.size):F0}mm）"));
             }
         }
 
@@ -527,10 +581,12 @@ namespace Sealingwax.Prototype
             DrawLabel("09-5 ペラペラとエンボスヒーター");
             WaxSpoonFilm targetFilm = ActiveTargetSpoonFilm;
             string targetSummary = targetFilm != null
-                ? $"配置対象：{WaxSheetSizes.Label(targetFilm.Size)}（{WaxSheetSizes.DiameterMm(targetFilm.Size):F0}mm・色{targetFilm.Colors.Length}種）"
+                ? thinSheetTargetText.Get(((int)targetFilm.Size, targetFilm.Colors.Length), static v =>
+                    $"配置対象：{WaxSheetSizes.Label((WaxSheetSize)v.size)}（{WaxSheetSizes.DiameterMm((WaxSheetSize)v.size):F0}mm・色{v.colors}種）")
                 : "配置対象：なし";
             DrawLabel(targetSummary, wrappedLabelStyle);
-            if (DrawButton($"Tab インベントリを開く（シート {spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚）"))
+            if (DrawButton(openInventoryButtonText.Get(spoonFilmStock.Count,
+                static count => $"Tab インベントリを開く（シート {count}/{WaxSpoonFilmStock.Capacity}枚）")))
                 ToggleInventory();
             bool enabled = GUI.enabled;
             int selectedSheetColor = WaxParticleColor.ClampPaletteIndex(thinSheetColorIndex);
@@ -541,7 +597,8 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                DrawLabel($"旧ペラペラ在庫 {thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚（Tab インベントリで確認）", wrappedLabelStyle);
+                DrawLabel(thinSheetStockText.Get(thinSheetStock.Count, static count =>
+                    $"旧ペラペラ在庫 {count}/{WaxThinSheetStock.Capacity}枚（Tab インベントリで確認）"), wrappedLabelStyle);
                 DrawSheetColorControls();
                 thinSheetBeads = Mathf.RoundToInt(DrawTuningSlider(thinSheetBeadsText.Get(thinSheetBeads,
                     static v => $"ビーズ {v}粒 → {v - 1}枚"), thinSheetBeads, 1f, WaxThinSheetStock.MaxBeads));
@@ -550,7 +607,8 @@ namespace Sealingwax.Prototype
                 GUI.enabled = enabled;
             }
             GUI.enabled = enabled && CanAddDebugSpoonFilmSheet;
-            DrawLabel($"【デバッグ】シート追加（色：{WaxParticleColor.PaletteName(selectedSheetColor)}）");
+            DrawLabel(debugAddSheetText.Get(selectedSheetColor, static color =>
+                $"【デバッグ】シート追加（色：{WaxParticleColor.PaletteName(color)}）"));
             GUILayout.BeginHorizontal();
             if (DrawButton("小 16mm")) AddDebugSpoonFilmSheet(WaxSheetSize.Small);
             if (DrawButton("中 22mm")) AddDebugSpoonFilmSheet(WaxSheetSize.Medium);

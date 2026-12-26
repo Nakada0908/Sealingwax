@@ -57,6 +57,8 @@ namespace Sealingwax.Prototype
         private const string RimHeightSmoothingStrengthKey = "WaxRimHeightSmoothingStrength";
         private const string FormedEdgeSmoothingStrengthKey = "WaxFormedEdgeSmoothingStrength";
         private readonly Camera camera;
+        private Camera cameraDataSource;
+        private UniversalAdditionalCameraData cameraData;
         private readonly WaxFluidSimulation fluid;
         private readonly Material material;
         private readonly DensityPass pass;
@@ -308,10 +310,9 @@ namespace Sealingwax.Prototype
                 carveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
             WaxFormedStamp formedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
             pass.FormedStamp = formedStamp;
-            float formedBlend = FormedStampBlendOverride.HasValue
-                ? FormedStampBlendOverride.Value
-                : fluid.FormedStampBlend;
-            pass.FormedStampBlend = formedStamp != null ? Mathf.Clamp01(formedBlend) : 0f;
+            pass.FormedStampBlend = formedStamp != null
+                ? Mathf.Clamp01(FormedStampBlendOverride ?? fluid.FormedStampBlend)
+                : 0f;
             pass.ParticleCount = count;
             WaxSurfaceDetails details = showingCutParticles ? default : Details;
             if (carveBubbles && details.Pit.w > 0f && HasCarvedPitBubble(fluid.BubbleSamples, details.Pit))
@@ -350,11 +351,15 @@ namespace Sealingwax.Prototype
             pass.PressedSurfaceActive = !showingCutParticles && pressedSurfaceActive;
             pass.ProtectPatternSurface = ProtectPatternSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
-            pass.PressedRimPolish = PressedRimPolishWeight;
-            pass.PressedRimBlurRadius = PressedRimBlurRadius;
-            pass.OutlineSmoothing = Mathf.Clamp01(OutlineSmoothingOverride ?? pass.PressedRimPolish);
+            float effectiveBlurRadius = EffectiveBlurRadius;
+            float pressedRimPolish = PressedRimPolishWeight;
+            pass.PressedRimPolish = pressedRimPolish;
+            pass.PressedRimBlurRadius = pressedRimPolish > 0f
+                ? Mathf.Lerp(effectiveBlurRadius, Mathf.Min(effectiveBlurRadius, RimProfileBlurRadius), pressedRimFade)
+                : effectiveBlurRadius;
+            pass.OutlineSmoothing = Mathf.Clamp01(OutlineSmoothingOverride ?? pressedRimPolish);
             pass.OutlineSmoothingStrength = Mathf.Clamp(OutlineSmoothingStrength, 0f, MaxOutlineSmoothingStrength);
-            pass.RimHeightSmoothing = showingCutParticles ? 0f : Mathf.Clamp01(RimHeightSmoothingOverride ?? pass.PressedRimPolish)
+            pass.RimHeightSmoothing = showingCutParticles ? 0f : Mathf.Clamp01(RimHeightSmoothingOverride ?? pressedRimPolish)
                 * Mathf.Clamp(RimHeightSmoothingStrength, 0f, MaxRimHeightSmoothingStrength);
             pass.SetFormedEdgeSmoothing(FormedEdgeSmoothingStrength);
             Vector4 debugLightDir = Vector4.zero;
@@ -370,9 +375,14 @@ namespace Sealingwax.Prototype
             pass.RimHeightGrooveHalfWidth = pressedSurfaceActive ? pressedSurface.w
                 : fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * fluid.GrooveWidth;
             pass.CaptureRimDiagnostics = CaptureRimDiagnostics;
-            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, EffectiveBlurRadius, BlurStrength,
+            pass.SetRaymarchSettings(DensityThreshold, RaymarchSteps, effectiveBlurRadius, BlurStrength,
                 UseEdgePreservingBlur, EdgePreservationStrength, RimWidth, UseRimRounding ? RimStrength : 0f);
-            renderingCamera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+            if (cameraData == null || cameraDataSource != renderingCamera)
+            {
+                cameraData = renderingCamera.GetUniversalAdditionalCameraData();
+                cameraDataSource = renderingCamera;
+            }
+            cameraData.scriptableRenderer.EnqueuePass(pass);
         }
 
         private static bool HasCarvedPitBubble(WaxBubble[] samples, Vector4 pit)

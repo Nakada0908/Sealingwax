@@ -51,10 +51,13 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(WaxColorTotals expected, WaxColorTotals error, decimal particleGrams)> colorTotalsText = new();
         private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
 
+        private static readonly string HeadReleaseGuideText =
+            $"ヘッド接触層が完全に固まり、全体の固化率が目安に達するか、注いだ蝋の平均が{WaxFluidSimulation.HeadReleaseTemperatureCeiling:F0}℃以下になると離型の目安です。100%設定は全粒子で判定します。";
         private static readonly string ThermalGuideText =
             $"押印目安 {WaxThermalModel.StampReadyMaximum:F0}～{WaxThermalModel.StampReadyMinimum:F0}℃のうち固化温度を上回る範囲。経過秒数で冷却を比較できます。目安による操作制限はありません。\n"
             + $"室温・ヘッド {WaxThermalModel.AmbientTemperature:F0}℃。温度は約0.2秒ごとに計測し、表示には遅れがあります。";
-        private string BeadMassGuideText =>
+        private string beadMassGuideText;
+        private string BeadMassGuideText => beadMassGuideText ??=
             $"1ビーズ＝{fluid.PortionsPerBead}粒子／1粒子＝{fluid.ParticleGrams:G4}g\n"
             + "未融解ビーズ＋スプーン残量＋注いだ量＋トレイ外落下中＋廃棄＝投入量。固まっても同じ粒子で量を保持。内訳は約0.2秒ごとに計測。";
 
@@ -110,7 +113,7 @@ namespace Sealingwax.Prototype
             }
             if (!compact)
             {
-                DrawLabel($"ヘッド接触層が完全に固まり、全体の固化率が目安に達するか、注いだ蝋の平均が{WaxFluidSimulation.HeadReleaseTemperatureCeiling:F0}℃以下になると離型の目安です。100%設定は全粒子で判定します。", wrappedLabelStyle);
+                DrawLabel(HeadReleaseGuideText, wrappedLabelStyle);
                 DrawLabel("液体は下面付近から最大2mm引きずられ、離れた後に流れます。固化粒子は位置と色を保持します（仮）。", wrappedLabelStyle);
                 DrawLabel("直近の離型開始記録（リセット後も保持）：", wrappedLabelStyle);
                 DrawLabel(lastReleaseRecord ?? "まだ記録がありません。", wrappedLabelStyle);

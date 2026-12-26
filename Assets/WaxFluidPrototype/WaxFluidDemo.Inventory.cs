@@ -10,6 +10,31 @@ namespace Sealingwax.Prototype
     {
         private const int SheetIconResolution = 64;
         private const int WaxIconResolution = 48;
+        private const float InventoryWidth = 660f;
+        private const float InventoryHeight = 580f;
+        private const float InventoryContentWidth = InventoryWidth - 64f;
+        private static readonly GUILayoutOption[] InventoryCloseButtonOptions = { GUILayout.Width(110f), GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] InventoryScrollOptions = { GUILayout.ExpandHeight(true) };
+        private static readonly GUILayoutOption[] InventoryDetailPanelOptions =
+            { GUILayout.Width(InventoryContentWidth), GUILayout.MinHeight(168f) };
+        private static readonly GUILayoutOption[] InventoryPreviewOptions = { GUILayout.Width(88f), GUILayout.Height(88f) };
+        private static readonly GUILayoutOption[] InventoryPlaceThinSheetButtonOptions = { GUILayout.Width(240f), GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] InventoryChipOptions = { GUILayout.Width(14f), GUILayout.Height(14f) };
+        private static readonly GUILayoutOption[] InventoryChipLabelOptions = { GUILayout.ExpandWidth(false) };
+        private static readonly GUILayoutOption[] InventoryActionButtonHeightOptions = { GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] InventoryUseWaxButtonOptions = { GUILayout.Width(180f), GUILayout.Height(26f) };
+        private static readonly string InventoryEmptyGuideText =
+            $"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。";
+        private static readonly string InventoryEmptySizeBandsText =
+            $"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+";
+        private readonly PanelText<int> inventorySheetHeaderText = new();
+        private readonly PanelText<int> inventoryThinSheetHeaderText = new();
+        private readonly PanelText<decimal> inventoryWaxHeaderText = new();
+        private readonly PanelText<decimal>[] inventoryWaxCountText = new PanelText<decimal>[WaxKindStock.AllKinds.Length];
+        private readonly PanelText<(int palette, int size)> inventoryThinSheetDetailText = new();
+        private readonly PanelText<(int size, int residue)> inventoryFilmDetailText = new();
+        private readonly PanelText<(int kind, decimal beads)> inventoryWaxDetailTitleText = new();
+        private readonly PanelText<int> inventoryWaxDetailThermalText = new();
 
         private readonly Dictionary<WaxSpoonFilm, Texture2D> filmIconCache = new();
         private readonly Dictionary<WaxSpoonFilm, (WaxSpoonFilmColor[] sorted, string[] labels)> filmColorDisplayCache = new();
@@ -381,8 +406,8 @@ namespace Sealingwax.Prototype
                 selectedInventoryThinSheetSlot = null;
             }
 
-            const float width = 660f;
-            const float height = 580f;
+            const float width = InventoryWidth;
+            const float height = InventoryHeight;
             float scale = Mathf.Min(1f, Mathf.Min(Screen.width / (width + 32f), Screen.height / (height + 32f)));
             Matrix4x4 previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousMatrix;
@@ -405,25 +430,26 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             GUILayout.Label("インベントリ（Tab で開閉）", inventoryDetailTitleStyle);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("閉じる (Tab)", GUILayout.Width(110f), GUILayout.Height(24f)))
+            if (GUILayout.Button("閉じる (Tab)", InventoryCloseButtonOptions))
                 ToggleInventory();
             GUILayout.EndHorizontal();
 
-            inventoryScroll = GUILayout.BeginScrollView(inventoryScroll, GUILayout.ExpandHeight(true));
-            const float contentWidth = width - 64f;
+            inventoryScroll = GUILayout.BeginScrollView(inventoryScroll, InventoryScrollOptions);
+            const float contentWidth = InventoryContentWidth;
             GUILayout.Space(6f);
-            GUILayout.Label($"注ぎのシート（{spoonFilmStock.Count}/{WaxSpoonFilmStock.Capacity}枚・1枚＝1スロット）", statusStyle);
+            GUILayout.Label(inventorySheetHeaderText.Get(spoonFilmStock.Count,
+                static count => $"注ぎのシート（{count}/{WaxSpoonFilmStock.Capacity}枚・1枚＝1スロット）"), statusStyle);
             DrawSheetInventoryGrid(contentWidth);
 
             GUILayout.Space(8f);
-            GUILayout.Label($"旧ペラペラ（{thinSheetStock.Count}/{WaxThinSheetStock.Capacity}枚・1枚＝1スロット）", statusStyle);
+            GUILayout.Label(inventoryThinSheetHeaderText.Get(thinSheetStock.Count,
+                static count => $"旧ペラペラ（{count}/{WaxThinSheetStock.Capacity}枚・1枚＝1スロット）"), statusStyle);
             DrawThinSheetInventoryGrid(contentWidth);
 
             GUILayout.Space(8f);
-            string mixedSuffix = thinSheetStock.MixedGrams > 0m
-                ? $"／混合ストック {thinSheetStock.MixedGrams:F2}g"
-                : "";
-            GUILayout.Label($"所持蝋（種類ごとにスタック・暫定初期所持数{mixedSuffix}）", statusStyle);
+            GUILayout.Label(inventoryWaxHeaderText.Get(thinSheetStock.MixedGrams, static mixed => mixed > 0m
+                ? $"所持蝋（種類ごとにスタック・暫定初期所持数／混合ストック {mixed:F2}g）"
+                : "所持蝋（種類ごとにスタック・暫定初期所持数）"), statusStyle);
             DrawWaxInventoryGrid(contentWidth);
 
             GUILayout.Space(8f);
@@ -561,8 +587,10 @@ namespace Sealingwax.Prototype
 
                 GUI.Label(new Rect(slotRect.x + 3f, slotRect.y + 2f, slotWidth - 6f, 18f),
                     WaxKindShortLabel(kind), inventorySlotLabelStyle);
+                inventoryWaxCountText[i] ??= new();
                 GUI.Label(new Rect(slotRect.x + 4f, slotRect.y + slotHeight - 22f, slotWidth - 8f, 20f),
-                    waxKindStock.BeadEquivalents(kind).ToString("0.###"), inventoryCountStyle);
+                    inventoryWaxCountText[i].Get(waxKindStock.BeadEquivalents(kind), static beads => beads.ToString("0.###")),
+                    inventoryCountStyle);
 
                 if (GUI.Button(slotRect, GUIContent.none, GUIStyle.none))
                 {
@@ -580,8 +608,7 @@ namespace Sealingwax.Prototype
             {
                 DrawSolidRect(inventoryDetailPanelRect, new Color(0.11f, 0.11f, 0.13f, 0.95f));
             }
-            GUILayout.BeginVertical(inventoryDetailPanelStyle,
-                GUILayout.Width(contentWidth), GUILayout.MinHeight(168f));
+            GUILayout.BeginVertical(inventoryDetailPanelStyle, InventoryDetailPanelOptions);
 
             if (selectedInventoryWaxKind is WaxKind kind)
             {
@@ -599,8 +626,8 @@ namespace Sealingwax.Prototype
             else
             {
                 GUILayout.Label("シート在庫が空です", inventoryDetailTitleStyle);
-                GUILayout.Label($"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。", wrappedLabelStyle);
-                GUILayout.Label($"暫定サイズ帯（Standard換算粒子数）：小(16mm) {WaxSpoonFilm.MinResidueParticles}–{WaxSpoonFilm.MediumSizeMinParticles - 1} ／ 中(22mm) {WaxSpoonFilm.MediumSizeMinParticles}–{WaxSpoonFilm.LargeSizeMinParticles - 1} ／ 大(28mm) {WaxSpoonFilm.LargeSizeMinParticles}+", wrappedLabelStyle);
+                GUILayout.Label(InventoryEmptyGuideText, wrappedLabelStyle);
+                GUILayout.Label(InventoryEmptySizeBandsText, wrappedLabelStyle);
             }
 
             GUILayout.EndVertical();
@@ -611,17 +638,18 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             Texture2D icon = GetOrCreateThinSheetIcon(palette);
-            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, InventoryPreviewOptions);
             DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
             GUI.DrawTexture(new Rect(previewRect.x + 4f, previewRect.y + 4f, 80f, 80f),
                 icon, ScaleMode.ScaleToFit, alphaBlend: true);
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
             GUILayout.Label("選択中の旧ペラペラ（下地の配置対象）", inventoryDetailTitleStyle);
-            GUILayout.Label($"色：{WaxParticleColor.PaletteName(palette)} 100%／配置サイズ：{WaxSheetSizes.Label(sheetSize)}（{WaxSheetSizes.DiameterMm(sheetSize):F0}mm）");
+            GUILayout.Label(inventoryThinSheetDetailText.Get((palette, (int)sheetSize), static v =>
+                $"色：{WaxParticleColor.PaletteName(v.palette)} 100%／配置サイズ：{WaxSheetSizes.Label((WaxSheetSize)v.size)}（{WaxSheetSizes.DiameterMm((WaxSheetSize)v.size):F0}mm）"));
             bool previousEnabled = GUI.enabled;
             GUI.enabled = CanPlaceThinSheet;
-            if (GUILayout.Button("下地に載せる（エンボス用）", GUILayout.Width(240f), GUILayout.Height(26f)))
+            if (GUILayout.Button("下地に載せる（エンボス用）", InventoryPlaceThinSheetButtonOptions))
             {
                 PlaceThinSheet();
                 selectedInventoryThinSheetPalette = null;
@@ -637,7 +665,7 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             Texture2D icon = GetOrCreateFilmIcon(film);
-            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, InventoryPreviewOptions);
             DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
             if (icon != null)
             {
@@ -648,7 +676,8 @@ namespace Sealingwax.Prototype
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
             GUILayout.Label("選択中のシート（配置対象）", inventoryDetailTitleStyle);
-            GUILayout.Label($"サイズ：{WaxSheetSizes.Label(film.Size)}（{WaxSheetSizes.DiameterMm(film.Size):F0}mm）／生成時残量：{film.ResidueParticleCount:N0} 粒子");
+            GUILayout.Label(inventoryFilmDetailText.Get(((int)film.Size, film.ResidueParticleCount), static v =>
+                $"サイズ：{WaxSheetSizes.Label((WaxSheetSize)v.size)}（{WaxSheetSizes.DiameterMm((WaxSheetSize)v.size):F0}mm）／生成時残量：{v.residue:N0} 粒子"));
 
             // Color chips + fraction percentages sorted by share descending.
             var (sorted, labels) = GetOrCreateFilmColorDisplay(film);
@@ -657,14 +686,14 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < sorted.Length; i++)
             {
                 WaxSpoonFilmColor part = sorted[i];
-                Rect chipRect = GUILayoutUtility.GetRect(14f, 14f, GUILayout.Width(14f), GUILayout.Height(14f));
+                Rect chipRect = GUILayoutUtility.GetRect(14f, 14f, InventoryChipOptions);
                 chipRect.y += 3f;
                 DrawSolidRect(new Rect(chipRect.x - 1f, chipRect.y - 1f, chipRect.width + 2f, chipRect.height + 2f),
                     new Color(0.8f, 0.8f, 0.8f, 0.9f));
                 Color chipSrgb = WaxParticleColor.ToColor(part.Units).gamma;
                 chipSrgb.a = 1f;
                 DrawSolidRect(chipRect, chipSrgb);
-                GUILayout.Label(labels[i], GUILayout.ExpandWidth(false));
+                GUILayout.Label(labels[i], InventoryChipLabelOptions);
                 if (i < sorted.Length - 1) GUILayout.Space(8f);
             }
             GUILayout.FlexibleSpace();
@@ -674,13 +703,13 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             bool previousEnabled = GUI.enabled;
             GUI.enabled = CanPlacePoolFilm;
-            if (GUILayout.Button("池に載せる（全面）", GUILayout.Height(26f)))
+            if (GUILayout.Button("池に載せる（全面）", InventoryActionButtonHeightOptions))
             {
                 PlacePoolFilm();
                 ToggleInventory();
             }
             GUI.enabled = CanPlaceSpoonFilmSheet;
-            if (GUILayout.Button("下地に載せる（エンボス用）", GUILayout.Height(26f)))
+            if (GUILayout.Button("下地に載せる（エンボス用）", InventoryActionButtonHeightOptions))
             {
                 PlaceSpoonFilmSheet();
                 ToggleInventory();
@@ -696,7 +725,7 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             Texture2D icon = GetOrCreateWaxKindIcon(kind);
-            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
+            Rect previewRect = GUILayoutUtility.GetRect(88f, 88f, InventoryPreviewOptions);
             DrawSolidRect(previewRect, new Color(0.16f, 0.16f, 0.19f, 1f));
             if (icon != null)
             {
@@ -706,11 +735,13 @@ namespace Sealingwax.Prototype
 
             GUILayout.Space(12f);
             GUILayout.BeginVertical();
-            GUILayout.Label($"{WaxKindLabel(kind)}（所持 {waxKindStock.BeadEquivalents(kind):0.###} 粒）", inventoryDetailTitleStyle);
-            float melt = WaxThermalModel.MeltingTemperature(kind);
-            float solid = WaxThermalModel.SolidificationTemperature(kind);
-            float remelt = WaxThermalModel.RemeltingTemperature(kind);
-            GUILayout.Label($"融点 {melt:F0}℃／固化 {solid:F0}℃以下／再流動 {remelt:F0}℃以上");
+            GUILayout.Label(inventoryWaxDetailTitleText.Get(((int)kind, waxKindStock.BeadEquivalents(kind)), static v =>
+                $"{WaxKindLabel((WaxKind)v.kind)}（所持 {v.beads:0.###} 粒）"), inventoryDetailTitleStyle);
+            GUILayout.Label(inventoryWaxDetailThermalText.Get((int)kind, static k =>
+            {
+                var waxKind = (WaxKind)k;
+                return $"融点 {WaxThermalModel.MeltingTemperature(waxKind):F0}℃／固化 {WaxThermalModel.SolidificationTemperature(waxKind):F0}℃以下／再流動 {WaxThermalModel.RemeltingTemperature(waxKind):F0}℃以上";
+            }));
             GUILayout.Space(6f);
             if (fluid.Kind == kind)
             {
@@ -720,7 +751,7 @@ namespace Sealingwax.Prototype
             {
                 bool previousEnabled = GUI.enabled;
                 GUI.enabled = previousEnabled && CanSelectWaxKind;
-                if (GUILayout.Button("この種類の蝋を使う", GUILayout.Width(180f), GUILayout.Height(26f)))
+                if (GUILayout.Button("この種類の蝋を使う", InventoryUseWaxButtonOptions))
                     SelectWaxKind(kind);
                 GUI.enabled = previousEnabled;
                 if (!CanSelectWaxKind) GUILayout.Label("仕込み中は種類を変更できません。");

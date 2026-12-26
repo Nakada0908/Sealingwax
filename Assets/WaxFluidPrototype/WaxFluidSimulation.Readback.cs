@@ -285,32 +285,48 @@ namespace Sealingwax.Prototype
             headContactVersion = stateVersion;
             HeadContactCount = HeadContactSolidCount = 0;
             HeadFootprintCount = HeadFootprintSolidCount = 0;
+            const float stampRadiusSquared = StampRadius * StampRadius;
+            float solidificationTemperature = SolidificationTemperature;
+            float collisionRadius = CollisionRadius;
+            float spacing = ParticleSpacing;
+            float halfWidth = pose.width * 0.5f;
+            bool usesPatternStamp = UsesPatternStamp;
+            NativeArray<ushort> heightfieldPixels = usesPatternStamp ? ActiveStampHeightfield.GetPixelData<ushort>(0) : default;
             for (int i = 0; i < count; i++)
             {
-                float x = headContactPositions[i].x - pose.offset;
-                if (x * x + headContactPositions[i].z * headContactPositions[i].z
-                    < StampRadius * StampRadius)
-                {
-                    HeadFootprintCount++;
-                    if (thermalReadback[i].z > 0.5f
-                        && thermalReadback[i].x <= SolidificationTemperature) HeadFootprintSolidCount++;
-                }
-                if (!IsInHeadContactLayer(headContactPositions[i], pose.height, pose.slope, pose.offset, pose.width))
-                    continue;
+                Vector4 position = headContactPositions[i];
+                float x = position.x - pose.offset;
+                if (!(x * x + position.z * position.z < stampRadiusSquared)) continue;
+                Vector4 thermal = thermalReadback[i];
+                bool solid = thermal.z > 0.5f;
+                HeadFootprintCount++;
+                if (solid && thermal.x <= solidificationTemperature) HeadFootprintSolidCount++;
+
+                float depth = usesPatternStamp
+                    ? SampleHeightfield(heightfieldPixels, x, position.z)
+                    : Mathf.Abs(x) < halfWidth ? GrooveDepth : 0f;
+                float ceiling = pose.height + pose.slope * x - collisionRadius + depth;
+                if (!(Mathf.Abs(ceiling - position.y) < spacing)) continue;
                 HeadContactCount++;
-                if (thermalReadback[i].z > 0.5f) HeadContactSolidCount++;
+                if (solid) HeadContactSolidCount++;
             }
         }
 
-        private bool IsInHeadContactLayer(Vector4 position, float height, float slope, float offset, float width)
+        private static float SampleHeightfield(NativeArray<ushort> pixels, float localX, float localZ)
         {
-            // Match Predict's adhesion footprint, including the recessed groove ceiling.
-            float x = position.x - offset;
-            if (x * x + position.z * position.z >= StampRadius * StampRadius) return false;
-            float depth = UsesPatternStamp ? WaxStampHeightfield.Sample(ActiveStampHeightfield, new Vector2(x, position.z))
-                : Mathf.Abs(x) < width * 0.5f ? GrooveDepth : 0f;
-            float ceiling = height + slope * x - CollisionRadius + depth;
-            return Mathf.Abs(ceiling - position.y) < ParticleSpacing;
+            // Matches WaxStampHeightfield.Sample for points already verified inside StampRadius.
+            const int size = WaxStampHeightfield.Size;
+            Vector2 texel = (new Vector2(localX, localZ) / WaxStampHeightfield.Diameter + Vector2.one * 0.5f) * size
+                - Vector2.one * 0.5f;
+            int x = Mathf.FloorToInt(texel.x);
+            int z = Mathf.FloorToInt(texel.y);
+            int x0 = Mathf.Clamp(x, 0, size - 1);
+            int x1 = Mathf.Clamp(x + 1, 0, size - 1);
+            int row0 = Mathf.Clamp(z, 0, size - 1) * size;
+            int row1 = Mathf.Clamp(z + 1, 0, size - 1) * size;
+            float bottom = Mathf.Lerp(pixels[row0 + x0], pixels[row0 + x1], texel.x - x);
+            float top = Mathf.Lerp(pixels[row1 + x0], pixels[row1 + x1], texel.x - x);
+            return Mathf.Lerp(bottom, top, texel.y - z) * WaxStampHeightfield.DepthUnit;
         }
 
         private void SummarizeThermalState(int count)

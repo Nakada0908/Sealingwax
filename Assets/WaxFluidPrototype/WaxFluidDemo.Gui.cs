@@ -57,15 +57,19 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> raymarchColorCutoffText = new();
         private readonly PanelText<float> debugLightAzimuthText = new();
         private readonly PanelText<float> debugLightElevationText = new();
-        private string ParticleSpacingText => $"粒子間隔 {fluid.ParticleSpacing:F2}mm | 衝突半径 {fluid.CollisionRadius:F2}mm"
+        private string particleSpacingText;
+        private string ParticleSpacingText => particleSpacingText ??=
+            $"粒子間隔 {fluid.ParticleSpacing:F2}mm | 衝突半径 {fluid.CollisionRadius:F2}mm"
             + (fluid.FineParticles ? "（実験用・暫定）" : "");
 
         // Item 128: always-on frame-rate readout at the top of the right panel,
         // for judging particle-count headroom during resolution experiments.
         private float fpsSmoothed;
         private float frameMsSmoothed;
+        private readonly PanelText<(float fps, float ms, int count)> fpsText = new();
         private string FpsText => fpsSmoothed > 0f
-            ? $"FPS {fpsSmoothed:F0}（{frameMsSmoothed:F1}ms）粒子 {fluid.ActiveCount}"
+            ? fpsText.Get((fpsSmoothed, frameMsSmoothed, fluid.ActiveCount),
+                static v => $"FPS {v.fps:F0}（{v.ms:F1}ms）粒子 {v.count}")
             : "FPS --";
 
         private void UpdateFpsReadout()
@@ -210,6 +214,9 @@ namespace Sealingwax.Prototype
 
         private const int ValueLabelWidth = 210;
         private static readonly GUILayoutOption[] ValueLabelOptions = { GUILayout.Width(ValueLabelWidth) };
+#if UNITY_EDITOR
+        private static readonly GUILayoutOption[] ParticleCountInputOptions = { GUILayout.Width(85f) };
+#endif
 
         private sealed class PanelText<T> where T : IEquatable<T>
         {
@@ -465,7 +472,7 @@ namespace Sealingwax.Prototype
             particleCountInput ??= WaxBeadMelting.BeadsPerBatch.ToString();
             GUILayout.BeginHorizontal();
             DrawLabel(particleCountRangeText.Get(BeadCapacity, static capacity => $"粒（ビーズ）の数（1〜{capacity:N0}）"));
-            string input = GUILayout.TextField(particleCountInput, 20, GUILayout.Width(85f));
+            string input = GUILayout.TextField(particleCountInput, 20, ParticleCountInputOptions);
             if (input != particleCountInput)
             {
                 particleCountInput = input;
