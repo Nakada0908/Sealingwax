@@ -313,11 +313,45 @@ namespace Sealingwax.Prototype
                     yield return null;
                 }
             }
-            Require(fluid.ThermalPouredCount > 0 && fluid.HeadContactSolidFraction == 1f && fluid.CanReleaseHead,
-                "[213] 標準の押印で平均40℃到達時に離型できません。");
+            bool passed = fluid.ThermalPouredCount > 0 && fluid.HeadContactSolidFraction == 1f && fluid.CanReleaseHead;
+            Require(passed, passed ? string.Empty : TemperatureReleaseFailure(fluid, hold));
             onJudgmentLine?.Invoke($"PASS 213 標準1.5g 押し切り後 {hold * WaxFluidSimulation.StepSeconds:F2}秒で平均{fluid.PouredTemperature:F2}℃、離型可");
             CheckTemperatureBoundary(fluid);
             onJudgmentLine?.Invoke("PASS 213 台の外に未固化の蝋がある場合は41℃で待機、40℃で離型可、上昇後も塗布可");
+        }
+
+        private static string TemperatureReleaseFailure(WaxFluidSimulation fluid, int hold)
+        {
+            string message = "[213] 標準の押印で平均40℃到達時に離型できません。"
+                + $" hold={hold * WaxFluidSimulation.StepSeconds:F2}秒 PouredTemperature={fluid.PouredTemperature:R}℃"
+                + $" ThermalPouredCount={fluid.ThermalPouredCount} SolidCount/Count={fluid.SolidCount}/{fluid.Count}"
+                + $" HeadContactSolidCount/HeadContactCount={fluid.HeadContactSolidCount}/{fluid.HeadContactCount}"
+                + $" HeadContactSolidFraction={fluid.HeadContactSolidFraction?.ToString("R") ?? "NA"}"
+                + $" CanReleaseHead={fluid.CanReleaseHead}";
+            if (fluid.HeadContactSolidCount >= fluid.HeadContactCount) return message;
+
+            // 213 の水平な溝付きヘッドと単一蝋種の配置で、SummarizeHeadContact と同じ接触層を調べる。
+            Vector4[] positions = Positions(fluid);
+            var thermal = new Vector4[fluid.Count];
+            fluid.ThermalState.GetData(thermal, 0, 0, thermal.Length);
+            const float radiusSquared = WaxFluidSimulation.StampRadius * WaxFluidSimulation.StampRadius;
+            int shown = 0;
+            for (int i = 0; i < positions.Length && shown < 5; i++)
+            {
+                Vector4 p = positions[i];
+                if (!(p.x * p.x + p.z * p.z < radiusSquared)) continue;
+                float depth = Mathf.Abs(p.x) < fluid.GrooveWidth * 0.5f ? WaxFluidSimulation.GrooveDepth : 0f;
+                float ceiling = SweepHeight - fluid.CollisionRadius + depth;
+                if (!(Mathf.Abs(ceiling - p.y) < fluid.ParticleSpacing)) continue;
+
+                Vector4 state = thermal[i];
+                bool wasLiquid = state.z <= 0.5f;
+                bool liquid = state.y < 0f ? wasLiquid : WaxKindAggregation.IsLiquid((uint)fluid.Kind, state.x, wasLiquid);
+                if (!liquid) continue;
+                message += $"\n未固化の接触粒子[{i}] (x,y,z)=({p.x:R}, {p.y:R}, {p.z:R})mm 温度={state.x:R}℃";
+                shown++;
+            }
+            return message;
         }
 
         private static void CheckTemperatureBoundary(WaxFluidSimulation fluid)
