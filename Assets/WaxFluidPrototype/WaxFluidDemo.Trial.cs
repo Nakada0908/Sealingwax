@@ -54,6 +54,8 @@ namespace Sealingwax.Prototype
                 HeadId = head.HeadId,
                 SizeMm = head.DiameterMm,
                 ColourTotals = fluid.ReadColorTotals(),
+                ParticleCount = (long)fluid.Count + (pressedFilm?.ResidueParticleCount ?? 0),
+                PortionsPerBead = fluid.PortionsPerBead,
                 MarbleSeed = densityRenderer.PoolFilmSheet?.Film.MarbleSeed
                     ?? densityRenderer.SpoonFilmSheet?.Film.MarbleSeed
                     ?? densityRenderer.ThinSheet?.Seed ?? 0,

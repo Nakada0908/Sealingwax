@@ -262,7 +262,9 @@ namespace Sealingwax.Prototype
             Require(TryFinishPiece() && productState.FinishedPieces.Count == before + 1,
                 "233 完成品が1件増えません。");
             var piece = productState.FinishedPieces[before];
-            Require(piece.ColourTotals == batchColour && piece.Location == WaxPieceLocation.Hand
+            Require(piece.ParticleCount == particleCount && piece.PortionsPerBead == fluid.PortionsPerBead
+                && piece.ColourTotals == batchColour
+                && piece.Location == WaxPieceLocation.Hand
                 && piece.HeadId == "default" && piece.SizeMm == WaxFluidSimulation.StampRadius * 2f
                 && piece.GlitterKind == WaxGlitterKind.Silver && piece.GlitterUnits == 3L * particleCount
                 && piece.MarbleSeed == 0 && piece.PenColor == null, "233 完成品の記録が一致しません。");
@@ -276,6 +278,8 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 233 成形済みスタンプとプールの除去");
             var loaded = save.Load();
             Require(loaded.FinishedPieces.Count == before + 1 && loaded.FinishedPieces[before].ColourTotals == batchColour
+                && loaded.FinishedPieces[before].ParticleCount == particleCount
+                && loaded.FinishedPieces[before].PortionsPerBead == piece.PortionsPerBead
                 && loaded.FinishedPieces[before].GlitterUnits == piece.GlitterUnits
                 && loaded.IsCommitted(finishTransactionId), "233 再読込後の完成品または取引が一致しません。");
             onJudgmentLine?.Invoke("PASS 233 再読込後の完成品件数と色合計の一致");

@@ -16,14 +16,16 @@ namespace Sealingwax.Prototype
                 var piece = state.FindPiece(pieceId);
                 if (piece == null || piece.Location != WaxPieceLocation.Hand) return false;
 
-                // 完成品の質量は色合計が表す粒子数から求める（1粒子の色単位は合計で Units）。
-                long sourceParticles = (piece.ColourTotals.R + piece.ColourTotals.G + piece.ColourTotals.B)
-                    / WaxParticleColor.Units;
-                if (sourceParticles <= 0) return false;
+                long sourceParticles = piece.ParticleCount;
+                // 粒子数を記録していない旧セーブ（0）のみ、従来の色合計による推定に戻す。
+                if (sourceParticles == 0)
+                    sourceParticles = (piece.ColourTotals.R + piece.ColourTotals.G + piece.ColourTotals.B)
+                        / WaxParticleColor.Units;
+                if (sourceParticles <= 0 || piece.PortionsPerBead <= 0) return false;
                 long resultParticles = (long)(sourceParticles * RetentionRatio);
                 if (resultParticles <= 0) return false;
 
-                decimal resultGrams = resultParticles * WaxBeadMelting.GramsPerParticle;
+                decimal resultGrams = resultParticles * WaxBeadMelting.GramsPerBead / piece.PortionsPerBead;
                 decimal reuseTotal = 0m;
                 foreach (var lot in state.Lots)
                     if (lot.IsReuse) reuseTotal += lot.AmountGrams;
