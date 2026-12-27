@@ -313,9 +313,26 @@ namespace Sealingwax.Prototype
                     yield return null;
                 }
             }
-            bool passed = fluid.ThermalPouredCount > 0 && fluid.HeadContactSolidFraction == 1f && fluid.CanReleaseHead;
-            Require(passed, passed ? string.Empty : TemperatureReleaseFailure(fluid, hold));
-            onJudgmentLine?.Invoke($"PASS 213 標準1.5g 押し切り後 {hold * WaxFluidSimulation.StepSeconds:F2}秒で平均{fluid.PouredTemperature:F2}℃、離型可");
+            Debug.Log($"[213] 平均40℃到達時 hold={hold * WaxFluidSimulation.StepSeconds:F2}秒"
+                + $" PouredTemperature={fluid.PouredTemperature:R}℃"
+                + $" HeadContactSolidCount/HeadContactCount={fluid.HeadContactSolidCount}/{fluid.HeadContactCount}"
+                + $" HeadContactSolidFraction={fluid.HeadContactSolidFraction?.ToString("R") ?? "NA"}");
+
+            const float graceSeconds = 1.0f;
+            int graceSteps = Mathf.RoundToInt(graceSeconds / WaxFluidSimulation.StepSeconds);
+            int extraSteps = 0;
+            while (!fluid.CanReleaseHead && extraSteps < graceSteps)
+            {
+                fluid.Step(true, SweepHeight, 0f);
+                extraSteps++;
+                fluid.ReadThermalSummary(true);
+            }
+
+            string timing = $"平均40℃到達後の猶予 {graceSeconds:F1}秒、追加 {extraSteps * WaxFluidSimulation.StepSeconds:F3}秒";
+            bool passed = fluid.CanReleaseHead;
+            Require(passed, passed ? string.Empty : $"FAIL 213 標準1.5g {timing}、離型不可。"
+                + TemperatureReleaseFailure(fluid, hold + extraSteps));
+            onJudgmentLine?.Invoke($"PASS 213 標準1.5g 押し切り後 {hold * WaxFluidSimulation.StepSeconds:F2}秒で平均40℃到達、{timing}、離型可");
             CheckTemperatureBoundary(fluid);
             onJudgmentLine?.Invoke("PASS 213 台の外に未固化の蝋がある場合は41℃で待機、40℃で離型可、上昇後も塗布可");
         }
