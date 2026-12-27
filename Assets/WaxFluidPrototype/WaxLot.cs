@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
     internal sealed class WaxLot
     {
         [JsonProperty] internal long LotId { get; private set; }
+        [JsonProperty(Required = Required.Default)] internal long LastUsedSeq { get; set; }
         [JsonProperty] internal string ShapeId { get; private set; }
         [JsonProperty] internal decimal AmountGrams { get; private set; }
         [JsonProperty] internal WaxColorTotals ColourTotals { get; private set; }

@@ -198,6 +198,7 @@ namespace Sealingwax.Prototype
         internal long MoneyYen;
         [JsonProperty(Required = Required.Default)] internal long SaleRollCounter;
         internal List<WaxLot> Lots = new();
+        [JsonProperty(Required = Required.Default)] internal long LotUseCounter;
         [JsonProperty(Required = Required.Default)] internal WaxLot WorkshopBatch;
         [JsonProperty(Required = Required.Default)] internal bool WorkshopBatchLoaded;
         internal List<WaxFinishedPiece> FinishedPieces = new();

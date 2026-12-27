@@ -185,6 +185,7 @@ namespace Sealingwax.Prototype
             new CheckStep("241b", "241b 量産柄ヘッドのカタログと購入・装備", WaxHeadPatternCatalogChecks.RunCore),
             new CheckStep("241c", "241c ヘッド一覧の並び順とプレビュー", WaxHeadListChecks.RunCore),
             new CheckStep("242", "242 ショップのランダム枠", WaxRandomShopChecks.RunCore),
+            new CheckStep("243", "243 在庫ロットの並べ替えと色検索", WaxInventoryQueryChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
