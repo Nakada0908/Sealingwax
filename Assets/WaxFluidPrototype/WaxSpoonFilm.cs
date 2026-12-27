@@ -252,9 +252,13 @@ namespace Sealingwax.Prototype
             => boundary + fraction;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float ComputeMarbleFraction(int rank, int sampleCount)
+            => rank / (float)sampleCount;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static float ComputeMarbleBlendT(int rank, int sampleCount, float boundary)
         {
-            float fraction = rank / (float)sampleCount;
+            float fraction = ComputeMarbleFraction(rank, sampleCount);
             return Mathf.Clamp01((fraction - boundary + MarbleBlendHalfWidth) / (2f * MarbleBlendHalfWidth));
         }
 
