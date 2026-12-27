@@ -105,6 +105,7 @@ namespace Sealingwax.Prototype
 
         private void ReleaseInventoryResources()
         {
+            headPreviews.Clear();
             foreach (Texture2D icon in filmIconCache.Values)
             {
                 if (icon != null) Destroy(icon);
@@ -428,6 +429,15 @@ namespace Sealingwax.Prototype
             GUI.Box(windowRect, GUIContent.none);
             GUILayout.BeginArea(new Rect(x + 16f, y + 12f, width - 32f, height - 24f));
 
+            if (listedHeads != null) DrawHeadList();
+            else DrawInventoryContents();
+
+            GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
+        }
+
+        private void DrawInventoryContents()
+        {
             GUILayout.BeginHorizontal();
             GUILayout.Label("インベントリ（Tab で開閉）", inventoryDetailTitleStyle);
             int held = productState.FinishedPieces.Count(piece => piece.Location == WaxPieceLocation.Hand);
@@ -459,9 +469,6 @@ namespace Sealingwax.Prototype
             DrawInventoryDetailPanel(contentWidth);
 
             GUILayout.EndScrollView();
-
-            GUILayout.EndArea();
-            GUI.matrix = previousMatrix;
         }
 
         private void DrawSheetInventoryGrid(float contentWidth)
