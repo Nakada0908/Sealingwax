@@ -1,0 +1,85 @@
+using UnityEditor;
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    // WaxBalanceConfig の Inspector を日本語ラベルで表示するためのエディタ拡張。
+    // 項目名（シリアライズ名）は変えないので、既存アセットの値はそのまま保持される。
+    [CustomEditor(typeof(WaxBalanceConfig))]
+    internal sealed class WaxBalanceConfigEditor : Editor
+    {
+        public override void OnInspectorGUI()
+        {
+            serializedObject.Update();
+
+            Section("色の価格（円／粒）");
+            Field("ColourPriceRed", "赤");
+            Field("ColourPriceGold", "金");
+            Field("ColourPriceWhite", "白");
+            Field("ColourPriceBlue", "青");
+            Field("ColourPriceGreen", "緑");
+            Field("ColourPriceBlack", "黒");
+            Field("ColourPricePink", "ピンク");
+            Field("ColourPricePurple", "紫");
+            Field("ColourPriceOrange", "オレンジ");
+            Field("ColourPriceBrown", "茶");
+
+            Section("特注色");
+            Field("CustomColourPricePerPieceYen", "特注色の価格（円／粒）");
+
+            Section("モールドの価格（円）");
+            Field("MouldPriceHeartYen", "ハート");
+            Field("MouldPriceStarYen", "星");
+            Field("MouldPriceSunflowerYen", "ヒマワリ");
+            Field("MouldPriceDuckYen", "アヒル");
+
+            Section("ヘッドの価格（円）");
+            Field("HeadPriceSmallYen", "小サイズ");
+            Field("HeadPriceLargeYen", "大サイズ");
+            Field("PatternHeadPriceYen", "柄ヘッド（一律）");
+
+            Section("炉の価格（円）");
+            Field("FurnacePriceQuietKilnYen", "陶器炉");
+            Field("FurnacePriceAstralYen", "星環の封蝋炉");
+
+            Section("ラメ");
+            Field("GlitterPacketPriceYen", "1パケットの価格（円）");
+            Field("GlitterPacketGrams", "1パケットの量（g）");
+
+            Section("お金まわり");
+            Field("BuybackPriceYen", "簡易買取の価格（円／個）");
+            Field("FreeRefillMoneyThresholdYen", "無料補充が効く所持金の上限（円）");
+            Field("FreeRefillWorkPieces", "無料補充の作業単位（粒）");
+            Field("StartingMoneyYen", "開始時の所持金（円）");
+
+            Section("展示の評価");
+            Field("EvaluationBaseProbabilityPercent", "購入確率の基本（％）");
+            Field("EvaluationProbabilityPerMatch", "一致1件ごとの確率加算（％）");
+            Field("EvaluationBasePriceYen", "価格の基本（円）");
+            Field("EvaluationPricePerMatchYen", "一致1件ごとの価格加算（円）");
+
+            Section("溶かし戻し");
+            Field("ReuseRetentionRatio", "保持率（0.8＝80％戻る）");
+            Field("ReuseStockCapGrams", "再利用在庫の上限（g）");
+
+            Section("ショップのランダム枠");
+            Field("RandomShopMinFactor", "価格係数の下限");
+            Field("RandomShopMaxFactor", "価格係数の上限");
+
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        private void Section(string title)
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+        }
+
+        private void Field(string propertyName, string label)
+        {
+            var property = serializedObject.FindProperty(propertyName);
+            if (property != null)
+                EditorGUILayout.PropertyField(property, new GUIContent(label));
+        }
+    }
+}
