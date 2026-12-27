@@ -26,6 +26,7 @@ namespace Sealingwax.Prototype
                 {
                     PieceId = 1,
                     HeadId = "default",
+                    ParticleCount = 5000,
                     ColourTotals = new WaxColorTotals(5000 * U, 0, 0),
                     GlitterKind = WaxGlitterKind.Gold,
                     GlitterUnits = 100,
@@ -55,6 +56,7 @@ namespace Sealingwax.Prototype
                 {
                     PieceId = 2,
                     HeadId = "default",
+                    ParticleCount = 999,
                     ColourTotals = new WaxColorTotals(501 * U, 299 * U, 199 * U),
                     Location = WaxPieceLocation.Hand,
                 };
@@ -84,6 +86,7 @@ namespace Sealingwax.Prototype
                 {
                     PieceId = 1,
                     HeadId = "default",
+                    ParticleCount = 5000,
                     ColourTotals = new WaxColorTotals(5000 * U, 0, 0),
                     Location = WaxPieceLocation.Hand,
                 };
@@ -109,6 +112,7 @@ namespace Sealingwax.Prototype
                 {
                     PieceId = 7,
                     HeadId = "default",
+                    ParticleCount = 5000,
                     ColourTotals = new WaxColorTotals(5000 * U, 0, 0),
                     Location = WaxPieceLocation.Displayed,
                 };
@@ -120,7 +124,7 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke("PASS 245 展示中・存在しない完成品の拒否");
                 yield return null;
 
-                // 5. 種類比率を持たない旧形式の完成品（KindRatios が null）でも溶かし戻せる。
+                // 5. 粒子数と種類比率を持たない旧形式では色合計から粒子数を推定する。
                 var legacyState = new WaxProductState();
                 var legacyTransactions = new WaxProductTransactions(legacyState, save);
                 var legacy = new WaxFinishedPiece
@@ -135,9 +139,36 @@ namespace Sealingwax.Prototype
                 Require(WaxPieceReuse.TryMeltBackPiece(legacyState, legacyTransactions, 1, 3, out long legacyLotId),
                     "245 種類比率を持たない完成品を溶かし戻せませんでした。");
                 var legacyLot = legacyState.Lots.Find(candidate => candidate.LotId == legacyLotId);
-                Require(legacyLot.KindRatios.Count == 0 && legacyLot.GlitterKind == WaxGlitterKind.None,
+                Require(legacyLot.AmountGrams == 1.2m && legacyLot.KindRatios.Count == 0 &&
+                        legacyLot.GlitterKind == WaxGlitterKind.None,
                     "245 旧形式の完成品の再利用ロットの内容が不正です。");
                 onJudgmentLine?.Invoke("PASS 245 種類比率なし（旧形式）の溶かし戻し");
+                yield return null;
+
+                // 6. 赤と白の同じ5ビーズ分を、標準・高精細の両解像度で溶かし戻す。
+                decimal expectedGrams = WaxBeadMelting.DefaultBatchParticles * WaxPieceReuse.RetentionRatio
+                    * WaxBeadMelting.GramsPerParticle;
+                var colours = new[] { WaxParticleColor.RedUnits, WaxParticleColor.ToUnits(WaxParticleColor.White) };
+                foreach (int portions in new[] { WaxBeadMelting.ParticlesPerBead, WaxBeadMelting.FineParticlesPerBead })
+                foreach (var units in colours)
+                {
+                    var colourState = new WaxProductState();
+                    var colourTransactions = new WaxProductTransactions(colourState, save);
+                    long particleCount = WaxBeadMelting.BeadsPerBatch * portions;
+                    colourState.FinishedPieces.Add(new WaxFinishedPiece
+                    {
+                        PieceId = 1,
+                        HeadId = "default",
+                        ParticleCount = particleCount,
+                        PortionsPerBead = portions,
+                        ColourTotals = WaxColorTotals.FromUnits(units, particleCount),
+                        Location = WaxPieceLocation.Hand,
+                    });
+                    Require(WaxPieceReuse.TryMeltBackPiece(colourState, colourTransactions, 1, 1, out _) &&
+                            colourState.Lots.Count == 1 && colourState.Lots[0].AmountGrams == expectedGrams,
+                        $"245 色 {units}・{particleCount} 粒子の戻り量が {expectedGrams}g と一致しません。");
+                }
+                onJudgmentLine?.Invoke("PASS 245 赤・白の戻り量が標準・高精細の両解像度で一致");
                 yield return null;
             }
             finally

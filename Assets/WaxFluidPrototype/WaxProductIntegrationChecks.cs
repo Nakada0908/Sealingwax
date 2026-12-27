@@ -77,6 +77,7 @@ namespace Sealingwax.Prototype
                 HeadId = headId,
                 SizeMm = sizeMm,
                 ColourTotals = colourTotals,
+                ParticleCount = WaxBeadMelting.DefaultBatchParticles,
                 MarbleSeed = 42,
                 GlitterKind = glitterKind,
                 GlitterUnits = glitterUnits,
@@ -541,6 +542,7 @@ namespace Sealingwax.Prototype
             var loadedKept = loaded.FinishedPieces.Find(piece => piece.PieceId == pieceKept.PieceId);
             Require(loadedKept != null &&
                 loaded.FinishedPieces.Count == state.FinishedPieces.Count &&
+                loadedKept.ParticleCount == pieceKept.ParticleCount &&
                 loadedKept.HeightMapBase64 == pieceKept.HeightMapBase64 &&
                 loadedKept.PenMapBase64 == pieceKept.PenMapBase64 &&
                 loadedKept.PenColor == pieceKept.PenColor,

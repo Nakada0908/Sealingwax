@@ -225,7 +225,7 @@ namespace Sealingwax.Prototype
                     && state.Lots.All(lot => SameRatiosExact(lot.KindRatios, expectedRatios)),
                     "239b5 不等分割予約のキャンセルで混合ロットの総量または KindRatios が無傷に戻りません。");
 
-                // 旧セーブ互換：FinishedPieces[0] に KindRatios がない JSON を正常に読めること。
+                // 旧セーブ互換：完成品に種類比率・粒子数・解像度の記録がない JSON を読み込む。
                 state.FinishedPieces.Add(new WaxFinishedPiece
                 {
                     PieceId = state.NextPieceId++, HeadId = "default", SizeMm = 25f,
@@ -237,15 +237,19 @@ namespace Sealingwax.Prototype
                 var legacyJson = JObject.Parse(File.ReadAllText(savePath));
                 var pieceJson = (JObject)legacyJson["State"]["FinishedPieces"][0];
                 pieceJson.Remove("KindRatios");
+                pieceJson.Remove("ParticleCount");
+                pieceJson.Remove("PortionsPerBead");
                 if (File.Exists(savePath + ".bak")) File.Delete(savePath + ".bak");
                 File.WriteAllText(savePath, legacyJson.ToString());
                 var legacyLoaded = save.Load();
                 Require(legacyLoaded.FinishedPieces.Count == 1
                     && legacyLoaded.FinishedPieces[0].KindRatios == null
+                    && legacyLoaded.FinishedPieces[0].ParticleCount == 0
+                    && legacyLoaded.FinishedPieces[0].PortionsPerBead == WaxBeadMelting.ParticlesPerBead
                     && legacyLoaded.FinishedPieces[0].ColourTotals == expectedColor
                     && legacyLoaded.FinishedPieces[0].GlitterUnits == expectedGlitter
                     && legacyLoaded.FinishedPieces[0].MarbleSeed == 77,
-                    "239b5 KindRatios を持たない旧セーブを正しく読み込めません。");
+                    "239b5 種類比率・粒子数・解像度の記録がない旧セーブを正しく読み込めません。");
             }
             finally
             {
@@ -651,6 +655,7 @@ namespace Sealingwax.Prototype
             CheckMixedFinish(expected.before, expected.expectedRatios);
             var piece = productState.FinishedPieces[expected.before];
             Require(piece.MarbleSeed == expected.film.MarbleSeed
+                && piece.ParticleCount == expected.poolCount + expected.film.ResidueParticleCount
                 && piece.GlitterUnits == expected.expectedGlitter
                 && piece.GlitterKind == WaxGlitterKind.Gold
                 && SameRatiosExact(piece.KindRatios, expected.expectedRatios),
@@ -659,6 +664,7 @@ namespace Sealingwax.Prototype
             var loaded = save.Load();
             Require(loaded.FinishedPieces.Count == expected.before + 1
                 && loaded.FinishedPieces[expected.before].MarbleSeed == expected.film.MarbleSeed
+                && loaded.FinishedPieces[expected.before].ParticleCount == piece.ParticleCount
                 && loaded.FinishedPieces[expected.before].GlitterUnits == expected.expectedGlitter
                 && loaded.FinishedPieces[expected.before].GlitterKind == WaxGlitterKind.Gold
                 && SameRatiosExact(loaded.FinishedPieces[expected.before].KindRatios, expected.expectedRatios),
