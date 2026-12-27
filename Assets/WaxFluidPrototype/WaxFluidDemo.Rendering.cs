@@ -31,6 +31,7 @@ namespace Sealingwax.Prototype
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
                 meltingMode && beadMelting.Heating);
+            workbenchStage?.UpdatePlayerAvatar(playerPosition);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             if (closeView && meltingMode) PositionCamera();
             surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
@@ -177,6 +178,7 @@ namespace Sealingwax.Prototype
             trayMaterial = MakeLitMaterial(new Color(0.19f, 0.27f, 0.33f), 0.24f, 0.05f);
             stampMaterial = MakeLitMaterial(new Color(0.81f, 0.54f, 0.22f), 0.53f, 0.4f);
             workbenchStage = new WaxWorkbenchStage(transform, litShader);
+            workbenchStage.UpdatePlayerAvatar(playerPosition);
 
             stamp = CreateProp("Grooved Stamp (25 mm; top guide)", PrimitiveType.Cylinder, stampMaterial);
             stamp.transform.localPosition = Vector3.up * (stampHeight + StampThickness * 0.5f);

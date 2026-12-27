@@ -254,6 +254,7 @@ namespace Sealingwax.Prototype
             if (panelSkin == null) PreparePanelStyles();
             GUI.skin = panelSkin;
             bool overlayWasOpen = inventoryOpen;
+            bool screenOverlayWasOpen = IsScreenOverlayOpen;
             if (!overlayWasOpen) listedHeads = null;
             UpdateFpsReadout();
             if (closeView && startupError == null && fluid != null)
@@ -274,17 +275,18 @@ namespace Sealingwax.Prototype
             float panelScale = Mathf.Min(1f, Mathf.Min(
                 Screen.width / (controlPanelWidth + measurementPanelWidth + panelGap + margin * 2f),
                 Screen.height / (Mathf.Max(controlPanelHeight, measurementPanelHeight) + margin * 2f)));
-            if (Event.current.type == EventType.Repaint && showWorkbenchLabels
+            if (Event.current.type == EventType.Repaint
                 && startupError == null && fluid != null && workbenchStage != null && demoCamera != null)
             {
                 float leftBound = (margin + controlPanelWidth + 8f) * panelScale;
                 float rightBound = Screen.width - (margin + measurementPanelWidth + 8f) * panelScale;
-                DrawWorkbenchLabels(leftBound, rightBound);
+                if (showWorkbenchLabels) DrawWorkbenchLabels(leftBound, rightBound);
+                if (!inventoryOpen && !screenOverlayWasOpen) DrawPlayerZonePrompt(leftBound, rightBound);
             }
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
             bool previousGuiEnabled = GUI.enabled;
-            if (inventoryOpen) GUI.enabled = false;
+            if (inventoryOpen || screenOverlayWasOpen) GUI.enabled = false;
 
             activeGuiPanelRects[0] = new Rect(margin * panelScale, margin * panelScale,
                 controlPanelWidth * panelScale, controlPanelHeight * panelScale);
@@ -360,6 +362,10 @@ namespace Sealingwax.Prototype
             if (overlayWasOpen && inventoryOpen && startupError == null && fluid != null)
             {
                 DrawInventoryOverlay();
+            }
+            else if (screenOverlayWasOpen && !inventoryOpen && startupError == null && fluid != null)
+            {
+                DrawScreenOverlay();
             }
         }
 
@@ -760,6 +766,84 @@ namespace Sealingwax.Prototype
                 DrawWorkbenchLabel(handlePos, "スタンプハンドル",
                     new Color(0.45f, 0.22f, 0.16f, 0.90f), leftBound, rightBound, xOffsetPixels: 72f);
             }
+
+            for (int i = 0; i < WaxPlayerZones.All.Length; i++)
+            {
+                WaxPlayerZone zone = WaxPlayerZones.All[i];
+                Color zoneTint = zone.Screen switch
+                {
+                    WaxScreenId.Shop => new Color(0.50f, 0.36f, 0.14f, 0.90f),
+                    WaxScreenId.Display => new Color(0.32f, 0.28f, 0.48f, 0.90f),
+                    _ => new Color(0.20f, 0.40f, 0.26f, 0.90f),
+                };
+                DrawWorkbenchLabel(workbenchStage.ZoneLabelPosition(zone), zone.Name, zoneTint, leftBound, rightBound);
+            }
+            DrawWorkbenchLabel(workbenchStage.PlayerLabelPosition, "プレイヤー",
+                new Color(0.20f, 0.44f, 0.72f, 0.90f), leftBound, rightBound);
+        }
+
+        private void DrawPlayerZonePrompt(float leftBound, float rightBound)
+        {
+            if (rightBound - leftBound < 120f) return;
+            if (!WaxPlayerZones.TryGetZoneAt(playerPosition, out WaxPlayerZone activeZone)) return;
+            string prompt = activeZone.Screen switch
+            {
+                WaxScreenId.Shop => "店ゾーン（E で入る）",
+                WaxScreenId.Display => "展示ゾーン（E で入る）",
+                WaxScreenId.Blending => "調合ゾーン（E で入る）",
+                _ => null,
+            };
+            if (prompt == null) return;
+
+            workbenchLabelContent.text = prompt;
+            Vector2 size = workbenchLabelStyle.CalcSize(workbenchLabelContent);
+            float x = (leftBound + rightBound - size.x) * 0.5f;
+            float y = Mathf.Max(8f, Screen.height - size.y - 24f);
+            Color previousBackground = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.16f, 0.24f, 0.36f, 0.94f);
+            GUI.Box(new Rect(x, y, size.x, size.y), workbenchLabelContent, workbenchLabelStyle);
+            GUI.backgroundColor = previousBackground;
+        }
+
+        private void DrawScreenOverlay()
+        {
+            EnsureInventoryResources();
+            const float width = 420f;
+            const float height = 180f;
+            float scale = Mathf.Min(1f, Mathf.Min(Screen.width / (width + 32f), Screen.height / (height + 32f)));
+            Matrix4x4 previousMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f)) * previousMatrix;
+
+            float screenW = Screen.width / scale;
+            float screenH = Screen.height / scale;
+            DrawSolidRect(new Rect(0f, 0f, screenW, screenH), new Color(0f, 0f, 0f, 0.55f));
+
+            float x = (screenW - width) * 0.5f;
+            float y = (screenH - height) * 0.5f;
+            Rect windowRect = new(x, y, width, height);
+            if (activeGuiPanelCount < activeGuiPanelRects.Length)
+            {
+                activeGuiPanelRects[activeGuiPanelCount++] = new Rect(x * scale, y * scale, width * scale, height * scale);
+            }
+
+            string title = productState.CurrentScreen switch
+            {
+                WaxScreenId.Shop => "店（Shop）",
+                WaxScreenId.Display => "展示（Display）",
+                WaxScreenId.Blending => "調合（Blending）",
+                _ => "工房（Workshop）",
+            };
+
+            GUI.Box(windowRect, GUIContent.none);
+            GUILayout.BeginArea(new Rect(x + 20f, y + 18f, width - 40f, height - 36f));
+            GUILayout.Label(title, inventoryDetailTitleStyle);
+            GUILayout.Space(8f);
+            GUILayout.Label("E で戻る／移動キー（WASD・矢印）で戻る", wrappedLabelStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("工房へ戻る (E)", InventoryActionButtonHeightOptions))
+                WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
+            GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
         }
 
         private void DrawWorkbenchLabel(Vector3 worldPos, string text, Color backgroundTint,

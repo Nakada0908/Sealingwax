@@ -17,8 +17,7 @@ namespace Sealingwax.Prototype
         private const float SpoonTiltDegreesPerSecond = 80f;
         private const float MaxPourOffset = 6f;
         private const float PourOffsetStep = 2f;
-        // 暫定: スプーンの連続移動速度 (mm/s) と前後移動範囲 (mm、X の MaxPourOffset と同値)。
-        private const float SpoonMovePerSecond = 12f;
+        // 暫定: スプーンの前後移動範囲 (mm、X の MaxPourOffset と同値)。
         private const float MaxSpoonOffsetZ = 6f;
         // 仮: ヘッド中心を左右にずらす範囲 (mm)・速さ (mm/s)、近接確認の表示範囲。
         private const float MaxStampOffset = 6f;
@@ -154,7 +153,7 @@ namespace Sealingwax.Prototype
         private float? spoonHeatingStoppedAt;
         private float? firstPourAt;
         private float? spoonTemperatureAtFirstPour;
-        private int lastSpoonMoveFrame = -1;
+        private Vector2 playerPosition = WaxPlayerMovement.DefaultPosition;
         private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
