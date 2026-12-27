@@ -29,26 +29,26 @@ namespace Sealingwax.Prototype
         // 基礎色の暫定価格（円／粒）。パレットの順に並べる。
         internal static readonly IReadOnlyList<Sku> Colours = Array.AsReadOnly(new Sku[]
         {
-            new("red", WaxParticleColor.RedIndex, 20),
-            new("gold", WaxParticleColor.GoldIndex, 40),
-            new("white", 2, 20),
-            new("blue", 3, 30),
-            new("green", 4, 30),
-            new("black", WaxParticleColor.BlackIndex, 30),
-            new("pink", 6, 30),
-            new("purple", 7, 30),
-            new("orange", 8, 30),
-            new("brown", 9, 20),
+            new("red", WaxParticleColor.RedIndex, WaxBalance.Current.ColourPriceRed),
+            new("gold", WaxParticleColor.GoldIndex, WaxBalance.Current.ColourPriceGold),
+            new("white", 2, WaxBalance.Current.ColourPriceWhite),
+            new("blue", 3, WaxBalance.Current.ColourPriceBlue),
+            new("green", 4, WaxBalance.Current.ColourPriceGreen),
+            new("black", WaxParticleColor.BlackIndex, WaxBalance.Current.ColourPriceBlack),
+            new("pink", 6, WaxBalance.Current.ColourPricePink),
+            new("purple", 7, WaxBalance.Current.ColourPricePurple),
+            new("orange", 8, WaxBalance.Current.ColourPriceOrange),
+            new("brown", 9, WaxBalance.Current.ColourPriceBrown),
         });
 
         // モールドの暫定価格（円）。
         internal static readonly IReadOnlyList<WaxMouldDefinition> AllMoulds = Array.AsReadOnly(new WaxMouldDefinition[]
         {
             new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
-            new() { MouldId = "heart", PriceYen = 600 },
-            new() { MouldId = "star", PriceYen = 600 },
-            new() { MouldId = "sunflower", PriceYen = 800 },
-            new() { MouldId = "duck", PriceYen = 800 },
+            new() { MouldId = "heart", PriceYen = WaxBalance.Current.MouldPriceHeartYen },
+            new() { MouldId = "star", PriceYen = WaxBalance.Current.MouldPriceStarYen },
+            new() { MouldId = "sunflower", PriceYen = WaxBalance.Current.MouldPriceSunflowerYen },
+            new() { MouldId = "duck", PriceYen = WaxBalance.Current.MouldPriceDuckYen },
         });
 
         internal const WaxKind Kind = WaxKind.Tenacious;

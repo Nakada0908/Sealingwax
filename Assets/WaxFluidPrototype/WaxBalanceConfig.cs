@@ -1,0 +1,63 @@
+using UnityEngine;
+
+namespace Sealingwax.Prototype
+{
+    [CreateAssetMenu(menuName = "Sealingwax/Balance Config", fileName = "WaxBalanceConfig")]
+    internal sealed class WaxBalanceConfig : ScriptableObject
+    {
+        public long ColourPriceRed = 20;
+        public long ColourPriceGold = 40;
+        public long ColourPriceWhite = 20;
+        public long ColourPriceBlue = 30;
+        public long ColourPriceGreen = 30;
+        public long ColourPriceBlack = 30;
+        public long ColourPricePink = 30;
+        public long ColourPricePurple = 30;
+        public long ColourPriceOrange = 30;
+        public long ColourPriceBrown = 20;
+
+        public long CustomColourPricePerPieceYen = 100;
+
+        public long MouldPriceHeartYen = 600;
+        public long MouldPriceStarYen = 600;
+        public long MouldPriceSunflowerYen = 800;
+        public long MouldPriceDuckYen = 800;
+
+        public long HeadPriceSmallYen = 800;
+        public long HeadPriceLargeYen = 1200;
+        public long PatternHeadPriceYen = 1500;
+
+        public long FurnacePriceQuietKilnYen = 3000;
+        public long FurnacePriceAstralYen = 8000;
+
+        public long GlitterPacketPriceYen = 50;
+        public double GlitterPacketGrams = 0.1;
+
+        public long BuybackPriceYen = 150;
+        public long FreeRefillMoneyThresholdYen = 300;
+        public int FreeRefillWorkPieces = 5;
+        public long StartingMoneyYen = 500;
+
+        public int EvaluationBaseProbabilityPercent = 80;
+        public int EvaluationProbabilityPerMatch = 3;
+        public long EvaluationBasePriceYen = 300;
+        public long EvaluationPricePerMatchYen = 100;
+
+        public double ReuseRetentionRatio = 0.8;
+        public double ReuseStockCapGrams = 100;
+
+        public double RandomShopMinFactor = 0.8;
+        public double RandomShopMaxFactor = 1.3;
+    }
+
+    internal static class WaxBalance
+    {
+        internal static WaxBalanceConfig Current { get; }
+
+        static WaxBalance()
+        {
+            var config = Resources.Load<WaxBalanceConfig>("WaxBalanceConfig");
+            Current = config != null ? config : ScriptableObject.CreateInstance<WaxBalanceConfig>();
+        }
+    }
+}

@@ -2,7 +2,7 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxTutorial
     {
-        internal const long StartingMoneyYen = 500;   // 暫定
+        internal static long StartingMoneyYen => WaxBalance.Current.StartingMoneyYen;
         internal static readonly string[] InitialColourIds = { "red", "gold" };
         internal static readonly string[] GrantColourIds =
             { "white", "blue", "green", "black", "pink", "purple", "orange", "brown" };

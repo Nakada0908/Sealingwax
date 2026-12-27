@@ -2,7 +2,7 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxBuyback
     {
-        internal const long PriceYen = 150;   // 暫定
+        internal static long PriceYen => WaxBalance.Current.BuybackPriceYen;
 
         internal static bool TrySellPiece(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, long pieceId)

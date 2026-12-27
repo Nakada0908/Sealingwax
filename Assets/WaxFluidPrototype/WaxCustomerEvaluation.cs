@@ -29,10 +29,10 @@ namespace Sealingwax.Prototype
 
     internal static class WaxCustomerEvaluation
     {
-        internal const int BaseProbabilityPercent = 80;
-        internal const int ProbabilityPerMatch = 3;
-        internal const long BasePriceYen = 300;        // 暫定
-        internal const long PricePerMatchYen = 100;     // 暫定
+        internal static int BaseProbabilityPercent => WaxBalance.Current.EvaluationBaseProbabilityPercent;
+        internal static int ProbabilityPerMatch => WaxBalance.Current.EvaluationProbabilityPerMatch;
+        internal static long BasePriceYen => WaxBalance.Current.EvaluationBasePriceYen;
+        internal static long PricePerMatchYen => WaxBalance.Current.EvaluationPricePerMatchYen;
 
         internal static string FormatPreference(WaxCustomerPreference preference)
         {

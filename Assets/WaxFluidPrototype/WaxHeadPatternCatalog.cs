@@ -202,7 +202,7 @@ namespace Sealingwax.Prototype
             DisplayName = displayName,
             PatternResource = slug,
             RadiusMm = 12.5f,
-            PriceYen = 1500,
+            PriceYen = WaxBalance.Current.PatternHeadPriceYen,
             IsDefaultOwned = false,
         };
     }
