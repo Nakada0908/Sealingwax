@@ -10,6 +10,27 @@ namespace Sealingwax.Prototype
 {
     public static partial class WaxThermalChecks
     {
+        internal static IEnumerable<object> CheckKindTable(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("種類別の物性定数表", 0f) == true) yield break;
+
+            Vector4[] table = WaxThermalModel.BuildKindTable();
+            var kinds = (WaxKind[])Enum.GetValues(typeof(WaxKind));
+            Require(table.Length == 5 && table.Length == kinds.Length, "239b1 物性定数表の種類数が不正です。");
+            foreach (WaxKind kind in kinds)
+            {
+                Vector4 row = table[(int)kind];
+                Require(row.x == WaxThermalModel.MeltingTemperature(kind)
+                    && row.y == WaxThermalModel.SolidificationTemperature(kind)
+                    && row.z == WaxThermalModel.ReferenceViscosity(kind)
+                    && row.w == WaxThermalModel.ViscosityTemperatureScale(kind),
+                    $"239b1 {kind} の物性定数表が熱モデルと一致しません。");
+            }
+            onJudgmentLine?.Invoke("[239b1] PASS 全5種類の融点・固化点・80℃の粘度・粘度温度スケールが熱モデルと一致しました。");
+            yield break;
+        }
+
         [MenuItem("シーリングワックス/検証/過去の検証/03〜05/05-1 温度と粘度")]
         public static void Run()
         {

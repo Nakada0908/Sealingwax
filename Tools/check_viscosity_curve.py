@@ -2035,7 +2035,9 @@ def check_floating_solid_support(waxes):
         and init_uav == 4
         and prop_uav == 5
         and passes == 64
-        and new_buffer_count == 22  # 187B-1: one uint grounded-pool flag.
+        and new_buffer_count == 22 + 1  # 187B-1: grounded-pool flag; 239b1: particle kind SRV.
+        and "particleKindsBuffer = new ComputeBuffer(Capacity, sizeof(uint));" in resources_cs
+        and "StructuredBuffer<uint> _ParticleKinds;" in SHADER.splitlines()
         and graphics_buffer_count == 2  # 211: split for the no-offset GraphicsBuffer DispatchIndirect overload.
         and "new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs
         and "solidSupportDispatchNext = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint))" in resources_cs

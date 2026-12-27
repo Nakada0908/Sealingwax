@@ -180,6 +180,7 @@ namespace Sealingwax.Prototype
             new CheckStep("238b", "238b 目標色からの調合逆算", WaxBlendGuideChecks.RunCore),
             new CheckStep("238c", "238c 調合ガイドの実行", WaxBlendExecutionChecks.RunCore),
             new CheckStep("238d", "238d 色レシピの管理", WaxRecipeBookChecks.RunCore),
+            new CheckStep("239b1", "239b1 種類別の物性定数表", WaxThermalChecks.CheckKindTable),
             new CheckStep("240", "240 ヘッドの購入と装備", WaxHeadPurchaseChecks.RunCore),
             new CheckStep("241a", "241a 柄データの変換とカタログ", WaxHeadPatternDataChecks.RunCore),
             new CheckStep("241b", "241b 量産柄ヘッドのカタログと購入・装備", WaxHeadPatternCatalogChecks.RunCore),

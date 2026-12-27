@@ -16,6 +16,7 @@ namespace Sealingwax.Prototype
             zeroGlitter = new Vector3Int[Capacity];
             thermalReadback = new Vector4[Capacity];
             thermalEmission = new Vector4[Capacity];
+            particleKinds = new uint[Capacity];
 
             Vector3 gridExtent = (GridMax - GridMin) / NeighborSupport;
             GridSize = Vector3Int.CeilToInt(gridExtent);
@@ -49,6 +50,7 @@ namespace Sealingwax.Prototype
             colorWeights = new ComputeBuffer(Capacity, sizeof(float));
             GlitterUnits = new ComputeBuffer(Capacity, WaxGlitter.BufferStride);
             ThermalState = new ComputeBuffer(Capacity, sizeof(float) * 4);
+            particleKindsBuffer = new ComputeBuffer(Capacity, sizeof(uint));
             viscosity = new ComputeBuffer(Capacity, sizeof(float));
             thermalNeighbors = new ComputeBuffer(Capacity, sizeof(float) * 2);
             temperatureDeltas = new ComputeBuffer(Capacity, sizeof(float));
@@ -94,6 +96,7 @@ namespace Sealingwax.Prototype
             solver.SetFloat("_ReheatHeadExchange", WaxThermalModel.DefaultHeadExchange);
             // 05-1 の接触判定幅 (mm) は解像度変更前の物理距離を維持する。
             solver.SetFloat("_ThermalContactRange", PreviousSpacing);
+            solver.SetVectorArray("_KindTable", WaxThermalModel.BuildKindTable());
             solver.SetFloat("_ViscosityReferenceTemperature", WaxThermalModel.ReferenceTemperature);
             solver.SetFloat("_MinimumViscosity", WaxThermalModel.MinimumViscosity);
             solver.SetFloat("_MaximumViscosity", WaxThermalModel.MaximumViscosity);
@@ -161,6 +164,7 @@ namespace Sealingwax.Prototype
             fillGrid = Bind("FillGrid", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_ThermalState", ThermalState));
             calculateLambda = Bind("CalculateLambda", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_ThermalState", ThermalState));
             calculateCorrection = Bind("CalculateCorrection", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next), ("_Lambdas", lambdas), ("_Scratch", scratch), ("_ThermalState", ThermalState));
+            solver.SetBuffer(calculateCorrection, "_ParticleKinds", particleKindsBuffer);
             // Seven UAVs, including the two lists retired by ApplyCorrection.
             applyCorrection = Bind("ApplyCorrection", ("_Positions", Positions), ("_Predicted", predicted), ("_Scratch", scratch),
                 ("_ThermalState", ThermalState), ("_BackgroundPourXZ", backgroundPourXZ),
@@ -178,11 +182,13 @@ namespace Sealingwax.Prototype
             updateTemperature = Bind("UpdateTemperature", ("_Positions", Positions), ("_ThermalState", ThermalState),
                 ("_Viscosity", viscosity), ("_Velocities", velocities), ("_TemperatureDeltas", temperatureDeltas),
                 ("_BaseTemperatureRise", baseTemperatureRise), ("_BaseHeat", baseHeat), ("_SolidStampHeight", solidStampHeight));
+            solver.SetBuffer(updateTemperature, "_ParticleKinds", particleKindsBuffer);
             updateBaseTemperature = Bind("UpdateBaseTemperature", ("_BaseTemperatureRise", baseTemperatureRise),
                 ("_BaseHeat", baseHeat));
             applyViscosity = Bind("ApplyViscosity", ("_Predicted", predicted), ("_Velocities", velocities),
                 ("_Scratch", scratch), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_Viscosity", viscosity), ("_ThermalState", ThermalState), ("_ColorWeights", colorWeights));
+            solver.SetBuffer(applyViscosity, "_ParticleKinds", particleKindsBuffer);
             moveSpoon = Bind("MoveSpoon", ("_Positions", Positions), ("_Velocities", velocities));
             exchangeColors = Bind("ExchangeColors", ("_Predicted", predicted), ("_CellHeads", cellHeads), ("_Next", next),
                 ("_ColorUnits", ColorUnits), ("_ExchangeDeltas", exchangeDeltas), ("_ColorWeights", colorWeights),
@@ -259,6 +265,7 @@ namespace Sealingwax.Prototype
             GlitterUnits?.Release();
             ThermalState?.Release();
             viscosity?.Release();
+            particleKindsBuffer?.Release();
             thermalNeighbors?.Release();
             temperatureDeltas?.Release();
             baseTemperatureRise?.Release();

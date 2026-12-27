@@ -37,6 +37,7 @@ namespace Sealingwax.Prototype
             if (HasPouredInitialState)
             {
                 SetActiveCount(pouredInitialPositions.Length);
+                SetParticleKinds(0, Count, pouredInitialKinds);
                 Positions.SetData(pouredInitialPositions);
                 float floor = DomainMin.y + CollisionRadius + 0.001f;
                 groundedPoolGateSample = (stateVersion, simulationClockSeconds,
@@ -59,6 +60,7 @@ namespace Sealingwax.Prototype
                 IsPresetWax = true;
                 CreateInitialState(lowAmount, presetParticleLimit, requestedParticleCount);
                 SetActiveCount(initialPositions.Length);
+                SetParticleKinds(0, Count);
                 Positions.SetData(initialPositions);
                 velocities.SetData(initialVelocities);
                 var colors = new WaxColorState[Count];
@@ -148,6 +150,8 @@ namespace Sealingwax.Prototype
             pouredInitialPositions = new Vector4[count];
             pouredInitialVelocities = new Vector4[count];
             pouredInitialColors = new WaxColorState[count];
+            pouredInitialKinds = new uint[count];
+            Array.Fill(pouredInitialKinds, (uint)Kind);
             pouredInitialThermalState = new Vector4[count];
             for (int i = 0; i < count; i++)
             {
@@ -317,6 +321,7 @@ namespace Sealingwax.Prototype
             var speeds = new Vector4[Count];
             var colors = new WaxColorState[Count];
             var glitter = CaptureGlitter();
+            var kinds = new uint[Count];
             var thermal = new Vector4[Count];
             Positions.GetData(positions, 0, 0, Count);
             velocities.GetData(speeds, 0, 0, Count);
@@ -356,6 +361,7 @@ namespace Sealingwax.Prototype
                 oldToNew[i] = poured;
                 speeds[poured] = speeds[i];
                 colors[poured] = colors[i];
+                kinds[poured] = particleKinds[i];
                 if (glitter != null) glitter[poured] = glitter[i];
                 thermal[poured++] = thermal[i];
             }
@@ -371,11 +377,13 @@ namespace Sealingwax.Prototype
             Array.Resize(ref positions, poured);
             Array.Resize(ref speeds, poured);
             Array.Resize(ref colors, poured);
+            Array.Resize(ref kinds, poured);
             if (glitter != null) Array.Resize(ref glitter, poured);
             Array.Resize(ref thermal, poured);
             pouredInitialPositions = positions;
             pouredInitialVelocities = speeds;
             pouredInitialColors = colors;
+            pouredInitialKinds = kinds;
             pouredInitialGlitter = glitter;
             pouredInitialThermalState = thermal;
             // Replay the warmed base at the same instant as the captured wax.
@@ -566,6 +574,7 @@ namespace Sealingwax.Prototype
             ColorUnits.SetData(colorReadback, 0, Count, count);
             GlitterUnits.SetData(glitter ?? zeroGlitter, 0, Count, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
+            SetParticleKinds(Count, count);
             long addR = 0L, addG = 0L, addB = 0L;
             for (int i = 0; i < count; i++)
             {
@@ -592,6 +601,7 @@ namespace Sealingwax.Prototype
             pouredInitialPositions = null;
             pouredInitialVelocities = null;
             pouredInitialColors = null;
+            pouredInitialKinds = null;
             pouredInitialGlitter = null;
             pouredInitialThermalState = null;
             pouredInitialBubbles = null;
@@ -607,6 +617,13 @@ namespace Sealingwax.Prototype
                 colorIsUniform = false;
                 uniformColor = null;
             }
+        }
+
+        private void SetParticleKinds(int start, int count, uint[] source = null)
+        {
+            if (source == null) Array.Fill(particleKinds, (uint)Kind, start, count);
+            else Array.Copy(source, 0, particleKinds, start, count);
+            particleKindsBuffer.SetData(particleKinds, start, start, count);
         }
 
         private void SetActiveCount(int count, bool append = false)
