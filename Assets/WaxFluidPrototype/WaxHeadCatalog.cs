@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -34,7 +35,7 @@ namespace Sealingwax.Prototype
             new() { HeadId = "pattern-hoshimachi-tsuki", DisplayName = "星待ち月", PatternResource = "hoshimachi-tsuki", RadiusMm = 12.5f, PriceYen = 1500, IsDefaultOwned = false },
             new() { HeadId = "pattern-goben-no-ume", DisplayName = "五弁の梅", PatternResource = "goben-no-ume", RadiusMm = 12.5f, PriceYen = 1500, IsDefaultOwned = false },
             new() { HeadId = "pattern-tabibito-no-rashinban", DisplayName = "旅人の羅針盤", PatternResource = "tabibito-no-rashinban", RadiusMm = 12.5f, PriceYen = 1500, IsDefaultOwned = false },
-        });
+        }.Concat(WaxHeadPatternCatalog.All).ToArray());
 
         internal static WaxHeadDefinition Find(string headId)
         {

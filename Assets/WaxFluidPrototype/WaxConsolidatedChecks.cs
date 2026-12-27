@@ -182,6 +182,7 @@ namespace Sealingwax.Prototype
             new CheckStep("238d", "238d 色レシピの管理", WaxRecipeBookChecks.RunCore),
             new CheckStep("240", "240 ヘッドの購入と装備", WaxHeadPurchaseChecks.RunCore),
             new CheckStep("241a", "241a 柄データの変換とカタログ", WaxHeadPatternDataChecks.RunCore),
+            new CheckStep("241b", "241b 量産柄ヘッドのカタログと購入・装備", WaxHeadPatternCatalogChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
