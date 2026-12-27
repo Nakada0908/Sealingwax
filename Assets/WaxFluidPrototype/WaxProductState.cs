@@ -244,6 +244,7 @@ namespace Sealingwax.Prototype
         [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Populate)]
         internal bool ClockRunning = true;
         [JsonProperty(Required = Required.Default)] internal WaxScreenId CurrentScreen;
+        [JsonProperty(Required = Required.Default)] internal bool ShowCustomerPreferenceDebug;
         internal WaxRandomShopState RandomShopState = new();
         internal bool FirstGrantDone;
         internal long NextLotId = 1;

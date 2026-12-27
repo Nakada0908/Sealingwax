@@ -34,6 +34,37 @@ namespace Sealingwax.Prototype
         internal const long BasePriceYen = 300;        // 暫定
         internal const long PricePerMatchYen = 100;     // 暫定
 
+        internal static string FormatPreference(WaxCustomerPreference preference)
+        {
+            if (preference == null) return "";
+            string colour = FormatColourLabel(preference.ColourId);
+            string head = FormatHeadLabel(preference.HeadId);
+            string glitter = preference.WantsGlitter ? "あり" : "なし";
+            string marble = preference.WantsMarble ? "あり" : "なし";
+            string bubble = preference.WantsBubbleFree ? "なし" : "あり";
+            return $"色:{colour} / 柄:{head} / ラメ:{glitter} / マーブル:{marble} / 気泡:{bubble}";
+        }
+
+        internal static string FormatPreferenceForDebug(WaxCustomerPreference preference, bool showDebug)
+            => showDebug ? FormatPreference(preference) : "";
+
+        internal static string FormatPreferenceForDebug(WaxProductState state, WaxCustomerPreference preference)
+            => state != null && state.ShowCustomerPreferenceDebug ? FormatPreference(preference) : "";
+
+        private static string FormatColourLabel(string colourId)
+        {
+            if (string.IsNullOrEmpty(colourId)) return "指定なし";
+            var sku = WaxShopCatalog.Find(colourId);
+            return sku != null ? $"{WaxParticleColor.Palette[sku.PaletteIndex].Name}({colourId})" : colourId;
+        }
+
+        private static string FormatHeadLabel(string headId)
+        {
+            if (string.IsNullOrEmpty(headId)) return "指定なし";
+            var head = WaxHeadCatalog.Find(headId);
+            return head != null ? $"{head.DisplayName}({headId})" : headId;
+        }
+
         internal static WaxEvaluationResult Evaluate(WaxPieceTraits traits, WaxCustomerPreference preference)
         {
             int matches = 0;

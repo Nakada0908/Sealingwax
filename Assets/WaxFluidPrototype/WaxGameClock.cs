@@ -14,6 +14,19 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal static bool TryAdvanceRealTime(WaxProductState state, ref double remainderSeconds, double deltaSeconds)
+        {
+            if (state == null || !state.ClockRunning || !(deltaSeconds > 0d) || double.IsInfinity(deltaSeconds))
+                return false;
+
+            remainderSeconds += deltaSeconds;
+            long wholeSeconds = (long)remainderSeconds;
+            if (wholeSeconds <= 0) return false;
+            if (!Advance(state, wholeSeconds)) return false;
+            remainderSeconds -= wholeSeconds;
+            return true;
+        }
+
         internal static void SetRunning(WaxProductState state, bool running)
             => state.ClockRunning = running;
     }
