@@ -38,6 +38,7 @@ namespace Sealingwax.Prototype
         private readonly Vector4[] emission;
         private readonly Vector3Int[] emissionColors;
         private readonly Vector3Int[] emissionGlitter;
+        private readonly uint[] emissionKinds;
         private readonly WaxFluidSimulation fluid;
         private readonly Material spoonMaterial;
         private readonly Material spoonFerruleMaterial;
@@ -163,6 +164,7 @@ namespace Sealingwax.Prototype
             emission = new Vector4[particleOffsets.Length];
             emissionColors = new Vector3Int[particleOffsets.Length];
             emissionGlitter = new Vector3Int[particleOffsets.Length];
+            emissionKinds = new uint[particleOffsets.Length];
             root.SetActive(false);
         }
 
@@ -550,6 +552,7 @@ namespace Sealingwax.Prototype
                 beadCenter = beadContacts[bead] + BeadRadius * beadNormals[bead];
             }
             int contained = fluid.SpoonParticleCount;
+            int emitted = batch == null ? 0 : batch.PortionsPerBead - batch.RemainingParticles(bead);
             bool levelSpoon = fluid.SpoonRotation == Quaternion.identity;
             for (int i = 0; i < count; i++)
             {
@@ -570,10 +573,17 @@ namespace Sealingwax.Prototype
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(local);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = batch?.ColorUnitsForBead(bead) ?? WaxParticleColor.BeadColorUnits(bead);
-                if (batch != null) emissionGlitter[i] = batch.GlitterForPortion(bead, first + i);
+                if (batch != null)
+                {
+                    emissionGlitter[i] = batch.GlitterForPortion(bead, first + i, emitted + i);
+                    emissionKinds[i] = (uint)batch.KindForPortion(bead, first + i, fluid.Kind);
+                }
             }
+            // 混合時はスプーンが先に融点に達するため、放出した種類の融点を下限とする。
+            if (batch != null && batch.IsMixed)
+                temperature = Mathf.Max(temperature, WaxThermalModel.MeltingTemperature((WaxKind)emissionKinds[0]));
             return fluid.TryAppendParticles(emission, count, emissionColors, temperature,
-                batch != null ? emissionGlitter : null);
+                batch != null ? emissionGlitter : null, kinds: batch != null ? emissionKinds : null);
         }
 
         internal bool EmitSolidBead(int bead, int first, int count, WaxBeadMelting batch)
@@ -599,18 +609,21 @@ namespace Sealingwax.Prototype
                 centerY = Mathf.Max(centerY, floor - offset.y);
             }
             center = new Vector3(xz.x, centerY, xz.y);
+            int emitted = batch.PortionsPerBead - batch.RemainingParticles(bead);
             for (int i = 0; i < count; i++)
             {
                 Vector3 position = fluid.SpoonToWorld.MultiplyPoint3x4(center + particleOffsets[first + i]);
                 emission[i] = new Vector4(position.x, position.y, position.z, 0f);
                 emissionColors[i] = batch.ColorUnitsForBead(bead);
-                emissionGlitter[i] = batch.GlitterForPortion(bead, first + i);
+                emissionGlitter[i] = batch.GlitterForPortion(bead, first + i, emitted + i);
+                emissionKinds[i] = (uint)batch.KindForPortion(bead, first + i, fluid.Kind);
             }
             // Preserve the solid phase through the hysteresis band even when the
             // partially melted bead is still warm at the instant of tipping.
-            float temperature = Mathf.Min(batch.Temperature, fluid.RemeltingTemperature - 0.01f);
+            float remelting = WaxThermalModel.RemeltingTemperature((WaxKind)emissionKinds[0]);
+            float temperature = Mathf.Min(batch.Temperature, remelting - 0.01f);
             return fluid.TryAppendParticles(emission, count, emissionColors, temperature, emissionGlitter,
-                looseSolidBead: true);
+                looseSolidBead: true, kinds: emissionKinds);
         }
 
         public void Dispose()

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -32,8 +34,24 @@ namespace Sealingwax.Prototype
             Array.Copy(WaxParticleColor.DefaultBeadPaletteIndices, beadPaletteIndices, BeadsPerBatch);
         }
 
-        private readonly int[] remaining = new int[MaximumBeads];
-        private readonly float[] meltCredit = new float[MaximumBeads];
+        // 各ビーズ内で同じ種類の粒子を連続させ、放出済みの先頭から残量を減らす。
+        private sealed class KindPortions
+        {
+            internal readonly WaxKind? Kind;
+            internal readonly int[] End;
+            internal readonly int[] Remaining;
+            internal readonly float[] MeltCredit;
+
+            internal KindPortions(WaxKind? kind, int beads)
+            {
+                Kind = kind;
+                End = new int[beads];
+                Remaining = new int[beads];
+                MeltCredit = new float[beads];
+            }
+        }
+
+        private KindPortions[] portionsByKind = Array.Empty<KindPortions>();
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[MaximumBeads];
         private readonly int[] beadPaletteIndices = new int[MaximumBeads];
         private readonly Vector2?[] beadEmissionOrigins = new Vector2?[MaximumBeads];
@@ -41,11 +59,13 @@ namespace Sealingwax.Prototype
         private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }
+        internal bool IsMixed => portionsByKind.Length > 1;
         internal bool Heating { get; set; }
         internal float TemperatureLimit { get; set; } = WaxThermalModel.DefaultTemperatureLimit;
         internal float HeatingExchange { get; set; } = WaxThermalModel.DefaultSpoonHeatingExchange;
         internal float Temperature { get; private set; } = AmbientTemperature;
         internal float SpoonTemperature { get; private set; } = AmbientTemperature;
+        private double mixedSpoonTemperature;
         internal Vector3Int? MixedColorUnits { get; private set; }
         internal WaxColorTotals InputColorUnits
         {
@@ -66,28 +86,50 @@ namespace Sealingwax.Prototype
             get
             {
                 int portions = 0;
-                foreach (int amount in remaining) portions += amount;
+                for (int bead = 0; bead < ActiveBeadCount; bead++) portions += RemainingParticles(bead);
                 return portions;
             }
         }
         internal decimal SolidGrams => GramsPerBead * RemainingPortions / PortionsPerBead;
 
-        // Each bead is removed from the CPU phase only after its whole remainder
-        // has been appended to the solver, as with ordinary melt emission.
+        // Each remaining range is removed only after it has been appended to the solver.
         internal bool ReleaseRemaining(Func<int, int, int, bool> emit)
         {
             for (int bead = 0; bead < ActiveBeadCount; bead++)
             {
-                int count = remaining[bead];
-                if (count == 0) continue;
-                if (!emit(bead, PortionsPerBead - count, count)) return false;
-                remaining[bead] = 0;
-                meltCredit[bead] = 0f;
+                foreach (var portions in portionsByKind)
+                {
+                    int count = portions.Remaining[bead];
+                    if (count == 0) continue;
+                    if (!emit(bead, portions.End[bead] - count, count)) return false;
+                    portions.Remaining[bead] = 0;
+                    portions.MeltCredit[bead] = 0f;
+                }
             }
             return true;
         }
 
-        internal int RemainingParticles(int bead) => remaining[bead];
+        internal int RemainingParticles(int bead)
+        {
+            if (bead >= ActiveBeadCount) return 0;
+            int count = 0;
+            foreach (var portions in portionsByKind) count += portions.Remaining[bead];
+            return count;
+        }
+
+        internal int RemainingForKind(WaxKind kind)
+        {
+            foreach (var portions in portionsByKind)
+                if (portions.Kind == kind) return portions.Remaining.Sum();
+            return 0;
+        }
+
+        internal WaxKind KindForPortion(int bead, int portion, WaxKind fallback)
+        {
+            foreach (var portions in portionsByKind)
+                if (portion < portions.End[bead]) return portions.Kind ?? fallback;
+            throw new ArgumentOutOfRangeException(nameof(portion));
+        }
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
         internal Vector3Int ColorUnitsForBead(int bead)
@@ -95,22 +137,23 @@ namespace Sealingwax.Prototype
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
             float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null,
-            Vector2?[] emissionOrigins = null)
+            Vector2?[] emissionOrigins = null, IReadOnlyDictionary<WaxKind, decimal> kindRatios = null)
         {
             if (HasBatch)
             {
                 return false;
             }
+            int beads = paletteIndices?.Length ?? BeadsPerBatch;
+            if (beads < 1 || beads > MaximumBeads) return false;
+            var allocation = AllocateKinds(kindRatios, beads);
+            if (allocation == null) return false;
+            portionsByKind = allocation;
+            mixedSpoonTemperature = SpoonTemperature;
+            ActiveBeadCount = beads;
             if (paletteIndices != null)
             {
-                if (paletteIndices.Length < 1 || paletteIndices.Length > MaximumBeads) return false;
-                ActiveBeadCount = paletteIndices.Length;
                 for (int i = 0; i < ActiveBeadCount; i++)
                     beadPaletteIndices[i] = WaxParticleColor.ClampPaletteIndex(paletteIndices[i]);
-            }
-            else
-            {
-                ActiveBeadCount = BeadsPerBatch;
             }
             Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             if (emissionOrigins != null)
@@ -128,17 +171,58 @@ namespace Sealingwax.Prototype
             Vector3Int added = WaxGlitter.Units(addedKind, Mathf.Clamp(addedGrams, 0f, WaxGlitter.MaximumAddedGrams));
             for (int bead = 0; bead < ActiveBeadCount; bead++)
             {
-                remaining[bead] = PortionsPerBead;
                 addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, ActiveBeadCount);
             }
             return true;
         }
 
-        internal Vector3Int GlitterForPortion(int bead, int portion)
+        private KindPortions[] AllocateKinds(IReadOnlyDictionary<WaxKind, decimal> ratios, int beads)
+        {
+            int total = beads * PortionsPerBead;
+            if (ratios == null)
+            {
+                var single = new KindPortions(null, beads);
+                Array.Fill(single.End, PortionsPerBead);
+                Array.Fill(single.Remaining, PortionsPerBead);
+                return new[] { single };
+            }
+
+            if (ratios.Any(pair => pair.Value < 0m || !Enum.IsDefined(typeof(WaxKind), pair.Key))) return null;
+            decimal sum = ratios.Values.Sum();
+            if (sum == 0m) return null;
+            var quotas = ratios.Where(pair => pair.Value > 0m)
+                .Select(pair => (Kind: pair.Key, Exact: pair.Value * total / sum))
+                .OrderByDescending(item => item.Exact - decimal.Truncate(item.Exact))
+                .ThenBy(item => item.Kind).ToArray();
+            int extra = total - quotas.Sum(item => (int)item.Exact);
+            var counts = quotas.Select((item, index) =>
+                (item.Kind, Count: (int)item.Exact + (index < extra ? 1 : 0)));
+
+            // 累計をビーズ数で割り、端数も含めて各ビーズの容量を揃える。
+            var result = new List<KindPortions>();
+            int assigned = 0;
+            foreach (var item in counts.OrderBy(item => item.Kind))
+            {
+                if (item.Count == 0) continue;
+                var portions = new KindPortions(item.Kind, beads);
+                for (int bead = 0; bead < beads; bead++)
+                {
+                    int start = (assigned + bead) / beads;
+                    portions.End[bead] = (assigned + item.Count + bead) / beads;
+                    portions.Remaining[bead] = portions.End[bead] - start;
+                }
+                assigned += item.Count;
+                result.Add(portions);
+            }
+            return result.ToArray();
+        }
+
+        internal Vector3Int GlitterForPortion(int bead, int portion, int? emittedPortion = null)
         {
             Vector3Int units = WaxGlitter.Portion(builtInGlitterPerBead, portion, PortionsPerBead);
-            if (portion < PortionsPickingUpAddedGlitter)
-                units += WaxGlitter.Portion(addedGlitterByBead[bead], portion, PortionsPickingUpAddedGlitter);
+            int pickup = IsMixed ? emittedPortion ?? portion : portion;
+            if (pickup < PortionsPickingUpAddedGlitter)
+                units += WaxGlitter.Portion(addedGlitterByBead[bead], pickup, PortionsPickingUpAddedGlitter);
             return units;
         }
 
@@ -150,8 +234,7 @@ namespace Sealingwax.Prototype
             Heating = false;
             Temperature = AmbientTemperature;
             SpoonTemperature = AmbientTemperature;
-            Array.Clear(remaining, 0, remaining.Length);
-            Array.Clear(meltCredit, 0, meltCredit.Length);
+            portionsByKind = Array.Empty<KindPortions>();
             Array.Clear(addedGlitterByBead, 0, addedGlitterByBead.Length);
             Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             builtInGlitterPerBead = Vector3Int.zero;
@@ -167,30 +250,52 @@ namespace Sealingwax.Prototype
             // 仮: ヒーター→スプーン→ビーズ。スプーンを加熱・冷却してから接触熱を伝える。
             float target = Heating ? TemperatureLimit : AmbientTemperature;
             float rate = Heating ? HeatingExchange : WaxThermalModel.SpoonCoolingExchange;
-            SpoonTemperature = Math.Min(TemperatureLimit,
-                target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds));
+            if (IsMixed)
+            {
+                // 固定ステップの丸めで、上限と同じ融点の直前に温度が停滞するのを防ぐ。
+                mixedSpoonTemperature = Math.Min(TemperatureLimit,
+                    target + (mixedSpoonTemperature - target) * Math.Exp(-rate * seconds));
+                SpoonTemperature = (float)mixedSpoonTemperature;
+            }
+            else
+            {
+                SpoonTemperature = Math.Min(TemperatureLimit,
+                    target + (SpoonTemperature - target) * (float)Math.Exp(-rate * seconds));
+            }
             Temperature = Math.Min(TemperatureLimit,
                 WaxThermalModel.Exchange(Temperature, SpoonTemperature, WaxThermalModel.SpoonExchange, seconds));
-            // 加熱中にビーズが選択中の蝋の融点に達したら粒子を放出する。
-            if (!HasBatch || !Heating || Temperature < WaxThermalModel.MeltingTemperature(kind))
-            {
-                return;
-            }
+            if (!HasBatch || !Heating) return;
 
+            // 単一種は従来のビーズ温度、混合時はスプーン温度で種類ごとに判定する。
+            float gateTemperature = IsMixed ? SpoonTemperature : Temperature;
             for (int bead = 0; bead < ActiveBeadCount; bead++)
             {
-                if (remaining[bead] == 0)
+                int eligible = 0;
+                foreach (var portions in portionsByKind)
                 {
-                    continue;
+                    if (portions.Remaining[bead] > 0 &&
+                        gateTemperature >= WaxThermalModel.MeltingTemperature(portions.Kind ?? kind))
+                        eligible += portions.Remaining[bead];
                 }
-                meltCredit[bead] = Math.Min(remaining[bead], meltCredit[bead] + MeltParticlesPerSecond * seconds);
-                int count = (int)meltCredit[bead];
-                if (count == 0 || !emit(bead, PortionsPerBead - remaining[bead], count))
+                if (eligible == 0) continue;
+
+                // 融点に達した種類でビーズの融解速度を共有する。
+                float budget = MeltParticlesPerSecond * seconds;
+                foreach (var portions in portionsByKind)
                 {
-                    continue;
+                    int remaining = portions.Remaining[bead];
+                    if (remaining == 0 ||
+                        gateTemperature < WaxThermalModel.MeltingTemperature(portions.Kind ?? kind)) continue;
+                    float share = remaining == eligible ? budget : budget * remaining / eligible;
+                    float credit = Math.Min(remaining, portions.MeltCredit[bead] + share);
+                    int count = (int)credit;
+                    if (count > 0 && emit(bead, portions.End[bead] - remaining, count))
+                    {
+                        portions.Remaining[bead] -= count;
+                        credit -= count;
+                    }
+                    portions.MeltCredit[bead] = credit;
                 }
-                remaining[bead] -= count;
-                meltCredit[bead] -= count;
             }
         }
     }
