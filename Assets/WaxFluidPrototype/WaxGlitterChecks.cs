@@ -104,14 +104,14 @@ namespace Sealingwax.Prototype
             Require(held[0] == solidGlitter[0] && held[1] == solidGlitter[1], "固化後にラメの分布が変わりました。");
         }
 
-        private static Vector3Int[] ReadGlitter(WaxFluidSimulation fluid)
+        internal static Vector3Int[] ReadGlitter(WaxFluidSimulation fluid)
         {
             var data = new Vector3Int[fluid.Count];
             fluid.GlitterUnits.GetData(data, 0, 0, data.Length);
             return data;
         }
 
-        private static Vector3Int Sum(Vector3Int[] data)
+        internal static Vector3Int Sum(Vector3Int[] data)
         {
             var total = Vector3Int.zero;
             foreach (Vector3Int units in data) total += units;
