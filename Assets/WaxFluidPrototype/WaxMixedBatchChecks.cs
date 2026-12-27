@@ -34,6 +34,7 @@ namespace Sealingwax.Prototype
             fluid.SetColorExchange(0f, WaxParticleColor.DefaultStirringExchange);
             fluid.SetGlitterExchange(0f, WaxGlitter.DefaultStirringExchange);
             int half = batch.BatchParticleCount / 2;
+            var trace = new WaxMixedBatchTrace(fluid, batch.BatchParticleCount);
             bool Emit(int bead, int first, int count) => stage.Emit(bead, first, count, batch.Temperature, batch);
 
             foreach (float limit in new[] { 80f, 90f })
@@ -46,6 +47,7 @@ namespace Sealingwax.Prototype
                 {
                     batch.Step(0.1f, fluid.Kind, Emit);
                     fluid.Step(false, Raised, 0f);
+                    trace.Sample($"融解{limit}℃", step + 1, boundary: step == 49);
                     if (step % 10 != 0) continue;
                     if (reportProgress?.Invoke($"融解 {limit}℃", (limit == 80f ? 0f : 0.1f) + step / 500f) == true)
                         yield break;
@@ -63,10 +65,13 @@ namespace Sealingwax.Prototype
 
             // 同じ粒子の相を引き継ぎ、グルーの固化点と融点の間に戻す。
             fluid.SetAllParticleTemperaturesForDebug(90f);
+            trace.Sample("設定90℃", 0, boundary: true);
             Require(ReadPhases(fluid).LiquidCount == batch.BatchParticleCount, "239b4 90℃で全量が液体になりません。");
             fluid.SetAllParticleTemperaturesForDebug(80f);
+            trace.Sample("設定80℃", 0, boundary: true);
             fluid.SetSpoonTemperature(80f);
             fluid.Step(false, Raised, 0f);
+            trace.Sample("冷却後", 1, boundary: true);
             Require(ReadPhases(fluid).LiquidCount == batch.BatchParticleCount, "239b4 冷却時に液相を維持できません。");
             onJudgmentLine?.Invoke("[239b4] PASS 90℃から80℃に冷却しても両種が液体を維持");
 
@@ -75,6 +80,7 @@ namespace Sealingwax.Prototype
             var before = GlueAmounts(fluid);
             Require(before.glitter == Vector3Int.zero, "239b4 攪拌前にグルーへラメが移りました。");
             fluid.SetAllParticleTemperaturesForDebug(fluid.TemperatureLimit);
+            trace.Sample("攪拌前", 0, boundary: true);
             fluid.SetSpoonTemperature(fluid.TemperatureLimit);
             var velocities = new Vector4[fluid.Count];
             float peakSpeed = 0f;
@@ -82,6 +88,7 @@ namespace Sealingwax.Prototype
             {
                 stage.StepStirrer(true, WaxFluidDemo.DefaultStirringSpeed);
                 fluid.Step(false, Raised, 0f);
+                trace.Sample("攪拌", step + 1, boundary: step == 119);
                 fluid.Velocities.GetData(velocities, 0, 0, fluid.Count);
                 foreach (Vector4 velocity in velocities)
                 {
@@ -110,12 +117,13 @@ namespace Sealingwax.Prototype
                 batch.Step(Dt, fluid.Kind, Emit);
                 fluid.SetSpoonTemperature(batch.SpoonTemperature);
                 fluid.Step(false, Raised, 0f);
+                trace.Sample("注ぎ", step, boundary: step == 480, pouring: true);
                 if (step % 12 != 0) continue;
                 if (reportProgress?.Invoke("注ぎ", 0.4f + step / 1600f) == true) yield break;
                 yield return null;
             }
             CheckTotals(fluid, batch.BatchParticleCount, batch.InputColorUnits, dose, "注ぎ後");
-            var poured = CapturePour(fluid);
+            var poured = CapturePour(fluid, trace);
             fluid.ReadPressStart(0f, 0f);
             var head = WaxStampHead.LoadSnowflake(out var generated);
             try
@@ -131,10 +139,11 @@ namespace Sealingwax.Prototype
                     // GPU は冷却後、粒子の移動前に支持高さを決める。
                     if (firstStop == null) fluid.Positions.GetData(positions, 0, 0, fluid.Count);
                     height = fluid.Step(true, candidate, 0f);
+                    trace.Sample("押印", step + 1);
                     if (firstStop == null && height > candidate)
                     {
                         firstStop = WaxPressStopDiscriminationChecks.FormatMixedFirstStop(
-                            fluid, head.Heightfield, positions, step + 1, candidate, height, TargetGap);
+                            fluid, head.Heightfield, positions, step + 1, candidate, height, TargetGap, trace);
                         Debug.Log(firstStop);
                     }
                     if (step % 12 != 0) continue;
@@ -223,7 +232,8 @@ namespace Sealingwax.Prototype
             return (color, dose);
         }
 
-        private static (int count, WaxColorTotals color, Vector3Int glitter) CapturePour(WaxFluidSimulation fluid)
+        private static (int count, WaxColorTotals color, Vector3Int glitter) CapturePour(
+            WaxFluidSimulation fluid, WaxMixedBatchTrace trace)
         {
             var positions = Positions(fluid);
             var colors = new Vector3Int[fluid.Count];
@@ -241,6 +251,7 @@ namespace Sealingwax.Prototype
             }
             Require(count > 0 && fluid.CapturePouredWax(), "239b4 注いだ蝋を取り込めません。");
             fluid.Reset();
+            trace.Capture(positions);
             CheckTotals(fluid, count, color, dose, "押印への引き継ぎ後");
             return (count, color, dose);
         }
