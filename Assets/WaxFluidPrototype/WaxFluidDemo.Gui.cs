@@ -36,6 +36,13 @@ namespace Sealingwax.Prototype
             { new("通常色"), new("無照明マスク"), new("実ヒット深度"), new("形状法線"), new("照明法線") };
         private ControlTab controlTab;
         private bool showingMeltingTabs;
+        private readonly WaxHeadPreviewCache headPreviews = new();
+        private List<(WaxHeadDefinition head, GUIContent content)> listedHeads;
+        private Vector2 headListScroll;
+        private GUIStyle headCellStyle;
+        private const float HeadCellHeight = 168f;
+        private static readonly GUILayoutOption[] HeadCellOptions = { GUILayout.Width(116f), GUILayout.Height(HeadCellHeight) };
+        private readonly PanelText<long> headListBalance = new();
 
         private readonly PanelText<(int count, int offcuts, decimal particleGrams)> doublePressMassText = new();
         private readonly PanelText<(int count, string amount, decimal particleGrams)> stampMassText = new();
@@ -153,6 +160,14 @@ namespace Sealingwax.Prototype
 
             wrappedLabelStyle = new GUIStyle(panelSkin.label) { wordWrap = true };
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
+            headCellStyle = new GUIStyle(panelSkin.button)
+            {
+                imagePosition = ImagePosition.ImageAbove,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = true,
+                margin = new RectOffset(),
+                padding = new RectOffset(4, 4, 4, 4)
+            };
             summaryLabelStyle = new GUIStyle(statusStyle) { alignment = TextAnchor.MiddleCenter };
             summaryValueStyle = new GUIStyle(summaryLabelStyle) { fontSize = 28, fontStyle = FontStyle.Bold };
             workbenchLabelStyle = new GUIStyle(panelSkin.box)
@@ -238,6 +253,8 @@ namespace Sealingwax.Prototype
         {
             if (panelSkin == null) PreparePanelStyles();
             GUI.skin = panelSkin;
+            bool overlayWasOpen = inventoryOpen;
+            if (!overlayWasOpen) listedHeads = null;
             UpdateFpsReadout();
             if (closeView && startupError == null && fluid != null)
             {
@@ -339,7 +356,8 @@ namespace Sealingwax.Prototype
 
             GUI.enabled = previousGuiEnabled;
             GUI.matrix = previousGuiMatrix;
-            if (inventoryOpen && startupError == null && fluid != null)
+            // 開いた直後のクリックでは、次のLayoutからオーバーレイを描く。
+            if (overlayWasOpen && inventoryOpen && startupError == null && fluid != null)
             {
                 DrawInventoryOverlay();
             }
@@ -347,7 +365,15 @@ namespace Sealingwax.Prototype
 
         private void DrawControlHeader()
         {
+            GUILayout.BeginHorizontal();
             GUILayout.Label("操作", statusStyle);
+            if (GUILayout.Button("ヘッド一覧", InventoryCloseButtonOptions))
+            {
+                RefreshHeadList();
+                headListScroll = Vector2.zero;
+                ToggleInventory();
+            }
+            GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (DrawButton(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
             {
@@ -374,6 +400,73 @@ namespace Sealingwax.Prototype
                 controlsScroll = Vector2.zero;
             }
             GUILayout.Space(4f);
+        }
+
+        private void RefreshHeadList()
+        {
+            var sorted = WaxHeadListOrder.Sort(WaxHeadCatalog.All, productState);
+            listedHeads = new List<(WaxHeadDefinition, GUIContent)>(sorted.Count);
+            foreach (var head in sorted)
+            {
+                string status = head.HeadId == productState.EquippedHeadId ? "装備中"
+                    : WaxHeadListOrder.IsOwned(head, productState) ? "所持" : $"{head.PriceYen:N0}円";
+                var content = new GUIContent($"{head.DisplayName}\n直径 {head.DiameterMm:0.#}mm\n{status}");
+                listedHeads.Add((head, content));
+            }
+        }
+
+        private void DrawHeadList()
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(headListBalance.Get(productState.MoneyYen, static yen => $"所持金 {yen:N0}円"), statusStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("ヘッド一覧", InventoryCloseButtonOptions)) ToggleInventory();
+            GUILayout.EndHorizontal();
+
+            const int columns = 5;
+            const float gap = 4f;
+            const float rowHeight = HeadCellHeight + gap;
+            headListScroll = GUILayout.BeginScrollView(headListScroll, InventoryScrollOptions);
+            int rows = (listedHeads.Count + columns - 1) / columns;
+            int firstRow = Mathf.FloorToInt(headListScroll.y / rowHeight);
+            int lastRow = Mathf.Min(rows, Mathf.CeilToInt((headListScroll.y + InventoryHeight) / rowHeight));
+            // 表示範囲外の行は高さだけ確保し、柄の読み込みをスクロール時まで遅らせる。
+            GUILayout.Space(firstRow * rowHeight);
+            WaxHeadDefinition clicked = null;
+            for (int row = firstRow; row < lastRow; row++)
+            {
+                GUILayout.BeginHorizontal();
+                int end = Mathf.Min((row + 1) * columns, listedHeads.Count);
+                for (int index = row * columns; index < end; index++)
+                {
+                    if (index > row * columns) GUILayout.Space(gap);
+                    var (head, content) = listedHeads[index];
+                    if (content.image == null) content.image = headPreviews.Get(head);
+                    if (GUILayout.Button(content, headCellStyle, HeadCellOptions)) clicked = head;
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.Space(gap);
+            }
+            GUILayout.Space((rows - lastRow) * rowHeight);
+            GUILayout.EndScrollView();
+            if (clicked != null) SelectListedHead(clicked);
+        }
+
+        private void SelectListedHead(WaxHeadDefinition head)
+        {
+            bool owned = WaxHeadListOrder.IsOwned(head, productState);
+            if (!owned && head.PriceYen > productState.MoneyYen) return;
+
+            long transactionId = productState.NextTransactionId++;
+            bool committed = owned
+                ? WaxHeadPurchase.TryEquipHead(productState, productTransactions, transactionId, head.HeadId)
+                : WaxHeadPurchase.TryBuyHead(productState, productTransactions, transactionId, head.HeadId);
+            if (!committed) return;
+
+            // 押し切り時に確保した完成品のIDと、一覧で使ったIDの衝突を避ける。
+            if (finishTransactionId == transactionId) finishTransactionId = productState.NextTransactionId;
+            if (owned && fluid.StampMode == WaxStampMode.Product) ApplyProductStampHead();
+            RefreshHeadList();
         }
 
         private void DrawControlTab()
