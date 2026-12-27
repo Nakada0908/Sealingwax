@@ -48,7 +48,7 @@ namespace Sealingwax.Prototype
                     demo.finishTransactionId = demo.productState.NextTransactionId;
                     demo.fluid.SetStampMode(WaxStampMode.Product, head);
                     var expected = demo.PrepareMixedFinishedPiece();
-                    foreach (var step in demo.PressAndReleaseForCheck(reportProgress))
+                    foreach (var step in demo.PressAndReleaseForCheck(reportProgress, demo.LogMixedPressStage))
                         yield return step;
                     if (demo.CanFinishPiece) demo.VerifyMixedFinishedPiece(save, expected, onJudgmentLine);
                 }
@@ -62,7 +62,7 @@ namespace Sealingwax.Prototype
                     demo.finishTransactionId = demo.productState.NextTransactionId;
                     demo.fluid.SetStampMode(WaxStampMode.Product, head);
                     var prepared = demo.PreparePoolWithMixedFilm();
-                    foreach (var step in demo.PressAndReleaseForCheck(reportProgress))
+                    foreach (var step in demo.PressAndReleaseForCheck(reportProgress, demo.LogMixedPressStage))
                         yield return step;
                     if (demo.CanFinishPiece) demo.VerifyPoolWithMixedFilm(poolSave, prepared, onJudgmentLine);
                 }
@@ -72,6 +72,51 @@ namespace Sealingwax.Prototype
                 WaxStampHead.DestroyGenerated(generated);
                 Directory.Delete(directory, true);
             }
+        }
+
+        private string LogMixedPressStage(string stage)
+        {
+            // 離型判定用の温度・接触サマリーを更新せず、現在の相を直接読む。
+            var thermal = new Vector4[fluid.Count];
+            var kinds = new uint[fluid.Count];
+            var phases = new WaxKindAggregation();
+            if (fluid.Count > 0)
+            {
+                fluid.ThermalState.GetData(thermal, 0, 0, fluid.Count);
+                fluid.ReadParticleKinds(kinds);
+                for (int i = 0; i < fluid.Count; i++)
+                    if (thermal[i].y >= -1.5f) phases.Add(kinds[i], thermal[i].z <= 0.5f);
+            }
+            var byKind = Enum.GetValues(typeof(WaxKind)).Cast<WaxKind>()
+                .Where(kind => phases.ParticleCountFor(kind) > 0)
+                .Select(kind => $"{kind}={phases.LiquidCountFor(kind)}/{phases.ParticleCountFor(kind)}");
+            string fraction = phases.ParticleCount > 0
+                ? $"液体={phases.LiquidFraction:P2} 固体={1f - phases.LiquidFraction:P2}" : "液体=NA 固体=NA";
+            fluid.ReadGroundedPoolGate();
+            var film = densityRenderer.PoolFilmSheet;
+            string sheet = film == null ? "" : $" シート消費={film.Consumed} 種類=[{string.Join(", ", film.Film.KindCounts)}]";
+            string line = $"[{gameObject.name} {stage}] 高さ={stampHeight:F4}mm "
+                + $"下限={MinimumStampHeight(stampTiltDegrees * Mathf.Deg2Rad):F4}mm "
+                + $"pressed={pressed} fullPress={fullPressAt >= 0f} blockedBySolid={blockedBySolid} "
+                + $"FormedStamp={fluid.FormedStamp != null} outcome={fluid.PatternFormingOutcome} "
+                + $"CanFinishPiece={CanFinishPiece} CanReleaseHead={fluid.CanReleaseHead} releasing={releasing} "
+                + $"{fraction} 種類別液体数/総数=[{string.Join(", ", byKind)}] "
+                + $"接地={fluid.HasGroundedPouredPool} 注湯数={fluid.ReadPouredCount()} "
+                + $"直近の冷却倍率={fluid.LastStepCoolingScale:F2}" + sheet;
+            Debug.Log(line);
+            return line;
+        }
+
+        private void CheckMixedFinish(int before, IReadOnlyDictionary<WaxKind, decimal> expected)
+        {
+            bool finished = TryFinishPiece();
+            int count = productState.FinishedPieces.Count;
+            var recorded = count > before ? productState.FinishedPieces[before].KindRatios : null;
+            string actual = recorded == null ? "NA" : string.Join(", ", recorded);
+            string line = $"[{gameObject.name} 離型後確定] TryFinishPiece={finished} 完成品数={before}→{count} "
+                + $"KindRatios=[{actual}] 期待値=[{string.Join(", ", expected)}]";
+            Debug.Log(line);
+            Require(finished && count == before + 1, line);
         }
 
         private static void CheckMixedLotWorkshopRoundTrip()
@@ -514,6 +559,7 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions, total, colors, temperature, glitter, kinds: kinds)
                 && fluid.CapturePouredWax(), "239b5 3種混合完成品の蝋を捕捉できません。");
+            Debug.Log($"[{gameObject.name} 捕捉時] 注湯数={fluid.ReadPouredCount()}");
             fluid.Reset();
             Require(!CanFinishPiece, "239b5 押印前に完成品を確定できます。");
 
@@ -525,8 +571,7 @@ namespace Sealingwax.Prototype
             (int before, WaxColorTotals colour, Dictionary<WaxKind, decimal> ratios, long glitterUnits, WaxGlitterKind glitterKind) expected,
             Action<string> onJudgmentLine)
         {
-            Require(TryFinishPiece() && productState.FinishedPieces.Count == expected.before + 1,
-                "239b5 混合完成品を確定できません。");
+            CheckMixedFinish(expected.before, expected.ratios);
             var piece = productState.FinishedPieces[expected.before];
             Require(piece.ColourTotals == expected.colour
                 && piece.GlitterUnits == expected.glitterUnits
@@ -566,6 +611,7 @@ namespace Sealingwax.Prototype
             fluid.ResetMelting();
             Require(fluid.TryAppendParticles(positions, poolCount, temperature: temperature, kinds: runnyKinds)
                 && fluid.CapturePouredWax(), "239b5 シート押し込み用のプールを捕捉できません。");
+            Debug.Log($"[{gameObject.name} 捕捉時] 注湯数={fluid.ReadPouredCount()}");
             fluid.Reset();
 
             fluid.ReadGroundedPoolGate();
@@ -602,8 +648,7 @@ namespace Sealingwax.Prototype
                 && fluid.ReadKindCounts()[WaxKind.Runny] == expected.poolCount,
                 "239b5 押印後のシートまたはプールの種類情報が変化しました。");
 
-            Require(TryFinishPiece() && productState.FinishedPieces.Count == expected.before + 1,
-                "239b5 シート押し込み完成品を確定できません。");
+            CheckMixedFinish(expected.before, expected.expectedRatios);
             var piece = productState.FinishedPieces[expected.before];
             Require(piece.MarbleSeed == expected.film.MarbleSeed
                 && piece.GlitterUnits == expected.expectedGlitter

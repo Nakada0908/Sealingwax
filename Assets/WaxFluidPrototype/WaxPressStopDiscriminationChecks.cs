@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -952,7 +953,37 @@ namespace Sealingwax.Prototype
             return new ThermalRegionStats(count, tempSum / count, solidCount / (double)count, viscSum / count);
         }
 
-        // WaxFluid.compute:FindSolidStampHeight と同一の 256ビン × 0.1mm ヒストグラムを CPU 側で再構成する。
+        internal static string FormatMixedFirstStop(WaxFluidSimulation fluid, Texture2D heightfield,
+            Vector4[] positionsBeforeStep, int step, float candidate, float height, float target)
+        {
+            // CaptureHeadStopBreakdown のプレビューは GPU の読み戻し値を更新する。
+            float gpuHeight = fluid.LastStepCheckedSolidStampHeight ? fluid.LastSolidStampHeight : float.NaN;
+            var breakdown = fluid.CaptureHeadStopBreakdown(candidate, height, target, 0f, 0f, blockedBySolid: true);
+            var thermal = new Vector4[fluid.Count];
+            var kinds = new uint[fluid.Count];
+            // 移動後も温度と相は支持判定時の値を保持する。
+            fluid.ThermalState.GetData(thermal, 0, 0, fluid.Count);
+            fluid.ReadParticleKinds(kinds);
+            var bins = new int[HistogramBins];
+            var particles = new List<(int index, int bin)>();
+            var support = MeasureSupportHistogram(fluid, heightfield, positionsBeforeStep, thermal,
+                candidate, gpuHeight, fluid.LastStepCheckedSolidStampHeight, fluid.LastStepUsedFixedPoolSurface,
+                target, bins, particles);
+
+            var histogram = Enumerable.Range(0, bins.Length).Where(b => bins[b] > 0)
+                .Select(b => $"{b}={bins[b]}");
+            // 停止ビン以上の固体が支持を担う。同じ高さ帯の液体も比較用に集計する。
+            var groups = particles.Where(p => p.bin >= support.StopBinIndex)
+                .GroupBy(p => (kind: (WaxKind)kinds[p.index], liquid: thermal[p.index].z <= 0.5f))
+                .Select(g => $"{g.Key.kind}/{(g.Key.liquid ? "液体" : "固体")}={g.Count()}"
+                    + $"(平均{F(g.Average(p => thermal[p.index].x), "F2")}℃)");
+            string region = support.StopBinIndex >= 0 ? "停止ビン以上" : "正値全体（支持不足）";
+            return breakdown.FormatLine($"[239b4 初回停止 step={step} 目標={F(target, "F2")}mm]")
+                + "\n" + FormatSupport("支持", support, target)
+                + $"\nCPU固体ヒストグラム（0.1mm刻み、非空ビン=粒子数）[{string.Join(", ", histogram)}]"
+                + $"\n{region}の種類・相（支持対象は固体）[{string.Join(", ", groups)}]";
+        }
+
         private static SupportHistogramSnapshot MeasureSupportHistogram(
             WaxFluidSimulation fluid,
             Texture2D heightfield,
@@ -963,6 +994,19 @@ namespace Sealingwax.Prototype
             bool checkedSolidStampHeight,
             bool usedFixedPoolSurface)
         {
+            fluid.ReadThermalSummary(false);
+            fluid.ReadParticleSnapshot(positions, thermal);
+            return MeasureSupportHistogram(fluid, heightfield, positions, thermal, referenceCandidateMm,
+                gpuSolidStampHeightMm, checkedSolidStampHeight, usedFixedPoolSurface, TargetGap,
+                new int[HistogramBins], null);
+        }
+
+        // WaxFluid.compute:FindSolidStampHeight と同一の 256ビン × 0.1mm ヒストグラムを CPU 側で再構成する。
+        private static SupportHistogramSnapshot MeasureSupportHistogram(
+            WaxFluidSimulation fluid, Texture2D heightfield, Vector4[] positions, Vector4[] thermal,
+            float referenceCandidateMm, float gpuSolidStampHeightMm, bool checkedSolidStampHeight,
+            bool usedFixedPoolSurface, float targetGap, int[] histogram, List<(int index, int bin)> positiveParticles)
+        {
             int count = fluid.Count;
             int requiredK = Math.Max(1, fluid.SolidStampMinSupport);
             if (count <= 0)
@@ -972,10 +1016,6 @@ namespace Sealingwax.Prototype
                     -1, 0, 0, 0, 0, 0, referenceCandidateMm);
             }
 
-            fluid.ReadThermalSummary(false);
-            fluid.ReadParticleSnapshot(positions, thermal);
-
-            var histogram = new int[HistogramBins];
             float collisionRadius = fluid.CollisionRadius;
             float limit = WaxFluidSimulation.StampRadius + collisionRadius;
             float limitSq = limit * limit;
@@ -987,25 +1027,29 @@ namespace Sealingwax.Prototype
 
             for (int i = startIndex; i < count; i++)
             {
-                if (thermal[i].z <= 0.5f) continue;
+                bool solid = thermal[i].z > 0.5f;
+                if (!solid && positiveParticles == null) continue;
                 Vector4 p = positions[i];
+                if (p.w >= WaxFluidSimulation.OutsideTrayParticle) continue;
                 float rSq = p.x * p.x + p.z * p.z;
                 if (rSq >= limitSq) continue;
 
-                footprintSolid++;
+                if (solid) footprintSolid++;
                 float recess = WaxStampHeightfield.Sample(heightfield, new Vector2(p.x, p.z));
                 float zoneOffset = Mathf.Min(recess + WaxFluidSimulation.SolidStampZoneDepth, WaxFluidSimulation.StampThickness);
                 float particleLimit = p.y + collisionRadius - zoneOffset;
                 if (particleLimit <= 0f) continue;
 
-                totalPositive++;
-                if (particleLimit > referenceCandidateMm) supportAboveCandidate++;
-                if (particleLimit > TargetGap) supportAboveTarget++;
-
                 float scaled = Mathf.Clamp(
                     Mathf.Floor(particleLimit / HistogramBinSize),
                     0f,
                     HistogramBins - 1);
+                positiveParticles?.Add((i, (int)scaled));
+                if (!solid) continue;
+
+                totalPositive++;
+                if (particleLimit > referenceCandidateMm) supportAboveCandidate++;
+                if (particleLimit > targetGap) supportAboveTarget++;
                 histogram[(int)scaled]++;
             }
 
@@ -1156,7 +1200,7 @@ namespace Sealingwax.Prototype
                 + $"形状 peak={F(s.PoolPeakTopMm, "F3")}mm top(p50/p95)={F(s.FootprintTopP50Mm, "F3")}/{F(s.FootprintTopP95Mm, "F3")}mm r(p50/p95)={F(s.RadiusP50Mm, "F3")}/{F(s.RadiusP95Mm, "F3")}mm center=({F(s.MeanXMm, "F2")},{F(s.MeanZMm, "F2")})mm";
         }
 
-        private static string FormatSupport(string label, SupportHistogramSnapshot s)
+        private static string FormatSupport(string label, SupportHistogramSnapshot s, float targetGap = TargetGap)
         {
             string binText = s.StopBinIndex >= 0
                 ? $"bin{s.StopBinIndex}({F(s.StopBinIndex * HistogramBinSize, "F1")}-{F((s.StopBinIndex + 1) * HistogramBinSize, "F1")}mm)"
@@ -1165,7 +1209,7 @@ namespace Sealingwax.Prototype
                 + $"checked={s.CheckedSolidStampHeight} fixedPool={s.UsedFixedPoolSurface} stopBin={binText} | "
                 + $"stop支持={s.SupportAtStopBin}/{s.RequiredK}({Pct(s.SupportAtStopRatio)}) "
                 + $"cand({F(s.ReferenceCandidateMm, "F3")}mm)超過={s.SupportAboveCandidate}/{s.RequiredK}({Pct(s.SupportAboveCandidateRatio)}) "
-                + $">1.1mm={s.SupportAboveTarget}/{s.RequiredK}({Pct(s.SupportAboveTargetRatio)}) "
+                + $">{F(targetGap, "F1")}mm={s.SupportAboveTarget}/{s.RequiredK}({Pct(s.SupportAboveTargetRatio)}) "
                 + $"正値固化={s.TotalPositiveSolid}/{s.RequiredK}({Pct(s.TotalPositiveRatio)}) (印面内固化={s.FootprintSolidCount})";
         }
 

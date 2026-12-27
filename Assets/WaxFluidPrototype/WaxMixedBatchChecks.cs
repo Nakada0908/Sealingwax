@@ -122,16 +122,28 @@ namespace Sealingwax.Prototype
             {
                 fluid.SetStampMode(WaxStampMode.Product, head);
                 float height = Raised;
+                string firstStop = null;
+                var positions = new Vector4[fluid.Count];
                 for (int step = 0; step < 480 && height > TargetGap; step++)
                 {
                     float speed = WaxFluidDemo.PressApproachSpeed(height, TargetGap, WaxFluidDemo.DefaultPressSpeed);
-                    height = fluid.Step(true, Mathf.MoveTowards(height, TargetGap, speed * Dt), 0f);
+                    float candidate = Mathf.MoveTowards(height, TargetGap, speed * Dt);
+                    // GPU は冷却後、粒子の移動前に支持高さを決める。
+                    if (firstStop == null) fluid.Positions.GetData(positions, 0, 0, fluid.Count);
+                    height = fluid.Step(true, candidate, 0f);
+                    if (firstStop == null && height > candidate)
+                    {
+                        firstStop = WaxPressStopDiscriminationChecks.FormatMixedFirstStop(
+                            fluid, head.Heightfield, positions, step + 1, candidate, height, TargetGap);
+                        Debug.Log(firstStop);
+                    }
                     if (step % 12 != 0) continue;
                     if (reportProgress?.Invoke("押印", 0.7f + 0.1f * (Raised - height) / (Raised - TargetGap)) == true)
                         yield break;
                     yield return null;
                 }
-                Require(height == TargetGap, $"239b4 押し切りに到達しません（高さ {height} mm）。");
+                Require(height == TargetGap, $"239b4 押し切りに到達しません（高さ {height} mm、目標 {TargetGap} mm）。\n"
+                    + (firstStop ?? "初回停止=NA"));
                 fluid.EvaluateProductForming(TargetGap);
                 Require(fluid.PatternFormingOutcome == WaxPatternFormingOutcome.Formed && fluid.FormedStamp != null,
                     $"239b4 成形失敗（{fluid.PatternFormingOutcome}）。");

@@ -214,16 +214,24 @@ namespace Sealingwax.Prototype
             return (productState.FinishedPieces.Count, positions.Length, fluid.ExpectedColorUnits);
         }
 
-        private IEnumerable<object> PressAndReleaseForCheck(Func<string, float, bool> reportProgress)
+        private IEnumerable<object> PressAndReleaseForCheck(Func<string, float, bool> reportProgress,
+            Func<string, string> logStage = null)
         {
+            void CheckStage(bool condition, string stage, string failure)
+                => Require(condition, logStage?.Invoke(stage) ?? failure);
+
             gapIndex = Array.IndexOf(LoweredStampHeights, WaxFluidSimulation.RimPressGap);
             TogglePress();
+            logStage?.Invoke(pressed ? "押下成立" : "押下不成立");
             for (int i = 0; i < WaxPatternFormingChecks.MaxPressSteps && fullPressAt < 0f; i++)
             {
                 Advance();
+                if (i == 0) logStage?.Invoke("押下後の初回ステップ");
                 if (i % 8 == 7) yield return null;
             }
-            Require(fluid.FormedStamp != null && !CanFinishPiece, "233 成形または押印中の確定条件が不正です。");
+            logStage?.Invoke(fullPressAt >= 0f ? "下限到達" : "下限未到達");
+            CheckStage(fluid.FormedStamp != null, "FormedStamp", "233 成形または押印中の確定条件が不正です。");
+            CheckStage(!CanFinishPiece, "押印中の確定拒否", "233 成形または押印中の確定条件が不正です。");
             fluid.ReadThermalSummary(measureHeadContact: true);
             for (int i = 0; i < WaxHeadReleaseChecks.MaximumWaitSteps && !fluid.CanReleaseHead; i++)
             {
@@ -234,15 +242,16 @@ namespace Sealingwax.Prototype
                     yield break;
                 yield return null;
             }
-            Require(fluid.CanReleaseHead, "233 離型の目安に到達しません。");
+            CheckStage(fluid.CanReleaseHead, "離型の目安", "233 離型の目安に到達しません。");
             TogglePress();
-            Require(releasing && !CanFinishPiece, "233 離型中に確定できます。");
+            CheckStage(releasing, "離型開始", "233 離型中に確定できます。");
+            CheckStage(!CanFinishPiece, "離型中の確定拒否", "233 離型中に確定できます。");
             for (int i = 0; i < WaxPatternFormingChecks.MaxPressSteps && releasing; i++)
             {
                 Advance();
                 if (i % 8 == 7) yield return null;
             }
-            Require(CanFinishPiece, "233 離型後の確定条件が不正です。");
+            CheckStage(CanFinishPiece, "離型後の確定可否", "233 離型後の確定条件が不正です。");
         }
 
         private void CheckFinishedPiece(WaxProductSave save, (int pieces, int particles, WaxColorTotals colour) initial,
