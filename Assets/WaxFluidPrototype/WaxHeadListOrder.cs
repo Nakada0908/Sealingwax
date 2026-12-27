@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -7,8 +6,14 @@ namespace Sealingwax.Prototype
     {
         internal static List<WaxHeadDefinition> Sort(IReadOnlyList<WaxHeadDefinition> definitions, WaxProductState state)
         {
-            return definitions.OrderBy(head => head.HeadId == state.EquippedHeadId ? 0 : IsOwned(head, state) ? 1 : 2)
-                .ToList();
+            var result = new List<WaxHeadDefinition>(definitions.Count);
+            for (int i = 0; i < definitions.Count; i++)
+                if (definitions[i].HeadId == state.EquippedHeadId) result.Add(definitions[i]);
+            for (int i = 0; i < definitions.Count; i++)
+                if (definitions[i].HeadId != state.EquippedHeadId && IsOwned(definitions[i], state)) result.Add(definitions[i]);
+            for (int i = 0; i < definitions.Count; i++)
+                if (definitions[i].HeadId != state.EquippedHeadId && !IsOwned(definitions[i], state)) result.Add(definitions[i]);
+            return result;
         }
 
         internal static bool IsOwned(WaxHeadDefinition head, WaxProductState state)

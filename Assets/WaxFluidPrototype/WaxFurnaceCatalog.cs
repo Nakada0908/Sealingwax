@@ -49,26 +49,23 @@ namespace Sealingwax.Prototype
         internal static WaxFurnaceDefinition Find(string furnaceId)
         {
             if (string.IsNullOrEmpty(furnaceId)) return null;
-            foreach (var furnace in All)
-                if (furnace.FurnaceId == furnaceId) return furnace;
+            for (int i = 0; i < All.Count; i++)
+                if (All[i].FurnaceId == furnaceId) return All[i];
             return null;
         }
 
         internal static bool IsOwned(WaxProductState state, string furnaceId)
-        {
-            if (state == null) return false;
-            var furnace = Find(furnaceId);
-            if (furnace == null) return false;
-            return furnace.IsDefaultOwned ||
-                (state.OwnedFurnaceIds != null && state.OwnedFurnaceIds.Contains(furnace.FurnaceId));
-        }
+            => state != null && IsOwned(state, Find(furnaceId));
+
+        private static bool IsOwned(WaxProductState state, WaxFurnaceDefinition furnace)
+            => furnace != null && (furnace.IsDefaultOwned
+                || (state.OwnedFurnaceIds != null && state.OwnedFurnaceIds.Contains(furnace.FurnaceId)));
 
         internal static WaxFurnaceDefinition EquippedDefinition(WaxProductState state)
         {
             if (state == null) return Default;
             var equipped = Find(state.EquippedFurnaceId);
-            if (equipped == null || !IsOwned(state, equipped.FurnaceId)) return Default;
-            return equipped;
+            return IsOwned(state, equipped) ? equipped : Default;
         }
     }
 }

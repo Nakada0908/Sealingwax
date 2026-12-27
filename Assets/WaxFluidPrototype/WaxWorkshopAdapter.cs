@@ -25,7 +25,7 @@ namespace Sealingwax.Prototype
             lock (state)
             {
                 if (state.WorkshopBatch != null || grams <= 0m) return false;
-                var lot = state.Lots.Find(item => item.LotId == lotId);
+                var lot = state.FindLot(lotId);
                 if (lot == null || grams > lot.AmountGrams) return false;
 
                 return transactions.TryCommit(transactionId, () =>
@@ -77,14 +77,7 @@ namespace Sealingwax.Prototype
                 var batch = state.WorkshopBatch;
                 if (batch == null) return false;
 
-                bool merged = false;
-                foreach (var lot in state.Lots)
-                {
-                    if (!lot.Add(batch)) continue;
-                    merged = true;
-                    break;
-                }
-                if (!merged) state.Lots.Add(batch);
+                state.AddOrMergeLot(batch);
 
                 state.WorkshopBatch = null;
                 state.WorkshopBatchLoaded = false;

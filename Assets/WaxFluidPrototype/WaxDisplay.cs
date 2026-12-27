@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         {
             lock (state)
             {
-                var piece = state.FinishedPieces.Find(piece => piece.PieceId == pieceId);
+                var piece = state.FindPiece(pieceId);
                 if (piece == null || piece.Location != from) return false;
 
                 return transactions.TryCommit(transactionId, () =>

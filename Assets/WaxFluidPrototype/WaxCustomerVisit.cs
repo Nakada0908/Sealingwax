@@ -22,7 +22,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static ulong Mix(ulong value)
+        internal static ulong Mix(ulong value)
         {
             unchecked
             {
@@ -41,7 +41,7 @@ namespace Sealingwax.Prototype
             {
                 outcome = null;
                 if (preference == null) return false;
-                var piece = state.FinishedPieces.Find(piece => piece.PieceId == pieceId);
+                var piece = state.FindPiece(pieceId);
                 if (piece == null || piece.Location != WaxPieceLocation.Displayed) return false;
 
                 var traits = WaxCustomerEvaluation.TraitsFromPiece(piece, isBubbleFree);

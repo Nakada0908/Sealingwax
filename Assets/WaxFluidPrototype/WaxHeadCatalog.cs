@@ -40,8 +40,8 @@ namespace Sealingwax.Prototype
         internal static WaxHeadDefinition Find(string headId)
         {
             if (string.IsNullOrEmpty(headId)) return null;
-            foreach (var head in All)
-                if (head.HeadId == headId) return head;
+            for (int i = 0; i < All.Count; i++)
+                if (All[i].HeadId == headId) return All[i];
             return null;
         }
 

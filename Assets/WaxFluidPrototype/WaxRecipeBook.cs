@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -37,12 +36,7 @@ namespace Sealingwax.Prototype
         internal static bool TryDeleteRecipe(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, int index)
         {
-            return transactions.TryCommit(transactionId, () =>
-            {
-                if (index < 0 || index >= state.Recipes.Count) return false;
-                ((IList<WaxRecipe>)state.Recipes).RemoveAt(index);
-                return true;
-            });
+            return transactions.TryCommit(transactionId, () => state.TryRemoveRecipeAt(index));
         }
 
         internal static bool TryRenameRecipe(WaxProductState state, WaxProductTransactions transactions,

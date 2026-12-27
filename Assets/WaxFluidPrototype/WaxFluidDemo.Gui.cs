@@ -54,7 +54,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<float> stampOffsetText = new();
         private readonly PanelText<float> pressSpeedText = new();
         private readonly PanelText<float> grooveWidthText = new();
-        private readonly PanelText<(WaxStampMode mode, string displayName, float depth)> stampPatternDepthText = new();
+        private readonly PanelText<(int mode, string displayName, float depth)> stampPatternDepthText = new();
         private readonly PanelText<float> gapSettingText = new();
         private readonly PanelText<(float center, float edge)> gapText = new();
         private readonly PanelText<(float temperature, float solid, float viscosity)> closeTemperatureText = new();
@@ -73,9 +73,9 @@ namespace Sealingwax.Prototype
         // for judging particle-count headroom during resolution experiments.
         private float fpsSmoothed;
         private float frameMsSmoothed;
-        private readonly PanelText<(float fps, float ms, int count)> fpsText = new();
+        private readonly PanelText<(double fps, double ms, int count)> fpsText = new();
         private string FpsText => fpsSmoothed > 0f
-            ? fpsText.Get((fpsSmoothed, frameMsSmoothed, fluid.ActiveCount),
+            ? fpsText.Get((Math.Round(fpsSmoothed, 0), Math.Round(frameMsSmoothed, 1), fluid.ActiveCount),
                 static v => $"FPS {v.fps:F0}（{v.ms:F1}ms）粒子 {v.count}")
             : "FPS --";
 
@@ -240,7 +240,7 @@ namespace Sealingwax.Prototype
 
             internal string Get(T current, Func<T, string> format)
             {
-                if (text == null || !value.Equals(current))
+                if (text == null || !(value is null ? current is null : value.Equals(current)))
                 {
                     value = current;
                     text = format(current);
@@ -672,8 +672,8 @@ namespace Sealingwax.Prototype
             {
                 float depth = fluid.ActiveStampHead?.MaximumDepth ?? WaxStampTestPattern.Depth;
                 string displayName = fluid.StampMode == WaxStampMode.Product ? fluid.ActiveStampHead.DisplayName : null;
-                DrawLabel(stampPatternDepthText.Get((fluid.StampMode, displayName, depth),
-                    static v => $"{FormatStampPatternName(v.mode, v.displayName)} | 深さ {v.depth:F2}mm"), useValueWidth: true);
+                DrawLabel(stampPatternDepthText.Get(((int)fluid.StampMode, displayName, depth),
+                    static v => $"{FormatStampPatternName((WaxStampMode)v.mode, v.displayName)} | 深さ {v.depth:F2}mm"), useValueWidth: true);
             }
             if (DrawButton("柄を切替")) TogglePatternStamp();
             GUILayout.EndHorizontal();

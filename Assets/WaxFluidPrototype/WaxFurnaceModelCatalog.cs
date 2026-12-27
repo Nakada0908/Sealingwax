@@ -51,8 +51,8 @@ namespace Sealingwax.Prototype
         internal static WaxFurnaceModelDefinition Find(string modelKey)
         {
             if (string.IsNullOrEmpty(modelKey)) return null;
-            foreach (var model in All)
-                if (model.ModelKey == modelKey) return model;
+            for (int i = 0; i < All.Count; i++)
+                if (All[i].ModelKey == modelKey) return All[i];
             return null;
         }
 

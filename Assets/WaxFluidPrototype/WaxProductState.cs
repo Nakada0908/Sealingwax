@@ -14,6 +14,7 @@ namespace Sealingwax.Prototype
         internal const float SnapshotSizeMm = WaxStampHeightfield.Diameter;
         private const float HeightUnitMm = 0.01f;
         private const int CellCount = SnapshotResolution * SnapshotResolution;
+        private static readonly WaxPenColor[] AllPenColors = (WaxPenColor[])Enum.GetValues(typeof(WaxPenColor));
 
         internal long PieceId;
         internal string HeadId;
@@ -96,7 +97,7 @@ namespace Sealingwax.Prototype
             Vector3 mean = weightedRgb / (255f * totalCoverage);
             float bestDistance = float.MaxValue;
             WaxPenColor best = WaxPenColor.Gold;
-            foreach (WaxPenColor color in Enum.GetValues(typeof(WaxPenColor)))
+            foreach (WaxPenColor color in AllPenColors)
             {
                 float distance = (WaxFreehandPenLayer.ColorRgb(color) - mean).sqrMagnitude;
                 if (distance >= bestDistance) continue;
@@ -137,7 +138,14 @@ namespace Sealingwax.Prototype
             return paint;
         }
 
-        internal void RecordGlitter(UnityEngine.Vector3Int[] units, UnityEngine.Vector3Int extra = default)
+        internal static WaxGlitterKind DominantGlitterKind(long gold, long silver, long aurora)
+        {
+            if (gold <= 0 && silver <= 0 && aurora <= 0) return WaxGlitterKind.None;
+            if (gold >= silver && gold >= aurora) return WaxGlitterKind.Gold;
+            return silver >= aurora ? WaxGlitterKind.Silver : WaxGlitterKind.Aurora;
+        }
+
+        internal void RecordGlitter(Vector3Int[] units, Vector3Int extra = default)
         {
             long gold = extra.x, silver = extra.y, aurora = extra.z;
             foreach (var amount in units)
@@ -148,10 +156,7 @@ namespace Sealingwax.Prototype
             }
             GlitterUnits = gold + silver + aurora;
             // 混色時は最多の種類を記録し、同量なら金・銀・オーロラの順に優先する。
-            if (GlitterUnits == 0) GlitterKind = WaxGlitterKind.None;
-            else if (gold >= silver && gold >= aurora) GlitterKind = WaxGlitterKind.Gold;
-            else if (silver >= aurora) GlitterKind = WaxGlitterKind.Silver;
-            else GlitterKind = WaxGlitterKind.Aurora;
+            GlitterKind = DominantGlitterKind(gold, silver, aurora);
         }
 
         internal void RecordKinds(IReadOnlyDictionary<WaxKind, int> kindCounts)
@@ -214,7 +219,7 @@ namespace Sealingwax.Prototype
         internal int GameDay;
         [JsonProperty(Required = Required.Default)] internal List<WaxRandomShopSlotState> Slots = new();
 
-        // 旧セーブでは Slots がなく、フィールドの初期化を経ずに復元される。
+        // 旧セーブや null 値を含む JSON の復元時に Slots が null になる場合へ備える。
         [System.Runtime.Serialization.OnDeserialized]
         private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
             => Slots ??= new();
@@ -256,9 +261,46 @@ namespace Sealingwax.Prototype
 
         internal bool TryAddRecipe(WaxRecipe recipe)
         {
-            if (recipes.Count >= 10) return false;
+            if (recipes.Count >= WaxRecipeBook.MaxRecipes) return false;
             recipes.Add(recipe);
             return true;
+        }
+
+        internal bool TryRemoveRecipeAt(int index)
+        {
+            if (index < 0 || index >= recipes.Count) return false;
+            recipes.RemoveAt(index);
+            return true;
+        }
+
+        internal WaxLot FindLot(long lotId)
+        {
+            for (int i = 0; i < Lots.Count; i++)
+                if (Lots[i].LotId == lotId) return Lots[i];
+            return null;
+        }
+
+        internal WaxFinishedPiece FindPiece(long pieceId)
+        {
+            for (int i = 0; i < FinishedPieces.Count; i++)
+                if (FinishedPieces[i].PieceId == pieceId) return FinishedPieces[i];
+            return null;
+        }
+
+        internal long AddOrMergeLot(WaxLot candidate)
+        {
+            for (int i = 0; i < Lots.Count; i++)
+                if (Lots[i].Add(candidate)) return Lots[i].LotId;
+            Lots.Add(candidate);
+            return candidate.LotId;
+        }
+
+        internal void AddOrMergeNewLot(WaxLot candidate)
+        {
+            for (int i = 0; i < Lots.Count; i++)
+                if (Lots[i].Add(candidate)) return;
+            Lots.Add(candidate);
+            NextLotId++;
         }
 
         // 確定順に直近512件を保持する。範囲外になった古いIDは呼び出し側で再利用しない。
@@ -275,7 +317,7 @@ namespace Sealingwax.Prototype
         internal decimal GetGlitterStockGrams(WaxGlitterKind kind)
             => GlitterStockGrams != null && GlitterStockGrams.TryGetValue(kind, out decimal grams) ? grams : 0m;
 
-        // 旧セーブでは GlitterStockGrams や炉フィールドがなく、フィールドの初期化を経ずに復元される場合がある。
+        // 旧セーブや null／空コレクションを含む JSON の復元時に、ラメ在庫・炉フィールドを補完する。
         [System.Runtime.Serialization.OnDeserialized]
         private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
         {

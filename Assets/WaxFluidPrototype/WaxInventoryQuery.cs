@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -9,19 +9,53 @@ namespace Sealingwax.Prototype
 
     internal static class WaxInventoryQuery
     {
+        private static readonly Comparison<WaxLot> HueComparison = CompareHue;
+        private static readonly Comparison<WaxLot> AmountComparison = CompareAmount;
+        private static readonly Comparison<WaxLot> RecentComparison = CompareRecent;
+
         internal static List<WaxLot> Sort(IReadOnlyList<WaxLot> lots, WaxInventorySort mode)
         {
-            var ordered = mode switch
+            var result = new List<WaxLot>(lots.Count);
+            SortInto(lots, mode, result);
+            return result;
+        }
+
+        internal static void SortInto(IReadOnlyList<WaxLot> lots, WaxInventorySort mode, List<WaxLot> destination)
+        {
+            destination.Clear();
+            if (destination.Capacity < lots.Count) destination.Capacity = lots.Count;
+            for (int i = 0; i < lots.Count; i++)
+                destination.Add(lots[i]);
+
+            Comparison<WaxLot> comparison = mode switch
             {
-                WaxInventorySort.Amount => lots.OrderByDescending(lot => lot.AmountGrams),
-                WaxInventorySort.Recent => lots.OrderByDescending(lot => lot.LastUsedSeq),
-                _ => lots.OrderBy(lot =>
-                {
-                    float hue = HueOf(lot.MeanColor);
-                    return hue < 0f ? 1f : hue;
-                })
+                WaxInventorySort.Amount => AmountComparison,
+                WaxInventorySort.Recent => RecentComparison,
+                _ => HueComparison,
             };
-            return ordered.ThenBy(lot => lot.LotId).ToList();
+            destination.Sort(comparison);
+        }
+
+        private static int CompareHue(WaxLot a, WaxLot b)
+        {
+            float hueA = HueOf(a.MeanColor);
+            float hueB = HueOf(b.MeanColor);
+            if (hueA < 0f) hueA = 1f;
+            if (hueB < 0f) hueB = 1f;
+            int compare = hueA.CompareTo(hueB);
+            return compare != 0 ? compare : a.LotId.CompareTo(b.LotId);
+        }
+
+        private static int CompareAmount(WaxLot a, WaxLot b)
+        {
+            int compare = b.AmountGrams.CompareTo(a.AmountGrams);
+            return compare != 0 ? compare : a.LotId.CompareTo(b.LotId);
+        }
+
+        private static int CompareRecent(WaxLot a, WaxLot b)
+        {
+            int compare = b.LastUsedSeq.CompareTo(a.LastUsedSeq);
+            return compare != 0 ? compare : a.LotId.CompareTo(b.LotId);
         }
 
         internal static float HueOf(Color colour)
@@ -43,10 +77,43 @@ namespace Sealingwax.Prototype
         }
 
         internal static List<WaxLot> NearestByColour(IReadOnlyList<WaxLot> lots, Color target, int maxResults)
-            => lots.OrderBy(lot =>
+        {
+            int capacity = maxResults > 0 ? Math.Min(lots.Count, maxResults) : 0;
+            var result = new List<WaxLot>(capacity);
+            NearestByColourInto(lots, target, maxResults, result);
+            return result;
+        }
+
+        internal static void NearestByColourInto(IReadOnlyList<WaxLot> lots, Color target, int maxResults,
+            List<WaxLot> destination)
+        {
+            destination.Clear();
+            if (maxResults <= 0 || lots.Count == 0) return;
+
+            if (destination.Capacity < lots.Count) destination.Capacity = lots.Count;
+            for (int i = 0; i < lots.Count; i++)
+                destination.Add(lots[i]);
+
+            destination.Sort(new ColourDistanceComparer(target));
+            if (destination.Count > maxResults)
+                destination.RemoveRange(maxResults, destination.Count - maxResults);
+        }
+
+        private readonly struct ColourDistanceComparer : IComparer<WaxLot>
+        {
+            private readonly Color target;
+
+            internal ColourDistanceComparer(Color target) => this.target = target;
+
+            public int Compare(WaxLot a, WaxLot b)
             {
-                Color delta = lot.MeanColor - target;
-                return delta.r * delta.r + delta.g * delta.g + delta.b * delta.b;
-            }).ThenBy(lot => lot.LotId).Take(maxResults).ToList();
+                Color deltaA = a.MeanColor - target;
+                float distanceA = deltaA.r * deltaA.r + deltaA.g * deltaA.g + deltaA.b * deltaA.b;
+                Color deltaB = b.MeanColor - target;
+                float distanceB = deltaB.r * deltaB.r + deltaB.g * deltaB.g + deltaB.b * deltaB.b;
+                int compare = distanceA.CompareTo(distanceB);
+                return compare != 0 ? compare : a.LotId.CompareTo(b.LotId);
+            }
+        }
     }
 }

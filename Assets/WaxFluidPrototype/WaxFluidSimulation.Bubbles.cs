@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
 {
     internal enum WaxFurnace { Candle, Electric }
 
-    // WaxBubbles.hlsl / WaxBubbles.shader / WaxDensityField.compute と同じ48バイト。識別番号はバッファの添字+1。
+    // WaxBubbles.hlsl / WaxBubbles.shader / WaxBubbleCarve.hlsl と同じ48バイト。識別番号はバッファの添字+1。
     [StructLayout(LayoutKind.Sequential)]
     internal struct WaxBubble
     {
@@ -27,7 +27,6 @@ namespace Sealingwax.Prototype
     internal readonly struct WaxBubbleGateOutcome
     {
         internal bool Passed { get; }
-        internal float EffectiveChance { get; }
         internal WaxBubbleSizeTier SizeTier { get; }
         internal WaxBubbleCountTier CountTier { get; }
         internal int MaxBubbleCount { get; }
@@ -35,11 +34,10 @@ namespace Sealingwax.Prototype
         internal float MaximumRadius { get; }
         internal float MegaChance { get; }
 
-        internal WaxBubbleGateOutcome(bool passed, float effectiveChance, WaxBubbleSizeTier sizeTier,
+        internal WaxBubbleGateOutcome(bool passed, WaxBubbleSizeTier sizeTier,
             WaxBubbleCountTier countTier, int maxBubbleCount, float minimumRadius, float maximumRadius, float megaChance)
         {
             Passed = passed;
-            EffectiveChance = effectiveChance;
             SizeTier = sizeTier;
             CountTier = countTier;
             MaxBubbleCount = maxBubbleCount;
@@ -89,7 +87,7 @@ namespace Sealingwax.Prototype
             float effectiveChance = EffectiveProbability(furnace, embossHeaterUsed);
             if (RandomUnit(seed, GateSalt) >= effectiveChance)
             {
-                return new WaxBubbleGateOutcome(false, effectiveChance, WaxBubbleSizeTier.None,
+                return new WaxBubbleGateOutcome(false, WaxBubbleSizeTier.None,
                     WaxBubbleCountTier.None, 0, WaxFluidSimulation.BubbleMinimumRadius,
                     WaxFluidSimulation.BubbleMaximumRadius, 0f);
             }
@@ -155,7 +153,7 @@ namespace Sealingwax.Prototype
 
             int count = minCount + (int)(uCountValue * (maxCount - minCount + 1));
             count = Mathf.Clamp(count, minCount, maxCount);
-            return new WaxBubbleGateOutcome(true, effectiveChance, sizeTier, countTier, count,
+            return new WaxBubbleGateOutcome(true, sizeTier, countTier, count,
                 minRadius, maxRadius, megaChance);
         }
     }

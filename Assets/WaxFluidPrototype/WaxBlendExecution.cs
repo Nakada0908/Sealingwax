@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -32,11 +31,17 @@ namespace Sealingwax.Prototype
                 if (!HasEnoughStock(state, inputs)) return false;
 
                 int purchaseIndex = 0;
+                var before = new Dictionary<long, decimal>(state.Lots.Count);
                 foreach (var step in steps)
                 {
                     if (step.LotId != 0) continue;
                     // 購入ごとに増えた量だけを使い、同色の別ロットや既存の残量を巻き込まない。
-                    var before = state.Lots.ToDictionary(lot => lot.LotId, lot => lot.AmountGrams);
+                    before.Clear();
+                    for (int i = 0; i < state.Lots.Count; i++)
+                    {
+                        var lot = state.Lots[i];
+                        before[lot.LotId] = lot.AmountGrams;
+                    }
                     if (!WaxShopPurchase.TryBuyColour(state, transactions,
                         purchaseTransactionIdBase + purchaseIndex++, step.ColourId, step.Pieces)) return false;
 
@@ -52,9 +57,8 @@ namespace Sealingwax.Prototype
                     if (purchased != step.Pieces * WaxBeadMelting.GramsPerBead) return false;
                 }
 
-                if (!HasEnoughStock(state, inputs)) return false;
                 return WaxBlending.TryBlend(state, transactions, blendTransactionId,
-                    inputs.Values.ToList(), shapeId, out resultLotId);
+                    new List<WaxBlendInput>(inputs.Values), shapeId, out resultLotId);
             }
         }
 
@@ -72,7 +76,7 @@ namespace Sealingwax.Prototype
         {
             foreach (var input in inputs.Values)
             {
-                var lot = state.Lots.Find(item => item.LotId == input.LotId);
+                var lot = state.FindLot(input.LotId);
                 if (lot == null || input.Grams > lot.AmountGrams) return false;
             }
             return true;

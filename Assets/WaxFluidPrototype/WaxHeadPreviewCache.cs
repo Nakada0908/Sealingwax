@@ -16,15 +16,21 @@ namespace Sealingwax.Prototype
             byte[] colours = BuildPreview(head);
             const int size = WaxHeadPreviewData.PreviewSize;
             const int stride = size * 3;
-            var pixels = new byte[colours.Length];
-            for (int row = 0; row < size; row++)
-                Buffer.BlockCopy(colours, row * stride, pixels, (size - 1 - row) * stride, stride);
+            var rowBuffer = new byte[stride];
+            for (int row = 0; row < size / 2; row++)
+            {
+                int topOffset = row * stride;
+                int bottomOffset = (size - 1 - row) * stride;
+                Buffer.BlockCopy(colours, topOffset, rowBuffer, 0, stride);
+                Buffer.BlockCopy(colours, bottomOffset, colours, topOffset, stride);
+                Buffer.BlockCopy(rowBuffer, 0, colours, bottomOffset, stride);
+            }
 
             texture = new Texture2D(size, size, TextureFormat.RGB24, mipChain: false, linear: false)
             {
                 hideFlags = HideFlags.HideAndDontSave
             };
-            texture.LoadRawTextureData(pixels);
+            texture.LoadRawTextureData(colours);
             texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             previews.Add(head.HeadId, texture);
             return texture;
@@ -40,49 +46,10 @@ namespace Sealingwax.Prototype
         {
             if (!string.IsNullOrEmpty(head.PatternResource))
             {
-                byte[] colours = WaxHeadPreviewData.BuildColours(LoadLuminance(head.PatternResource));
+                byte[] colours = WaxHeadPreviewData.BuildColours(WaxHeadPatternLoader.LoadLuminance(head.PatternResource));
                 if (colours != null) return colours;
             }
             return WaxHeadPreviewData.BuildSwatch(head.DiameterMm);
-        }
-
-        private static byte[] LoadLuminance(string resource)
-        {
-            Texture2D decoded = null;
-            try
-            {
-                var asset = Resources.Load<TextAsset>("HeadPatterns/" + resource);
-                if (asset == null) return null;
-                byte[] bytes = asset.bytes;
-                if (bytes == null || bytes.Length == 0) return null;
-
-                decoded = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true)
-                {
-                    hideFlags = HideFlags.HideAndDontSave
-                };
-                const int size = WaxHeadPatternData.BakeSize;
-                if (!ImageConversion.LoadImage(decoded, bytes) || decoded.width != size || decoded.height != size)
-                    return null;
-
-                // WaxHeadPatternLoader と同じく、赤成分をPNGの上から下の順に取り出す。
-                Color32[] pixels = decoded.GetPixels32();
-                var luminance = new byte[size * size];
-                for (int row = 0; row < size; row++)
-                {
-                    int source = (size - 1 - row) * size;
-                    for (int x = 0; x < size; x++)
-                        luminance[row * size + x] = pixels[source + x].r;
-                }
-                return luminance;
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-            finally
-            {
-                if (decoded != null) CoreUtils.Destroy(decoded);
-            }
         }
     }
 }
