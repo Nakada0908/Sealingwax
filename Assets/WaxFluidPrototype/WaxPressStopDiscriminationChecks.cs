@@ -953,9 +953,9 @@ namespace Sealingwax.Prototype
             return new ThermalRegionStats(count, tempSum / count, solidCount / (double)count, viscSum / count);
         }
 
-        internal static string FormatMixedFirstStop(WaxFluidSimulation fluid, Texture2D heightfield,
+        internal static string FormatMixedStop(WaxFluidSimulation fluid, Texture2D heightfield,
             Vector4[] positionsBeforeStep, int step, float candidate, float height, float target,
-            WaxMixedBatchTrace trace)
+            WaxMixedBatchTrace trace, string stage)
         {
             // CaptureHeadStopBreakdown のプレビューは GPU の読み戻し値を更新する。
             float gpuHeight = fluid.LastStepCheckedSolidStampHeight ? fluid.LastSolidStampHeight : float.NaN;
@@ -981,7 +981,7 @@ namespace Sealingwax.Prototype
             string region = support.StopBinIndex >= 0 ? "停止ビン以上" : "正値全体（支持不足）";
             var supportingIds = particles.Where(p => support.StopBinIndex >= 0 && p.bin >= support.StopBinIndex
                 && thermal[p.index].z > 0.5f).Select(p => p.index);
-            return breakdown.FormatLine($"[239b4 初回停止 step={step} 目標={F(target, "F2")}mm]")
+            return breakdown.FormatLine($"[239b4 {stage} step={step} 目標={F(target, "F2")}mm]")
                 + "\n" + FormatSupport("支持", support, target)
                 + $"\nCPU固体ヒストグラム（0.1mm刻み、非空ビン=粒子数）[{string.Join(", ", histogram)}]"
                 + $"\n{region}の種類・相（支持対象は固体）[{string.Join(", ", groups)}]"
