@@ -171,11 +171,25 @@ namespace Sealingwax.Prototype
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
+    internal sealed class WaxRandomShopSlotState
+    {
+        internal long DayIndex;
+        internal int SlotIndex;
+        internal bool Sold;
+    }
+
+    [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
     internal sealed class WaxRandomShopState
     {
         internal List<string> AssortmentIds = new();
         internal int RemainingSets;
         internal int GameDay;
+        [JsonProperty(Required = Required.Default)] internal List<WaxRandomShopSlotState> Slots = new();
+
+        // 旧セーブでは Slots がなく、フィールドの初期化を経ずに復元される。
+        [System.Runtime.Serialization.OnDeserialized]
+        private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
+            => Slots ??= new();
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
