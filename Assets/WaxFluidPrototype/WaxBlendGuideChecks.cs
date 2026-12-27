@@ -50,6 +50,19 @@ namespace Sealingwax.Prototype
                 "238b 赤の在庫1粒と購入4粒の内訳が不一致です。");
             onJudgmentLine?.Invoke("PASS 238b 青の解放前後の判定と赤の不足分の購入");
 
+            // 248 と同じ目標色では、連続解に微小な黒の係数が生じる。
+            var redBlueState = new WaxProductState
+            {
+                UnlockedColourIds = { "red", "blue", "black" },
+                Lots = { Lot(1, WaxParticleColor.RedUnits, 5) }
+            };
+            var redBlue = Guide(redBlueState, (red + blue) * 0.5f, 4, WaxGuideClass.NeedsPurchase);
+            Require(redBlue.ColourDifference <= WaxBlendGuide.Tolerance && redBlue.Steps.Count == 2 &&
+                redBlue.Steps.Any(step => step.LotId == 1 && step.Pieces == 2) &&
+                redBlue.Steps.Any(step => step.ColourId == "blue" && step.Pieces == 2),
+                "238b 赤と青の等量調合で在庫の赤2粒と購入する青2粒が選ばれませんでした。");
+            onJudgmentLine?.Invoke("PASS 238b 黒の解放時も赤2粒と購入する青2粒で等量調合");
+
             Color target = (red + gold * 7f) * 0.125f;
             var rounded = Guide(state, target, 5, WaxGuideClass.IntegerInexact);
             Require(rounded.ColourDifference > WaxBlendGuide.Tolerance &&
