@@ -200,6 +200,7 @@ namespace Sealingwax.Prototype
             new CheckStep("247b", "247b プレイヤー移動と画面導線", WaxPlayerMovementChecks.RunCore),
             new CheckStep("248", "248 製品縦切りの統合・回帰ゲート", WaxProductIntegrationChecks.RunCore),
             new CheckStep("251", "251 金額・経済バランス設定", WaxBalanceChecks.RunCore),
+            new CheckStep("253", "253 製品セーブの再試行とバックアップ復旧", WaxProductFoundationChecks.RunSaveRetryCore),
         };
 
         private static IEnumerator<object> activeRun;
