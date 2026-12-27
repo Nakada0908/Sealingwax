@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -41,6 +42,12 @@ namespace Sealingwax.Prototype
         private readonly Dictionary<WaxSpoonFilm, (WaxSpoonFilmColor[] sorted, string[] labels)> filmColorDisplayCache = new();
         private readonly Dictionary<int, Texture2D> thinSheetIconCache = new();
         private readonly Dictionary<int, Texture2D> waxKindIconCache = new();
+        private readonly Dictionary<Color32, Texture2D> lotChipCache = new();
+        private WaxInventorySort lotSort = WaxInventorySort.Hue;
+        private string lotHexInput = "";
+        private Color? lotSearchColour;
+        private bool lotHexInvalid;
+        private readonly List<(Texture2D chip, string label)> lotRows = new();
         private readonly List<WaxSpoonFilm> staleFilmIcons = new();
         private Texture2D inventoryWhiteTexture;
         private Rect inventoryDetailPanelRect;
@@ -124,6 +131,10 @@ namespace Sealingwax.Prototype
                 if (icon != null) Destroy(icon);
             }
             waxKindIconCache.Clear();
+
+            foreach (Texture2D chip in lotChipCache.Values) Destroy(chip);
+            lotChipCache.Clear();
+            lotRows.Clear();
 
             if (inventoryWhiteTexture != null)
             {
@@ -447,8 +458,10 @@ namespace Sealingwax.Prototype
                 ToggleInventory();
             GUILayout.EndHorizontal();
 
+            DrawLotControls();
             inventoryScroll = GUILayout.BeginScrollView(inventoryScroll, InventoryScrollOptions);
             const float contentWidth = InventoryContentWidth;
+            DrawLotRows();
             GUILayout.Space(6f);
             GUILayout.Label(inventorySheetHeaderText.Get(spoonFilmStock.Count,
                 static count => $"注ぎのシート（{count}/{WaxSpoonFilmStock.Capacity}枚・1枚＝1スロット）"), statusStyle);
@@ -469,6 +482,84 @@ namespace Sealingwax.Prototype
             DrawInventoryDetailPanel(contentWidth);
 
             GUILayout.EndScrollView();
+        }
+
+        private void DrawLotControls()
+        {
+            GUILayout.BeginHorizontal();
+            DrawLotSortButton("色相", WaxInventorySort.Hue);
+            DrawLotSortButton("量", WaxInventorySort.Amount);
+            DrawLotSortButton("最近", WaxInventorySort.Recent);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label("色コード", statusStyle, InventoryChipLabelOptions);
+            lotHexInput = GUILayout.TextField(lotHexInput, GUILayout.Width(100f));
+            if (GUILayout.Button("近い色", GUILayout.Width(80f)))
+            {
+                lotHexInvalid = !WaxInventoryQuery.TryParseHex(lotHexInput, out Color colour);
+                if (!lotHexInvalid)
+                {
+                    lotSearchColour = colour;
+                    inventoryScroll = Vector2.zero;
+                }
+            }
+            if (GUILayout.Button("解除", GUILayout.Width(60f)))
+            {
+                lotSearchColour = null;
+                lotHexInvalid = false;
+                inventoryScroll = Vector2.zero;
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawLotSortButton(string label, WaxInventorySort mode)
+        {
+            bool selected = !lotSearchColour.HasValue && lotSort == mode;
+            if (!GUILayout.Button(selected ? "● " + label : label, GUILayout.Width(72f))) return;
+            lotSort = mode;
+            lotSearchColour = null;
+            lotHexInvalid = false;
+            inventoryScroll = Vector2.zero;
+        }
+
+        private void DrawLotRows()
+        {
+            // 同じレイアウトを使うイベント間では、行の順序と件数を固定する。
+            if (Event.current.type == EventType.Layout)
+            {
+                var lots = productState.Lots;
+                var ordered = lotSearchColour is Color target
+                    ? WaxInventoryQuery.NearestByColour(lots, target, lots.Count)
+                    : WaxInventoryQuery.Sort(lots, lotSort);
+                lotRows.Clear();
+                foreach (var lot in ordered)
+                    lotRows.Add((GetLotChip(lot.MeanColor), $"#{lot.LotId}  {lot.ShapeId}  {lot.AmountGrams:0.####}g"));
+            }
+
+            string heading = lotSearchColour.HasValue ? "在庫ロット（近い色順）" : "在庫ロット";
+            if (lotHexInvalid) heading += "　色コードは #RRGGBB または RRGGBB で入力してください。";
+            GUILayout.Label(heading, statusStyle);
+            foreach (var (chip, label) in lotRows)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(chip, InventoryChipOptions);
+                GUILayout.Label(label, statusStyle);
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        private Texture2D GetLotChip(Color mean)
+        {
+            Color32 srgb = mean.gamma;
+            if (lotChipCache.TryGetValue(srgb, out var chip)) return chip;
+
+            chip = new Texture2D(1, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            chip.SetPixel(0, 0, srgb);
+            chip.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            lotChipCache.Add(srgb, chip);
+            return chip;
         }
 
         private void DrawSheetInventoryGrid(float contentWidth)

@@ -33,6 +33,8 @@ namespace Sealingwax.Prototype
                 long storedId = 0;
                 if (!transactions.TryCommit(transactionId, () =>
                 {
+                    foreach (var (lot, _) in portions)
+                        lot.LastUsedSeq = ++state.LotUseCounter;
                     var mixed = Mix(state, portions, shapeId);
                     foreach (var lot in state.Lots)
                     {

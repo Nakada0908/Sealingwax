@@ -21,6 +21,7 @@ namespace Sealingwax.Prototype
 
                 return transactions.TryCommit(transactionId, () =>
                 {
+                    lot.LastUsedSeq = ++state.LotUseCounter;
                     if (grams == lot.AmountGrams)
                     {
                         state.Lots.Remove(lot);
