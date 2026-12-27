@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using Unity.Collections;
 using Unity.Profiling;
@@ -252,6 +253,20 @@ namespace Sealingwax.Prototype
             if (Count == 0) return;
             Positions.GetData(positions, 0, 0, Count);
             System.Array.Copy(thermalReadback, thermal, Count);
+        }
+
+        internal Dictionary<WaxKind, int> ReadKindCounts()
+        {
+            var counts = new Dictionary<WaxKind, int>();
+            for (int i = 0; i < Count; i++)
+            {
+                uint kindId = particleKinds[i];
+                if (!WaxKindAggregation.IsValidKind(kindId)) continue;
+                var kind = (WaxKind)kindId;
+                counts.TryGetValue(kind, out int count);
+                counts[kind] = count + 1;
+            }
+            return counts;
         }
 
 #if UNITY_EDITOR

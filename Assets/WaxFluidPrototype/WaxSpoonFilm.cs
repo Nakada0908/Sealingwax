@@ -27,20 +27,32 @@ namespace Sealingwax.Prototype
         internal const int MediumSizeMinParticles = 150;
         internal const int LargeSizeMinParticles = 400;
 
+        private static readonly IReadOnlyDictionary<WaxKind, int> EmptyKindCounts = new Dictionary<WaxKind, int>();
+        private static readonly IReadOnlyDictionary<WaxKind, decimal> EmptyKindRatios = new Dictionary<WaxKind, decimal>();
+
         internal readonly WaxSpoonFilmColor[] Colors;
         internal readonly int MarbleSeed;
         internal readonly WaxSheetSize Size;
         internal readonly int ResidueParticleCount;
         internal readonly DateTime CreatedAtUtc;
+        internal readonly Vector3Int GlitterUnits;
+        internal readonly IReadOnlyDictionary<WaxKind, int> KindCounts;
+        internal readonly IReadOnlyDictionary<WaxKind, decimal> KindRatios;
 
         private WaxSpoonFilm(WaxSpoonFilmColor[] colors, int marbleSeed, WaxSheetSize size,
-            int residueParticleCount, DateTime createdAtUtc)
+            int residueParticleCount, DateTime createdAtUtc,
+            IReadOnlyDictionary<WaxKind, int> kindCounts,
+            IReadOnlyDictionary<WaxKind, decimal> kindRatios,
+            Vector3Int glitterUnits)
         {
             Colors = colors;
             MarbleSeed = marbleSeed;
             Size = size;
             ResidueParticleCount = residueParticleCount;
             CreatedAtUtc = createdAtUtc;
+            KindCounts = kindCounts;
+            KindRatios = kindRatios;
+            GlitterUnits = glitterUnits;
         }
 
         internal static bool TryResolveSize(int residueParticleCount, int portionsPerBead, out WaxSheetSize size)
@@ -63,7 +75,9 @@ namespace Sealingwax.Prototype
         }
 
         internal static WaxSpoonFilm TryCreate(WaxBeadMelting batch, IReadOnlyDictionary<Vector3Int, int> residueColors,
-            int marbleSeed, DateTime createdAtUtc)
+            int marbleSeed, DateTime createdAtUtc,
+            IReadOnlyDictionary<WaxKind, int> residueKinds = null,
+            Vector3Int residueGlitter = default)
         {
             if (batch == null || !batch.HasBatch || residueColors == null) return null;
             int residueParticleCount = 0;
@@ -78,7 +92,33 @@ namespace Sealingwax.Prototype
                 colors[index++] = new WaxSpoonFilmColor(color.Key,
                     color.Value / (float)residueParticleCount);
 
-            return new WaxSpoonFilm(colors, marbleSeed, size, residueParticleCount, createdAtUtc);
+            IReadOnlyDictionary<WaxKind, int> kindCounts = EmptyKindCounts;
+            IReadOnlyDictionary<WaxKind, decimal> kindRatios = EmptyKindRatios;
+            if (residueKinds != null)
+            {
+                long kindTotal = 0;
+                foreach (var pair in residueKinds)
+                {
+                    if (pair.Value > 0 && Enum.IsDefined(typeof(WaxKind), pair.Key))
+                        kindTotal += pair.Value;
+                }
+                if (kindTotal > 0)
+                {
+                    var counts = new Dictionary<WaxKind, int>();
+                    var ratios = new Dictionary<WaxKind, decimal>();
+                    foreach (var pair in residueKinds)
+                    {
+                        if (pair.Value <= 0 || !Enum.IsDefined(typeof(WaxKind), pair.Key)) continue;
+                        counts[pair.Key] = pair.Value;
+                        ratios[pair.Key] = pair.Value / (decimal)kindTotal;
+                    }
+                    kindCounts = counts;
+                    kindRatios = ratios;
+                }
+            }
+
+            return new WaxSpoonFilm(colors, marbleSeed, size, residueParticleCount, createdAtUtc,
+                kindCounts, kindRatios, residueGlitter);
         }
 
         internal static WaxSpoonFilm CreateForDebug(int paletteIndex, int marbleSeed, DateTime createdAtUtc,
@@ -92,7 +132,8 @@ namespace Sealingwax.Prototype
                 WaxSheetSize.Large => LargeSizeMinParticles,
                 _ => MediumSizeMinParticles
             };
-            return new WaxSpoonFilm(colors, marbleSeed, size, sampleResidue, createdAtUtc);
+            return new WaxSpoonFilm(colors, marbleSeed, size, sampleResidue, createdAtUtc,
+                EmptyKindCounts, EmptyKindRatios, Vector3Int.zero);
         }
 
         private readonly struct MarbleParameters
