@@ -33,6 +33,66 @@ namespace Sealingwax.Prototype
             Require(!Directory.Exists(directory), "232 一時保存先が残っています。");
         }
 
+        internal static IEnumerable<object> RunSaveRetryCore(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("製品セーブの再試行", 0f) == true) yield break;
+            int attempts = 0;
+            WaxProductSave.RetrySave(() =>
+            {
+                if (++attempts <= 2) throw new IOException();
+            }, () => false);
+            Require(attempts == 3, "253 一時的な IOException から3回目で復旧できません。");
+            onJudgmentLine?.Invoke("PASS 253 一時的な IOException の後に3回目で成功");
+
+            CheckRetryFailure(new IOException(), 5);
+            CheckRetryFailure(new InvalidOperationException(), 1);
+            onJudgmentLine?.Invoke("PASS 253 IOException は5回、その他の例外は1回で伝播");
+
+            attempts = 0;
+            bool saved = false;
+            WaxProductSave.RetrySave(() =>
+            {
+                attempts++;
+                saved = true;
+                throw new IOException();
+            }, () => saved);
+            Require(attempts == 1, "253 保存済みの操作を再実行しました。");
+            onJudgmentLine?.Invoke("PASS 253 保存済みの操作は再実行しない");
+
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                CheckSave(Path.Combine(directory, WaxProductSave.FileName));
+                onJudgmentLine?.Invoke("PASS 253 保存と読込の状態一致、前世代のバックアップ復旧");
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void CheckRetryFailure(Exception failure, int expectedAttempts)
+        {
+            int attempts = 0;
+            try
+            {
+                WaxProductSave.RetrySave(() =>
+                {
+                    attempts++;
+                    throw failure;
+                }, () => false);
+            }
+            catch (Exception error) when (error == failure)
+            {
+                Require(attempts == expectedAttempts,
+                    $"253 {failure.GetType().Name} の試行回数が {attempts} 回でした。");
+                return;
+            }
+            throw new InvalidOperationException($"253 {failure.GetType().Name} が伝播しませんでした。");
+        }
+
         private static WaxLot CreateLot(long id, long glitter)
         {
             var colour = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, WaxBeadMelting.ParticlesPerBead);

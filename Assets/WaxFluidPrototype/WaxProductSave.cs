@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Newtonsoft.Json;
 using UnityEngine;
 
@@ -77,31 +78,77 @@ namespace Sealingwax.Prototype
             }
         }
 
+        internal static void RetrySave(Action operation, Func<bool> alreadySaved)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (attempt > 1 && alreadySaved()) return;
+                    operation();
+                    return;
+                }
+                catch (IOException)
+                {
+                    if (attempt == 5) throw;
+                    Thread.Sleep(50 << (attempt - 1));
+                }
+            }
+        }
+
         internal void Save(WaxProductState state)
         {
-            var current = Read(path);
-            var previous = current ?? Read(path + ".bak");
-            var data = new SaveData
-            {
-                Version = CurrentVersion,
-                Generation = checked((previous?.Generation ?? 0) + 1),
-                State = state
-            };
-
             string temporary = path + ".tmp";
-            try
+            string json = null;
+            long generation = 0;
+            string backup = null;
+
+            void Write()
             {
-                File.WriteAllText(temporary, JsonConvert.SerializeObject(data, Settings));
                 // 壊れた本体で正常なバックアップを上書きしない。
+                if (json == null)
+                {
+                    var current = Read(path);
+                    var previous = current ?? Read(path + ".bak");
+                    generation = checked((previous?.Generation ?? 0) + 1);
+                    backup = current == null ? null : path + ".bak";
+                    json = JsonConvert.SerializeObject(new SaveData
+                    {
+                        Version = CurrentVersion,
+                        Generation = generation,
+                        State = state
+                    }, Settings);
+                }
+
+                File.WriteAllText(temporary, json);
                 if (File.Exists(path))
-                    File.Replace(temporary, path, current == null ? null : path + ".bak");
+                    File.Replace(temporary, path, backup);
                 else
                     File.Move(temporary, path);
-                Generation = data.Generation;
+            }
+
+            bool AlreadySaved()
+            {
+                if (json == null) return false;
+                try
+                {
+                    // 世代と状態を含む保存内容が一致すれば、置換を繰り返さない。
+                    return File.ReadAllText(path) == json;
+                }
+                catch (FileNotFoundException)
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                RetrySave(Write, AlreadySaved);
+                Generation = generation;
             }
             finally
             {
-                File.Delete(temporary);
+                if (json != null) File.Delete(temporary);
             }
         }
 
