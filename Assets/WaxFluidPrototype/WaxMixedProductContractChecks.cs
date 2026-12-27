@@ -519,6 +519,7 @@ namespace Sealingwax.Prototype
             var positions = Positions(fluid);
             float temperature = fluid.Temperature;
             int total = positions.Length;
+            float groundOffset = fluid.CollisionRadius - positions.Min(position => position.y);
             int tenaciousCount = total * 60 / 100;
             int glueCount = total * 25 / 100;
 
@@ -535,6 +536,7 @@ namespace Sealingwax.Prototype
 
             for (int i = 0; i < total; i++)
             {
+                positions[i].y += groundOffset;
                 positions[i].w = 1f;
                 WaxKind kind;
                 Vector3Int color;
@@ -569,8 +571,10 @@ namespace Sealingwax.Prototype
             }
 
             fluid.ResetMelting();
-            Require(fluid.TryAppendParticles(positions, total, colors, temperature, glitter, kinds: kinds)
-                && fluid.CapturePouredWax(), "239b5 3種混合完成品の蝋を捕捉できません。");
+            Require(fluid.TryAppendParticles(positions, total, colors, temperature, glitter, kinds: kinds),
+                "239b5 3種混合完成品の蝋を投入できません。");
+            fluid.SetInventoryCheckPourCounts(total, 0);
+            Require(fluid.CapturePouredWax(), "239b5 3種混合完成品の蝋を捕捉できません。");
             Debug.Log($"[{gameObject.name} 捕捉時] 注湯数={fluid.ReadPouredCount()}");
             fluid.Reset();
             Require(!CanFinishPiece, "239b5 押印前に完成品を確定できます。");
@@ -617,12 +621,19 @@ namespace Sealingwax.Prototype
             var positions = Positions(fluid);
             float temperature = fluid.Temperature;
             int poolCount = positions.Length;
+            float groundOffset = fluid.CollisionRadius - positions.Min(position => position.y);
             var runnyKinds = new uint[poolCount];
             Array.Fill(runnyKinds, (uint)WaxKind.Runny);
-            for (int i = 0; i < poolCount; i++) positions[i].w = 1f;
+            for (int i = 0; i < poolCount; i++)
+            {
+                positions[i].y += groundOffset;
+                positions[i].w = 1f;
+            }
             fluid.ResetMelting();
-            Require(fluid.TryAppendParticles(positions, poolCount, temperature: temperature, kinds: runnyKinds)
-                && fluid.CapturePouredWax(), "239b5 シート押し込み用のプールを捕捉できません。");
+            Require(fluid.TryAppendParticles(positions, poolCount, temperature: temperature, kinds: runnyKinds),
+                "239b5 シート押し込み用の蝋を投入できません。");
+            fluid.SetInventoryCheckPourCounts(poolCount, 0);
+            Require(fluid.CapturePouredWax(), "239b5 シート押し込み用のプールを捕捉できません。");
             Debug.Log($"[{gameObject.name} 捕捉時] 注湯数={fluid.ReadPouredCount()}");
             fluid.Reset();
 
