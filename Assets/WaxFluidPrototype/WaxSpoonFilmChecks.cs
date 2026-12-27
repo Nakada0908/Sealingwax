@@ -179,8 +179,10 @@ namespace Sealingwax.Prototype
                         Color expected = LegacyFilmVertexColor(film, x, z, expectedSamples);
                         Color actual = WaxSpoonFilm.SampleMarbleLinearColor(film, x, z, actualSamples);
                         Color cached = WaxSpoonFilm.SampleMarbleLinearColor(film, x, z, actualSamples, rankColors);
-                        Require(cached.Equals(actual),
-                            $"187B: アイコン色キャッシュが変化しました（seed={seed}, 色数={film.Colors.Length}, ring={ring}, segment={segment}）。");
+                        if (!cached.Equals(actual))
+                            Require(false, $"187B: アイコン色キャッシュが変化しました（seed={seed}, 色数={film.Colors.Length}, "
+                                + $"ring={ring}, segment={segment}, x={x:G9}, z={z:G9}）。\n"
+                                + DescribeIconColorMismatch(film, x, z, actualSamples, rankColors, actual, cached));
                         float redError = Mathf.Abs(expected.r - actual.r);
                         float greenError = Mathf.Abs(expected.g - actual.g);
                         float blueError = Mathf.Abs(expected.b - actual.b);
@@ -346,6 +348,8 @@ namespace Sealingwax.Prototype
             Color[] rankColors = WaxSpoonFilm.BuildMarbleRankColors(maximum, samples.Length);
             // Include the icon rim beyond the sampling disk. Compare to the old
             // per-sample full color scan at the maximum supported composition size.
+            var mismatches = new List<string>();
+            float maxComponentError = 0f;
             for (int row = 0; row < 8; row++)
             for (int column = 0; column < 8; column++)
             {
@@ -353,10 +357,95 @@ namespace Sealingwax.Prototype
                 float z = -1.1f + row * 2.2f / 7f;
                 Color expected = WaxSpoonFilm.SampleMarbleLinearColor(maximum, x, z, samples);
                 Color cached = WaxSpoonFilm.SampleMarbleLinearColor(maximum, x, z, samples, rankColors);
-                Require(cached.Equals(expected), $"187B: 最大色数のアイコン色が変化しました（x={x}, z={z}）。");
+                if (cached.Equals(expected)) continue;
+                maxComponentError = Mathf.Max(maxComponentError, Mathf.Abs(cached.r - expected.r),
+                    Mathf.Abs(cached.g - expected.g), Mathf.Abs(cached.b - expected.b), Mathf.Abs(cached.a - expected.a));
+                mismatches.Add($"row={row}, column={column}, x={x:G9}, z={z:G9}\n"
+                    + DescribeIconColorMismatch(maximum, x, z, samples, rankColors, expected, cached));
             }
+            if (mismatches.Count > 0)
+                Require(false, $"187B: 最大色数のアイコン色が変化しました（不一致={mismatches.Count}/64, "
+                    + $"最大成分差={maxComponentError:G9}）。\n" + string.Join("\n", mismatches));
             onJudgmentLine?.Invoke($"PASS 187B Fine 最大 {maxResidue} 色: アイコン色キャッシュ64点同値");
         }
+
+        private static string DescribeIconColorMismatch(WaxSpoonFilm film, float x, float z, float[] samples,
+            Color[] rankColors, Color direct, Color cached)
+        {
+            string colors = $"非キャッシュ RGBA={DescribeRgba(direct)}\nキャッシュ RGBA={DescribeRgba(cached)}";
+            if (samples == null) return colors;
+
+            // 製品側の戻り値は色のみ。中間値は検証側で再計算し、実測色との一致も記録する。
+            float value = LegacyFilmMarbleValue(x, z, new LegacyFilmMarbleParameters(film.MarbleSeed));
+            int rank = Array.BinarySearch(samples, value);
+            if (rank < 0) rank = ~rank;
+            int sampleCount = samples.Length;
+            float directFraction = rank / (float)sampleCount;
+            float directBoundary = 0f;
+            float cacheBoundary = 0f;
+            int firstBlendRank = 0;
+            int firstUnassignedRank = 0;
+            const float blendHalfWidth = 0.015f;
+            Color directColor = WaxParticleColor.ToColor(film.Colors[0].Units);
+            Color cacheColor = directColor;
+            var steps = new List<string>();
+            bool foundDifference = false;
+            for (int i = 0; i < film.Colors.Length - 1; i++)
+            {
+                Color nextColor = WaxParticleColor.ToColor(film.Colors[i + 1].Units);
+                directBoundary += film.Colors[i].Fraction;
+                float directT = Mathf.Clamp01((directFraction - directBoundary + blendHalfWidth) / (2f * blendHalfWidth));
+                float directBlend = directT * directT * (3f - 2f * directT);
+                directColor = Color.Lerp(directColor, nextColor, directBlend);
+
+                // キャッシュの両端の探索を再現し、対象 rank の色だけを追う。
+                cacheBoundary += film.Colors[i].Fraction;
+                int previousBlendRank = firstBlendRank;
+                int previousUnassignedRank = firstUnassignedRank;
+                while (firstUnassignedRank <= sampleCount)
+                {
+                    float fraction = firstUnassignedRank / (float)sampleCount;
+                    if (Mathf.Clamp01((fraction - cacheBoundary + blendHalfWidth) / (2f * blendHalfWidth)) >= 1f) break;
+                    firstUnassignedRank++;
+                }
+                while (firstBlendRank < firstUnassignedRank)
+                {
+                    float fraction = firstBlendRank / (float)sampleCount;
+                    if (Mathf.Clamp01((fraction - cacheBoundary + blendHalfWidth) / (2f * blendHalfWidth)) > 0f) break;
+                    firstBlendRank++;
+                }
+                float cacheFraction = rank / (float)sampleCount;
+                float cacheT = Mathf.Clamp01((cacheFraction - cacheBoundary + blendHalfWidth) / (2f * blendHalfWidth));
+                float cacheBlend = cacheT * cacheT * (3f - 2f * cacheT);
+                bool saturated = rank >= firstUnassignedRank;
+                bool blending = rank >= firstBlendRank && !saturated;
+                if (saturated) cacheColor = Color.Lerp(cacheColor, nextColor, 1f);
+                else if (blending) cacheColor = Color.Lerp(cacheColor, nextColor, cacheBlend);
+
+                // 最大色数でもログを絞り、区間の切替点と最初に差が出た境界を残す。
+                bool difference = !foundDifference && (directT != cacheT || directBlend != cacheBlend
+                    || !directColor.Equals(cacheColor) || saturated != (directT == 1f)
+                    || blending != (directT > 0f && directT < 1f));
+                if (i == 0 || i == film.Colors.Length - 2 || difference
+                    || (previousUnassignedRank <= rank && rank < firstUnassignedRank)
+                    || (previousBlendRank <= rank && rank < firstBlendRank))
+                {
+                    string operation = saturated ? "飽和" : blending ? "補間" : "省略";
+                    steps.Add($"i={i} {(difference ? "初回差分 " : "")}非キャッシュ boundary={directBoundary:G9}, "
+                        + $"fraction={directFraction:G9}, t={directT:G9}, blend={directBlend:G9}\n"
+                        + $"キャッシュ boundary={cacheBoundary:G9}, fraction={cacheFraction:G9}, t={cacheT:G9}, "
+                        + $"blend={cacheBlend:G9}, 補間範囲=[{firstBlendRank},{firstUnassignedRank}), 処理={operation}");
+                }
+                foundDifference |= difference;
+            }
+            return colors + $"\n再計算 rank={rank}/{sampleCount}, キャッシュ参照色一致={rankColors[rank].Equals(cached)}, "
+                + $"再計算色一致（非キャッシュ={directColor.Equals(direct)}, キャッシュ={cacheColor.Equals(cached)}）\n"
+                + string.Join("\n", steps);
+        }
+
+        private static string DescribeRgba(Color color)
+            => $"({color.r:G9}, {color.g:G9}, {color.b:G9}, {color.a:G9}) "
+                + $"bits=({Float32Bits(color.r)}, {Float32Bits(color.g)}, {Float32Bits(color.b)}, {Float32Bits(color.a)})";
 
         private static void ReportCapturedColors(int colorCount, Dictionary<Vector3Int, int> expected,
             Dictionary<Vector3Int, int> capturedColors, Action<string> onJudgmentLine)
