@@ -4,8 +4,8 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxPieceReuse
     {
-        internal const decimal RetentionRatio = 0.8m;   // 10g→8g（20%ロス、2026-12-08 決定）
-        internal const decimal ReuseStockCapGrams = 100m;
+        internal static decimal RetentionRatio => (decimal)WaxBalance.Current.ReuseRetentionRatio;
+        internal static decimal ReuseStockCapGrams => (decimal)WaxBalance.Current.ReuseStockCapGrams;
 
         internal static bool TryMeltBackPiece(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, long pieceId, out long resultLotId)

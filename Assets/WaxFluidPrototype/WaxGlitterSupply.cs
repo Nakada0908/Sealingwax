@@ -4,8 +4,8 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxGlitterPurchase
     {
-        internal const decimal PacketGrams = 0.1m;
-        internal const long PriceYenPerPacket = 50; // 暫定
+        internal static decimal PacketGrams => (decimal)WaxBalance.Current.GlitterPacketGrams;
+        internal static long PriceYenPerPacket => WaxBalance.Current.GlitterPacketPriceYen;
 
         internal static bool IsValidKind(WaxGlitterKind kind)
             => kind is WaxGlitterKind.Gold or WaxGlitterKind.Silver or WaxGlitterKind.Aurora;

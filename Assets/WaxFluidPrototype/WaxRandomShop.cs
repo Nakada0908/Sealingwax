@@ -45,7 +45,9 @@ namespace Sealingwax.Prototype
             var mould = WaxShopCatalog.AllMoulds[Next(WaxShopCatalog.AllMoulds.Count)];
             var kind = Kinds[Next(Kinds.Length)];
             int pieces = 1 + Next(10);
-            decimal multiplier = 0.8m + 0.05m * Next(11);
+            decimal min = (decimal)WaxBalance.Current.RandomShopMinFactor;
+            decimal max = (decimal)WaxBalance.Current.RandomShopMaxFactor;
+            decimal multiplier = min + (max - min) / 10 * Next(11);
             long price = (long)Math.Round(sku.YenPerPiece * pieces * multiplier, MidpointRounding.AwayFromZero);
             return new WaxRandomShopOffer
             {

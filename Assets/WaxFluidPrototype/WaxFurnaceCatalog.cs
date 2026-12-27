@@ -33,7 +33,7 @@ namespace Sealingwax.Prototype
                 FurnaceId = "quiet-kiln",
                 DisplayName = "霧青の角丸陶器炉",
                 ModelKey = "pkg59-quiet-kiln",
-                PriceYen = 3_000, // 暫定
+                PriceYen = WaxBalance.Current.FurnacePriceQuietKilnYen,
                 IsDefaultOwned = false,
             },
             new()
@@ -41,7 +41,7 @@ namespace Sealingwax.Prototype
                 FurnaceId = "astral",
                 DisplayName = "星環の封蝋炉",
                 ModelKey = "pkg48-astral",
-                PriceYen = 8_000, // 暫定
+                PriceYen = WaxBalance.Current.FurnacePriceAstralYen,
                 IsDefaultOwned = false,
             },
         });

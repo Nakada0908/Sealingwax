@@ -4,7 +4,7 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxCustomColourPurchase
     {
-        internal const long PriceYenPerPiece = 100;   // 暫定
+        internal static long PriceYenPerPiece => WaxBalance.Current.CustomColourPricePerPieceYen;
 
         internal static bool TryBuyCustomColour(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, Color colour, int pieces)

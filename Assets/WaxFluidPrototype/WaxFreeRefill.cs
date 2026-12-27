@@ -2,8 +2,8 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxFreeRefill
     {
-        internal const long MoneyThresholdYen = 300;   // 暫定（1作品分の最大価格は金5粒で200円）
-        internal const int WorkPieces = 5;             // 暫定（1作品分＝5粒）
+        internal static long MoneyThresholdYen => WaxBalance.Current.FreeRefillMoneyThresholdYen;
+        internal static int WorkPieces => WaxBalance.Current.FreeRefillWorkPieces;
 
         internal static bool TryRefill(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, string colourId)

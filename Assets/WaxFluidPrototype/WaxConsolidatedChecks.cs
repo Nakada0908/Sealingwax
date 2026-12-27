@@ -199,6 +199,7 @@ namespace Sealingwax.Prototype
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
             new CheckStep("247b", "247b プレイヤー移動と画面導線", WaxPlayerMovementChecks.RunCore),
             new CheckStep("248", "248 製品縦切りの統合・回帰ゲート", WaxProductIntegrationChecks.RunCore),
+            new CheckStep("251", "251 金額・経済バランス設定", WaxBalanceChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
