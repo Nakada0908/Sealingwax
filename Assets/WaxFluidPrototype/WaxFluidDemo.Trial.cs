@@ -42,6 +42,8 @@ namespace Sealingwax.Prototype
         private WaxFinishedPiece CaptureFinishedPiece()
         {
             var head = WaxHeadCatalog.EquippedDefinition(productState);
+            WaxSpoonFilm pressedFilm = densityRenderer.PoolFilmSheet is { Consumed: true } poolFilm ? poolFilm.Film
+                : densityRenderer.SpoonFilmSheet is { ReadyToPress: true } underlayFilm ? underlayFilm.Film : null;
             var piece = new WaxFinishedPiece
             {
                 PieceId = productState.NextPieceId++,
@@ -58,11 +60,30 @@ namespace Sealingwax.Prototype
             var surface = new WaxFreehandSurfacePicker();
             surface.BuildHeights(fluid, new Vector2(formed.Plane.x, 0f), formed.Plane.y, VisualRadius);
             piece.CaptureAppearance(formed, surface, densityRenderer.FreehandPen);
-            if (fluid.HasGlitter)
+            var kindCounts = fluid.ReadKindCounts();
+            if (pressedFilm != null)
             {
-                var units = new Vector3Int[fluid.Count];
-                fluid.GlitterUnits.GetData(units, 0, 0, units.Length);
-                piece.RecordGlitter(units);
+                foreach (var pair in pressedFilm.KindCounts)
+                {
+                    kindCounts.TryGetValue(pair.Key, out int current);
+                    kindCounts[pair.Key] = current + pair.Value;
+                }
+            }
+            piece.RecordKinds(kindCounts);
+            Vector3Int filmGlitter = pressedFilm?.GlitterUnits ?? Vector3Int.zero;
+            if (fluid.HasGlitter || filmGlitter != Vector3Int.zero)
+            {
+                Vector3Int[] units;
+                if (fluid.HasGlitter)
+                {
+                    units = new Vector3Int[fluid.Count];
+                    fluid.GlitterUnits.GetData(units, 0, 0, units.Length);
+                }
+                else
+                {
+                    units = System.Array.Empty<Vector3Int>();
+                }
+                piece.RecordGlitter(units, filmGlitter);
             }
             return piece;
         }
@@ -276,9 +297,11 @@ namespace Sealingwax.Prototype
             // releases both reduce the remaining wax in the spoon.
             fluid.ReadPouredCount();
             RecordFirstPour();
-            bool captured = fluid.CapturePouredWax(out int residueCount, out var residueColors);
+            bool captured = fluid.CapturePouredWax(out int residueCount, out var residueColors,
+                out var residueKinds, out var residueGlitter);
             WaxSpoonFilm created = captured && !fluid.IsPresetWax && fluid.NormalPouredCount > 0
-                ? WaxSpoonFilm.TryCreate(beadMelting, residueColors, unchecked(++spoonFilmSeed), System.DateTime.UtcNow)
+                ? WaxSpoonFilm.TryCreate(beadMelting, residueColors, unchecked(++spoonFilmSeed), System.DateTime.UtcNow,
+                    residueKinds, residueGlitter)
                 : null;
             bool added = created != null && spoonFilmStock.TryAdd(created);
             if (added)

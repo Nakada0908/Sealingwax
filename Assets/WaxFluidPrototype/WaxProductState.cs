@@ -22,6 +22,7 @@ namespace Sealingwax.Prototype
         internal int MarbleSeed;
         internal WaxGlitterKind GlitterKind;
         [JsonProperty(Required = Required.Default)] internal long GlitterUnits;
+        [JsonProperty(Required = Required.Default)] internal Dictionary<WaxKind, decimal> KindRatios;
         [JsonProperty(Required = Required.Default)] internal WaxPenColor? PenColor;
         [JsonProperty(Required = Required.Default)] internal string HeightMapBase64;
         [JsonProperty(Required = Required.Default)] internal string PenMapBase64;
@@ -136,9 +137,9 @@ namespace Sealingwax.Prototype
             return paint;
         }
 
-        internal void RecordGlitter(UnityEngine.Vector3Int[] units)
+        internal void RecordGlitter(UnityEngine.Vector3Int[] units, UnityEngine.Vector3Int extra = default)
         {
-            long gold = 0, silver = 0, aurora = 0;
+            long gold = extra.x, silver = extra.y, aurora = extra.z;
             foreach (var amount in units)
             {
                 gold += amount.x;
@@ -151,6 +152,33 @@ namespace Sealingwax.Prototype
             else if (gold >= silver && gold >= aurora) GlitterKind = WaxGlitterKind.Gold;
             else if (silver >= aurora) GlitterKind = WaxGlitterKind.Silver;
             else GlitterKind = WaxGlitterKind.Aurora;
+        }
+
+        internal void RecordKinds(IReadOnlyDictionary<WaxKind, int> kindCounts)
+        {
+            if (kindCounts == null)
+            {
+                KindRatios = null;
+                return;
+            }
+            long total = 0;
+            foreach (var pair in kindCounts)
+            {
+                if (pair.Value > 0 && Enum.IsDefined(typeof(WaxKind), pair.Key))
+                    total += pair.Value;
+            }
+            if (total == 0)
+            {
+                KindRatios = null;
+                return;
+            }
+            var ratios = new Dictionary<WaxKind, decimal>();
+            foreach (var pair in kindCounts)
+            {
+                if (pair.Value <= 0 || !Enum.IsDefined(typeof(WaxKind), pair.Key)) continue;
+                ratios[pair.Key] = pair.Value / (decimal)total;
+            }
+            KindRatios = ratios;
         }
     }
 
