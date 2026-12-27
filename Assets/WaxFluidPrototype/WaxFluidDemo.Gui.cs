@@ -739,6 +739,9 @@ namespace Sealingwax.Prototype
                 productState.ShowCustomerPreferenceDebug = !productState.ShowCustomerPreferenceDebug;
                 productSave?.Save(productState);
             }
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            DrawDebugCheats();
+#endif
             GUILayout.Space(8f);
             DrawRaymarchDebugDisplayControls();
         }
