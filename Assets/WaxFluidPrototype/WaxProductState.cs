@@ -229,6 +229,7 @@ namespace Sealingwax.Prototype
         [JsonProperty(Required = Required.Default)] internal long LotUseCounter;
         [JsonProperty(Required = Required.Default)] internal WaxLot WorkshopBatch;
         [JsonProperty(Required = Required.Default)] internal bool WorkshopBatchLoaded;
+        [JsonProperty(Required = Required.Default)] internal Dictionary<WaxGlitterKind, decimal> GlitterStockGrams = new();
         internal List<WaxFinishedPiece> FinishedPieces = new();
         internal HashSet<string> UnlockedColourIds = new();
         internal HashSet<string> OwnedHeadIds = new();
@@ -267,5 +268,13 @@ namespace Sealingwax.Prototype
             committedTransactionIds.Add(transactionId);
             if (committedTransactionIds.Count > 512) committedTransactionIds.RemoveAt(0);
         }
+
+        internal decimal GetGlitterStockGrams(WaxGlitterKind kind)
+            => GlitterStockGrams != null && GlitterStockGrams.TryGetValue(kind, out decimal grams) ? grams : 0m;
+
+        // 旧セーブでは GlitterStockGrams がなく、フィールドの初期化を経ずに復元される。
+        [System.Runtime.Serialization.OnDeserialized]
+        private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
+            => GlitterStockGrams ??= new();
     }
 }
