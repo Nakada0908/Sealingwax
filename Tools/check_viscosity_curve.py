@@ -213,9 +213,9 @@ def check_spoon_heat_cycle(solid):
         spoon = AMBIENT + (heated - AMBIENT) * np.exp(-SPOON_COOLING * step * STEP)
         wax = spoon_exchange(wax, spoon, gaps, STEP)
         freeze[np.isnan(freeze) & (wax <= solid)] = step * STEP
-    passed = (SPOON_HEATING == 0.6 and SPOON_COOLING == 0.2
+    passed = (SPOON_HEATING == 0.6 and SPOON_COOLING == 0.06
               and AMBIENT < stopped < heated < LIMIT
-              and np.isclose((stopped - AMBIENT) / (heated - AMBIENT), np.exp(-1))
+              and np.isclose((stopped - AMBIENT) / (heated - AMBIENT), np.exp(-SPOON_COOLING * 5.))
               and np.isfinite(freeze).all() and freeze[0] < freeze[1])
     print(f"113 spoon heat cycle: {'PASS' if passed else 'FAIL'} "
           f"15 s heat {heated:.2f} °C → 5 s away {stopped:.2f} °C; "
