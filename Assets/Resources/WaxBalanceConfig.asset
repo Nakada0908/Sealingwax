@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 45d3422f4a1f8ae4f8b7776e79b14e95, type: 3}
+  m_Name: WaxBalanceConfig
+  m_EditorClassIdentifier: Assembly-CSharp::Sealingwax.Prototype.WaxBalanceConfig
+  ColourPriceRed: 20
+  ColourPriceGold: 40
+  ColourPriceWhite: 20
+  ColourPriceBlue: 30
+  ColourPriceGreen: 30
+  ColourPriceBlack: 30
+  ColourPricePink: 30
+  ColourPricePurple: 30
+  ColourPriceOrange: 30
+  ColourPriceBrown: 20
+  CustomColourPricePerPieceYen: 100
+  MouldPriceHeartYen: 600
+  MouldPriceStarYen: 600
+  MouldPriceSunflowerYen: 800
+  MouldPriceDuckYen: 800
+  HeadPriceSmallYen: 800
+  HeadPriceLargeYen: 1200
+  PatternHeadPriceYen: 1500
+  FurnacePriceQuietKilnYen: 3000
+  FurnacePriceAstralYen: 8000
+  GlitterPacketPriceYen: 50
+  GlitterPacketGrams: 0.1
+  BuybackPriceYen: 150
+  FreeRefillMoneyThresholdYen: 300
+  FreeRefillWorkPieces: 5
+  StartingMoneyYen: 500
+  EvaluationBaseProbabilityPercent: 80
+  EvaluationProbabilityPerMatch: 3
+  EvaluationBasePriceYen: 300
+  EvaluationPricePerMatchYen: 100
+  ReuseRetentionRatio: 0.8
+  ReuseStockCapGrams: 100
+  RandomShopMinFactor: 0.8
+  RandomShopMaxFactor: 1.3
