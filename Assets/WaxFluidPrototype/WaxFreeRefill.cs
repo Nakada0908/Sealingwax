@@ -25,9 +25,9 @@ namespace Sealingwax.Prototype
                     var totals = lot.ColourTotals;
                     if (totals.IsZero) continue;
                     decimal count = lot.AmountGrams / WaxBeadMelting.GramsPerParticle;
-                    if (decimal.Abs(totals.R - units.x * count) < 1m &&
-                        decimal.Abs(totals.G - units.y * count) < 1m &&
-                        decimal.Abs(totals.B - units.z * count) < 1m)
+                    if (System.Math.Abs(totals.R - units.x * count) < 1m &&
+                        System.Math.Abs(totals.G - units.y * count) < 1m &&
+                        System.Math.Abs(totals.B - units.z * count) < 1m)
                         stockGrams += lot.AmountGrams;
                 }
 
