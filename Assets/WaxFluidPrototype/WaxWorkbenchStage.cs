@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
     internal sealed class WaxWorkbenchStage : IDisposable
     {
         internal const float DeskTopY = -2f;
+        private const float PlayerAvatarHalfHeight = 6f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
         internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
@@ -26,6 +27,8 @@ namespace Sealingwax.Prototype
         private readonly Transform marbleSlab;
         private readonly Transform siliconeMat;
         private readonly Transform furnaceRoot;
+        private readonly Transform playerAvatar;
+        private Vector2? displayedPlayerPosition;
         private readonly Transform placeholderFurnaceRoot;
         private readonly Transform furnaceModelWrapper;
         private readonly Transform candleModelWrapper;
@@ -104,6 +107,29 @@ namespace Sealingwax.Prototype
             candleModelWrapper.SetParent(furnaceRoot, false);
             candleModelWrapper.localPosition = Vector3.zero;
             candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+
+            // Zone floor pads (visual-only) and placeholder player avatar.
+            Material shopZoneMaterial = CreateLitMaterial(litShader, new Color(0.58f, 0.42f, 0.18f), 0.20f, 0.0f);
+            Material displayZoneMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.34f, 0.56f), 0.20f, 0.0f);
+            Material blendingZoneMaterial = CreateLitMaterial(litShader, new Color(0.26f, 0.48f, 0.32f), 0.20f, 0.0f);
+            for (int i = 0; i < WaxPlayerZones.All.Length; i++)
+            {
+                WaxPlayerZone zone = WaxPlayerZones.All[i];
+                Material zoneMaterial = zone.Screen switch
+                {
+                    WaxScreenId.Shop => shopZoneMaterial,
+                    WaxScreenId.Display => displayZoneMaterial,
+                    _ => blendingZoneMaterial,
+                };
+                GameObject pad = CreateProp($"{zone.Name}ゾーン（仮）", PrimitiveType.Cube, zoneMaterial, root.transform);
+                pad.transform.localPosition = new Vector3(zone.Bounds.center.x, DeskTopY + 0.1f, zone.Bounds.center.y);
+                pad.transform.localScale = new Vector3(zone.Bounds.width, 0.2f, zone.Bounds.height);
+            }
+
+            Material playerMaterial = CreateLitMaterial(litShader, new Color(0.28f, 0.56f, 0.86f), 0.35f, 0.05f);
+            playerAvatar = CreateProp("プレイヤー（仮）", PrimitiveType.Capsule, playerMaterial, root.transform).transform;
+            playerAvatar.localScale = new Vector3(7f, PlayerAvatarHalfHeight, 7f);
+            UpdatePlayerAvatar(WaxPlayerMovement.DefaultPosition);
 
             Update(WaxBaseKind.Marble, WaxFurnace.Candle, heating: false);
         }
@@ -205,6 +231,19 @@ namespace Sealingwax.Prototype
                 }
             }
         }
+
+        internal void UpdatePlayerAvatar(Vector2 positionXZ)
+        {
+            if (displayedPlayerPosition == positionXZ) return;
+            displayedPlayerPosition = positionXZ;
+            playerAvatar.localPosition = new Vector3(positionXZ.x, DeskTopY + PlayerAvatarHalfHeight, positionXZ.y);
+        }
+
+        internal Vector3 PlayerLabelPosition => root.transform.TransformPoint(
+            new Vector3(playerAvatar.localPosition.x, DeskTopY + PlayerAvatarHalfHeight * 2f + 2f, playerAvatar.localPosition.z));
+
+        internal Vector3 ZoneLabelPosition(WaxPlayerZone zone) => root.transform.TransformPoint(
+            new Vector3(zone.Bounds.center.x, DeskTopY + 1.5f, zone.Bounds.center.y));
 
         internal Vector3 FurnaceLabelPosition => root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
 

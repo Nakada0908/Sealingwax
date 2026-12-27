@@ -16,6 +16,17 @@ namespace Sealingwax.Prototype
             }
             return Vector2.ClampMagnitude(displacement, maxSpeedMmPerSecond * deltaTime);
         }
+        private bool IsScreenOverlayOpen => productState != null && productState.CurrentScreen != WaxScreenId.Workshop;
+
+        private void CancelActivePointerTools()
+        {
+            manualStirring = false;
+            manualStirVelocity = Vector3.zero;
+            selectingDropPosition = false;
+            freehandPenDragging = false;
+            freehandSurfacePicker.Invalidate();
+        }
+
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
@@ -24,7 +35,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            if (keyboard.tabKey.wasPressedThisFrame)
+            if (!IsScreenOverlayOpen && keyboard.tabKey.wasPressedThisFrame)
             {
                 ToggleInventory();
                 return;
@@ -32,6 +43,43 @@ namespace Sealingwax.Prototype
             if (inventoryOpen)
             {
                 return;
+            }
+
+            bool interactPressed = false;
+            WaxScreenId zoneScreen = WaxScreenId.Workshop;
+            if (!closeView && productState != null)
+            {
+                float moveX = ((keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) ? 1f : 0f)
+                    - ((keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) ? 1f : 0f);
+                float moveZ = ((keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed) ? 1f : 0f)
+                    - ((keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) ? 1f : 0f);
+                bool hasMoveInput = moveX != 0f || moveZ != 0f;
+                interactPressed = keyboard.eKey.wasPressedThisFrame;
+
+                if (IsScreenOverlayOpen)
+                {
+                    if (interactPressed)
+                    {
+                        WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
+                    }
+                    else if (hasMoveInput)
+                    {
+                        playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                        WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
+                    }
+                    return;
+                }
+
+                if (hasMoveInput)
+                {
+                    playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                }
+                zoneScreen = WaxPlayerZones.ScreenAt(playerPosition);
+                if (interactPressed && WaxScreenFlow.TryGoTo(productState, zoneScreen))
+                {
+                    CancelActivePointerTools();
+                    return;
+                }
             }
 
             if (!meltingMode && keyboard.spaceKey.wasPressedThisFrame)
@@ -82,14 +130,10 @@ namespace Sealingwax.Prototype
                 SelectAmount(true);
             }
 #endif
+            bool tiltIncrease = zoneScreen == WaxScreenId.Workshop && !interactPressed && keyboard.eKey.isPressed;
             if (!meltingMode)
             {
-                HandleStampTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed);
-                HandleStampOffset(keyboard.aKey.isPressed, keyboard.dKey.isPressed);
-            }
-            if (!meltingMode && keyboard.sKey.wasPressedThisFrame)
-            {
-                CyclePressSpeed();
+                HandleStampTilt(keyboard.qKey.isPressed, tiltIncrease);
             }
             if (!meltingMode && keyboard.gKey.wasPressedThisFrame)
             {
@@ -106,12 +150,7 @@ namespace Sealingwax.Prototype
                 {
                     ToggleStirring();
                 }
-                HandleSpoonTilt(keyboard.qKey.isPressed, keyboard.eKey.isPressed, keyboard.zKey.wasPressedThisFrame);
-                HandleSpoonMove(
-                    keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed,
-                    keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed,
-                    keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed,
-                    keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed);
+                HandleSpoonTilt(keyboard.qKey.isPressed, tiltIncrease, keyboard.zKey.wasPressedThisFrame);
             }
         }
 
@@ -149,25 +188,11 @@ namespace Sealingwax.Prototype
             AdjustSpoon(increase ? angle : -angle, 0f);
         }
 
-        private void HandleSpoonMove(bool left, bool right, bool forward, bool back)
-        {
-            float moveX = (right ? 1f : 0f) - (left ? 1f : 0f);
-            float moveZ = (forward ? 1f : 0f) - (back ? 1f : 0f);
-            if ((moveX == 0f && moveZ == 0f) || lastSpoonMoveFrame == Time.frameCount) return;
-            lastSpoonMoveFrame = Time.frameCount;
-            float distance = SpoonMovePerSecond * Time.unscaledDeltaTime;
-            AdjustSpoon(0f, moveX * distance, moveZ * distance);
-        }
-
         private void HandlePointer()
         {
-            if (inventoryOpen)
+            if (inventoryOpen || IsScreenOverlayOpen)
             {
-                manualStirring = false;
-                manualStirVelocity = Vector3.zero;
-                selectingDropPosition = false;
-                freehandPenDragging = false;
-                freehandSurfacePicker.Invalidate();
+                CancelActivePointerTools();
                 return;
             }
             if (!meltingMode)
