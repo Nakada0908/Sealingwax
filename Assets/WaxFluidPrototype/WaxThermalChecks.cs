@@ -31,6 +31,71 @@ namespace Sealingwax.Prototype
             yield break;
         }
 
+        internal static IEnumerable<object> CheckKindAggregation(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("種類別の相判定と液体割合", 0f) == true) yield break;
+
+            const int perKind = 100;
+            var kinds = new uint[2 * perKind];
+            var temperatures = new float[kinds.Length];
+            var wasLiquid = new bool[kinds.Length];
+            Array.Fill(kinds, (uint)WaxKind.Tenacious, 0, perKind);
+            Array.Fill(kinds, (uint)WaxKind.GlueGun, perKind, perKind);
+
+            void CheckMixed(float temperature, int tenaciousLiquid, int glueLiquid)
+            {
+                Array.Fill(temperatures, temperature);
+                var result = WaxKindAggregation.Aggregate(kinds, temperatures, wasLiquid);
+                Require(result.ParticleCountFor(WaxKind.Tenacious) == perKind
+                    && result.ParticleCountFor(WaxKind.GlueGun) == perKind
+                    && result.LiquidCountFor(WaxKind.Tenacious) == tenaciousLiquid
+                    && result.LiquidCountFor(WaxKind.GlueGun) == glueLiquid
+                    && result.LiquidFraction == (tenaciousLiquid + glueLiquid) / (float)kinds.Length,
+                    $"239b3 {temperature}℃の混合バッチの集計が不正です。");
+            }
+
+            CheckMixed(80f, perKind, 0);
+            CheckMixed(90f, perKind, perKind);
+            Array.Fill(wasLiquid, true);
+            CheckMixed(65f, perKind, 0);
+            Array.Fill(wasLiquid, false, 0, perKind);
+            CheckMixed(65f, 0, 0);
+            onJudgmentLine?.Invoke("[239b3] PASS 粘性とグルー各100粒子の80℃・90℃の融解と65℃の相の維持");
+
+            foreach (WaxKind kind in Enum.GetValues(typeof(WaxKind)))
+            {
+                float solid = WaxThermalModel.SolidificationTemperature(kind);
+                float melt = WaxThermalModel.RemeltingTemperature(kind);
+                foreach (float temperature in new[] { solid - 1f, solid, (solid + melt) * 0.5f, melt, melt + 1f })
+                {
+                    foreach (bool previous in new[] { false, true })
+                    {
+                        // 従来の単一種判定では固化点以下で固体、融点以上で液体、その間は直前の相。
+                        bool expected = previous ? temperature > solid : temperature >= melt;
+                        var result = WaxKindAggregation.Aggregate(new[] { (uint)kind },
+                            new[] { temperature }, new[] { previous });
+                        Require(result.ParticleCountFor(kind) == 1
+                            && result.LiquidCountFor(kind) == (expected ? 1 : 0)
+                            && result.LiquidFraction == (expected ? 1f : 0f),
+                            $"239b3 {kind} {temperature}℃ 前回液体={previous} の単一種判定が不一致です。");
+                    }
+                }
+            }
+            onJudgmentLine?.Invoke("[239b3] PASS 全種類の両境界と各温度帯で前回の両相を単一種判定と照合");
+
+            var validOnly = WaxKindAggregation.Aggregate(
+                new[] { uint.MaxValue, (uint)WaxKind.Tenacious, (uint)WaxKind.GlueGun },
+                new[] { 90f, 90f }, new[] { false, false, false });
+            Require(validOnly.ParticleCount == 1 && validOnly.LiquidCount == 1 && validOnly.LiquidFraction == 1f,
+                "239b3 範囲外の種類IDまたは温度欠落の粒子が集計に含まれました。");
+            var empty = WaxKindAggregation.Aggregate(kinds, temperatures, Array.Empty<bool>());
+            Require(empty.ParticleCount == 0 && empty.LiquidFraction == 0f,
+                "239b3 前回相が空のときの集計が不正です。");
+            onJudgmentLine?.Invoke("[239b3] PASS 範囲外の種類IDと長さの不一致を含む入力");
+            yield break;
+        }
+
         [MenuItem("シーリングワックス/検証/過去の検証/03〜05/05-1 温度と粘度")]
         public static void Run()
         {

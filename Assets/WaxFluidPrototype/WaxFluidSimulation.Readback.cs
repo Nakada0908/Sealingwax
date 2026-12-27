@@ -29,6 +29,7 @@ namespace Sealingwax.Prototype
         private (int version, int count, int mountedCount) solidStampReadbackState;
         private AsyncGPUReadbackRequest headContactReadbackRequest;
         private Vector4[] headContactPositions;
+        private readonly WaxKindAggregation kindAggregation = new();
         private (float height, float slope, float offset, float width)? headContactReadbackPose;
         private (float height, float slope, float offset, float width)? headContactPose;
         private int headContactVersion;
@@ -279,6 +280,15 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private bool IsParticleLiquid(int index, Vector4 thermal)
+        {
+            // UpdateTemperature は装着パーツを固体に固定し、台の外では相を更新しない。
+            if (index < MountedPartCount) return false;
+            bool wasLiquid = thermal.z <= 0.5f;
+            return thermal.y < 0f ? wasLiquid
+                : WaxKindAggregation.IsLiquid(particleKinds[index], thermal.x, wasLiquid);
+        }
+
         private void SummarizeHeadContact(int count, (float height, float slope, float offset, float width) pose)
         {
             headContactPose = pose;
@@ -286,7 +296,6 @@ namespace Sealingwax.Prototype
             HeadContactCount = HeadContactSolidCount = 0;
             HeadFootprintCount = HeadFootprintSolidCount = 0;
             const float stampRadiusSquared = StampRadius * StampRadius;
-            float solidificationTemperature = SolidificationTemperature;
             float collisionRadius = CollisionRadius;
             float spacing = ParticleSpacing;
             float halfWidth = pose.width * 0.5f;
@@ -297,10 +306,12 @@ namespace Sealingwax.Prototype
                 Vector4 position = headContactPositions[i];
                 float x = position.x - pose.offset;
                 if (!(x * x + position.z * position.z < stampRadiusSquared)) continue;
+                if (!WaxKindAggregation.IsValidKind(particleKinds[i])) continue;
                 Vector4 thermal = thermalReadback[i];
-                bool solid = thermal.z > 0.5f;
+                bool solid = !IsParticleLiquid(i, thermal);
                 HeadFootprintCount++;
-                if (solid && thermal.x <= solidificationTemperature) HeadFootprintSolidCount++;
+                if (solid && thermal.x <= WaxThermalModel.SolidificationTemperature((WaxKind)particleKinds[i]))
+                    HeadFootprintSolidCount++;
 
                 float depth = usesPatternStamp
                     ? SampleHeightfield(heightfieldPixels, x, position.z)
@@ -336,24 +347,23 @@ namespace Sealingwax.Prototype
             double coefficient = 0;
             double poured = 0;
             ThermalPouredCount = 0;
-            SolidCount = 0;
-            int activeCount = count;
+            kindAggregation.Clear();
             for (int i = 0; i < count; i++)
             {
-                if (thermalReadback[i].y < -1.5f)
+                Vector4 thermal = thermalReadback[i];
+                uint kindId = particleKinds[i];
+                if (thermal.y < -1.5f || !WaxKindAggregation.IsValidKind(kindId)) continue;
+                kindAggregation.Add(kindId, IsParticleLiquid(i, thermal));
+                temperature += thermal.x;
+                coefficient += WaxThermalModel.ViscosityAt(thermal.x, (WaxKind)kindId);
+                if (thermal.y >= 0.5f)
                 {
-                    activeCount--;
-                    continue;
-                }
-                temperature += thermalReadback[i].x;
-                coefficient += WaxThermalModel.ViscosityAt(thermalReadback[i].x, Kind);
-                if (thermalReadback[i].z > 0.5f) SolidCount++;
-                if (thermalReadback[i].y >= 0.5f)
-                {
-                    poured += thermalReadback[i].x;
+                    poured += thermal.x;
                     ThermalPouredCount++;
                 }
             }
+            int activeCount = kindAggregation.ParticleCount;
+            SolidCount = activeCount - kindAggregation.LiquidCount;
             Temperature = activeCount > 0 ? (float)(temperature / activeCount) : WaxThermalModel.AmbientTemperature;
             AverageViscosity = activeCount > 0 ? (float)(coefficient / activeCount) : 0f;
             PouredTemperature = ThermalPouredCount > 0 ? (float)(poured / ThermalPouredCount) : WaxThermalModel.AmbientTemperature;
@@ -609,7 +619,7 @@ namespace Sealingwax.Prototype
 
                     Vector4 thermal = thermalReadback[i];
                     footprintTempSum += thermal.x;
-                    if (thermal.z > 0.5f)
+                    if (!IsParticleLiquid(i, thermal))
                     {
                         footprintSolidCount++;
                         if (!maxSolidTop.HasValue || top > maxSolidTop.Value)
