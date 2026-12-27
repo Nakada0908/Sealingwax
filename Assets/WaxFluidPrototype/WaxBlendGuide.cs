@@ -74,28 +74,22 @@ namespace Sealingwax.Prototype
             var targetUnits = WaxParticleColor.ToUnits(target);
             var goal = new Units(targetUnits.x, targetUnits.y, targetUnits.z);
             var materials = CollectMaterials(state);
-            var fit = FindClosest(materials, goal, totalPieces, out double residual);
-            var pieces = RoundPieces(fit, totalPieces);
-            Units predicted = default;
-            for (int i = 0; i < fit.Length; i++)
-                predicted += fit[i].material.Colour * ((double)pieces[i] / totalPieces);
+            var best = FindClosest(materials, goal, new Units(target), totalPieces);
 
             var steps = new List<WaxGuideStep>();
             bool needsPurchase = false;
-            for (int i = 0; i < fit.Length; i++)
-                needsPurchase |= AddSteps(steps, materials, fit[i].material, pieces[i]);
+            foreach (var (material, pieces) in best.Allocation)
+                needsPurchase |= AddSteps(steps, materials, material, pieces);
 
-            Color colour = predicted.ToColor();
-            double difference = new Units(target).Distance(new Units(colour));
             result = new WaxBlendGuideResult
             {
-                Class = residual > Tolerance ? WaxGuideClass.OutOfRange
-                    : difference > Tolerance ? WaxGuideClass.IntegerInexact
+                Class = best.Residual > Tolerance ? WaxGuideClass.OutOfRange
+                    : best.Difference > Tolerance ? WaxGuideClass.IntegerInexact
                     : needsPurchase ? WaxGuideClass.NeedsPurchase
                     : WaxGuideClass.MakeableWithStock,
                 Steps = steps,
-                PredictedColour = colour,
-                ColourDifference = difference
+                PredictedColour = best.Colour,
+                ColourDifference = best.Difference
             };
             return true;
         }
@@ -105,7 +99,7 @@ namespace Sealingwax.Prototype
         private static List<Material> CollectMaterials(WaxProductState state)
         {
             var materials = new List<Material>();
-            // 同じ残差なら在庫順、次にパレット順の候補を優先する。
+            // 同じ予測色差なら在庫順、次にパレット順の候補を優先する。
             foreach (var lot in state.Lots)
             {
                 if (lot.AmountGrams <= 0m) continue;
@@ -126,23 +120,43 @@ namespace Sealingwax.Prototype
             return materials;
         }
 
-        private static (Material material, double weight)[] FindClosest(
-            List<Material> materials, Units goal, int totalPieces, out double residual)
+        private static ((Material material, int pieces)[] Allocation, Color Colour, double Difference, double Residual)
+            FindClosest(List<Material> materials, Units goal, Units target, int totalPieces)
         {
-            int bestCount = 0;
-            (Material material, double weight) best0 = default, best1 = default, best2 = default;
-            residual = double.PositiveInfinity;
+            var fit = new (Material material, double weight)[3];
+            var pieces = new int[3];
+            var remainders = new double[3];
+            var best = (Allocation: Array.Empty<(Material material, int pieces)>(), Colour: default(Color),
+                Difference: target.Distance(default), Residual: double.PositiveInfinity);
+
+            void Consider(Units continuous, int count)
+            {
+                // 到達範囲の判定には、整数化で選ばれた候補にかかわらず最小の連続残差を使う。
+                best.Residual = Math.Min(best.Residual, goal.Distance(continuous));
+                RoundPieces(fit, count, totalPieces, pieces, remainders);
+                Units predicted = default;
+                for (int i = 0; i < count; i++)
+                    predicted += fit[i].material.Colour * ((double)pieces[i] / totalPieces);
+
+                // 材料数の少ない順に探索し、同じ予測色差なら先の候補を残す。
+                Color colour = predicted.ToColor();
+                double difference = target.Distance(new Units(colour));
+                if (best.Allocation.Length > 0 && difference >= best.Difference) return;
+                best.Colour = colour;
+                best.Difference = difference;
+                best.Allocation = new (Material material, int pieces)[count];
+                for (int i = 0; i < count; i++)
+                    best.Allocation[i] = (fit[i].material, pieces[i]);
+            }
+
             // 非負制約の境界は単独・2材料の部分集合で評価する。各組では内部の解だけを採る。
             for (int i = 0; i < materials.Count; i++)
             {
                 var a = materials[i];
-                double distance = goal.Distance(a.Colour);
-                if (distance >= residual - Epsilon) continue;
-                residual = distance;
-                bestCount = 1;
-                best0 = (a, 1.0);
+                fit[0] = (a, 1.0);
+                Consider(a.Colour, 1);
             }
-            if (totalPieces < 2) return MaterializeClosest(bestCount, best0, best1, best2);
+            if (totalPieces < 2) return best;
 
             for (int i = 0; i < materials.Count; i++)
             for (int j = i + 1; j < materials.Count; j++)
@@ -154,16 +168,13 @@ namespace Sealingwax.Prototype
                 if (lengthSquared <= Epsilon) continue;
                 double v = (goal - a.Colour).Dot(edge) / lengthSquared;
                 if (v <= Epsilon || v >= 1.0 - Epsilon) continue;
-                double distance = goal.Distance(a.Colour + edge * v);
-                if (distance >= residual - Epsilon) continue;
-                residual = distance;
-                bestCount = 2;
-                best0 = (a, 1.0 - v);
-                best1 = (b, v);
+                fit[0] = (a, 1.0 - v);
+                fit[1] = (b, v);
+                Consider(a.Colour + edge * v, 2);
             }
 
             // 21材料以上では探索を単独と2材料で決定的に打ち切る。
-            if (totalPieces < 3 || materials.Count >= 21) return MaterializeClosest(bestCount, best0, best1, best2);
+            if (totalPieces < 3 || materials.Count >= 21) return best;
             for (int i = 0; i < materials.Count; i++)
             for (int j = i + 1; j < materials.Count; j++)
             for (int k = j + 1; k < materials.Count; k++)
@@ -181,36 +192,19 @@ namespace Sealingwax.Prototype
                 double w = ab.Cross(offset).Dot(normal) / areaSquared;
                 double u = 1.0 - v - w;
                 if (u <= Epsilon || v <= Epsilon || w <= Epsilon) continue;
-                double distance = goal.Distance(a.Colour + ab * v + ac * w);
-                if (distance >= residual - Epsilon) continue;
-                residual = distance;
-                bestCount = 3;
-                best0 = (a, u);
-                best1 = (b, v);
-                best2 = (c, w);
+                fit[0] = (a, u);
+                fit[1] = (b, v);
+                fit[2] = (c, w);
+                Consider(a.Colour + ab * v + ac * w, 3);
             }
-            return MaterializeClosest(bestCount, best0, best1, best2);
+            return best;
         }
 
-        private static (Material material, double weight)[] MaterializeClosest(
-            int count,
-            (Material material, double weight) first,
-            (Material material, double weight) second,
-            (Material material, double weight) third) => count switch
+        private static void RoundPieces((Material material, double weight)[] fit, int count, int totalPieces,
+            int[] pieces, double[] remainders)
         {
-            1 => new[] { first },
-            2 => new[] { first, second },
-            3 => new[] { first, second, third },
-            _ => Array.Empty<(Material material, double weight)>(),
-        };
-
-        private static int[] RoundPieces((Material material, double weight)[] fit, int totalPieces)
-        {
-            var pieces = new int[fit.Length];
-            if (fit.Length == 0) return pieces;
-            var remainders = new double[fit.Length];
             int remaining = totalPieces;
-            for (int i = 0; i < fit.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 double quota = fit[i].weight * totalPieces;
                 pieces[i] = Math.Max(1, (int)Math.Floor(quota));
@@ -223,7 +217,7 @@ namespace Sealingwax.Prototype
             {
                 int change = Math.Sign(remaining);
                 int selected = -1;
-                for (int i = 0; i < fit.Length; i++)
+                for (int i = 0; i < count; i++)
                 {
                     if (change < 0 && pieces[i] == 1) continue;
                     if (selected < 0 || change * (remainders[i] - remainders[selected]) > Epsilon)
@@ -233,7 +227,6 @@ namespace Sealingwax.Prototype
                 remainders[selected] -= change;
                 remaining -= change;
             }
-            return pieces;
         }
 
         private static bool AddSteps(List<WaxGuideStep> steps, List<Material> materials, Material selected, int pieces)
