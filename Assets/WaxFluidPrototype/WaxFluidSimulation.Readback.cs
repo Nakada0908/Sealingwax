@@ -254,6 +254,13 @@ namespace Sealingwax.Prototype
             System.Array.Copy(thermalReadback, thermal, Count);
         }
 
+#if UNITY_EDITOR
+        internal void ReadParticleKinds(uint[] kinds)
+        {
+            particleKindsBuffer.GetData(kinds, 0, 0, Count);
+        }
+#endif
+
         // For trial snapshots and diagnostics only. Solver steps read the GPU buffer directly.
         internal float ReadBaseTemperature()
         {
