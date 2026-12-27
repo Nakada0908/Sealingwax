@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -219,10 +220,9 @@ namespace Sealingwax.Prototype
                 {
                     float fraction = rank / (float)sampleCount;
                     float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
-                    float blend = t * t * (3f - 2f * t);
-                    rankColors[rank] = Color.Lerp(rankColors[rank], nextColor, blend);
+                    rankColors[rank] = BlendMarbleColor(rankColors[rank], nextColor, t);
                 }
-                saturatedColor = Color.Lerp(saturatedColor, nextColor, 1f);
+                saturatedColor = BlendMarbleColor(saturatedColor, nextColor, 1f);
             }
             for (int rank = firstUnassignedRank; rank < rankColors.Length; rank++)
                 rankColors[rank] = saturatedColor;
@@ -247,10 +247,18 @@ namespace Sealingwax.Prototype
             {
                 boundary += film.Colors[i].Fraction;
                 float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
-                float blend = t * t * (3f - 2f * t);
-                color = Color.Lerp(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), blend);
+                color = BlendMarbleColor(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), t);
             }
             return color;
+        }
+
+        // Keep the saturated t = 1 call and the per-sample calls in one method.
+        // Inlining could let the JIT fold the constant and change the rounding.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Color BlendMarbleColor(Color color, Color nextColor, float t)
+        {
+            float blend = t * t * (3f - 2f * t);
+            return Color.Lerp(color, nextColor, blend);
         }
     }
 
