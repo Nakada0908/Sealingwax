@@ -970,10 +970,12 @@ namespace Sealingwax.Prototype
             ResetPatternForming();
             ReadThermalSummary();
             fixedPoolSurface = null;
-            if (Count == 0 || SolidCount != Count || MountedPartCount > 0 || ReheatSide != 0
-                || BaseTemperature > SolidificationTemperature) return;
+            if (Count == 0 || SolidCount != Count || MountedPartCount > 0 || ReheatSide != 0) return;
             for (int i = 0; i < Count; i++)
-                if (thermalReadback[i].x > SolidificationTemperature) return;
+            {
+                float solidification = WaxThermalModel.SolidificationTemperature((WaxKind)particleKinds[i]);
+                if (BaseTemperature > solidification || thermalReadback[i].x > solidification) return;
+            }
             float height = PreviewStampHeight(0f, tiltRadians, offset);
             fixedPoolSurface = (Mathf.Tan(tiltRadians), offset, GrooveWidth, height);
         }

@@ -250,8 +250,8 @@ namespace Sealingwax.Prototype
         private void UpdateParticlePhase(int index)
         {
             ref Vector4 state = ref thermalReadback[index];
-            if (index < MountedPartCount || state.x <= SolidificationTemperature) state.z = 1f;
-            else if (state.x >= RemeltingTemperature) state.z = 0f;
+            state.z = index >= MountedPartCount
+                && WaxKindAggregation.IsLiquid(particleKinds[index], state.x, state.z <= 0.5f) ? 0f : 1f;
         }
 
         private void SetInitialColors(WaxColorState[] colors, bool trackUniformity = true)
@@ -343,7 +343,7 @@ namespace Sealingwax.Prototype
                     if (peelSpoon)
                     {
                         // All wax still in the spoon must be solid before peeling it away.
-                        if (thermal[i].z < 0.5f) return false;
+                        if (IsParticleLiquid(i, thermal[i])) return false;
                         residueR += colors[i].Units.x;
                         residueG += colors[i].Units.y;
                         residueB += colors[i].Units.z;
