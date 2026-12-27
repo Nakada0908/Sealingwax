@@ -235,6 +235,8 @@ namespace Sealingwax.Prototype
         internal HashSet<string> OwnedHeadIds = new();
         internal string EquippedHeadId = "";
         internal HashSet<string> OwnedMouldIds = new();
+        [JsonProperty(Required = Required.Default)] internal HashSet<string> OwnedFurnaceIds = new() { WaxFurnaceCatalog.DefaultFurnaceId };
+        [JsonProperty(Required = Required.Default)] internal string EquippedFurnaceId = WaxFurnaceCatalog.DefaultFurnaceId;
         internal WaxRequestProgress RequestProgress = new();
         internal bool TutorialCompleted;
         [JsonProperty(Required = Required.Default)] internal long GameTimeSeconds;
@@ -272,9 +274,19 @@ namespace Sealingwax.Prototype
         internal decimal GetGlitterStockGrams(WaxGlitterKind kind)
             => GlitterStockGrams != null && GlitterStockGrams.TryGetValue(kind, out decimal grams) ? grams : 0m;
 
-        // 旧セーブでは GlitterStockGrams がなく、フィールドの初期化を経ずに復元される。
+        // 旧セーブでは GlitterStockGrams や炉フィールドがなく、フィールドの初期化を経ずに復元される場合がある。
         [System.Runtime.Serialization.OnDeserialized]
         private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
-            => GlitterStockGrams ??= new();
+        {
+            GlitterStockGrams ??= new();
+            OwnedFurnaceIds ??= new();
+            if (OwnedFurnaceIds.Count == 0)
+            {
+                OwnedFurnaceIds.Add(WaxFurnaceCatalog.DefaultFurnaceId);
+                if (string.IsNullOrEmpty(EquippedFurnaceId))
+                    EquippedFurnaceId = WaxFurnaceCatalog.DefaultFurnaceId;
+            }
+            EquippedFurnaceId ??= "";
+        }
     }
 }
