@@ -240,12 +240,13 @@ namespace Sealingwax.Prototype
             var red = WaxParticleColor.RedUnits;
             var gold = WaxParticleColor.GoldUnits;
 
-            expectedResidueColors = new Dictionary<Vector3Int, int>();
-            expectedResidueKinds = new Dictionary<WaxKind, int>();
-            expectedResidueGlitter = Vector3Int.zero;
-            expectedPouredKinds = new Dictionary<WaxKind, int>();
-            expectedPouredColor = WaxColorTotals.Zero;
-            expectedPouredGlitter = Vector3Int.zero;
+            // Unity のコンパイラでは out 引数をローカル関数から触れないため、集計はローカル変数で行い最後に代入する。
+            var residueColors = new Dictionary<Vector3Int, int>();
+            var residueKinds = new Dictionary<WaxKind, int>();
+            var residueGlitter = Vector3Int.zero;
+            var pouredKinds = new Dictionary<WaxKind, int>();
+            var pouredColor = WaxColorTotals.Zero;
+            var pouredGlitter = Vector3Int.zero;
 
             int index = 0;
             void Add(int count, bool poured, WaxKind kind, Vector3Int color, Vector3Int dose)
@@ -260,18 +261,18 @@ namespace Sealingwax.Prototype
                     kinds[index] = (uint)kind;
                     if (poured)
                     {
-                        expectedPouredKinds.TryGetValue(kind, out int c);
-                        expectedPouredKinds[kind] = c + 1;
-                        expectedPouredColor += color;
-                        expectedPouredGlitter += dose;
+                        pouredKinds.TryGetValue(kind, out int c);
+                        pouredKinds[kind] = c + 1;
+                        pouredColor += color;
+                        pouredGlitter += dose;
                     }
                     else
                     {
-                        expectedResidueColors.TryGetValue(color, out int c);
-                        expectedResidueColors[color] = c + 1;
-                        expectedResidueKinds.TryGetValue(kind, out int k);
-                        expectedResidueKinds[kind] = k + 1;
-                        expectedResidueGlitter += dose;
+                        residueColors.TryGetValue(color, out int c);
+                        residueColors[color] = c + 1;
+                        residueKinds.TryGetValue(kind, out int k);
+                        residueKinds[kind] = k + 1;
+                        residueGlitter += dose;
                     }
                 }
             }
@@ -281,6 +282,13 @@ namespace Sealingwax.Prototype
             Add(residueGlue, false, WaxKind.GlueGun, gold, new Vector3Int(0, 20, 0));
             Add(pouredTenacious, true, WaxKind.Tenacious, red, new Vector3Int(10, 0, 0));
             Add(pouredGlue, true, WaxKind.GlueGun, gold, new Vector3Int(0, 20, 0));
+
+            expectedResidueColors = residueColors;
+            expectedResidueKinds = residueKinds;
+            expectedResidueGlitter = residueGlitter;
+            expectedPouredKinds = pouredKinds;
+            expectedPouredColor = pouredColor;
+            expectedPouredGlitter = pouredGlitter;
 
             Require(fluid.TryAppendParticles(positions, total, colors,
                 WaxThermalModel.InitialWaxTemperature, glitter, kinds: kinds),
