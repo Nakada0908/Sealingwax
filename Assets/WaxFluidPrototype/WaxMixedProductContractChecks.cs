@@ -242,14 +242,22 @@ namespace Sealingwax.Prototype
                 if (File.Exists(savePath + ".bak")) File.Delete(savePath + ".bak");
                 File.WriteAllText(savePath, legacyJson.ToString());
                 var legacyLoaded = save.Load();
-                Require(legacyLoaded.FinishedPieces.Count == 1
-                    && legacyLoaded.FinishedPieces[0].KindRatios == null
-                    && legacyLoaded.FinishedPieces[0].ParticleCount == 0
-                    && legacyLoaded.FinishedPieces[0].PortionsPerBead == WaxBeadMelting.ParticlesPerBead
-                    && legacyLoaded.FinishedPieces[0].ColourTotals == expectedColor
-                    && legacyLoaded.FinishedPieces[0].GlitterUnits == expectedGlitter
-                    && legacyLoaded.FinishedPieces[0].MarbleSeed == 77,
-                    "239b5 種類比率・粒子数・解像度の記録がない旧セーブを正しく読み込めません。");
+                Require(legacyLoaded.FinishedPieces.Count == 1,
+                    $"239b5 旧セーブの完成品数が不一致です。実値={legacyLoaded.FinishedPieces.Count} 期待値=1");
+                var legacyPiece = legacyLoaded.FinishedPieces[0];
+                string actualRatios = legacyPiece.KindRatios == null ? "null" : string.Join(", ", legacyPiece.KindRatios);
+                Require(legacyPiece.KindRatios == null,
+                    $"239b5 旧セーブの KindRatios が不一致です。実値=[{actualRatios}] 期待値=null");
+                Require(legacyPiece.ParticleCount == 0,
+                    $"239b5 旧セーブの ParticleCount が不一致です。実値={legacyPiece.ParticleCount} 期待値=0");
+                Require(legacyPiece.PortionsPerBead == WaxBeadMelting.ParticlesPerBead,
+                    $"239b5 旧セーブの PortionsPerBead が不一致です。実値={legacyPiece.PortionsPerBead} 期待値={WaxBeadMelting.ParticlesPerBead}");
+                Require(legacyPiece.ColourTotals == expectedColor,
+                    $"239b5 旧セーブの ColourTotals が不一致です。実値={legacyPiece.ColourTotals} 期待値={expectedColor}");
+                Require(legacyPiece.GlitterUnits == expectedGlitter,
+                    $"239b5 旧セーブの GlitterUnits が不一致です。実値={legacyPiece.GlitterUnits} 期待値={expectedGlitter}");
+                Require(legacyPiece.MarbleSeed == 77,
+                    $"239b5 旧セーブの MarbleSeed が不一致です。実値={legacyPiece.MarbleSeed} 期待値=77");
             }
             finally
             {

@@ -22,7 +22,9 @@ namespace Sealingwax.Prototype
         internal WaxColorTotals ColourTotals;
         [JsonProperty(Required = Required.Default)] internal long ParticleCount;
         // 解像度ごとに異なる1粒子の質量を、溶かし戻し時に復元する。
-        [JsonProperty(Required = Required.Default)] internal int PortionsPerBead = WaxBeadMelting.ParticlesPerBead;
+        [System.ComponentModel.DefaultValue(WaxBeadMelting.ParticlesPerBead)]
+        [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Populate)]
+        internal int PortionsPerBead = WaxBeadMelting.ParticlesPerBead;
         internal int MarbleSeed;
         internal WaxGlitterKind GlitterKind;
         [JsonProperty(Required = Required.Default)] internal long GlitterUnits;
