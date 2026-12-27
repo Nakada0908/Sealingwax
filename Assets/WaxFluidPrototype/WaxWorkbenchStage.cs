@@ -13,15 +13,29 @@ namespace Sealingwax.Prototype
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
         internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
+        internal static Vector3 FurnaceSpoonOffsetForSupportHeight(float supportHeightMm)
+        {
+            float restBowlBottomY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonRestHeight;
+            float supportWorldY = DeskTopY + supportHeightMm;
+            return new Vector3(FurnaceSidePosition.x, supportWorldY - restBowlBottomY, FurnaceSidePosition.z);
+        }
+
         private readonly GameObject root;
         private readonly List<Material> ownedMaterials = new();
 
         private readonly Transform marbleSlab;
         private readonly Transform siliconeMat;
         private readonly Transform furnaceRoot;
+        private readonly Transform placeholderFurnaceRoot;
+        private readonly Transform furnaceModelWrapper;
+        private readonly Transform candleModelWrapper;
         private readonly GameObject candleFurnaceGroup;
         private readonly GameObject electricFurnaceGroup;
         private readonly Transform candleFlameRoot;
+        private string appliedFurnaceModelKey;
+        private bool furnaceModelApplied;
+        private GameObject loadedFurnaceModel;
+        private GameObject loadedCandleModel;
 
         private readonly Material flameOuterMaterial;
         private readonly Material flameInnerMaterial;
@@ -68,14 +82,28 @@ namespace Sealingwax.Prototype
             furnaceRoot = new GameObject("炉").transform;
             furnaceRoot.SetParent(root.transform, false);
             furnaceRoot.localPosition = FurnaceSidePosition;
-            furnaceRoot.localScale = new Vector3(1f, 1.85f, 1f);
+            furnaceRoot.localScale = Vector3.one;
+
+            placeholderFurnaceRoot = new GameObject("仮炉").transform;
+            placeholderFurnaceRoot.SetParent(furnaceRoot, false);
+            placeholderFurnaceRoot.localScale = new Vector3(1f, 1.85f, 1f);
 
             candleFurnaceGroup = BuildCandleFurnace(
-                furnaceRoot, furnaceWoodMaterial, furnaceBrassMaterial,
+                placeholderFurnaceRoot, furnaceWoodMaterial, furnaceBrassMaterial,
                 candleCupMaterial, candleWaxMaterial, wickMaterial,
                 out candleFlameRoot);
             electricFurnaceGroup = BuildElectricFurnace(
-                furnaceRoot, electricBodyMaterial, electricPlateMaterial, electricIndicatorMaterial);
+                placeholderFurnaceRoot, electricBodyMaterial, electricPlateMaterial, electricIndicatorMaterial);
+
+            furnaceModelWrapper = new GameObject("炉モデルラッパー").transform;
+            furnaceModelWrapper.SetParent(furnaceRoot, false);
+            furnaceModelWrapper.localPosition = Vector3.zero;
+            furnaceModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+
+            candleModelWrapper = new GameObject("キャンドルラッパー").transform;
+            candleModelWrapper.SetParent(furnaceRoot, false);
+            candleModelWrapper.localPosition = Vector3.zero;
+            candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
 
             Update(WaxBaseKind.Marble, WaxFurnace.Candle, heating: false);
         }
@@ -218,8 +246,84 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal void ApplyFurnaceModel(WaxFurnaceModelDefinition model)
+        {
+            model ??= WaxFurnaceModelCatalog.Default;
+            if (furnaceModelApplied && appliedFurnaceModelKey == model.ModelKey) return;
+
+            if (loadedFurnaceModel != null)
+            {
+                CoreUtils.Destroy(loadedFurnaceModel);
+                loadedFurnaceModel = null;
+            }
+            if (loadedCandleModel != null)
+            {
+                CoreUtils.Destroy(loadedCandleModel);
+                loadedCandleModel = null;
+            }
+
+            appliedFurnaceModelKey = model.ModelKey;
+            furnaceModelApplied = true;
+            placeholderFurnaceRoot.gameObject.SetActive(false);
+
+            loadedFurnaceModel = TryInstantiateFurnaceAsset(model.ResourcePath, furnaceModelWrapper, model.ModelKey);
+            if (loadedFurnaceModel != null && model.HasCandle)
+            {
+                candleModelWrapper.localPosition = model.CandleOffsetMm;
+                loadedCandleModel = TryInstantiateFurnaceAsset(
+                    WaxFurnaceModelCatalog.CandleResourcePath, candleModelWrapper, "tea-light");
+            }
+            else
+            {
+                candleModelWrapper.localPosition = Vector3.zero;
+            }
+        }
+
+        private static GameObject TryInstantiateFurnaceAsset(string resourcePath, Transform parent, string label)
+        {
+            if (string.IsNullOrEmpty(resourcePath))
+            {
+                Debug.LogWarning($"[炉モデル] Resources パスが空のため読み込みをスキップしました: {label}");
+                return null;
+            }
+
+            try
+            {
+                GameObject prefab = Resources.Load<GameObject>(resourcePath);
+                if (prefab == null)
+                {
+                    Debug.LogWarning($"[炉モデル] Resources からモデルを読み込めませんでした（glTFast 未解決の可能性）: {resourcePath}");
+                    return null;
+                }
+
+                GameObject instance = UnityEngine.Object.Instantiate(prefab, parent, false);
+                instance.name = label;
+                instance.transform.localPosition = Vector3.zero;
+                instance.transform.localRotation = Quaternion.identity;
+                instance.transform.localScale = Vector3.one;
+                foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
+                    collider.enabled = false;
+                return instance;
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"[炉モデル] モデルの読み込みに失敗したため表示なしで続行します ({resourcePath}): {error.GetType().Name}: {error.Message}");
+                return null;
+            }
+        }
+
         public void Dispose()
         {
+            if (loadedFurnaceModel != null)
+            {
+                CoreUtils.Destroy(loadedFurnaceModel);
+                loadedFurnaceModel = null;
+            }
+            if (loadedCandleModel != null)
+            {
+                CoreUtils.Destroy(loadedCandleModel);
+                loadedCandleModel = null;
+            }
             if (stampHandleRoot != null)
             {
                 CoreUtils.Destroy(stampHandleRoot.gameObject);
@@ -373,17 +477,34 @@ namespace Sealingwax.Prototype
         private float elapsed;
         private Vector3 origin;
         private Vector3 destination;
+        private Vector3 furnaceSpoonOffset = WaxWorkbenchStage.FurnaceSpoonOffset;
 
         internal WaxSpoonStation Station { get; private set; } = WaxSpoonStation.Work;
         internal bool IsMoving { get; private set; }
         internal Vector3 Offset { get; private set; }
+        internal Vector3 FurnaceOffset => furnaceSpoonOffset;
         internal bool CanHeat => !IsMoving && Station == WaxSpoonStation.Furnace;
+
+        internal bool SetFurnaceSupportHeight(float supportHeightMm)
+        {
+            Vector3 nextOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(supportHeightMm);
+            if (furnaceSpoonOffset == nextOffset) return false;
+            furnaceSpoonOffset = nextOffset;
+            if (Station != WaxSpoonStation.Furnace) return false;
+            if (IsMoving)
+            {
+                destination = furnaceSpoonOffset;
+                return false;
+            }
+            Offset = furnaceSpoonOffset;
+            return true;
+        }
 
         internal bool Start(WaxSpoonStation target, Vector3 localOffset = default)
         {
             if (IsMoving || Station == target) return false;
             origin = Offset + localOffset;
-            destination = target == WaxSpoonStation.Furnace ? WaxWorkbenchStage.FurnaceSpoonOffset : Vector3.zero;
+            destination = target == WaxSpoonStation.Furnace ? furnaceSpoonOffset : Vector3.zero;
             Offset = origin;
             Station = target;
             elapsed = 0f;

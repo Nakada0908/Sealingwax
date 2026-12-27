@@ -499,6 +499,17 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private void ApplyEquippedFurnace()
+        {
+            var model = WaxFurnaceModelCatalog.EquippedModel(productState);
+            workbenchStage?.ApplyFurnaceModel(model);
+            if (spoonStationMotion.SetFurnaceSupportHeight(model.SupportHeightMm) && fluid != null)
+            {
+                fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
+                    spoonStationMotion.Offset);
+            }
+        }
+
         private static string FormatStampPatternName(WaxStampMode mode, string displayName) => mode switch
         {
             WaxStampMode.SnowflakeTest => "雪の結晶テスト",
