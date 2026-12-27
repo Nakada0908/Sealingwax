@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
             resultLotId = 0;
             lock (state)
             {
-                var piece = state.FinishedPieces.Find(candidate => candidate.PieceId == pieceId);
+                var piece = state.FindPiece(pieceId);
                 if (piece == null || piece.Location != WaxPieceLocation.Hand) return false;
 
                 // 完成品の質量は色合計が表す粒子数から求める（1粒子の色単位は合計で Units）。
@@ -40,18 +40,9 @@ namespace Sealingwax.Prototype
                 bool committed = transactions.TryCommit(transactionId, () =>
                 {
                     state.FinishedPieces.Remove(piece);
-                    var lot = WaxLot.CreateMixed(state.NextLotId++, "octagon", resultGrams,
+                    var lot = WaxLot.CreateMixed(state.NextLotId++, WaxShopCatalog.ShapeId, resultGrams,
                         scaledTotals, ratios, glitterKind, glitterUnits, true);
-                    foreach (var existing in state.Lots)
-                    {
-                        if (existing.Add(lot))
-                        {
-                            createdLotId = existing.LotId;
-                            return true;
-                        }
-                    }
-                    state.Lots.Add(lot);
-                    createdLotId = lot.LotId;
+                    createdLotId = state.AddOrMergeLot(lot);
                     return true;
                 });
                 if (!committed) return false;

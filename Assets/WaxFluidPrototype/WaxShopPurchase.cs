@@ -46,11 +46,7 @@ namespace Sealingwax.Prototype
                     WaxBeadMelting.GramsPerBead * pieces, totals, kind,
                     WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
 
-                foreach (var lot in state.Lots)
-                    if (lot.Add(purchase)) return true;
-
-                state.Lots.Add(purchase);
-                state.NextLotId++;
+                state.AddOrMergeNewLot(purchase);
                 return true;
             });
         }

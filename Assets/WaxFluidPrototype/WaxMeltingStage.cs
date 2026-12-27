@@ -54,7 +54,6 @@ namespace Sealingwax.Prototype
         private Mesh filmMesh;
         private Material filmMaterial;
         private WaxSpoonFilm displayedFilm;
-        private readonly Shader litShader;
         private readonly Transform stirrer;
         private readonly GameObject stirrerRod;
         private readonly GameObject stirrerSpatula;
@@ -69,7 +68,6 @@ namespace Sealingwax.Prototype
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
             this.fluid = fluid;
-            this.litShader = litShader;
             root = new GameObject("溶かす試験");
             root.transform.SetParent(parent, false);
             spoonMaterial = new Material(litShader);

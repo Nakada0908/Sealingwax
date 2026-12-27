@@ -10,7 +10,7 @@ namespace Sealingwax.Prototype
                 var request = WaxRequestCatalog.Current(state);
                 if (request == null) return false;
 
-                var piece = state.FinishedPieces.Find(piece => piece.PieceId == pieceId);
+                var piece = state.FindPiece(pieceId);
                 if (piece == null || piece.Location != WaxPieceLocation.Hand) return false;
                 if (WaxRequestCatalog.DominantColourId(piece.ColourTotals) != request.RequiredColourId) return false;
 

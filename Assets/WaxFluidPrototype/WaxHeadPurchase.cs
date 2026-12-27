@@ -28,7 +28,7 @@ namespace Sealingwax.Prototype
 
             lock (state)
             {
-                if (!head.IsDefaultOwned && !state.OwnedHeadIds.Contains(headId)) return false;
+                if (!WaxHeadListOrder.IsOwned(head, state)) return false;
 
                 return transactions.TryCommit(transactionId, () =>
                 {

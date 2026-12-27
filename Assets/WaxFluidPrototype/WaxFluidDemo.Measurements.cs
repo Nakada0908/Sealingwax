@@ -40,7 +40,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<int> particleCountText = new();
         private readonly PanelText<float> waxTemperatureText = new();
         private readonly PanelText<float> baseTemperatureText = new();
-        private readonly PanelText<(float spoon, float beads, float melt)> spoonTemperatureText = new();
+        private readonly PanelText<(double spoon, double beads, float melt)> spoonTemperatureText = new();
         private readonly PanelText<(string kind, float melt, float solid, float remelt)> thermalThresholdsText = new();
         private readonly PanelText<float> viscosityText = new();
         private readonly PanelText<(int solid, int count, float fraction)> solidificationText = new();
@@ -49,7 +49,7 @@ namespace Sealingwax.Prototype
         private readonly PanelText<(float elapsed, float temperature)> firstPourTimingText = new();
         private readonly PanelText<(decimal input, decimal solid, int count, int poured, int outsideTray, int discarded, int solidCount, bool heating, bool paused, int portionsPerBead, decimal particleGrams)> meltingMassText = new();
         private readonly PanelText<(WaxColorTotals expected, WaxColorTotals error, decimal particleGrams)> colorTotalsText = new();
-        private readonly PanelText<(float elapsed, float wait)> releaseTimingText = new();
+        private readonly PanelText<(double elapsed, double wait)> releaseTimingText = new();
 
         private static readonly string HeadReleaseGuideText =
             $"ヘッド接触層が完全に固まり、全体の固化率が目安に達するか、注いだ蝋の平均が{WaxFluidSimulation.HeadReleaseTemperatureCeiling:F0}℃以下になると離型の目安です。100%設定は全粒子で判定します。";
@@ -100,9 +100,9 @@ namespace Sealingwax.Prototype
             DrawLabel("ヘッドを外すタイミング（05-3・仮）", compact ? null : statusStyle);
             DrawLabel(blockedBySolid ? "蝋が固まっているため、これ以上押せません"
                 : pressBeganAt < 0f ? "まだ押していません。"
-                : pressed ? releaseTimingText.Get((simulatedTime - pressBeganAt,
-                    fullPressAt < 0f ? -1f : simulatedTime - fullPressAt),
-                    static v => v.wait < 0f ? $"押し始めから {v.elapsed:F2}秒／押し途中"
+                : pressed ? releaseTimingText.Get((Math.Round(simulatedTime - pressBeganAt, 2),
+                    fullPressAt < 0f ? -1d : Math.Round(simulatedTime - fullPressAt, 2)),
+                    static v => v.wait < 0d ? $"押し始めから {v.elapsed:F2}秒／押し途中"
                         : $"押し始めから {v.elapsed:F2}秒／押し切り後の待ち時間 {v.wait:F2}秒")
                 : releasing ? "ヘッドを上げています。" : "ヘッドを上げ終わりました。", wrappedLabelStyle);
             if (pressed)
@@ -134,7 +134,8 @@ namespace Sealingwax.Prototype
                     static v => $"注いだ蝋の平均温度 {v.temperature:F1}℃／{v.readiness}"), wrappedLabelStyle);
             }
             if (meltingMode)
-                DrawLabel(spoonTemperatureText.Get((beadMelting.SpoonTemperature, beadMelting.Temperature, fluid.MeltingTemperature),
+                DrawLabel(spoonTemperatureText.Get((Math.Round(beadMelting.SpoonTemperature, 1),
+                    Math.Round(beadMelting.Temperature, 1), fluid.MeltingTemperature),
                     static v => $"スプーンの温度 {v.spoon:F1}℃／ビーズの温度 {v.beads:F1}℃（融点 {v.melt:F0}℃）"), wrappedLabelStyle);
             if (firstPourAt is float pourAt && spoonHeatingStoppedAt is float heatStoppedAt
                 && spoonTemperatureAtFirstPour is float pourTemperature)

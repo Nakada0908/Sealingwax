@@ -34,10 +34,10 @@ namespace Sealingwax.Prototype
 
         private static WaxRandomShopOffer OfferFor(WaxProductState state, long day, int slot)
         {
-            ulong hash = Mix((ulong)day) ^ (ulong)slot;
+            ulong hash = WaxCustomerVisit.Mix((ulong)day) ^ (ulong)slot;
             int Next(int count)
             {
-                hash = Mix(hash);
+                hash = WaxCustomerVisit.Mix(hash);
                 return (int)(hash % (ulong)count);
             }
 
@@ -55,21 +55,18 @@ namespace Sealingwax.Prototype
                 Kind = kind,
                 Pieces = pieces,
                 PriceYen = Math.Max(1, price),
-                Sold = state.RandomShopState.Slots.Exists(entry =>
-                    entry.DayIndex == day && entry.SlotIndex == slot && entry.Sold),
+                Sold = IsSlotSold(state.RandomShopState.Slots, day, slot),
             };
         }
 
-        // 項目236cの来店抽選と同じ SplitMix の混合式。
-        private static ulong Mix(ulong value)
+        private static bool IsSlotSold(List<WaxRandomShopSlotState> slots, long day, int slot)
         {
-            unchecked
+            for (int i = 0; i < slots.Count; i++)
             {
-                value += 0x9E3779B97F4A7C15UL;
-                value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL;
-                value = (value ^ (value >> 27)) * 0x94D049BB133111EBUL;
-                return value ^ (value >> 31);
+                var entry = slots[i];
+                if (entry.DayIndex == day && entry.SlotIndex == slot && entry.Sold) return true;
             }
+            return false;
         }
 
         internal static bool TryBuySlot(WaxProductState state, WaxProductTransactions transactions,
@@ -109,11 +106,7 @@ namespace Sealingwax.Prototype
                 WaxBeadMelting.GramsPerBead * offer.Pieces, totals, offer.Kind,
                 WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
 
-            foreach (var lot in state.Lots)
-                if (lot.Add(purchase)) return;
-
-            state.Lots.Add(purchase);
-            state.NextLotId++;
+            state.AddOrMergeNewLot(purchase);
         }
     }
 }

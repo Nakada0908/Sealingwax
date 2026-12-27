@@ -25,8 +25,9 @@ namespace Sealingwax.Prototype
 
         internal static WaxRequestDefinition Find(string id)
         {
-            foreach (var request in All)
-                if (request.Id == id) return request;
+            if (string.IsNullOrEmpty(id)) return null;
+            for (int i = 0; i < All.Count; i++)
+                if (All[i].Id == id) return All[i];
             return null;
         }
 
@@ -36,8 +37,8 @@ namespace Sealingwax.Prototype
             var current = Find(progress.CurrentRequestId);
             if (current != null && !progress.ClearedRequestIds.Contains(current.Id)) return current;
 
-            foreach (var request in All)
-                if (!progress.ClearedRequestIds.Contains(request.Id)) return request;
+            for (int i = 0; i < All.Count; i++)
+                if (!progress.ClearedRequestIds.Contains(All[i].Id)) return All[i];
             return null;
         }
 
@@ -48,8 +49,9 @@ namespace Sealingwax.Prototype
             double bestDistance = double.PositiveInfinity;
             string bestColourId = null;
             // SKU はパレット順。同距離なら先に見つかった色を残す。
-            foreach (var sku in WaxShopCatalog.Colours)
+            for (int i = 0; i < WaxShopCatalog.Colours.Count; i++)
             {
+                var sku = WaxShopCatalog.Colours[i];
                 var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
                 var colour = Normalize(units.x, units.y, units.z);
                 double dr = direction.r - colour.r;

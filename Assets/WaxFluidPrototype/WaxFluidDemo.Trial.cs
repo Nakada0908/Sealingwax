@@ -132,8 +132,7 @@ namespace Sealingwax.Prototype
         {
             get
             {
-                if (spoonFilmStock.Contains(selectedInventoryFilm)) return selectedInventoryFilm;
-                selectedInventoryFilm = spoonFilmStock.Count > 0 ? spoonFilmStock.Sheets[0] : null;
+                SyncSelectedInventoryFilm();
                 return selectedInventoryFilm;
             }
         }
@@ -152,11 +151,7 @@ namespace Sealingwax.Prototype
                 SyncSelectedInventoryFilm();
                 if (selectedInventoryFilm == null && !selectedInventoryWaxKind.HasValue)
                     selectedInventoryWaxKind = fluid.Kind;
-                manualStirring = false;
-                manualStirVelocity = Vector3.zero;
-                selectingDropPosition = false;
-                freehandPenDragging = false;
-                freehandSurfacePicker.Invalidate();
+                CancelActivePointerTools();
             }
         }
 

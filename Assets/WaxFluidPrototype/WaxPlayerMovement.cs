@@ -66,13 +66,5 @@ namespace Sealingwax.Prototype
 
         internal static WaxScreenId ScreenAt(Vector2 position)
             => TryGetZoneAt(position, out WaxPlayerZone zone) ? zone.Screen : WaxScreenId.Workshop;
-
-        internal static string ScreenLabel(WaxScreenId screen) => screen switch
-        {
-            WaxScreenId.Shop => "店",
-            WaxScreenId.Display => "展示",
-            WaxScreenId.Blending => "調合",
-            _ => "工房",
-        };
     }
 }

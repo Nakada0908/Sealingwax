@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -18,14 +17,14 @@ namespace Sealingwax.Prototype
             lock (state)
             {
                 if (inputs == null || inputs.Count == 0) return false;
-                if (shapeId != "octagon" && !state.OwnedMouldIds.Contains(shapeId)) return false;
+                if (shapeId != WaxShopCatalog.ShapeId && !state.OwnedMouldIds.Contains(shapeId)) return false;
 
                 var seen = new HashSet<long>();
                 var portions = new List<(WaxLot Lot, decimal Grams)>(inputs.Count);
                 foreach (var input in inputs)
                 {
                     if (input == null || input.Grams <= 0m || !seen.Add(input.LotId)) return false;
-                    var lot = state.Lots.Find(item => item.LotId == input.LotId);
+                    var lot = state.FindLot(input.LotId);
                     if (lot == null || input.Grams > lot.AmountGrams) return false;
                     portions.Add((lot, input.Grams));
                 }
@@ -36,14 +35,7 @@ namespace Sealingwax.Prototype
                     foreach (var (lot, _) in portions)
                         lot.LastUsedSeq = ++state.LotUseCounter;
                     var mixed = Mix(state, portions, shapeId);
-                    foreach (var lot in state.Lots)
-                    {
-                        if (!lot.Add(mixed)) continue;
-                        storedId = lot.LotId;
-                        return true;
-                    }
-                    state.Lots.Add(mixed);
-                    storedId = mixed.LotId;
+                    storedId = state.AddOrMergeLot(mixed);
                     return true;
                 })) return false;
 
@@ -83,13 +75,11 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            var ratios = kindGrams.ToDictionary(pair => pair.Key, pair => pair.Value / totalGrams);
+            var ratios = new Dictionary<WaxKind, decimal>(kindGrams.Count);
+            foreach (var pair in kindGrams)
+                ratios[pair.Key] = pair.Value / totalGrams;
             long glitterUnits = checked(gold + silver + aurora);
-            WaxGlitterKind glitterKind;
-            if (glitterUnits == 0) glitterKind = WaxGlitterKind.None;
-            else if (gold >= silver && gold >= aurora) glitterKind = WaxGlitterKind.Gold;
-            else if (silver >= aurora) glitterKind = WaxGlitterKind.Silver;
-            else glitterKind = WaxGlitterKind.Aurora;
+            WaxGlitterKind glitterKind = WaxFinishedPiece.DominantGlitterKind(gold, silver, aurora);
 
             return WaxLot.CreateMixed(state.NextLotId++, shapeId, totalGrams, colours, ratios,
                 glitterKind, glitterUnits, isReuse);

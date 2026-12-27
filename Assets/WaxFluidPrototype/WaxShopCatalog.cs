@@ -44,7 +44,7 @@ namespace Sealingwax.Prototype
         // モールドの暫定価格（円）。
         internal static readonly IReadOnlyList<WaxMouldDefinition> AllMoulds = Array.AsReadOnly(new WaxMouldDefinition[]
         {
-            new() { MouldId = "octagon", PriceYen = 0, IsDefaultOwned = true },
+            new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
             new() { MouldId = "heart", PriceYen = 600 },
             new() { MouldId = "star", PriceYen = 600 },
             new() { MouldId = "sunflower", PriceYen = 800 },
@@ -59,15 +59,17 @@ namespace Sealingwax.Prototype
 
         internal static Sku Find(string colourId)
         {
-            foreach (var sku in Colours)
-                if (sku.ColourId == colourId) return sku;
+            if (string.IsNullOrEmpty(colourId)) return null;
+            for (int i = 0; i < Colours.Count; i++)
+                if (Colours[i].ColourId == colourId) return Colours[i];
             return null;
         }
 
         internal static WaxMouldDefinition FindMould(string mouldId)
         {
-            foreach (var mould in AllMoulds)
-                if (mould.MouldId == mouldId) return mould;
+            if (string.IsNullOrEmpty(mouldId)) return null;
+            for (int i = 0; i < AllMoulds.Count; i++)
+                if (AllMoulds[i].MouldId == mouldId) return AllMoulds[i];
             return null;
         }
     }

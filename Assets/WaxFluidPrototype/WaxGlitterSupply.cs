@@ -46,13 +46,13 @@ namespace Sealingwax.Prototype
 
             lock (state)
             {
-                var lot = state.Lots.Find(candidate => candidate.LotId == lotId);
+                var lot = state.FindLot(lotId);
                 if (lot == null) return false;
 
                 decimal stock = state.GetGlitterStockGrams(kind);
                 if (stock < grams) return false;
 
-                // v1 では別種類のラメの混在を許さない。
+                // v1 では別種類のラメが既に入ったロットへの追加適用を許さない。
                 if (lot.GlitterUnits > 0 && lot.GlitterKind != kind) return false;
 
                 decimal existingGrams = lot.GlitterUnits / UnitsPerGram;

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -24,6 +23,10 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] InventoryChipLabelOptions = { GUILayout.ExpandWidth(false) };
         private static readonly GUILayoutOption[] InventoryActionButtonHeightOptions = { GUILayout.Height(26f) };
         private static readonly GUILayoutOption[] InventoryUseWaxButtonOptions = { GUILayout.Width(180f), GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] LotHexInputOptions = { GUILayout.Width(100f) };
+        private static readonly GUILayoutOption[] LotSearchButtonOptions = { GUILayout.Width(80f) };
+        private static readonly GUILayoutOption[] LotClearButtonOptions = { GUILayout.Width(60f) };
+        private static readonly GUILayoutOption[] LotSortButtonOptions = { GUILayout.Width(72f) };
         private static readonly string InventoryEmptyGuideText =
             $"溶かす試験で注ぎ終えると、スプーン残量（暫定下限 Standard換算 {WaxSpoonFilm.MinResidueParticles} 粒子以上）に応じてシートが1枚生成されます。";
         private static readonly string InventoryEmptySizeBandsText =
@@ -42,11 +45,17 @@ namespace Sealingwax.Prototype
         private readonly Dictionary<WaxSpoonFilm, (WaxSpoonFilmColor[] sorted, string[] labels)> filmColorDisplayCache = new();
         private readonly Dictionary<int, Texture2D> thinSheetIconCache = new();
         private readonly Dictionary<int, Texture2D> waxKindIconCache = new();
-        private readonly Dictionary<Color32, Texture2D> lotChipCache = new();
+        private readonly Dictionary<uint, Texture2D> lotChipCache = new();
         private WaxInventorySort lotSort = WaxInventorySort.Hue;
         private string lotHexInput = "";
         private Color? lotSearchColour;
         private bool lotHexInvalid;
+        private readonly List<WaxLot> orderedLots = new();
+        private readonly List<(WaxLot lot, long lotId, string shapeId, decimal grams, WaxColorTotals colour, long lastUsedSeq)> cachedLotSources = new();
+        private WaxProductState cachedLotRowsState;
+        private WaxInventorySort cachedLotRowsSort;
+        private Color? cachedLotRowsSearchColour;
+        private bool cachedLotRowsValid;
         private readonly List<(Texture2D chip, string label)> lotRows = new();
         private readonly List<WaxSpoonFilm> staleFilmIcons = new();
         private Texture2D inventoryWhiteTexture;
@@ -135,6 +144,10 @@ namespace Sealingwax.Prototype
             foreach (Texture2D chip in lotChipCache.Values) Destroy(chip);
             lotChipCache.Clear();
             lotRows.Clear();
+            orderedLots.Clear();
+            cachedLotSources.Clear();
+            cachedLotRowsState = null;
+            cachedLotRowsValid = false;
 
             if (inventoryWhiteTexture != null)
             {
@@ -451,7 +464,7 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("インベントリ（Tab で開閉）", inventoryDetailTitleStyle);
-            int held = productState.FinishedPieces.Count(piece => piece.Location == WaxPieceLocation.Hand);
+            int held = CountHeldFinishedPieces();
             GUILayout.Label(finishedPieceCountText.Get(held, static count => $"完成品 {count}件"), statusStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("閉じる (Tab)", InventoryCloseButtonOptions))
@@ -484,16 +497,25 @@ namespace Sealingwax.Prototype
             GUILayout.EndScrollView();
         }
 
+        private int CountHeldFinishedPieces()
+        {
+            int count = 0;
+            var pieces = productState.FinishedPieces;
+            for (int i = 0; i < pieces.Count; i++)
+                if (pieces[i].Location == WaxPieceLocation.Hand) count++;
+            return count;
+        }
+
         private void DrawLotControls()
         {
             GUILayout.BeginHorizontal();
-            DrawLotSortButton("色相", WaxInventorySort.Hue);
-            DrawLotSortButton("量", WaxInventorySort.Amount);
-            DrawLotSortButton("最近", WaxInventorySort.Recent);
+            DrawLotSortButton("色相", "● 色相", WaxInventorySort.Hue);
+            DrawLotSortButton("量", "● 量", WaxInventorySort.Amount);
+            DrawLotSortButton("最近", "● 最近", WaxInventorySort.Recent);
             GUILayout.FlexibleSpace();
             GUILayout.Label("色コード", statusStyle, InventoryChipLabelOptions);
-            lotHexInput = GUILayout.TextField(lotHexInput, GUILayout.Width(100f));
-            if (GUILayout.Button("近い色", GUILayout.Width(80f)))
+            lotHexInput = GUILayout.TextField(lotHexInput, LotHexInputOptions);
+            if (GUILayout.Button("近い色", LotSearchButtonOptions))
             {
                 lotHexInvalid = !WaxInventoryQuery.TryParseHex(lotHexInput, out Color colour);
                 if (!lotHexInvalid)
@@ -502,7 +524,7 @@ namespace Sealingwax.Prototype
                     inventoryScroll = Vector2.zero;
                 }
             }
-            if (GUILayout.Button("解除", GUILayout.Width(60f)))
+            if (GUILayout.Button("解除", LotClearButtonOptions))
             {
                 lotSearchColour = null;
                 lotHexInvalid = false;
@@ -511,14 +533,38 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
         }
 
-        private void DrawLotSortButton(string label, WaxInventorySort mode)
+        private void DrawLotSortButton(string label, string selectedLabel, WaxInventorySort mode)
         {
             bool selected = !lotSearchColour.HasValue && lotSort == mode;
-            if (!GUILayout.Button(selected ? "● " + label : label, GUILayout.Width(72f))) return;
+            if (!GUILayout.Button(selected ? selectedLabel : label, LotSortButtonOptions)) return;
             lotSort = mode;
             lotSearchColour = null;
             lotHexInvalid = false;
             inventoryScroll = Vector2.zero;
+        }
+
+        private bool IsLotRowsCacheCurrent(IReadOnlyList<WaxLot> lots)
+        {
+            if (!cachedLotRowsValid
+                || !ReferenceEquals(cachedLotRowsState, productState)
+                || cachedLotRowsSort != lotSort
+                || cachedLotRowsSearchColour != lotSearchColour
+                || cachedLotSources.Count != lots.Count)
+                return false;
+
+            for (int i = 0; i < lots.Count; i++)
+            {
+                var lot = lots[i];
+                var cached = cachedLotSources[i];
+                if (!ReferenceEquals(cached.lot, lot)
+                    || cached.lotId != lot.LotId
+                    || cached.shapeId != lot.ShapeId
+                    || cached.grams != lot.AmountGrams
+                    || cached.colour != lot.ColourTotals
+                    || cached.lastUsedSeq != lot.LastUsedSeq)
+                    return false;
+            }
+            return true;
         }
 
         private void DrawLotRows()
@@ -527,16 +573,42 @@ namespace Sealingwax.Prototype
             if (Event.current.type == EventType.Layout)
             {
                 var lots = productState.Lots;
-                var ordered = lotSearchColour is Color target
-                    ? WaxInventoryQuery.NearestByColour(lots, target, lots.Count)
-                    : WaxInventoryQuery.Sort(lots, lotSort);
-                lotRows.Clear();
-                foreach (var lot in ordered)
-                    lotRows.Add((GetLotChip(lot.MeanColor), $"#{lot.LotId}  {lot.ShapeId}  {lot.AmountGrams:0.####}g"));
+                if (!IsLotRowsCacheCurrent(lots))
+                {
+                    if (lotSearchColour is Color target)
+                        WaxInventoryQuery.NearestByColourInto(lots, target, lots.Count, orderedLots);
+                    else
+                        WaxInventoryQuery.SortInto(lots, lotSort, orderedLots);
+
+                    lotRows.Clear();
+                    if (lotRows.Capacity < orderedLots.Count) lotRows.Capacity = orderedLots.Count;
+                    for (int i = 0; i < orderedLots.Count; i++)
+                    {
+                        var lot = orderedLots[i];
+                        lotRows.Add((GetLotChip(lot.MeanColor), $"#{lot.LotId}  {lot.ShapeId}  {lot.AmountGrams:0.####}g"));
+                    }
+
+                    cachedLotSources.Clear();
+                    if (cachedLotSources.Capacity < lots.Count) cachedLotSources.Capacity = lots.Count;
+                    for (int i = 0; i < lots.Count; i++)
+                    {
+                        var lot = lots[i];
+                        cachedLotSources.Add((lot, lot.LotId, lot.ShapeId, lot.AmountGrams, lot.ColourTotals, lot.LastUsedSeq));
+                    }
+                    cachedLotRowsState = productState;
+                    cachedLotRowsSort = lotSort;
+                    cachedLotRowsSearchColour = lotSearchColour;
+                    cachedLotRowsValid = true;
+                }
             }
 
-            string heading = lotSearchColour.HasValue ? "在庫ロット（近い色順）" : "在庫ロット";
-            if (lotHexInvalid) heading += "　色コードは #RRGGBB または RRGGBB で入力してください。";
+            string heading = (lotSearchColour.HasValue, lotHexInvalid) switch
+            {
+                (true, true) => "在庫ロット（近い色順）　色コードは #RRGGBB または RRGGBB で入力してください。",
+                (true, false) => "在庫ロット（近い色順）",
+                (false, true) => "在庫ロット　色コードは #RRGGBB または RRGGBB で入力してください。",
+                (false, false) => "在庫ロット",
+            };
             GUILayout.Label(heading, statusStyle);
             foreach (var (chip, label) in lotRows)
             {
@@ -550,7 +622,8 @@ namespace Sealingwax.Prototype
         private Texture2D GetLotChip(Color mean)
         {
             Color32 srgb = mean.gamma;
-            if (lotChipCache.TryGetValue(srgb, out var chip)) return chip;
+            uint key = (uint)(srgb.r | (srgb.g << 8) | (srgb.b << 16) | (srgb.a << 24));
+            if (lotChipCache.TryGetValue(key, out var chip)) return chip;
 
             chip = new Texture2D(1, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
             {
@@ -558,7 +631,7 @@ namespace Sealingwax.Prototype
             };
             chip.SetPixel(0, 0, srgb);
             chip.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-            lotChipCache.Add(srgb, chip);
+            lotChipCache.Add(key, chip);
             return chip;
         }
 

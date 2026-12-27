@@ -140,10 +140,9 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
 
             if (!meltingMode)
+            {
                 pressedSurfacePolish = DrawTuningSlider(pressedSurfacePolishText.Get(pressedSurfacePolish,
                     static v => $"押印面の平滑化 {v:F2}"), pressedSurfacePolish, 0f, 1f);
-            if (!meltingMode)
-            {
                 outlineSmoothingStrength = DrawTuningSlider(outlineSmoothingStrengthText.Get(outlineSmoothingStrength,
                     static v => $"輪郭の平滑化（仮） {v:F2}"), outlineSmoothingStrength, 0f,
                     WaxDensityFieldRenderer.MaxOutlineSmoothingStrength);

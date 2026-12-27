@@ -795,7 +795,7 @@ void Predict(uint id : SV_DispatchThreadID)
         float influence = StirrerInfluence(previous.xyz);
         if (influence > 0.0)
         {
-            // 項目173／177／181: 道具の掴み飽和＋密度フェード。1ステップあたり粒子が受け取る変位を道具別上限 _StirrerMaxStepDisplacement（棒 1.0 * _Spacing、へら 2.0 * _Spacing、スライダー可変）× 局所近傍数フェード係数以内に抑え、超過分は滑らせる。
+            // 項目173／177／181: 道具の掴み飽和＋密度フェード。1ステップあたり粒子が受け取る変位を道具別上限 _StirrerMaxStepDisplacement（棒 1.0 * _Spacing、へら 1.5 * _Spacing、スライダー可変）× 局所近傍数フェード係数以内に抑え、超過分は滑らせる。
             float densityFade = StirrerGripDensityFade(id, previous.xyz);
             float maxGripSpeed = (_StirrerMaxStepDisplacement / _Step) * densityFade;
             float stirrerSpeed = length(_StirrerVelocity);
@@ -931,7 +931,6 @@ void CalculateLambda(uint id : SV_DispatchThreadID)
     }
     float4 particle = _Predicted[id];
     float3 position = particle.xyz;
-    bool contained = _SpoonActive && particle.w < 0.5;
     float density = 1.0;
     float3 ownGradient = 0.0;
     float gradientSquares = 0.0;
@@ -1390,7 +1389,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     // デバッグで上限を超えた既存粒子だけ、現在温度から通常通り冷やす。熱源の上限は変えない。
     float limit = id < (uint)_DebugHotParticleCount ? max(_TemperatureLimit, thermal.x) : _TemperatureLimit;
     float temperature = min(limit, target + (thermal.x - target) * exp(-rate * thermalStep));
-    // 項目202: 50℃以下では室温への放熱に下限を設ける。押印窓の倍率はこの下限に掛けない。
+    // 項目202: 55℃以下では室温への放熱に下限を設ける。押印窓の倍率はこの下限に掛けない。
     if (thermal.x <= _CoolingTailTemperature && target < thermal.x)
         temperature = max(_AmbientTemperature, min(temperature, thermal.x - _CoolingTailSpeed * _Step));
     if (trayRate > 0.0)

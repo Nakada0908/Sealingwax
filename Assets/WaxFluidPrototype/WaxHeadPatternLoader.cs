@@ -6,18 +6,14 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxHeadPatternLoader
     {
-        internal static WaxStampHead LoadPatternHead(WaxHeadDefinition definition, out WaxStampHead generated)
+        internal static byte[] LoadLuminance(string patternResource)
         {
-            generated = null;
-            if (definition == null || string.IsNullOrEmpty(definition.PatternResource))
-                return null;
+            if (string.IsNullOrEmpty(patternResource)) return null;
 
             Texture2D decoded = null;
-            Texture2D heightfield = null;
-            GameObject host = null;
             try
             {
-                var asset = Resources.Load<TextAsset>("HeadPatterns/" + definition.PatternResource);
+                var asset = Resources.Load<TextAsset>("HeadPatterns/" + patternResource);
                 if (asset == null) return null;
                 byte[] bytes = asset.bytes;
                 if (bytes == null || bytes.Length == 0) return null;
@@ -26,17 +22,14 @@ namespace Sealingwax.Prototype
                 {
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (!ImageConversion.LoadImage(decoded, bytes)) return null;
-                if (decoded.width != WaxHeadPatternData.BakeSize || decoded.height != WaxHeadPatternData.BakeSize)
+                const int size = WaxHeadPatternData.BakeSize;
+                if (!ImageConversion.LoadImage(decoded, bytes) || decoded.width != size || decoded.height != size)
                     return null;
 
                 Color32[] pixels = decoded.GetPixels32();
-                const int size = WaxHeadPatternData.BakeSize;
                 if (pixels == null || pixels.Length != size * size) return null;
 
-                // Texture2D.GetPixels32 returns rows bottom-to-top (y=0 is PNG bottom).
-                // Convert to top-down PNG row order expected by ConvertBakeLuminance so
-                // the PNG top row lands at heightfield row Size - 1 (+Y side of the head).
+                // Texture2D.GetPixels32 は下から上（y=0 が PNG 下端）の順で返すため、PNG 上端が高さフィールドの +Z 側（行 Size - 1）になるよう上から下の順に並べ替える。
                 var luminance = new byte[size * size];
                 for (int pngRow = 0; pngRow < size; pngRow++)
                 {
@@ -45,6 +38,30 @@ namespace Sealingwax.Prototype
                     for (int x = 0; x < size; x++)
                         luminance[dstRow + x] = pixels[srcRow + x].r;
                 }
+                return luminance;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
+                if (decoded != null) CoreUtils.Destroy(decoded);
+            }
+        }
+
+        internal static WaxStampHead LoadPatternHead(WaxHeadDefinition definition, out WaxStampHead generated)
+        {
+            generated = null;
+            if (definition == null || string.IsNullOrEmpty(definition.PatternResource))
+                return null;
+
+            Texture2D heightfield = null;
+            GameObject host = null;
+            try
+            {
+                byte[] luminance = LoadLuminance(definition.PatternResource);
+                if (luminance == null) return null;
 
                 ushort[] converted = WaxHeadPatternData.ConvertBakeLuminance(luminance);
                 if (converted == null) return null;
@@ -71,10 +88,6 @@ namespace Sealingwax.Prototype
                     if (host != null) CoreUtils.Destroy(host);
                 }
                 return null;
-            }
-            finally
-            {
-                if (decoded != null) CoreUtils.Destroy(decoded);
             }
         }
     }

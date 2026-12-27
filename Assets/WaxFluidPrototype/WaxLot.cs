@@ -105,17 +105,7 @@ namespace Sealingwax.Prototype
         internal WaxLot Split(long newLotId, decimal amountGrams)
         {
             if (!Split(amountGrams, out WaxColorTotals colour, out long glitter)) return null;
-            return new WaxLot
-            {
-                LotId = newLotId,
-                ShapeId = ShapeId,
-                AmountGrams = amountGrams,
-                ColourTotals = colour,
-                kindRatios = new Dictionary<WaxKind, decimal>(kindRatios),
-                GlitterKind = GlitterKind,
-                GlitterUnits = glitter,
-                IsReuse = IsReuse
-            };
+            return CreateMixed(newLotId, ShapeId, amountGrams, colour, kindRatios, GlitterKind, glitter, IsReuse);
         }
 
         // 取り分だけを整数に丸め、残りは差分で求めて色とラメの総量を保つ。

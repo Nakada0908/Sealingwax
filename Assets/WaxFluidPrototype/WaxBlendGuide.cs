@@ -129,7 +129,8 @@ namespace Sealingwax.Prototype
         private static (Material material, double weight)[] FindClosest(
             List<Material> materials, Units goal, int totalPieces, out double residual)
         {
-            var best = Array.Empty<(Material material, double weight)>();
+            int bestCount = 0;
+            (Material material, double weight) best0 = default, best1 = default, best2 = default;
             residual = double.PositiveInfinity;
             // 非負制約の境界は単独・2材料の部分集合で評価する。各組では内部の解だけを採る。
             for (int i = 0; i < materials.Count; i++)
@@ -138,9 +139,10 @@ namespace Sealingwax.Prototype
                 double distance = goal.Distance(a.Colour);
                 if (distance >= residual - Epsilon) continue;
                 residual = distance;
-                best = new[] { (a, 1.0) };
+                bestCount = 1;
+                best0 = (a, 1.0);
             }
-            if (totalPieces < 2) return best;
+            if (totalPieces < 2) return MaterializeClosest(bestCount, best0, best1, best2);
 
             for (int i = 0; i < materials.Count; i++)
             for (int j = i + 1; j < materials.Count; j++)
@@ -155,11 +157,13 @@ namespace Sealingwax.Prototype
                 double distance = goal.Distance(a.Colour + edge * v);
                 if (distance >= residual - Epsilon) continue;
                 residual = distance;
-                best = new[] { (a, 1.0 - v), (b, v) };
+                bestCount = 2;
+                best0 = (a, 1.0 - v);
+                best1 = (b, v);
             }
 
             // 21材料以上では探索を単独と2材料で決定的に打ち切る。
-            if (totalPieces < 3 || materials.Count >= 21) return best;
+            if (totalPieces < 3 || materials.Count >= 21) return MaterializeClosest(bestCount, best0, best1, best2);
             for (int i = 0; i < materials.Count; i++)
             for (int j = i + 1; j < materials.Count; j++)
             for (int k = j + 1; k < materials.Count; k++)
@@ -180,10 +184,25 @@ namespace Sealingwax.Prototype
                 double distance = goal.Distance(a.Colour + ab * v + ac * w);
                 if (distance >= residual - Epsilon) continue;
                 residual = distance;
-                best = new[] { (a, u), (b, v), (c, w) };
+                bestCount = 3;
+                best0 = (a, u);
+                best1 = (b, v);
+                best2 = (c, w);
             }
-            return best;
+            return MaterializeClosest(bestCount, best0, best1, best2);
         }
+
+        private static (Material material, double weight)[] MaterializeClosest(
+            int count,
+            (Material material, double weight) first,
+            (Material material, double weight) second,
+            (Material material, double weight) third) => count switch
+        {
+            1 => new[] { first },
+            2 => new[] { first, second },
+            3 => new[] { first, second, third },
+            _ => Array.Empty<(Material material, double weight)>(),
+        };
 
         private static int[] RoundPieces((Material material, double weight)[] fit, int totalPieces)
         {
