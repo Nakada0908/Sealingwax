@@ -27,6 +27,7 @@ namespace Sealingwax.Prototype
         internal const int MinResidueParticles = 40;
         internal const int MediumSizeMinParticles = 150;
         internal const int LargeSizeMinParticles = 400;
+        private const float MarbleBlendHalfWidth = 0.015f;
 
         private static readonly IReadOnlyDictionary<WaxKind, int> EmptyKindCounts = new Dictionary<WaxKind, int>();
         private static readonly IReadOnlyDictionary<WaxKind, decimal> EmptyKindRatios = new Dictionary<WaxKind, decimal>();
@@ -197,29 +198,25 @@ namespace Sealingwax.Prototype
             int firstBlendRank = 0;
             int firstUnassignedRank = 0;
             float boundary = 0f;
-            const float blendHalfWidth = 0.015f;
             for (int i = 0; i < film.Colors.Length - 1; i++)
             {
-                boundary += film.Colors[i].Fraction;
+                boundary = AdvanceMarbleBoundary(boundary, film.Colors[i].Fraction);
                 Color nextColor = WaxParticleColor.ToColor(film.Colors[i + 1].Units);
                 // Initialize ranks leaving the fully saturated range to the color
                 // they had after the preceding boundary, including Lerp rounding.
                 while (firstUnassignedRank < rankColors.Length)
                 {
-                    float fraction = firstUnassignedRank / (float)sampleCount;
-                    if (Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth)) >= 1f) break;
+                    if (ComputeMarbleBlendT(firstUnassignedRank, sampleCount, boundary) >= 1f) break;
                     rankColors[firstUnassignedRank++] = saturatedColor;
                 }
                 while (firstBlendRank < firstUnassignedRank)
                 {
-                    float fraction = firstBlendRank / (float)sampleCount;
-                    if (Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth)) > 0f) break;
+                    if (ComputeMarbleBlendT(firstBlendRank, sampleCount, boundary) > 0f) break;
                     firstBlendRank++;
                 }
                 for (int rank = firstBlendRank; rank < firstUnassignedRank; rank++)
                 {
-                    float fraction = rank / (float)sampleCount;
-                    float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
+                    float t = ComputeMarbleBlendT(rank, sampleCount, boundary);
                     rankColors[rank] = BlendMarbleColor(rankColors[rank], nextColor, t);
                 }
                 saturatedColor = BlendMarbleColor(saturatedColor, nextColor, 1f);
@@ -240,16 +237,25 @@ namespace Sealingwax.Prototype
             int rank = Array.BinarySearch(samples, value);
             if (rank < 0) rank = ~rank;
             if (rankColors != null) return rankColors[rank];
-            float fraction = rank / (float)samples.Length;
             float boundary = 0f;
-            const float blendHalfWidth = 0.015f;
             for (int i = 0; i < film.Colors.Length - 1; i++)
             {
-                boundary += film.Colors[i].Fraction;
-                float t = Mathf.Clamp01((fraction - boundary + blendHalfWidth) / (2f * blendHalfWidth));
-                color = BlendMarbleColor(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), t);
+                boundary = AdvanceMarbleBoundary(boundary, film.Colors[i].Fraction);
+                float t = ComputeMarbleBlendT(rank, samples.Length, boundary);
+                if (t > 0f) color = BlendMarbleColor(color, WaxParticleColor.ToColor(film.Colors[i + 1].Units), t);
             }
             return color;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float AdvanceMarbleBoundary(float boundary, float fraction)
+            => boundary + fraction;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static float ComputeMarbleBlendT(int rank, int sampleCount, float boundary)
+        {
+            float fraction = rank / (float)sampleCount;
+            return Mathf.Clamp01((fraction - boundary + MarbleBlendHalfWidth) / (2f * MarbleBlendHalfWidth));
         }
 
         // Keep the saturated t = 1 call and the per-sample calls in one method.
