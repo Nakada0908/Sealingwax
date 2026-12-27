@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
     {
         internal readonly Vector4[] Positions;
         internal readonly WaxColorState[] Colors;
+        internal readonly uint[] Kinds;
         internal readonly bool HasGlue;
         internal readonly Vector3Int[] GlitterUnits;
         internal readonly Vector4[] ThermalState;
@@ -21,11 +22,12 @@ namespace Sealingwax.Prototype
         internal readonly Bounds PartBounds;
 
         internal WaxCutResult(Vector4[] positions, WaxColorState[] colors, Vector3Int[] glitterUnits, Vector4[] thermalState,
-            WaxBubble[] bubbles, WaxCutPattern pattern, float centerX, float grooveWidth,
+            uint[] kinds, WaxBubble[] bubbles, WaxCutPattern pattern, float centerX, float grooveWidth,
             IReadOnlyList<Vector3> missingCells)
         {
             Positions = positions;
             Colors = colors;
+            Kinds = kinds;
             HasGlue = System.Array.Exists(colors, static color => color.GlueCloudiness > 0);
             GlitterUnits = glitterUnits;
             ThermalState = thermalState;
@@ -77,13 +79,15 @@ namespace Sealingwax.Prototype
             // ボタン操作時の同期読み戻し。ソルバーのバッファと気泡の追従先番号は書き換えない。
             var positions = new Vector4[Count];
             var colors = new WaxColorState[Count];
+            var kinds = new uint[Count];
+            System.Array.Copy(particleKinds, kinds, Count);
             var thermal = new Vector4[Count];
             var bubbles = new WaxBubble[BubbleCapacity];
             Positions.GetData(positions, 0, 0, Count);
             ColorUnits.GetData(colors, 0, 0, Count);
             ThermalState.GetData(thermal, 0, 0, Count);
             Bubbles.GetData(bubbles);
-            var result = new WaxCutResult(positions, colors, CaptureGlitter(), thermal, bubbles,
+            var result = new WaxCutResult(positions, colors, CaptureGlitter(), thermal, kinds, bubbles,
                 pattern, centerX, grooveWidth, missingCells);
             return result.PartCount > 0 ? result : null;
         }

@@ -304,6 +304,9 @@ namespace Sealingwax.Prototype
         private ComputeBuffer colorWeights;
         private Vector3Int[] zeroGlitter;
         private Vector3Int[] pouredInitialGlitter;
+        private uint[] particleKinds;
+        private uint[] pouredInitialKinds;
+        private ComputeBuffer particleKindsBuffer;
         // Separate thermal buffers never participate in particle counts or integer color exchange.
         private ComputeBuffer viscosity;
         private ComputeBuffer thermalNeighbors;
@@ -585,11 +588,13 @@ namespace Sealingwax.Prototype
         internal void SetWaxKind(WaxKind kind)
         {
             bool phaseThresholdsChanged = MeltingTemperature != WaxThermalModel.MeltingTemperature(kind);
-            Kind = kind;
-            solver.SetFloat("_SolidificationTemperature", SolidificationTemperature);
-            solver.SetFloat("_RemeltingTemperature", RemeltingTemperature);
-            solver.SetFloat("_ReferenceViscosity", WaxThermalModel.ReferenceViscosity(kind));
-            solver.SetFloat("_ViscosityTemperatureScale", WaxThermalModel.ViscosityTemperatureScale(kind));
+            if (Kind != kind)
+            {
+                // 明示的な種類変更は、再実行用の状態も含めて仕込み全体に適用する。
+                Kind = kind;
+                if (Count > 0) SetParticleKinds(0, Count);
+                if (pouredInitialKinds != null) Array.Fill(pouredInitialKinds, (uint)kind);
+            }
             // 一時停止中の切り替えでも、現在温度を変えずに相と表示を更新する。
             if (phaseThresholdsChanged && Count > 0)
                 RefreshParticlePhases();

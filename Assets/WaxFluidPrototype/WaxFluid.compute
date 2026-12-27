@@ -42,6 +42,7 @@ RWStructuredBuffer<int> _Next;
 StructuredBuffer<int> _PredictCellHeads;
 StructuredBuffer<int> _PredictNext;
 StructuredBuffer<float> _PredictSupport;
+StructuredBuffer<uint> _ParticleKinds;
 RWBuffer<uint> _SolidSupportDispatch;
 RWBuffer<uint> _SolidSupportDispatchNext;
 RWStructuredBuffer<uint> _GroundedPoolFlag;
@@ -126,15 +127,12 @@ float _CoolingScale;
 float _ReheatHeadExchange;
 float _ReheatBaseExchange;
 float _ThermalContactRange;
-float _ReferenceViscosity;
+float4 _KindTable[5]; // 融点、固化点、80℃の粘度、粘度温度スケール。
 float _ViscosityReferenceTemperature;
-float _ViscosityTemperatureScale;
 float _MinimumViscosity;
 float _MaximumViscosity;
 float _ViscosityCorrectionReference;
 float _ViscosityCorrectionFloor;
-float _SolidificationTemperature;
-float _RemeltingTemperature;
 int _ReheatSide; // 0 = 切、-1 = 左半分、1 = 右半分 (世界座標 x=0 が境界)。
 float _ReheatExchange;
 float4 _EmbossHeat; // x = enabled (heats the entire wax surface), yzw = unused.
@@ -1033,8 +1031,9 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     if (!contained)
     {
         // Match UpdateTemperature's current viscosity from the already-bound thermal state.
-        float viscosity = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - _ThermalState[id].x)
-            / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+        float4 wax = _KindTable[_ParticleKinds[id]];
+        float viscosity = clamp(wax.z * exp((_ViscosityReferenceTemperature - _ThermalState[id].x)
+            / wax.w), _MinimumViscosity, _MaximumViscosity);
         correction *= clamp(_ViscosityCorrectionReference / viscosity, _ViscosityCorrectionFloor, 1.0);
     }
     if (contained)
@@ -1063,8 +1062,9 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         float2 waitStampXZ = position.xz - float2(_StampOffset, 0.0);
         if (dot(waitStampXZ, waitStampXZ) >= limit * limit)
         {
+            float solidification = _KindTable[_ParticleKinds[id]].y;
             float factor = lerp(NearSolidCorrectionFloor, 1.0,
-                smoothstep(_SolidificationTemperature, _SolidificationTemperature + NearSolidBandWidth, _ThermalState[id].x));
+                smoothstep(solidification, solidification + NearSolidBandWidth, _ThermalState[id].x));
             correction *= factor;
         }
     }
@@ -1313,6 +1313,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     float3 position = particle.xyz;
     bool contained = _SpoonActive && particle.w < 0.5;
     float4 thermal = _ThermalState[id];
+    float4 wax = _KindTable[_ParticleKinds[id]];
     // 項目174: 注ぎ完了〜押印完了の冷却ホールド倍率（窓外・スプーン内・加熱中は 1.0）。
     float coolingScale = (!contained && _ReheatSide == 0 && _EmbossHeat.x == 0.0 && _RimHeaterZone.x <= 0.5)
         ? _CoolingScale : 1.0;
@@ -1354,7 +1355,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         // Prototype of the slower heat loss near setting. Blending by superheat
         // keeps the hot spreading stage and the slip timer independent of this change.
         float hot = fresh ? smoothstep(_FreshSlowOffset, _FreshHotOffset,
-            thermal.x - _RemeltingTemperature) : 1.0;
+            thermal.x - wax.x) : 1.0;
         if (reheating)
         {
             rate += _ReheatExchange;
@@ -1404,12 +1405,12 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
         InterlockedAdd(_BaseHeat[baseIndex], units);
     }
     float solid = thermal.z;
-    if (id < (uint)_MountedPartCount || temperature <= _SolidificationTemperature) solid = 1.0;
-    else if (temperature >= _RemeltingTemperature) solid = 0.0;
+    if (id < (uint)_MountedPartCount || temperature <= wax.y) solid = 1.0;
+    else if (temperature >= wax.x) solid = 0.0;
     _ThermalState[id] = float4(temperature, contained ? 0.0 : 1.0, solid, thermal.w);
     // 仮の無次元粘度。基準粘度と温度スケールは蝋の種類ごとに設定する。
-    _Viscosity[id] = clamp(_ReferenceViscosity * exp((_ViscosityReferenceTemperature - temperature)
-        / _ViscosityTemperatureScale), _MinimumViscosity, _MaximumViscosity);
+    _Viscosity[id] = clamp(wax.z * exp((_ViscosityReferenceTemperature - temperature)
+        / wax.w), _MinimumViscosity, _MaximumViscosity);
 }
 
 // The dispatch boundary completes all particle contributions. No particle
@@ -1542,8 +1543,9 @@ void ApplyViscosity(uint id : SV_DispatchThreadID)
         {
             // Fade back to normal tray friction during the second half of the window
             // or as the liquid cools to its melting point. Keep normal damping intact.
+            float melt = _KindTable[_ParticleKinds[id]].x;
             float fresh = smoothstep(0.0, 0.5 * FreshPourSeconds, remaining)
-                * smoothstep(_RemeltingTemperature, _RemeltingTemperature + 5.0, thermal.x);
+                * smoothstep(melt, melt + 5.0, thermal.x);
             retention = lerp(retention, _FreshFloorRetention, fresh);
         }
         velocity = retention * (velocity - normalSpeed * wallNormal) + max(0.0, normalSpeed) * wallNormal;

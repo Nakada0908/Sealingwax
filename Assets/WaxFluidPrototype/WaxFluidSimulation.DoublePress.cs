@@ -27,6 +27,7 @@ namespace Sealingwax.Prototype
             // 端材は切り出し時の記録に残す。作業中のバッファにはヘッドへ移す部分だけ入れる。
             var positions = new Vector4[cut.PartCount];
             var colors = new WaxColorState[cut.PartCount];
+            var kinds = new uint[cut.PartCount];
             var glitter = cut.GlitterUnits != null ? new Vector3Int[cut.PartCount] : null;
             var thermal = new Vector4[cut.PartCount];
             var oldToNew = new int[cut.Positions.Length];
@@ -50,6 +51,7 @@ namespace Sealingwax.Prototype
                 position.w = 1f;
                 positions[count] = position;
                 colors[count] = cut.Colors[i];
+                kinds[count] = cut.Kinds[i];
                 if (glitter != null) glitter[count] = cut.GlitterUnits[i];
                 thermal[count++] = cut.ThermalState[i];
             }
@@ -71,6 +73,7 @@ namespace Sealingwax.Prototype
             MountedPartCount = count;
             mountedHeight = raisedHeight;
             SetActiveCount(count);
+            SetParticleKinds(0, count, kinds);
             Positions.SetData(positions);
             velocities.SetData(zeroVelocities, 0, 0, count);
             SetInitialColors(colors, trackUniformity: false);
@@ -142,6 +145,7 @@ namespace Sealingwax.Prototype
             float temperature = Mathf.Min(BackgroundTemperature, TemperatureLimit);
             Array.Fill(thermalEmission, new Vector4(temperature, 1f, 0f, 0f), 0, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
+            SetParticleKinds(Count, count);
             ExpectedColorUnits += WaxColorTotals.FromUnits(color, count);
             TrackUniformColor(color);
             HasGlue |= Kind == WaxKind.GlueGun;

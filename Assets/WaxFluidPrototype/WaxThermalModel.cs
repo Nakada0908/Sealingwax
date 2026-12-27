@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
@@ -70,6 +71,18 @@ namespace Sealingwax.Prototype
             WaxKind.GlueGun => (85f, 0.715f, 60f),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
+
+        internal static Vector4[] BuildKindTable()
+        {
+            var kinds = (WaxKind[])Enum.GetValues(typeof(WaxKind));
+            var table = new Vector4[kinds.Length];
+            foreach (WaxKind kind in kinds)
+            {
+                var (melt, mu80, scale) = Parameters(kind);
+                table[(int)kind] = new Vector4(melt, melt - SolidificationOffset, mu80, scale);
+            }
+            return table;
+        }
 
         internal static float MeltingTemperature(WaxKind kind) => Parameters(kind).melt;
 
