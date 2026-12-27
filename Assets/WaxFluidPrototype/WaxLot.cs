@@ -90,6 +90,15 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal bool TryAddGlitter(WaxGlitterKind kind, long units)
+        {
+            if (kind == WaxGlitterKind.None || units <= 0) return false;
+            if (GlitterUnits > 0 && GlitterKind != kind) return false;
+            GlitterUnits = checked(GlitterUnits + units);
+            GlitterKind = kind;
+            return true;
+        }
+
         internal bool TryConsume(decimal amountGrams)
             => Split(amountGrams, out _, out _);
 

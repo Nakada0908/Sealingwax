@@ -193,6 +193,7 @@ namespace Sealingwax.Prototype
             new CheckStep("243", "243 在庫ロットの並べ替えと色検索", WaxInventoryQueryChecks.RunCore),
             new CheckStep("244", "244 完成品の外観スナップショット", WaxFluidDemo.RunAppearanceSnapshotChecks),
             new CheckStep("245", "245 完成品の再利用（溶かし戻し）", WaxPieceReuseChecks.RunCore),
+            new CheckStep("246a", "246a ラメ添加物の購入・在庫・ロット適用", WaxGlitterSupplyChecks.RunCore),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
 
