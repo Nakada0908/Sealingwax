@@ -151,14 +151,26 @@ namespace Sealingwax.Prototype
             Require(ReadPhases(fluid).LiquidCount == batch.BatchParticleCount, "239b4 冷却時に液相を維持できません。");
             onJudgmentLine?.Invoke($"{label} PASS 匙を{batch.SpoonTemperature:F2}℃まで冷却しても両種が液体を維持");
 
+            // 実プレイと同じ100℃設定に戻し、匙が95℃以上になってから攪拌する。
+            fluid.SetTemperatureLimit(WaxThermalModel.DefaultTemperatureLimit);
+            batch.TemperatureLimit = fluid.TemperatureLimit;
+            batch.Heating = station.CanHeat;
+            int reheatSteps = 0;
+            while (batch.SpoonTemperature < 95f)
+            {
+                Require(reheatSteps < 25 * 120, "239b4 再加熱で匙が95℃に達しません。");
+                Advance("再加熱", ++reheatSteps);
+                if (reheatSteps % 12 != 0) continue;
+                if (reportProgress("再加熱", 0.2f)) yield break;
+                yield return null;
+            }
+            trace.Sample("再加熱後", reheatSteps, boundary: true);
+            onJudgmentLine?.Invoke($"{label} 再加熱 step={reheatSteps} 匙={batch.SpoonTemperature:F2}℃");
+
             var dose = WaxGlitter.Units(WaxGlitterKind.Silver, WaxGlitter.DefaultAddedGrams);
             CheckTotals(fluid, batch.BatchParticleCount, batch.InputColorUnits, dose, "攪拌前");
             var before = GlueAmounts(fluid);
             Require(before.glitter == Vector3Int.zero, "239b4 攪拌前にグルーへラメが移りました。");
-            // 攪拌と同時に炉の加熱を再開する。
-            fluid.SetTemperatureLimit(WaxThermalModel.DefaultTemperatureLimit);
-            batch.TemperatureLimit = fluid.TemperatureLimit;
-            batch.Heating = station.CanHeat;
             var velocities = new Vector4[fluid.Count];
             float peakSpeed = 0f;
             for (int step = 0; step < 120; step++)
