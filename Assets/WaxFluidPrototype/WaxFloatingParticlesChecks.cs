@@ -246,7 +246,7 @@ namespace Sealingwax.Prototype
                 Require(stage.Emit(bead, 0, WaxBeadMelting.ParticlesPerBead, waxTemp),
                     $"[{Tag}] 注ぎ通し用のビーズ {bead + 1} を生成できません。");
 
-            // 冷却しながら注ぐ（スプーンは 0.2/s で冷え、約4.69秒で壁際が固化温度に到達する）
+            // スプーンを冷却しながら5秒間注ぎ、水平に戻してからも冷却を続ける。
             fluid.SetSpoonPose(75f, 0f);
             for (int step = 1; step <= 600; step++)
             {

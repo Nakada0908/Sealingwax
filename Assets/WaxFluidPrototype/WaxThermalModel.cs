@@ -49,7 +49,8 @@ namespace Sealingwax.Prototype
         internal const float MaximumCoolingRate = 2f;
         internal const float SpoonExchange = 1f;
         internal const float DefaultSpoonHeatingExchange = 0.6f;
-        internal const float SpoonCoolingExchange = 0.2f;
+        // 金属スプーンの熱容量を想定した放熱係数 (/秒)。実機確認で最終値を決めるまでの暫定値。
+        internal const float SpoonCoolingExchange = 0.06f;
         // 仮: 片面ヒーターの熱交換速度 (/秒)。直接照射する半分だけに適用する。
         internal const float ReheatExchange = 3f;
         // 仮の押印温度帯。操作を制限せず、固化判定にも使わない。
