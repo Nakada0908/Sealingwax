@@ -195,6 +195,7 @@ namespace Sealingwax.Prototype
             new CheckStep("245", "245 完成品の再利用（溶かし戻し）", WaxPieceReuseChecks.RunCore),
             new CheckStep("246a", "246a ラメ添加物の購入・在庫・ロット適用", WaxGlitterSupplyChecks.RunCore),
             new CheckStep("246b", "246b 炉の購入と装備", WaxFurnacePurchaseChecks.RunCore),
+            new CheckStep("246c", "246c 炉モデルカタログ", WaxFurnaceModelCatalogChecks.RunCore),
             new CheckStep("247a", "247a 共通時計と画面遷移", WaxClockScreenChecks.RunCore),
         };
 

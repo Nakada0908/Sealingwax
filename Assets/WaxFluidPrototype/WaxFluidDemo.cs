@@ -253,6 +253,7 @@ namespace Sealingwax.Prototype
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
+                ApplyEquippedFurnace();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
                 emitMeltedParticles = (bead, first, count) =>
                     meltingStage.Emit(bead, first, count, beadMelting.Temperature, beadMelting);
@@ -288,6 +289,7 @@ namespace Sealingwax.Prototype
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
+            ApplyEquippedFurnace();
             ApplySpoonSelection();
             HandleKeyboard();
             HandlePointer();
