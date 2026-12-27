@@ -288,6 +288,9 @@ namespace Sealingwax.Prototype
             // Record completed frame intervals before applying this frame's inputs.
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            UpdateDebugCheats();
+#endif
             if (productState != null && productState.ClockRunning)
             {
                 WaxGameClock.TryAdvanceRealTime(productState, ref gameClockRemainderSeconds, Time.unscaledDeltaTime);
