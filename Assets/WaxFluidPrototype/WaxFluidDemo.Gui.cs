@@ -733,6 +733,12 @@ namespace Sealingwax.Prototype
             {
                 showWorkbenchLabels = !showWorkbenchLabels;
             }
+            if (productState != null && DrawButton(productState.ShowCustomerPreferenceDebug
+                    ? "客の好み表示（デバッグ）：オン" : "客の好み表示（デバッグ）：オフ"))
+            {
+                productState.ShowCustomerPreferenceDebug = !productState.ShowCustomerPreferenceDebug;
+                productSave?.Save(productState);
+            }
             GUILayout.Space(8f);
             DrawRaymarchDebugDisplayControls();
         }

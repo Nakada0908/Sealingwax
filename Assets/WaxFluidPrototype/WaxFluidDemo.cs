@@ -154,6 +154,7 @@ namespace Sealingwax.Prototype
         private float? firstPourAt;
         private float? spoonTemperatureAtFirstPour;
         private Vector2 playerPosition = WaxPlayerMovement.DefaultPosition;
+        private double gameClockRemainderSeconds;
         private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();
         private Material waxMaterial;
@@ -287,6 +288,10 @@ namespace Sealingwax.Prototype
             // Record completed frame intervals before applying this frame's inputs.
             CheckMeasurementConditions();
             frameWindow.Record(Time.realtimeSinceStartupAsDouble);
+            if (productState != null && productState.ClockRunning)
+            {
+                WaxGameClock.TryAdvanceRealTime(productState, ref gameClockRemainderSeconds, Time.unscaledDeltaTime);
+            }
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             ApplyEquippedFurnace();
             ApplySpoonSelection();

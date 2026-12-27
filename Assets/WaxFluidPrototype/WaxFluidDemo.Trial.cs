@@ -9,13 +9,16 @@ namespace Sealingwax.Prototype
         private WaxKind preparedWaxKind;
         private string beadReturnMessage;
         private WaxProductState productState;
+        private WaxProductSave productSave;
         private WaxProductTransactions productTransactions;
         private long finishTransactionId;
 
         private void LoadProductState(WaxProductSave save)
         {
+            productSave = save;
             productState = save.Load();
             productTransactions = new WaxProductTransactions(productState, save);
+            gameClockRemainderSeconds = 0d;
         }
 
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
