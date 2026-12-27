@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -9,6 +10,109 @@ namespace Sealingwax.Prototype
     // 03-1 uses an independent CPU sink; 03-2 exercises the real GPU solver without a scene.
     public static class WaxBeadMeltingChecks
     {
+        internal static IEnumerable<object> CheckMixedBatch(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("混合ロットの投入と種類別融解", 0f) == true) yield break;
+
+            var first = new WaxBeadMelting();
+            var second = new WaxBeadMelting();
+            Require(first.AddBatch(kindRatios: new Dictionary<WaxKind, decimal>
+            {
+                [WaxKind.Runny] = 0.3333m, [WaxKind.Tenacious] = 0.3333m, [WaxKind.GlueGun] = 0.3334m
+            }) && second.AddBatch(kindRatios: new Dictionary<WaxKind, decimal>
+            {
+                [WaxKind.GlueGun] = 0.3334m, [WaxKind.Tenacious] = 0.3333m, [WaxKind.Runny] = 0.3333m
+            }), "239b2 3種類の投入に失敗しました。");
+            Require(first.RemainingForKind(WaxKind.Runny) == 1667 &&
+                first.RemainingForKind(WaxKind.Tenacious) == 1666 &&
+                first.RemainingForKind(WaxKind.GlueGun) == 1667 &&
+                first.RemainingPortions == first.BatchParticleCount, "239b2 最大剰余法の配分が不一致です。");
+            for (int bead = 0; bead < first.ActiveBeadCount; bead++)
+                for (int portion = 0; portion < first.PortionsPerBead; portion++)
+                    Require(first.KindForPortion(bead, portion, WaxKind.Runny) ==
+                        second.KindForPortion(bead, portion, WaxKind.Runny), "239b2 粒子の割り当てが再現できません。");
+            onJudgmentLine?.Invoke("[239b2] PASS 3種類の端数配分 1667/1666/1667 と割り当ての再現性");
+
+            var state = new WaxProductState
+            {
+                WorkshopBatch = WaxLot.CreateMixed(1, "bead", 1.5m, WaxParticleColor.BatchColorUnits,
+                    new Dictionary<WaxKind, decimal> { [WaxKind.Tenacious] = 0.5m, [WaxKind.GlueGun] = 0.5m },
+                    WaxGlitterKind.None, 0, false)
+            };
+            var batch = new WaxBeadMelting { Heating = true, TemperatureLimit = 80f };
+            Require(WaxWorkshopAdapter.TryPrepareBatch(state, batch) &&
+                batch.RemainingForKind(WaxKind.Tenacious) == 2500 &&
+                batch.RemainingForKind(WaxKind.GlueGun) == 2500, "239b2 工房の混合ロットの配分が不一致です。");
+            int tenacious = 0, glue = 0;
+            var seen = new bool[batch.ActiveBeadCount, batch.PortionsPerBead];
+            bool Emit(int bead, int start, int count)
+            {
+                for (int portion = start; portion < start + count; portion++)
+                {
+                    Require(!seen[bead, portion], "239b2 粒子が重複して放出されました。");
+                    seen[bead, portion] = true;
+                    var kind = batch.KindForPortion(bead, portion, WaxKind.Runny);
+                    if (kind == WaxKind.Tenacious) tenacious++;
+                    if (kind == WaxKind.GlueGun) glue++;
+                }
+                return true;
+            }
+            batch.Step(60f, WaxKind.Runny, (_, _, _) => false);
+            Require(batch.RemainingPortions == 5000, "239b2 放出失敗時に残量が減りました。");
+            batch.Step(10f, WaxKind.Runny, Emit);
+            Require(batch.SpoonTemperature == 80f && tenacious == 2500 && glue == 0 &&
+                batch.RemainingForKind(WaxKind.GlueGun) == 2500 && batch.SolidGrams == 0.75m,
+                "239b2 80℃での放出量または残量が不一致です。");
+            batch.TemperatureLimit = 85f;
+            batch.Step(60f, WaxKind.Runny, Emit);
+            Require(batch.SpoonTemperature == 85f && tenacious == 2500 && glue == 2500 &&
+                batch.RemainingPortions == 0, "239b2 85℃でグルーが全量融解しません。");
+            onJudgmentLine?.Invoke("[239b2] PASS 50/50 の工房バッチで80℃は粘性2500粒子、85℃でグルー2500粒子を放出");
+
+            batch.Reset();
+            Array.Clear(seen, 0, seen.Length);
+            tenacious = glue = 0;
+            Require(WaxWorkshopAdapter.TryPrepareBatch(state, batch), "239b2 再投入に失敗しました。");
+            batch.Heating = true;
+            for (int step = 0; step < 7200; step++)
+                batch.Step(WaxFluidSimulation.StepSeconds, WaxKind.Runny, Emit);
+            Require(tenacious == 2500 && glue == 2500 && batch.SolidGrams == 0m,
+                "239b2 85℃で両種類が融解しません。");
+            Run();
+            CheckSingleKindRatio();
+            onJudgmentLine?.Invoke("[239b2] PASS 85℃での両種類の融解、03-1と単一種100%の放出順");
+        }
+
+        private static void CheckSingleKindRatio()
+        {
+            var legacy = new WaxBeadMelting { Heating = true };
+            var single = new WaxBeadMelting { Heating = true };
+            Require(legacy.AddBatch() && single.AddBatch(kindRatios:
+                new Dictionary<WaxKind, decimal> { [WaxKind.Tenacious] = 1m }), "239b2 単一種の投入に失敗しました。");
+            var expected = new Queue<(int bead, int first, int count)>();
+            bool Record(int bead, int first, int count)
+            {
+                expected.Enqueue((bead, first, count));
+                return true;
+            }
+            bool Compare(int bead, int first, int count)
+            {
+                Require(expected.Count > 0 && expected.Dequeue() == (bead, first, count) &&
+                    single.KindForPortion(bead, first, WaxKind.Runny) == WaxKind.Tenacious,
+                    "239b2 単一種100%の放出順または種類が不一致です。");
+                return true;
+            }
+            for (int step = 0; step < 3600 && legacy.RemainingPortions > 0; step++)
+            {
+                legacy.Step(WaxFluidSimulation.StepSeconds, WaxKind.Tenacious, Record);
+                single.Step(WaxFluidSimulation.StepSeconds, WaxKind.Runny, Compare);
+                Require(expected.Count == 0 && legacy.SolidGrams == single.SolidGrams &&
+                    legacy.Temperature == single.Temperature, "239b2 単一種100%の融解が従来経路と一致しません。");
+            }
+            Require(single.RemainingPortions == 0, "239b2 単一種100%の融解が完了しません。");
+        }
+
         [MenuItem("シーリングワックス/検証/過去の検証/03〜05/03-1 ビーズの質量保存")]
         public static void Run()
         {

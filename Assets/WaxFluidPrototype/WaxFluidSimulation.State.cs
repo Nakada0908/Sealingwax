@@ -536,29 +536,34 @@ namespace Sealingwax.Prototype
         }
 
         internal bool TryAppendParticles(Vector4[] positions, int count, Vector3Int[] colors = null,
-            float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null, bool looseSolidBead = false)
+            float temperature = WaxThermalModel.InitialWaxTemperature, Vector3Int[] glitter = null,
+            bool looseSolidBead = false, uint[] kinds = null)
         {
             if (!spoonActive || count <= 0 || count > positions.Length || Count + count > Capacity
                 || count > zeroVelocities.Length || float.IsNaN(temperature) || float.IsInfinity(temperature))
             {
                 return false;
             }
-            if ((colors != null && count > colors.Length) || (glitter != null && count > glitter.Length))
+            if ((colors != null && count > colors.Length) || (glitter != null && count > glitter.Length)
+                || (kinds != null && count > kinds.Length))
             {
                 return false;
             }
             temperature = Mathf.Min(temperature, TemperatureLimit);
-            float solid = looseSolidBead || temperature <= SolidificationTemperature ? 1f : 0f;
             bool containsGlitter = false;
+            bool containsGlue = false;
             for (int i = 0; i < count; i++)
             {
+                WaxKind kind = kinds == null ? Kind : (WaxKind)kinds[i];
+                float solid = looseSolidBead || temperature <= WaxThermalModel.SolidificationTemperature(kind) ? 1f : 0f;
                 Vector3Int color = colors != null ? colors[i]
                     : (positions[i].x < 0f ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits);
                 if (!WaxParticleColor.IsValidUnits(color))
                 {
                     return false;
                 }
-                colorReadback[i] = new WaxColorState(color, Kind);
+                colorReadback[i] = new WaxColorState(color, kind);
+                containsGlue |= kind == WaxKind.GlueGun;
                 if (glitter != null)
                 {
                     Vector3Int units = glitter[i];
@@ -574,7 +579,7 @@ namespace Sealingwax.Prototype
             ColorUnits.SetData(colorReadback, 0, Count, count);
             GlitterUnits.SetData(glitter ?? zeroGlitter, 0, Count, count);
             ThermalState.SetData(thermalEmission, 0, Count, count);
-            SetParticleKinds(Count, count);
+            SetParticleKinds(Count, count, kinds);
             long addR = 0L, addG = 0L, addB = 0L;
             for (int i = 0; i < count; i++)
             {
@@ -592,7 +597,7 @@ namespace Sealingwax.Prototype
             }
             SetActiveCount(Count + count, append: true);
             HasGlitter |= containsGlitter;
-            HasGlue |= Kind == WaxKind.GlueGun;
+            HasGlue |= containsGlue;
             return true;
         }
 

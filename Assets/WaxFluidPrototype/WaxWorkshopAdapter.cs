@@ -10,6 +10,15 @@ namespace Sealingwax.Prototype
         internal static decimal GramsForParticles(long particles)
             => particles * WaxBeadMelting.GramsPerParticle;
 
+        internal static bool TryPrepareBatch(WaxProductState state, WaxBeadMelting melting)
+        {
+            lock (state)
+            {
+                var lot = state.WorkshopBatch;
+                return lot != null && melting.AddBatch(kindRatios: lot.KindRatios);
+            }
+        }
+
         internal static bool TryReserve(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, long lotId, decimal grams)
         {
