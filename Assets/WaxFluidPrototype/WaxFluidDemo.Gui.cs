@@ -509,7 +509,10 @@ namespace Sealingwax.Prototype
                 bool owned = WaxFurnaceCatalog.IsOwned(productState, entry.FurnaceId);
                 string action = isEquipped ? "装備中" : owned ? "装備" : $"購入 {entry.PriceYen:N0}円";
                 GUI.enabled = enabled && !isEquipped && (owned || entry.PriceYen <= productState.MoneyYen);
-                if (!GUILayout.Button($"{entry.DisplayName}　{action}")) continue;
+                string label = string.IsNullOrEmpty(entry.Note)
+                    ? $"{entry.DisplayName}　{action}"
+                    : $"{entry.DisplayName}［{entry.Note}］　{action}";
+                if (!GUILayout.Button(label)) continue;
 
                 long id = productState.NextTransactionId++;
                 bool committed = owned

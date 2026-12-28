@@ -11,6 +11,7 @@ namespace Sealingwax.Prototype
         internal string ModelKey;
         internal long PriceYen;
         internal bool IsDefaultOwned;
+        internal string Note;
     }
 
     internal static class WaxFurnaceCatalog
@@ -48,7 +49,7 @@ namespace Sealingwax.Prototype
         });
 
         // 試験導入の暫定価格。キャンドル炉は800円、電気炉は1,500円。
-        internal static IReadOnlyList<WaxFurnaceDefinition> All { get; } = Array.AsReadOnly(Original.Concat(new WaxFurnaceDefinition[]
+        internal static IReadOnlyList<WaxFurnaceDefinition> Trial277 { get; } = Array.AsReadOnly(new WaxFurnaceDefinition[]
         {
             new() { FurnaceId = "bridge-warmer", DisplayName = "橋型ウォーマー", ModelKey = "pkg60-001", PriceYen = 800 },
             new() { FurnaceId = "telescoping-warmer", DisplayName = "伸縮ウォーマー", ModelKey = "pkg60-007", PriceYen = 800 },
@@ -61,7 +62,39 @@ namespace Sealingwax.Prototype
             new() { FurnaceId = "gothic-electric", DisplayName = "ゴシックの電気炉", ModelKey = "pkg60-043", PriceYen = 1_500 },
             new() { FurnaceId = "celadon-furnace", DisplayName = "青磁のキャンドル炉", ModelKey = "pkg60-048", PriceYen = 800 },
             new() { FurnaceId = "celadon-electric", DisplayName = "青磁の電気炉", ModelKey = "pkg60-049", PriceYen = 1_500 },
-        }).ToArray());
+        });
+
+        // 284 試験導入（電気炉3点）。暫定価格は既存の電気炉と同じ1,500円。
+        internal static IReadOnlyList<WaxFurnaceDefinition> ElectricTrial284 { get; } = Array.AsReadOnly(new WaxFurnaceDefinition[]
+        {
+            new()
+            {
+                FurnaceId = "direct-melt-pot",
+                DisplayName = "直接溶解ポット（開発中・仮）",
+                ModelKey = "pkg60-005",
+                PriceYen = 1_500,
+                Note = "電気炉・スプーン載せ仮扱い",
+            },
+            new()
+            {
+                FurnaceId = "spoon-heater-dock",
+                DisplayName = "スプーンヒータードック",
+                ModelKey = "pkg60-011",
+                PriceYen = 1_500,
+                Note = "電気炉・標準スプーン前提",
+            },
+            new()
+            {
+                FurnaceId = "flat-spoon-hotplate",
+                DisplayName = "ホットプレート",
+                ModelKey = "pkg60-017",
+                PriceYen = 1_500,
+                Note = "電気炉・002フラットスプーン推奨",
+            },
+        });
+
+        internal static IReadOnlyList<WaxFurnaceDefinition> All { get; } = Array.AsReadOnly(
+            Original.Concat(Trial277).Concat(ElectricTrial284).ToArray());
 
         internal static WaxFurnaceDefinition Find(string furnaceId)
         {
