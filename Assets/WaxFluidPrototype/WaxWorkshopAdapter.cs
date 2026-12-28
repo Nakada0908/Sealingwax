@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -15,7 +16,8 @@ namespace Sealingwax.Prototype
             lock (state)
             {
                 var lot = state.WorkshopBatch;
-                return lot != null && melting.AddBatch(kindRatios: lot.KindRatios);
+                return lot != null && melting.AddBatch(kindRatios: lot.KindRatios,
+                    shapeIds: Enumerable.Repeat(lot.ShapeId, WaxBeadMelting.BeadsPerBatch).ToArray());
             }
         }
 

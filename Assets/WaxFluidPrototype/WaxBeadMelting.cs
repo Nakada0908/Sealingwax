@@ -54,6 +54,7 @@ namespace Sealingwax.Prototype
         private KindPortions[] portionsByKind = Array.Empty<KindPortions>();
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[MaximumBeads];
         private readonly int[] beadPaletteIndices = new int[MaximumBeads];
+        private readonly string[] beadShapeIds = new string[MaximumBeads];
         private readonly Vector2?[] beadEmissionOrigins = new Vector2?[MaximumBeads];
         internal int ActiveBeadCount { get; private set; } = BeadsPerBatch;
         private Vector3Int builtInGlitterPerBead;
@@ -131,13 +132,15 @@ namespace Sealingwax.Prototype
             throw new ArgumentOutOfRangeException(nameof(portion));
         }
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
+        internal string ShapeIdForBead(int bead) => beadShapeIds[bead] ?? WaxShopCatalog.ShapeId;
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
         internal Vector3Int ColorUnitsForBead(int bead)
             => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
             float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null,
-            Vector2?[] emissionOrigins = null, IReadOnlyDictionary<WaxKind, decimal> kindRatios = null)
+            Vector2?[] emissionOrigins = null, IReadOnlyDictionary<WaxKind, decimal> kindRatios = null,
+            string[] shapeIds = null)
         {
             if (HasBatch)
             {
@@ -155,6 +158,9 @@ namespace Sealingwax.Prototype
                 for (int i = 0; i < ActiveBeadCount; i++)
                     beadPaletteIndices[i] = WaxParticleColor.ClampPaletteIndex(paletteIndices[i]);
             }
+            Array.Clear(beadShapeIds, 0, beadShapeIds.Length);
+            if (shapeIds != null)
+                Array.Copy(shapeIds, beadShapeIds, Math.Min(ActiveBeadCount, shapeIds.Length));
             Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             if (emissionOrigins != null)
             {
@@ -236,6 +242,7 @@ namespace Sealingwax.Prototype
             SpoonTemperature = AmbientTemperature;
             portionsByKind = Array.Empty<KindPortions>();
             Array.Clear(addedGlitterByBead, 0, addedGlitterByBead.Length);
+            Array.Clear(beadShapeIds, 0, beadShapeIds.Length);
             Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             builtInGlitterPerBead = Vector3Int.zero;
         }

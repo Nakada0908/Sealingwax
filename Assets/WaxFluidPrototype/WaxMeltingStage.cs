@@ -22,6 +22,9 @@ namespace Sealingwax.Prototype
         private const float BeadDropDuration = 3f;
         private readonly GameObject root;
         private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.MaximumBeads];
+        private readonly MeshFilter[] beadFilters = new MeshFilter[WaxBeadMelting.MaximumBeads];
+        private readonly string[] displayedBeadShapes = new string[WaxBeadMelting.MaximumBeads];
+        private readonly WaxBeadShapeMeshes beadShapes;
         private readonly int[] displayedRemaining = new int[WaxBeadMelting.MaximumBeads];
         private int displayedContained;
         private Matrix4x4? displayedSpoonPose;
@@ -155,9 +158,11 @@ namespace Sealingwax.Prototype
                     -2f * WaxFluidSimulation.SpoonCurvature * z).normalized;
                 beadCenters[bead] = beadContacts[bead] + BeadRadius * beadNormals[bead];
                 beads[bead] = CreateProp($"ビーズ {bead + 1}", PrimitiveType.Sphere, beadMaterial).GetComponent<MeshRenderer>();
+                beadFilters[bead] = beads[bead].GetComponent<MeshFilter>();
                 beadProperties[bead] = new MaterialPropertyBlock();
                 beads[bead].gameObject.SetActive(false);
             }
+            beadShapes = new WaxBeadShapeMeshes(beadFilters[0].sharedMesh);
             particleOffsets = CreateParticleOffsets();
             emission = new Vector4[particleOffsets.Length];
             emissionColors = new Vector3Int[particleOffsets.Length];
@@ -270,6 +275,12 @@ namespace Sealingwax.Prototype
             UpdateStirrerVisual();
             for (int bead = 0; bead < beads.Length; bead++)
             {
+                string shapeId = melting.ShapeIdForBead(bead);
+                if (displayedBeadShapes[bead] != shapeId)
+                {
+                    beadFilters[bead].sharedMesh = beadShapes.Get(shapeId);
+                    displayedBeadShapes[bead] = shapeId;
+                }
                 Vector3Int beadColorUnits = melting.ColorUnitsForBead(bead);
                 if (!displayedBeadColorSet[bead] || displayedBeadColors[bead] != beadColorUnits)
                 {
@@ -629,6 +640,7 @@ namespace Sealingwax.Prototype
             if (filmMesh != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMesh);
             if (filmMaterial != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(root);
+            beadShapes.Dispose();
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonFerruleMaterial);
