@@ -235,15 +235,14 @@ namespace Sealingwax.Prototype
                 fluid = new WaxFluidSimulation(particleResolution);
                 beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
                 waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
-#if !UNITY_EDITOR
-                meltingMode = true;
-#endif
                 thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
                 LoadProductState(new WaxProductSave());
                 fluid.Initialize(fluidShader);
 #if !UNITY_EDITOR
-                fluid.ResetMelting();
+                meltingMode = true;
 #endif
+                if (productState.CastSession != null) meltingMode = true;
+                if (meltingMode) fluid.ResetMelting();
                 ApplyProductStampHead();
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);

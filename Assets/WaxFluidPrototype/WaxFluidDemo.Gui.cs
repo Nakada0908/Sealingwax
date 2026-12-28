@@ -759,6 +759,7 @@ namespace Sealingwax.Prototype
 
             DrawWorkbenchLabel(workbenchStage.FurnaceLabelPosition, workbenchStage.FurnaceLabelText,
                 furnaceTint, leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.MouldLabelPosition, "型", marbleTint, leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.ActiveSurfaceLabelPosition, workbenchStage.ActiveSurfaceLabelText,
                 siliconeActive ? siliconeTint : marbleTint, leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.SecondarySurfaceLabelPosition, workbenchStage.SecondarySurfaceLabelText,

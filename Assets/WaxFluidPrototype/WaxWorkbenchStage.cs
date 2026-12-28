@@ -12,6 +12,8 @@ namespace Sealingwax.Prototype
         internal const float DeskTopY = -2f;
         private const float PlayerAvatarHalfHeight = 6f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
+        internal static readonly Vector3 MouldCenter = new(0f, 0f, -25.5f);
+        internal static readonly Vector2 MouldSize = new(58f, 9f);
         internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
         internal static Vector3 FurnaceSpoonOffsetForSupportHeight(float supportHeightMm)
@@ -80,6 +82,10 @@ namespace Sealingwax.Prototype
             // Work surfaces: active surface top is always maintained at exact y = 0 mm.
             siliconeMat = CreateProp("シリコンマット", PrimitiveType.Cube, siliconeMaterial, root.transform).transform;
             marbleSlab = CreateProp("大理石", PrimitiveType.Cube, marbleMaterial, root.transform).transform;
+
+            GameObject mould = CreateProp("型", PrimitiveType.Cube, electricPlateMaterial, root.transform);
+            mould.transform.localPosition = MouldCenter + Vector3.up * 0.1f;
+            mould.transform.localScale = new Vector3(MouldSize.x, 0.2f, MouldSize.y);
 
             // Furnace & candle assembly.
             furnaceRoot = new GameObject("炉").transform;
@@ -246,6 +252,7 @@ namespace Sealingwax.Prototype
             new Vector3(zone.Bounds.center.x, DeskTopY + 1.5f, zone.Bounds.center.y));
 
         internal Vector3 FurnaceLabelPosition => root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
+        internal Vector3 MouldLabelPosition => root.transform.TransformPoint(MouldCenter + Vector3.up * 1.5f);
 
         internal Vector3 FurnaceLocalPosition => furnaceRoot.localPosition;
 

@@ -369,13 +369,17 @@ namespace Sealingwax.Prototype
             double coefficient = 0;
             double poured = 0;
             ThermalPouredCount = 0;
+            SpoonLiquidCount = MouldSolidCount = 0;
             kindAggregation.Clear();
             for (int i = 0; i < count; i++)
             {
                 Vector4 thermal = thermalReadback[i];
                 uint kindId = particleKinds[i];
                 if (thermal.y < -1.5f || !WaxKindAggregation.IsValidKind(kindId)) continue;
-                kindAggregation.Add(kindId, IsParticleLiquid(i, thermal));
+                bool liquid = IsParticleLiquid(i, thermal);
+                kindAggregation.Add(kindId, liquid);
+                if (spoonActive && thermal.y == 0f && liquid) SpoonLiquidCount++;
+                if (IsMouldParticle(i) && !liquid) MouldSolidCount++;
                 temperature += thermal.x;
                 coefficient += WaxThermalModel.ViscosityAt(thermal.x, (WaxKind)kindId);
                 if (thermal.y >= 0.5f)

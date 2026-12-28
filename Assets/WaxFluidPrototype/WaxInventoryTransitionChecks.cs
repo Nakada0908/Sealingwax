@@ -338,14 +338,15 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static IEnumerable<WaxFluidDemo> InventoryCheckDemo(string name, ComputeShader shader, Shader lit)
+        private static IEnumerable<WaxFluidDemo> InventoryCheckDemo(string name, ComputeShader shader, Shader lit,
+            WaxParticleResolution resolution = WaxParticleResolution.Standard)
         {
             var host = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave };
             host.SetActive(false);
             var demo = host.AddComponent<WaxFluidDemo>();
             try
             {
-                using var simulation = new WaxFluidSimulation();
+                using var simulation = new WaxFluidSimulation(resolution);
                 simulation.Initialize(shader);
                 demo.fluid = simulation;
                 demo.beadMelting = new WaxBeadMelting(simulation.PortionsPerBead);

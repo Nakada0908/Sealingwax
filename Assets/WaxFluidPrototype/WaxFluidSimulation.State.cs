@@ -256,7 +256,7 @@ namespace Sealingwax.Prototype
 
         private void SetInitialColors(WaxColorState[] colors, bool trackUniformity = true)
         {
-            ColorUnits.SetData(colors);
+            if (colors.Length > 0) ColorUnits.SetData(colors);
             long sumR = 0L, sumG = 0L, sumB = 0L;
             bool uniform = trackUniformity;
             Vector3Int? first = null;
@@ -284,7 +284,7 @@ namespace Sealingwax.Prototype
 
         private void SetInitialGlitter(Vector3Int[] units)
         {
-            GlitterUnits.SetData(units ?? zeroGlitter, 0, 0, Count);
+            if (Count > 0) GlitterUnits.SetData(units ?? zeroGlitter, 0, 0, Count);
             HasGlitter = units != null && Array.Exists(units, static amount => amount != Vector3Int.zero);
         }
 
@@ -294,6 +294,21 @@ namespace Sealingwax.Prototype
             var units = new Vector3Int[Count];
             GlitterUnits.GetData(units, 0, 0, Count);
             return units;
+        }
+
+        private (Vector4[] positions, Vector4[] speeds, WaxColorState[] colors, Vector3Int[] glitter,
+            Vector4[] thermal) CaptureParticleBuffers()
+        {
+            var positions = new Vector4[Count];
+            var speeds = new Vector4[Count];
+            var colors = new WaxColorState[Count];
+            var glitter = CaptureGlitter();
+            var thermal = new Vector4[Count];
+            Positions.GetData(positions, 0, 0, Count);
+            velocities.GetData(speeds, 0, 0, Count);
+            ColorUnits.GetData(colors, 0, 0, Count);
+            ThermalState.GetData(thermal, 0, 0, Count);
+            return (positions, speeds, colors, glitter, thermal);
         }
 
         internal bool CapturePouredWax() => CapturePouredWax(false, 0, out _, out _, out _);
@@ -327,16 +342,8 @@ namespace Sealingwax.Prototype
                 return false;
             }
             // A one-time readback on mode change preserves the actual pool, including falling droplets.
-            var positions = new Vector4[Count];
-            var speeds = new Vector4[Count];
-            var colors = new WaxColorState[Count];
-            var glitter = CaptureGlitter();
+            var (positions, speeds, colors, glitter, thermal) = CaptureParticleBuffers();
             var kinds = new uint[Count];
-            var thermal = new Vector4[Count];
-            Positions.GetData(positions, 0, 0, Count);
-            velocities.GetData(speeds, 0, 0, Count);
-            ColorUnits.GetData(colors, 0, 0, Count);
-            ThermalState.GetData(thermal, 0, 0, Count);
             int poured = 0;
             int residue = 0;
             long residueR = 0L, residueG = 0L, residueB = 0L;
@@ -529,6 +536,8 @@ namespace Sealingwax.Prototype
 
         private void ResetPourCount()
         {
+            mouldParticles = null;
+            MouldParticleCount = 0;
             fixedPoolSurface = null;
             LastStepUsedFixedPoolSurface = false;
             LastStepCheckedSolidStampHeight = false;
