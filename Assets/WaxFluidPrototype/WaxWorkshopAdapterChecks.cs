@@ -2,12 +2,110 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
     internal static class WaxWorkshopAdapterChecks
     {
+        internal static IEnumerable<object> CheckTray(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("275 皿からの混ぜ入れと在庫消費", 0f) == true) yield break;
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var state = new WaxProductState();
+                var transactions = new WaxProductTransactions(state, save);
+                var melting = new WaxBeadMelting();
+                WaxLot Stock(string shape, decimal grams, WaxKind kind, UnityEngine.Vector3Int color)
+                {
+                    var totals = WaxColorTotals.FromUnits(color, WaxWorkshopAdapter.ParticlesForGrams(grams));
+                    var lot = new WaxLot(state.NextLotId++, shape, grams, totals, kind, WaxGlitterKind.None, 0, false);
+                    state.Lots.Add(lot);
+                    return lot;
+                }
+
+                var red = Stock("heart", 0.3m, WaxKind.Tenacious, WaxParticleColor.RedUnits);
+                var gold = Stock("star", 0.63m, WaxKind.Sunflower, WaxParticleColor.GoldUnits);
+                var first = Stock("sphere", 1.5m, WaxKind.Runny, WaxParticleColor.RedUnits);
+                var second = Stock("duck", 4.5m, WaxKind.Tenacious, WaxParticleColor.GoldUnits);
+                var inputs = new[]
+                {
+                    new WaxBlendInput { LotId = first.LotId, Grams = first.AmountGrams },
+                    new WaxBlendInput { LotId = second.LotId, Grams = second.AmountGrams }
+                };
+                Require(WaxBlending.TryBlend(state, transactions, state.NextTransactionId++, inputs,
+                    WaxShopCatalog.ShapeId, out long mixedId), "275 調合に失敗しました。");
+                var mixed = state.FindLot(mixedId);
+                bool Load(long id, WaxLot lot, bool bulk) => WaxWorkshopAdapter.TryLoadFromTray(
+                    state, transactions, id, lot.LotId, melting, WaxKind.GlueGun, bulk);
+
+                void CheckLoad(WaxLot lot, bool bulk, int expected)
+                {
+                    int start = melting.LoadedBeadCount;
+                    decimal before = lot.AmountGrams;
+                    var color = WaxParticleColor.ToUnits(lot.MeanColor);
+                    Require(Load(state.NextTransactionId++, lot, bulk) && melting.LoadedBeadCount == start + expected,
+                        "275 投入数が一致しません。");
+                    Require(lot.AmountGrams == before - expected * 0.3m &&
+                        (state.FindLot(lot.LotId) == null) == (lot.AmountGrams == 0m), "275 在庫の消費量が不一致です。");
+                    for (int bead = start; bead < melting.LoadedBeadCount; bead++)
+                    {
+                        var ratios = melting.KindRatiosForBead(bead);
+                        Require(melting.ShapeIdForBead(bead) == lot.ShapeId && melting.ColorUnitsForBead(bead) == color &&
+                            ratios.Count == lot.KindRatios.Count && lot.KindRatios.All(pair => ratios[pair.Key] == pair.Value),
+                            "275 粒の形・色・種類構成がロットと一致しません。");
+                        var kinds = Enumerable.Range(0, melting.PortionsPerBead)
+                            .Select(portion => melting.KindForPortion(bead, portion, WaxKind.GlueGun)).ToArray();
+                        Require(lot.KindRatios.All(pair => kinds.Count(kind => kind == pair.Key) ==
+                            pair.Value * melting.PortionsPerBead), "275 粒子の種類配分が不一致です。");
+                    }
+                }
+
+                CheckLoad(red, false, 1);
+                melting.Heating = true;
+                melting.Step(5.005f, WaxKind.GlueGun, (_, _, _) => true);
+                int remaining = melting.RemainingParticles(0);
+                Require(remaining > 0 && remaining < melting.PortionsPerBead, "275 最初の粒が部分融解していません。");
+                CheckLoad(gold, true, 2);
+                Require(WaxWorkshopAdapter.AvailableBeads(gold) == 0m && gold.AmountGrams == 0.03m,
+                    "275 端数の在庫が残っていません。");
+                CheckLoad(mixed, true, 5);
+                Require(melting.Heating && melting.RemainingParticles(0) == remaining &&
+                    melting.ColorUnitsForBead(0) == WaxParticleColor.RedUnits && melting.ShapeIdForBead(0) == "heart" &&
+                    melting.KindForPortion(0, 0, WaxKind.GlueGun) == WaxKind.Tenacious &&
+                    melting.ColorUnitsForBead(1) == WaxParticleColor.GoldUnits && melting.ShapeIdForBead(1) == "star" &&
+                    melting.KindForPortion(1, 0, WaxKind.GlueGun) == WaxKind.Sunflower,
+                    "275 追加投入で先に入れた粒の情報または溶融状態が変わりました。");
+                melting.Step(0.006f, WaxKind.GlueGun, (_, _, _) => true);
+                Require(melting.RemainingParticles(0) == remaining - 1, "275 融解の端数が失われました。");
+                string before = WaxProductSave.Snapshot(state);
+                Require(!Load(state.NextTransactionId, mixed, false) && !Load(state.NextTransactionId, mixed, true) &&
+                    melting.LoadedBeadCount == 8 && WaxProductSave.Snapshot(state) == before,
+                    "275 8粒の上限を超えて投入しました。");
+                Require(WaxProductSave.Snapshot(save.Load()) == before, "275 保存・再開後の在庫が不一致です。");
+                onJudgmentLine?.Invoke("[275] PASS 形・色・種類構成、溶融中の追加、0.3g単位の消費、8粒の上限と保存");
+
+                melting.Reset();
+                Require(!Load(state.NextTransactionId, gold, false) && !Load(state.NextTransactionId - 1, mixed, false)
+                    && !melting.HasBatch && WaxProductSave.Snapshot(state) == before,
+                    "275 端数の投入または取引の再送が成立しました。");
+                CheckLoad(mixed, true, 5);
+                CheckLoad(mixed, true, 3);
+                Require(melting.LoadedBeadCount == 8 && mixed.AmountGrams == 2.1m,
+                    "275 まとめて投入した粒数または残量が不一致です。");
+                onJudgmentLine?.Invoke("[275] PASS まとめて投入の在庫・5粒・空き枠の制限と再送の拒否");
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {

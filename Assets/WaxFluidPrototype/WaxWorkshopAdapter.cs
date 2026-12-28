@@ -11,6 +11,35 @@ namespace Sealingwax.Prototype
         internal static decimal GramsForParticles(long particles)
             => particles * WaxBeadMelting.GramsPerParticle;
 
+        internal static decimal AvailableBeads(WaxLot lot)
+            => decimal.Truncate(lot.AmountGrams / WaxBeadMelting.GramsPerBead);
+
+        internal static int TrayLoadCount(WaxLot lot, WaxBeadMelting melting, bool bulk)
+        {
+            int free = WaxBeadMelting.MaximumBeads - melting.LoadedBeadCount;
+            int limit = bulk ? WaxBeadMelting.BeadsPerBatch : 1;
+            return (int)Math.Min(AvailableBeads(lot), Math.Min(free, limit));
+        }
+
+        internal static bool TryLoadFromTray(WaxProductState state, WaxProductTransactions transactions,
+            long transactionId, long lotId, WaxBeadMelting melting, WaxKind fallback, bool bulk)
+        {
+            lock (state)
+            {
+                var lot = state.FindLot(lotId);
+                if (lot == null) return false;
+                int count = TrayLoadCount(lot, melting, bulk);
+                decimal grams = count * WaxBeadMelting.GramsPerBead;
+                return melting.TryAddLot(lot, count, fallback, () => transactions.TryCommit(transactionId, () =>
+                {
+                    if (!lot.TryConsume(grams)) return false;
+                    lot.LastUsedSeq = ++state.LotUseCounter;
+                    if (lot.AmountGrams == 0m) state.Lots.Remove(lot);
+                    return true;
+                }));
+            }
+        }
+
         internal static bool TryPrepareBatch(WaxProductState state, WaxBeadMelting melting)
         {
             lock (state)
