@@ -1069,9 +1069,8 @@ namespace Sealingwax.Prototype
         {
             DrawLabel("05-2 固まり方（仮設定）");
             if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）") && !SheetReturnBlocked
-                && CancelMouldCastIfActive())
+                && CancelMouldCastIfActive() && TryReturnUnmeltedBeads())
             {
-                ReturnUnmeltedBeads();
                 beadMelting.Reset();
                 meltingMode = false;
                 fluid.ResetSolidificationTrial();

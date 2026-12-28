@@ -79,6 +79,13 @@ namespace Sealingwax.Prototype
                     return false;
             }
 
+            AddAmounts(other);
+            return true;
+        }
+
+        // 同じロットから取り分けた粒の返却では、分割後の色合計が異なっていても加算する。
+        internal void AddAmounts(WaxLot other)
+        {
             decimal amount = AmountGrams + other.AmountGrams;
             long glitter = checked(GlitterUnits + other.GlitterUnits);
             ColourTotals = new WaxColorTotals(
@@ -87,7 +94,6 @@ namespace Sealingwax.Prototype
                 checked(ColourTotals.B + other.ColourTotals.B));
             AmountGrams = amount;
             GlitterUnits = glitter;
-            return true;
         }
 
         internal bool TryAddGlitter(WaxGlitterKind kind, long units)

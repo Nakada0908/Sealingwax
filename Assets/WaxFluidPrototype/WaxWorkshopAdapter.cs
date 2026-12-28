@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Sealingwax.Prototype
@@ -30,14 +31,48 @@ namespace Sealingwax.Prototype
                 if (lot == null) return false;
                 int count = TrayLoadCount(lot, melting, bulk);
                 decimal grams = count * WaxBeadMelting.GramsPerBead;
-                return melting.TryAddLot(lot, count, fallback, () => transactions.TryCommit(transactionId, () =>
+                return melting.TryAddLot(lot, count, fallback, () =>
                 {
-                    if (!lot.TryConsume(grams)) return false;
-                    lot.LastUsedSeq = ++state.LotUseCounter;
-                    if (lot.AmountGrams == 0m) state.Lots.Remove(lot);
-                    return true;
-                }));
+                    var beads = new WaxLot[count];
+                    bool committed = transactions.TryCommit(transactionId, () =>
+                    {
+                        // まとめて消費した色とラメの総量を、丸めの差分も含めて各粒に分ける。
+                        var batch = lot.Split(lot.LotId, grams);
+                        if (batch == null) return false;
+                        lot.LastUsedSeq = ++state.LotUseCounter;
+                        for (int i = 0; i < count; i++)
+                        {
+                            beads[i] = batch.Split(lot.LotId, WaxBeadMelting.GramsPerBead);
+                            beads[i].LastUsedSeq = lot.LastUsedSeq;
+                        }
+                        if (lot.AmountGrams == 0m) state.Lots.Remove(lot);
+                        return true;
+                    });
+                    return committed ? beads : null;
+                });
             }
+        }
+
+        internal static bool TryReturnToTray(WaxProductState state, WaxProductTransactions transactions,
+            long transactionId, IReadOnlyList<WaxLot> beads)
+        {
+            return transactions.TryCommit(transactionId, () =>
+            {
+                foreach (var bead in beads)
+                {
+                    var lot = state.FindLot(bead.LotId);
+                    if (lot != null)
+                    {
+                        lot.AddAmounts(bead);
+                        continue;
+                    }
+                    lot = WaxLot.CreateMixed(bead.LotId, bead.ShapeId, bead.AmountGrams, bead.ColourTotals,
+                        bead.KindRatios, bead.GlitterKind, bead.GlitterUnits, bead.IsReuse);
+                    lot.LastUsedSeq = bead.LastUsedSeq;
+                    state.Lots.Add(lot);
+                }
+                return true;
+            });
         }
 
         internal static bool TryPrepareBatch(WaxProductState state, WaxBeadMelting melting)

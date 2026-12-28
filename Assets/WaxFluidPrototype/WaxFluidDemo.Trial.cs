@@ -798,9 +798,11 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
-        private void ReturnUnmeltedBeads()
+        private bool TryReturnUnmeltedBeads()
         {
-            if (!beadMelting.HasBatch || beadMelting.DemoBeadCount == 0) return;
+            if (!beadMelting.TryReturnTrayBeads(beads => CommitWorkshopTransaction(id =>
+                WaxWorkshopAdapter.TryReturnToTray(productState, productTransactions, id, beads)))) return false;
+            if (!beadMelting.HasBatch || beadMelting.DemoBeadCount == 0) return true;
             int portions = 0;
             for (int bead = 0; bead < beadMelting.DemoBeadCount; bead++)
                 portions += beadMelting.RemainingParticles(bead);
@@ -833,6 +835,7 @@ namespace Sealingwax.Prototype
                     + (beadMelting.MixedColorUnits.HasValue ? "混合ストック" : "所持蝋") + "へ返却しました。";
                 Debug.Log("[193-6] " + beadReturnMessage, this);
             }
+            return true;
         }
 
         private bool ResetTrial(bool usePresetAmount = false, bool keepBaseHeat = false,
@@ -843,7 +846,7 @@ namespace Sealingwax.Prototype
 #if !UNITY_EDITOR
             usePresetAmount = false;
 #endif
-            ReturnUnmeltedBeads();
+            if (!TryReturnUnmeltedBeads()) return false;
             rimTrialId++;
             rimCurrentPressId = 0;
             rimObservationMask = 0;
