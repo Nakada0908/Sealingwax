@@ -64,6 +64,40 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("[273] PASS 工房ロット、形の混在、試験ビーズの粒ごとの形");
         }
 
+        internal static IEnumerable<object> CheckBeadOutlines(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("モールドとビーズ輪郭の整合", 0f) == true) yield break;
+
+            var outlines = WaxBeadShapeMeshes.Outlines;
+            Require(outlines.ContainsKey("octagon"), "274 既定形の八角形に輪郭がありません。");
+            foreach (var mould in WaxShopCatalog.AllMoulds)
+            {
+                string id = mould.MouldId;
+                Require(id == "sphere" || outlines.ContainsKey(id), $"274 {id} の輪郭が未登録です。");
+            }
+
+            foreach (var entry in outlines)
+            {
+                string id = entry.Key;
+                Vector2[] outline = entry.Value;
+                Require(outline != null && outline.Length >= 3, $"274 {id} の輪郭点が3点未満です。");
+                foreach (Vector2 point in outline)
+                    Require(!float.IsNaN(point.x) && !float.IsNaN(point.y), $"274 {id} の輪郭点に NaN があります。");
+
+                Mesh mesh = WaxBeadShapeMeshes.Extrude(id, outline);
+                try
+                {
+                    Require(mesh.triangles.Length >= 3, $"274 {id} のメッシュに面がありません。");
+                }
+                finally
+                {
+                    UnityEngine.Rendering.CoreUtils.Destroy(mesh);
+                }
+            }
+            onJudgmentLine?.Invoke("[274] PASS モールドと既定形の輪郭登録、全輪郭の点数・座標・メッシュの面");
+        }
+
         internal static IEnumerable<object> CheckMixedBatch(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
