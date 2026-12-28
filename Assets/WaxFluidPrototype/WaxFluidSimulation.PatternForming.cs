@@ -11,15 +11,24 @@ namespace Sealingwax.Prototype
         internal Texture2D Heightfield { get; }
         internal Texture2D LocalFill { get; }
         internal uint HeightfieldRevision { get; }
+        internal WaxHeadOutline Outline { get; }
+        internal float FormingDiameter { get; }
         // X offset, center height, slope, forming radius. Y is the surface, including no collision offset.
         internal Vector4 Plane { get; }
 
-        internal WaxFormedStamp(Texture2D heightfield, Texture2D localFill, float height, float slope, float offset)
+        internal WaxFormedStamp(Texture2D heightfield, Texture2D localFill, float height, float slope, float offset,
+            WaxHeadOutline outline = null)
         {
             Heightfield = heightfield;
             LocalFill = localFill;
             HeightfieldRevision = heightfield.updateCount;
-            Plane = new Vector4(offset, height, slope, WaxStampHeightfield.FormingRadius);
+            Outline = outline ?? WaxHeadOutline.DefaultCircle;
+            bool defaultCircle = Outline.IsCircle && Mathf.Approximately(Outline.MaxRadius, WaxStampHeightfield.FormingRadius);
+            float formingRadius = defaultCircle
+                ? WaxStampHeightfield.FormingRadius
+                : Mathf.Max(WaxStampHeightfield.FormingRadius, Outline.MaxRadius);
+            FormingDiameter = defaultCircle ? WaxStampHeightfield.Diameter : formingRadius * 2f;
+            Plane = new Vector4(offset, height, slope, formingRadius);
         }
     }
 
@@ -113,7 +122,13 @@ namespace Sealingwax.Prototype
             }
 
             const int size = WaxStampHeightfield.Size;
-            const float radius = WaxStampHeightfield.FormingRadius;
+            WaxHeadOutline outline = ActiveStampOutline;
+            bool defaultCircle = outline.IsCircle && Mathf.Approximately(outline.MaxRadius, WaxStampHeightfield.FormingRadius);
+            float formingRadius = defaultCircle
+                ? WaxStampHeightfield.FormingRadius
+                : Mathf.Max(WaxStampHeightfield.FormingRadius, outline.MaxRadius);
+            float formingDiameter = defaultCircle ? WaxStampHeightfield.Diameter : formingRadius * 2f;
+            float pitch = formingDiameter / size;
             float floor = DomainMin.y;
             float slope = previousStampSlope;
             float offset = previousStampOffset;
@@ -123,12 +138,15 @@ namespace Sealingwax.Prototype
             for (int z = 0; z < size; z++)
             for (int x = 0; x < size; x++)
             {
-                Vector2 local = WaxStampHeightfield.TexelCenter(x, z);
-                if (local.sqrMagnitude >= radius * radius) continue;
-                float top = targetHeight + slope * local.x + pixels[z * size + x] * WaxStampHeightfield.DepthUnit;
+                Vector2 local = new Vector2(x + 0.5f - size * 0.5f, z + 0.5f - size * 0.5f) * pitch;
+                float rLimit = outline.Sample(local);
+                if (local.sqrMagnitude >= rLimit * rLimit) continue;
+                float recess = defaultCircle ? pixels[z * size + x] * WaxStampHeightfield.DepthUnit
+                    : WaxStampHeightfield.Sample(texture, local);
+                float top = targetHeight + slope * local.x + recess;
                 sum += Mathf.Max(0f, top - floor);
             }
-            float volume = (float)(sum * WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch);
+            float volume = (float)(sum * pitch * pitch);
             int liquid = 0, retainedSolid = 0;
             // A particle represents a finite horizontal patch. Spread its volume evenly over
             // that patch, then divide each texel's accumulated volume by its area.
@@ -138,7 +156,7 @@ namespace Sealingwax.Prototype
             // Only part of each contacting particle fills the stamped relief locally;
             // the rest stays in the surrounding wax. Sparse columns should not reach full depth alone.
             const float localFillEfficiency = 0.40f;
-            float texelArea = WaxStampHeightfield.Pitch * WaxStampHeightfield.Pitch;
+            float texelArea = pitch * pitch;
             if (Count > 0)
             {
                 // One endpoint snapshot. The current stop test returns only a scalar height.
@@ -153,25 +171,27 @@ namespace Sealingwax.Prototype
                     Vector4 particle = headContactPositions[i];
                     Vector4 thermal = thermalReadback[i];
                     var local = new Vector2(particle.x - offset, particle.z);
+                    float rLimit = outline.Sample(local);
                     // v1 uses poured wax inside the head footprint as a proxy for pool membership.
                     // The spoon-active path is excluded above. Separated droplets can fall inside this radius.
-                    if (thermal.y < 0.5f || local.sqrMagnitude > StampRadius * StampRadius) continue;
-                    bool inFormingDisk = local.sqrMagnitude < radius * radius && particle.y >= floor;
+                    if (thermal.y < 0.5f || local.sqrMagnitude > rLimit * rLimit) continue;
+                    bool inFormingDisk = local.sqrMagnitude < rLimit * rLimit && particle.y >= floor;
                     float idealTop = 0f;
                     if (inFormingDisk)
                     {
                         idealTop = targetHeight + slope * local.x + WaxStampHeightfield.Sample(texture, local);
                         if (particle.y - CollisionRadius <= idealTop)
                         {
-                            int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
-                            int maxX = Mathf.Min(size - 1, Mathf.FloorToInt((local.x + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
-                            int minZ = Mathf.Max(0, Mathf.FloorToInt((local.y - footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
-                            int maxZ = Mathf.Min(size - 1, Mathf.FloorToInt((local.y + footprint) / WaxStampHeightfield.Pitch + size * 0.5f));
+                            int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - footprint) / pitch + size * 0.5f));
+                            int maxX = Mathf.Min(size - 1, Mathf.FloorToInt((local.x + footprint) / pitch + size * 0.5f));
+                            int minZ = Mathf.Max(0, Mathf.FloorToInt((local.y - footprint) / pitch + size * 0.5f));
+                            int maxZ = Mathf.Min(size - 1, Mathf.FloorToInt((local.y + footprint) / pitch + size * 0.5f));
                             float weightSum = 0f;
                             for (int z = minZ; z <= maxZ; z++)
                             for (int x = minX; x <= maxX; x++)
                             {
-                                float distSq = (WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude;
+                                Vector2 center = new Vector2(x + 0.5f - size * 0.5f, z + 0.5f - size * 0.5f) * pitch;
+                                float distSq = (center - local).sqrMagnitude;
                                 if (distSq < footprintSquared) weightSum += 1f - distSq / footprintSquared;
                             }
                             if (weightSum > 0f)
@@ -180,7 +200,8 @@ namespace Sealingwax.Prototype
                                 for (int z = minZ; z <= maxZ; z++)
                                 for (int x = minX; x <= maxX; x++)
                                 {
-                                    float distSq = (WaxStampHeightfield.TexelCenter(x, z) - local).sqrMagnitude;
+                                    Vector2 center = new Vector2(x + 0.5f - size * 0.5f, z + 0.5f - size * 0.5f) * pitch;
+                                    float distSq = (center - local).sqrMagnitude;
                                     if (distSq < footprintSquared)
                                         localHeight[z * size + x] += scale * (1f - distSq / footprintSquared);
                                 }
@@ -214,7 +235,7 @@ namespace Sealingwax.Prototype
             if (hasFill)
             {
                 formedStamp = new WaxFormedStamp(texture,
-                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset);
+                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset, outline);
                 formedStampCreatedAtSeconds = simulationClockSeconds;
             }
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");

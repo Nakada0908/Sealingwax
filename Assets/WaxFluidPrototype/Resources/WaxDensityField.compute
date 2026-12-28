@@ -42,6 +42,8 @@ static const float FormingShoulderLimit = 0.5; // mm per column for redistributi
 static const float FormingConnectionLimit = 1.5; // mm upward connection cap so steep rims do not leave a cliff at the head edge.
 static const float FormingConnectionWidth = 1.2; // Connection band width starting just outside the forming disk.
 static const float FormingRedistributionStart = 13.0; // Redistribution support [13.0, FormingShoulderRadius]; weight is zero inside this radius.
+static const float FormingRedistributionStartOffset = 0.5; // Relative to r(theta); equals 13.0 for r=12.5.
+static const float FormingRedistributionEndOffset = 6.0; // Relative to r(theta); equals 18.5 for r=12.5 (5.5 mm width preserved).
 
 StructuredBuffer<float4> _WaxPositions;
 StructuredBuffer<float4> _WaxThermalState;
@@ -264,7 +266,7 @@ void FindBounds(uint lane : SV_GroupIndex)
         }
         if (_FormedPlane.w > 0.0)
         {
-            float formedRadius = max(_FormedPlane.w, FormingShoulderRadius);
+            float formedRadius = max(_FormedPlane.w + FormingRedistributionEndOffset, FormingShoulderRadius);
             float top = _FormedPlane.y + abs(_FormedPlane.z) * formedRadius + FormedDepthRange;
             lo = min(lo, float3(_FormedPlane.x - formedRadius, FormedFloor, -formedRadius) - _VoxelSize);
             hi = max(hi, float3(_FormedPlane.x + formedRadius, top, formedRadius) + FormingShoulderLimit + _VoxelSize);
@@ -865,7 +867,7 @@ float StampPlaneY(float localX)
 // The radial distance replaces the straight groove's exclusion strip for a patterned stamp.
 float StampReliefInset(float2 local, float exclusion)
 {
-    return exclusion < 0.0 ? length(local) + exclusion : abs(local.x) - exclusion;
+    return exclusion < 0.0 ? length(local) - FormedOutlineRadius(local) : abs(local.x) - exclusion;
 }
 
 float PressedSurfaceInset(float2 local)
@@ -912,7 +914,7 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
             float blurGuard = max(grooveGuard, GrooveProfileGuard + grid.w);
             float grooveInterior = smoothstep(blurGuard, blurGuard + ShoulderFeather, grooveInset);
             float worldY = grid.y + (voxel.y + 0.5) * grid.w;
-            float radialInset = _StampRadius - length(float2(localX, worldZ));
+            float radialInset = FormedOutlineRadius(float2(localX, worldZ)) - length(float2(localX, worldZ));
             float stampInterior = smoothstep(GrooveProfileGuard, GrooveProfileGuard + ShoulderFeather, radialInset);
             float nearPlane = 1.0 - smoothstep(0.375, 1.125, abs(worldY - StampPlaneY(localX)));
             pressedBlend = 0.5 * rimInterior * grooveInterior * stampInterior * nearPlane;
@@ -977,7 +979,7 @@ void ProjectPressedShoulders(uint3 id : SV_DispatchThreadID)
     float4 grid = _WaxGrid[0];
     float localX = StampLocalX(column.x + 0.5, grid);
     float worldZ = grid.z + (column.y + 0.5) * grid.w;
-    float radialInset = _StampRadius - length(float2(localX, worldZ));
+    float radialInset = FormedOutlineRadius(float2(localX, worldZ)) - length(float2(localX, worldZ));
     float grooveInset = PressedSurfaceInset(float2(localX, worldZ));
     float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
     float inset = min(min(grooveInset, radialInset) - ShoulderGuard, edgeDistance - ShoulderRimGuard());
@@ -1239,8 +1241,11 @@ float2 OutlineHarmonic(uint mode, uint section)
 [numthreads(256, 1, 1)]
 void MeasureOutlineRadii(uint lane : SV_GroupIndex)
 {
-    float current = MeasureOutlineRadius(OutlineHarmonic(1u, lane));
-    outlineRadii[lane] = current;
+    float2 dir = OutlineHarmonic(1u, lane);
+    float current = MeasureOutlineRadius(dir);
+    float shapedOffset = _OutlinePatternRadius > 0.0 ? (FormedOutlineRadius(dir) - _StampRadius) : 0.0;
+    float adjusted = current - shapedOffset;
+    outlineRadii[lane] = adjusted;
     GroupMemoryBarrierWithGroupSync();
 
     // Share the sums for modes 0–2 across 16 lanes per mode.
@@ -1269,7 +1274,7 @@ void MeasureOutlineRadii(uint lane : SV_GroupIndex)
     float preservedRadius = 0.0;
     for (uint preservedMode = 0u; preservedMode < PreservedOutlineModes; preservedMode++)
         preservedRadius += dot(outlineModes[preservedMode], OutlineHarmonic(preservedMode, lane));
-    float residual = current - preservedRadius;
+    float residual = adjusted - preservedRadius;
     float shift = -_OutlineSmoothingStrength * _OutlineSmoothing * residual;
     outlineLimits[lane] = float2(abs(shift), current <= 0.0 ? 1.0 : 0.0);
     GroupMemoryBarrierWithGroupSync();
@@ -1306,12 +1311,13 @@ void ApplyOutlineWarp(uint3 voxel : SV_DispatchThreadID)
         float2 radii = lerp(_WaxOutlineRadii[first], _WaxOutlineRadii[next], frac(section));
         float shift = radii.y - radii.x;
         float distance = abs(radius - radii.x);
+        float patternR = _OutlinePatternRadius > 0.0 ? FormedOutlineRadius(rel) : 0.0;
         [branch]
-        if (shift != 0.0 && distance < 3.0 && (_OutlinePatternRadius <= 0.0 || radius > _OutlinePatternRadius + grid.w))
+        if (shift != 0.0 && distance < 3.0 && (_OutlinePatternRadius <= 0.0 || radius > patternR + grid.w))
         {
             float weight = 1.0 - smoothstep(1.0, 3.0, distance);
             if (_OutlinePatternRadius > 0.0)
-                weight *= smoothstep(grid.w, 2.0 * grid.w, radius - _OutlinePatternRadius);
+                weight *= smoothstep(grid.w, 2.0 * grid.w, radius - patternR);
             float travel = min(radius, shift * weight);
             center.xz -= rel * (travel / (radius * grid.w));
             // Same Y and azimuth. Clamp to the written extent before trilinear sampling.
@@ -1417,7 +1423,7 @@ void MeasureRimHeights(uint lane : SV_GroupIndex)
     if (radius > RimHeightInnerTrack)
     {
         float grooveInset = _RimHeightGrooveHalfWidth < 0.0
-            ? radius - RimHeightInnerTrack + _RimHeightGrooveHalfWidth
+            ? radius - RimHeightInnerTrack - FormedOutlineRadius(direction)
             : abs(direction.x) * (radius - RimHeightInnerTrack) - _RimHeightGrooveHalfWidth;
         float guard = RimHeightGrooveGuard(grid.w) + ShoulderFeather;
         weight = smoothstep(guard, guard + ShoulderFeather, grooveInset);
@@ -1559,16 +1565,17 @@ float FormingColumnTop(uint2 column, uint height, float4 grid, out int topVoxelY
     return FormedFloor;
 }
 
-float FormingConnectionBlend(float radius, float voxel)
+float FormingConnectionBlend(float radius, float outlineRadius, float voxel)
 {
-    float start = _FormedPlane.w + 0.5 * voxel;
+    float start = outlineRadius + 0.5 * voxel;
     float u = saturate((radius - start) / FormingConnectionWidth);
     return u * u * (3.0 - 2.0 * u);
 }
 
-float FormingEdgeFillWeight(float2 local, float radius)
+float FormingEdgeFillWeight(float2 local, float radius, float outlineRadius)
 {
-    float2 edgeLocal = local * ((_FormedPlane.w - 0.5 * FormedPitch) / max(1e-5, radius));
+    float pitch = FormedActiveDiameter() / 512.0;
+    float2 edgeLocal = local * (max(0.0, outlineRadius - 0.5 * pitch) / max(1e-5, radius));
     return FormedFillWeight(edgeLocal);
 }
 
@@ -1581,12 +1588,15 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
     float4 grid = _WaxGrid[0];
     float2 local = FormedLocal(grid.xz + (column + 0.5) * grid.w);
     float radius = length(local);
+    float outlineRadius = FormedOutlineRadius(local);
+    float redistributionStart = outlineRadius + FormingRedistributionStartOffset;
+    float shoulderRadius = outlineRadius + FormingRedistributionEndOffset;
     float4 entry = 0.0;
-    if (radius < FormingShoulderRadius)
+    if (radius < shoulderRadius)
     {
         int topVoxelY;
         float top = FormingColumnTop(column, size.y, grid, topVoxelY);
-        if (radius < _FormedPlane.w)
+        if (radius < outlineRadius)
         {
             // Integrate sub-samples in this coarse column. A single center tap
             // alone can miss a fine branch when estimating the volume to move.
@@ -1612,7 +1622,7 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             bool connected = true;
             int neighborTopVoxelY;
             [loop]
-            for (float distance = grid.w * 0.5; distance <= radius - _FormedPlane.w + grid.w * 0.5;
+            for (float distance = grid.w * 0.5; distance <= radius - outlineRadius + grid.w * 0.5;
                 distance += grid.w * 0.5)
             {
                 int2 neighbor = (int2)floor(float2(column) + 0.5 + inward * (distance / grid.w));
@@ -1628,13 +1638,13 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
                 float plane = _FormedPlane.y + _FormedPlane.z * local.x;
                 // Connection demand: roll from the formed plane P to the natural top H
                 // across the connection band just outside the head edge so voxels
-                // bordering _FormedPlane.w stay flush with P, weighted by edge fill.
-                float connectionW = FormingConnectionBlend(radius, grid.w);
-                float edgeFill = FormingEdgeFillWeight(local, radius);
+                // bordering outlineRadius stay flush with P, weighted by edge fill.
+                float connectionW = FormingConnectionBlend(radius, outlineRadius, grid.w);
+                float edgeFill = FormingEdgeFillWeight(local, radius, outlineRadius);
                 // Redistribution weight: a separate, wider band further out, zero at
                 // both ends, so volume work never lifts the connection band.
-                float redistributionU = saturate((radius - FormingRedistributionStart)
-                    / (FormingShoulderRadius - FormingRedistributionStart));
+                float redistributionU = saturate((radius - redistributionStart)
+                    / (shoulderRadius - redistributionStart));
                 float endWeight = redistributionU * (1.0 - redistributionU);
                 entry.yzw = float3(edgeFill * (1.0 - connectionW) * (plane - top),
                     max(0.0, top - FormedFloor), 16.0 * endWeight * endWeight);
@@ -1744,12 +1754,14 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     float2 worldXZ = grid.xz + (column + 0.5) * grid.w;
     float2 local = FormedLocal(worldXZ);
     float radius = length(local);
-    float fillWeight = radius < _FormedPlane.w ? FormedFillWeight(local) : 0.0;
+    float outlineRadius = FormedOutlineRadius(local);
+    float shoulderRadius = outlineRadius + FormingRedistributionEndOffset;
+    float fillWeight = radius < outlineRadius ? FormedFillWeight(local) : 0.0;
     bool inside = fillWeight > 0.0;
     float totalShift = 0.0;
     float frozenConnection = 0.0;
     bool shoulderConnected = false;
-    if (!inside && radius >= _FormedPlane.w && radius < FormingShoulderRadius)
+    if (!inside && radius >= outlineRadius && radius < shoulderRadius)
     {
         float4 saved = _FormingBalance[0];
         int2 savedColumn = (int2)floor((worldXZ - saved.xy) / saved.z);
@@ -1791,8 +1803,8 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
             // frozen. At the capture frame connectionNow == frozenConnection,
             // so that frame's output is identical to the frozen-shift version.
             float plane = _FormedPlane.y + _FormedPlane.z * local.x;
-            float connectionW = FormingConnectionBlend(radius, grid.w);
-            float edgeFill = FormingEdgeFillWeight(local, radius);
+            float connectionW = FormingConnectionBlend(radius, outlineRadius, grid.w);
+            float edgeFill = FormingEdgeFillWeight(local, radius, outlineRadius);
             float capacityNow = max(0.0, originalTop - FormedFloor);
             float connectionNow = clamp(edgeFill * (1.0 - connectionW) * (plane - originalTop),
                 -capacityNow, FormingConnectionLimit);

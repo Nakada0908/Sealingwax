@@ -508,6 +508,8 @@ namespace Sealingwax.Prototype
                 internal bool PressedSurfaceActive;
                 internal bool ProtectPatternSurface;
                 internal Vector4 PressedSurface;
+                internal WaxHeadOutline Outline;
+                internal float TexDiameter;
                 internal float ColorCutoff;
             }
 
@@ -563,6 +565,8 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
                 internal Vector4 PressedSurface;
+                internal WaxHeadOutline Outline;
+                internal float TexDiameter;
                 internal float Strength;
                 internal float DensityThreshold;
                 internal float RimWidth;
@@ -580,6 +584,8 @@ namespace Sealingwax.Prototype
                 internal TextureHandle GlitterVolume;
                 internal int ShaderPass;
                 internal WaxFormedStamp FormedStamp;
+                internal WaxHeadOutline Outline;
+                internal float TexDiameter;
                 internal float FormedBlend;
                 internal ComputeBuffer Bubbles;
                 internal int BubbleCapacity;
@@ -594,6 +600,8 @@ namespace Sealingwax.Prototype
                 internal BufferHandle DispatchArgs;
                 internal BufferHandle Radii;
                 internal float PatternRadius;
+                internal WaxHeadOutline Outline;
+                internal float TexDiameter;
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
                 internal TextureHandle ColorSource;
@@ -612,6 +620,8 @@ namespace Sealingwax.Prototype
                 internal BufferHandle Grid;
                 internal BufferHandle DispatchArgs;
                 internal BufferHandle Heights;
+                internal WaxHeadOutline Outline;
+                internal float TexDiameter;
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
                 internal TextureHandle ColorSource;
@@ -971,6 +981,8 @@ namespace Sealingwax.Prototype
                     data.GlitterVolume = hasGlitter ? glitterVolume : volume;
                     data.ShaderPass = 0;
                     data.FormedStamp = FormedStamp;
+                    data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
+                    data.TexDiameter = ActiveTexDiameter;
                     data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
                     data.Bubbles = bubbles;
                     data.BubbleCapacity = bubbleCapacity;
@@ -996,6 +1008,8 @@ namespace Sealingwax.Prototype
             private static void DrawRaymarch(DrawData draw, RasterGraphContext context)
             {
                 draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
+                draw.Properties.SetVectorArray(FormedOutlineId, draw.Outline.Packed);
+                draw.Properties.SetFloat(FormedTexDiameterId, draw.TexDiameter);
                 draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
                 draw.Properties.SetTexture(FormedHeightfieldId, draw.FormedStamp?.Heightfield ?? Texture2D.blackTexture);
                 draw.Properties.SetTexture(FormedLocalFillId, draw.FormedStamp?.LocalFill ?? Texture2D.blackTexture);
@@ -1135,6 +1149,8 @@ namespace Sealingwax.Prototype
                 data.Source = source;
                 data.Destination = destination;
                 data.PressedSurface = PressedSurface;
+                data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
+                data.TexDiameter = ActiveTexDiameter;
                 data.ProtectPatternSurface = ProtectPatternSurface;
                 data.Strength = rim ? PressedRimPolish : PressedSurfacePolish;
                 data.DensityThreshold = densityThreshold;
@@ -1150,6 +1166,8 @@ namespace Sealingwax.Prototype
                     var shader = polish.Compute;
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeVectorParam(shader, Id.PressedSurface, polish.PressedSurface);
+                    cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, polish.Outline.Packed);
+                    cmd.SetComputeFloatParam(shader, FormedTexDiameterId, polish.TexDiameter);
                     cmd.SetComputeIntParam(shader, Id.ProtectPatternSurface, polish.ProtectPatternSurface ? 1 : 0);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, polish.DensityThreshold);
                     cmd.SetComputeFloatParam(shader, Id.RimWidth, polish.RimWidth);
@@ -1157,7 +1175,7 @@ namespace Sealingwax.Prototype
                     {
                         int kernel = polish.ProjectKernel;
                         BindPolishColumns(cmd, polish, kernel);
-                        if (!polish.Rim) cmd.SetComputeFloatParam(shader, Id.StampRadius, WaxFluidSimulation.StampRadius);
+                        if (!polish.Rim) cmd.SetComputeFloatParam(shader, Id.StampRadius, polish.Outline.MaxRadius);
                         cmd.SetComputeBufferParam(shader, kernel, Id.WaxEdgeDistances, (GraphicsBuffer)polish.EdgeDistances);
                         cmd.SetComputeTextureParam(shader, kernel, Id.BlurInput, polish.Source);
                         cmd.DispatchCompute(shader, kernel, (VolumeWidth + 7) / 8, (VolumeDepth + 7) / 8, 1);
@@ -1214,6 +1232,8 @@ namespace Sealingwax.Prototype
                 data.ColorDestination = colorDestination;
                 data.CenterX = PressedSurface.x; // Zero when there is no pressed surface.
                 data.PatternRadius = Mathf.Max(0f, -PressedSurface.w);
+                data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
+                data.TexDiameter = ActiveTexDiameter;
                 data.Strength = OutlineSmoothing;
                 data.SmoothingStrength = OutlineSmoothingStrength;
                 data.DensityThreshold = densityThreshold;
@@ -1231,6 +1251,9 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, outline.CenterX);
                     cmd.SetComputeFloatParam(shader, Id.OutlinePatternRadius, outline.PatternRadius);
+                    cmd.SetComputeFloatParam(shader, Id.StampRadius, outline.Outline.MaxRadius);
+                    cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, outline.Outline.Packed);
+                    cmd.SetComputeFloatParam(shader, FormedTexDiameterId, outline.TexDiameter);
                     cmd.SetComputeFloatParam(shader, Id.OutlineSmoothing, outline.Strength);
                     cmd.SetComputeFloatParam(shader, Id.OutlineSmoothingStrength, outline.SmoothingStrength);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, outline.DensityThreshold);
@@ -1272,6 +1295,8 @@ namespace Sealingwax.Prototype
                 data.ColorDestination = colorDestination;
                 data.CenterX = PressedSurface.x;
                 data.GrooveHalfWidth = RimHeightGrooveHalfWidth;
+                data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
+                data.TexDiameter = ActiveTexDiameter;
                 data.Smoothing = RimHeightSmoothing;
                 data.DensityThreshold = densityThreshold;
                 builder.UseBuffer(grid, AccessFlags.Read);
@@ -1288,6 +1313,8 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, rim.CenterX);
                     cmd.SetComputeFloatParam(shader, Id.RimHeightGrooveHalfWidth, rim.GrooveHalfWidth);
+                    cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, rim.Outline.Packed);
+                    cmd.SetComputeFloatParam(shader, FormedTexDiameterId, rim.TexDiameter);
                     cmd.SetComputeFloatParam(shader, Id.RimHeightSmoothing, rim.Smoothing);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, rim.DensityThreshold);
                     cmd.SetComputeBufferParam(shader, rim.MeasureKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
@@ -1358,6 +1385,8 @@ namespace Sealingwax.Prototype
                 data.RimProfileRadius = PressedRimBlurRadius;
                 data.PressedSurfaceActive = PressedSurfaceActive;
                 data.PressedSurface = PressedSurface;
+                data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
+                data.TexDiameter = ActiveTexDiameter;
                 data.ProtectPatternSurface = ProtectPatternSurface;
                 data.ColorCutoff = ColorCutoff;
                 builder.UseBuffer(grid, AccessFlags.Read);
@@ -1377,6 +1406,8 @@ namespace Sealingwax.Prototype
                     cmd.SetComputeFloatParam(blur.Compute, Id.BlurRangeScale, blur.RangeScale);
                     cmd.SetComputeFloatParam(blur.Compute, Id.ColorCutoff, blur.ColorCutoff);
                     cmd.SetComputeFloatParam(blur.Compute, Id.ColorFilterOffset, ColorFilterOffset);
+                    cmd.SetComputeVectorArrayParam(blur.Compute, FormedOutlineId, blur.Outline.Packed);
+                    cmd.SetComputeFloatParam(blur.Compute, FormedTexDiameterId, blur.TexDiameter);
                     if (blur.EdgeDistances.IsValid())
                     {
                         cmd.SetComputeFloatParam(blur.Compute, Id.RimWidth, blur.RimWidth);
@@ -1385,7 +1416,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeVectorParam(blur.Compute, Id.PressedSurface, blur.PressedSurface);
                         cmd.SetComputeIntParam(blur.Compute, Id.PressedSurfaceActive, blur.PressedSurfaceActive ? 1 : 0);
                         cmd.SetComputeIntParam(blur.Compute, Id.ProtectPatternSurface, blur.ProtectPatternSurface ? 1 : 0);
-                        cmd.SetComputeFloatParam(blur.Compute, Id.StampRadius, WaxFluidSimulation.StampRadius);
+                        cmd.SetComputeFloatParam(blur.Compute, Id.StampRadius, blur.Outline.MaxRadius);
                         cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, Id.WaxEdgeDistances, (GraphicsBuffer)blur.EdgeDistances);
                     }
                     cmd.SetComputeBufferParam(blur.Compute, blur.Kernel, Id.WaxGrid, (GraphicsBuffer)blur.Grid);

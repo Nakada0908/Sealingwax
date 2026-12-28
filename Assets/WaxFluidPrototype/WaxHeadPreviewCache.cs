@@ -49,6 +49,8 @@ namespace Sealingwax.Prototype
                 byte[] colours = WaxHeadPreviewData.BuildColours(WaxHeadPatternLoader.LoadLuminance(head.PatternResource));
                 if (colours != null) return colours;
             }
+            if (head.Outline != null && !head.Outline.IsCircle)
+                return WaxHeadPreviewData.BuildOutlineSwatch(head.Outline);
             return WaxHeadPreviewData.BuildSwatch(head.DiameterMm);
         }
     }

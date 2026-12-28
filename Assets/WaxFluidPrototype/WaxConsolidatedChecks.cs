@@ -211,6 +211,7 @@ namespace Sealingwax.Prototype
             new CheckStep("278", "278 蜂・ペガサス・バラ窓の柄読み込みと装備切り替え", WaxHeadPatternCatalogChecks.RunModelHeads),
             new CheckStep("279", "279 スプーン・へらのモデル読み込みと装備の保存・復元", WaxSpoonModelCatalogChecks.RunCore),
             new CheckStep("280", "280 ハンドル・モデルヘッドのGLB読み込みと装備の保存・復元", WaxHandleModelCatalogChecks.RunCore),
+            new CheckStep("282", "282 ヘッド輪郭に沿う成形と無地形状ヘッド3点", WaxOutlineFormingChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

@@ -17,6 +17,34 @@ namespace Sealingwax.Prototype
             return BuildCircle(PreviewSize * diameterMm / 60f, null);
         }
 
+        internal static byte[] BuildOutlineSwatch(WaxHeadOutline outline)
+        {
+            if (outline == null || outline.IsCircle)
+                return BuildSwatch(outline != null ? outline.MaxRadius * 2f : 25f);
+
+            const float mmPerPixel = 30f / PreviewSize;
+            var colours = new byte[PreviewSize * PreviewSize * 3];
+            for (int y = 0; y < PreviewSize; y++)
+            {
+                float dz = -(y + 0.5f - PreviewSize / 2f) * mmPerPixel;
+                for (int x = 0; x < PreviewSize; x++)
+                {
+                    float dx = (x + 0.5f - PreviewSize / 2f) * mmPerPixel;
+                    int offset = (y * PreviewSize + x) * 3;
+                    float limit = outline.Sample(new UnityEngine.Vector2(dx, dz));
+                    if (dx * dx + dz * dz > limit * limit)
+                    {
+                        colours[offset] = colours[offset + 1] = colours[offset + 2] = 224;
+                        continue;
+                    }
+                    colours[offset] = 158;
+                    colours[offset + 1] = 26;
+                    colours[offset + 2] = 31;
+                }
+            }
+            return colours;
+        }
+
         private static byte[] BuildCircle(float radius, byte[] luminance)
         {
             var colours = new byte[PreviewSize * PreviewSize * 3];

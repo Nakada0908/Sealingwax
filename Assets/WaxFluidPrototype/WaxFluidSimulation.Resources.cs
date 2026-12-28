@@ -107,6 +107,7 @@ namespace Sealingwax.Prototype
             SetHeatTransfer(FreshPourCooling, HeatConduction);
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             solver.SetFloat("_StampRadius", StampRadius);
+            solver.SetVectorArray("_StampOutline", WaxHeadOutline.DefaultCircle.Packed);
             solver.SetFloat("_ReferencePressGap", ReferencePressGap);
             solver.SetFloat("_RimPressGap", RimPressGap);
             solver.SetFloat("_GrooveWidth", GrooveWidth);

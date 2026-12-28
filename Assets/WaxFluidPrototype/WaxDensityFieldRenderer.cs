@@ -310,6 +310,8 @@ namespace Sealingwax.Prototype
                 carveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
             WaxFormedStamp formedStamp = showingCutParticles || !FormingOverlayEnabled ? null : fluid.FormedStamp;
             pass.FormedStamp = formedStamp;
+            pass.ActiveOutline = formedStamp?.Outline ?? fluid.ActiveStampOutline;
+            pass.ActiveTexDiameter = formedStamp?.FormingDiameter ?? WaxStampHeightfield.Diameter;
             pass.FormedStampBlend = formedStamp != null
                 ? Mathf.Clamp01(FormedStampBlendOverride ?? fluid.FormedStampBlend)
                 : 0f;

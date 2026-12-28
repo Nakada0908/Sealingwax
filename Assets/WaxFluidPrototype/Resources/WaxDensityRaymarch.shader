@@ -144,7 +144,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float3 world = grid.xyz + position * grid.w;
                 float2 local = FormedLocal(world.xz);
-                if (dot(local, local) < _FormedPlane.w * _FormedPlane.w)
+                float outlineR = FormedOutlineRadius(local);
+                if (dot(local, local) < outlineR * outlineR)
                 {
                     float fillWeight = FormedFillWeight(local);
                     if (fillWeight > 0.0)
@@ -202,7 +203,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
         float MatteWeight(float2 position, float2 size, float3 world, float voxel)
         {
             float2 local = world.xz - float2(_MatteStamp.x, 0.0);
-            if (_MatteStamp.w > 0.0 && dot(local, local) <= _MatteStamp.w * _MatteStamp.w
+            float matteR = _FormedPlane.w > 0.0 ? FormedOutlineRadius(local) : _MatteStamp.w;
+            if (_MatteStamp.w > 0.0 && dot(local, local) <= matteR * matteR
                 && world.y >= _MatteStamp.y + _MatteStamp.z * local.x - 0.70) return 0.0;
             #if defined(WAX_SPOON_CONTACT)
             float3 bowl = mul(_WorldToSpoon, float4(world, 1.0)).xyz;
@@ -700,7 +702,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 {
                     float3 densityWorld = grid.xyz + (origin + densityHit * direction) * grid.w;
                     float2 densityLocal = FormedLocal(densityWorld.xz);
-                    if (dot(densityLocal, densityLocal) < _FormedPlane.w * _FormedPlane.w
+                    float densityOutlineR = FormedOutlineRadius(densityLocal);
+                    if (dot(densityLocal, densityLocal) < densityOutlineR * densityOutlineR
                         && FormedFill(densityLocal) > 0.0)
                     {
                         formedTransitionHit = true;
@@ -714,7 +717,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
             float3 hit = origin + upper * direction;
             float3 formedHitPos = formedTransitionHit ? (origin + formedHit * direction) : hit;
-            float normalStep = exactFormedHit ? 0.5 * FormedPitch / grid.w : 1.0;
+            float activeFormedPitch = FormedActiveDiameter() / 512.0;
+            float normalStep = exactFormedHit ? 0.5 * activeFormedPitch / grid.w : 1.0;
             float3 axis = float3(normalStep, 0.0, 0.0);
             float3 outward;
             [branch]
@@ -743,21 +747,21 @@ Shader "Sealingwax/Prototype Density Raymarch"
             {
                 float3 world = grid.xyz + formedHitPos * grid.w;
                 float2 local = FormedLocal(world.xz);
-                const float Tap = 0.5 * FormedPitch;
+                float Tap = 0.5 * activeFormedPitch;
                 if (world.y > FormedFloor + Tap)
                 {
                     float dx = FormedCarvedTop(local - float2(Tap, 0.0), grid.w, formedBubbles)
                         - FormedCarvedTop(local + float2(Tap, 0.0), grid.w, formedBubbles);
                     float dz = FormedCarvedTop(local - float2(0.0, Tap), grid.w, formedBubbles)
                         - FormedCarvedTop(local + float2(0.0, Tap), grid.w, formedBubbles);
-                    outward = float3(dx, FormedPitch, dz);
+                    outward = float3(dx, activeFormedPitch, dz);
                 }
                 smoothedOutward = outward;
                 [branch]
                 if (smoothFormedEdge)
                 {
-                    float tap = FormedPitch * clamp(_FormedEdgeSmoothing, 0.5, 1.5);
-                    float smoothInterior = _FormedPlane.w - tap;
+                    float tap = activeFormedPitch * clamp(_FormedEdgeSmoothing, 0.5, 1.5);
+                    float smoothInterior = FormedOutlineRadius(local) - tap;
                     if (dot(local, local) < smoothInterior * smoothInterior && world.y > FormedFloor + tap)
                     {
                         float dx = FormedCarvedTop(local - float2(tap, 0.0), grid.w, formedBubbles)
@@ -797,7 +801,8 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 {
                     float2 local = FormedLocal(worldHit.xz);
                     float localRadius = length(local);
-                    float radialMargin = smoothstep(_FormedPlane.w - 1.5, _FormedPlane.w - 0.3, localRadius);
+                    float localOutlineR = FormedOutlineRadius(local);
+                    float radialMargin = smoothstep(localOutlineR - 1.5, localOutlineR - 0.3, localRadius);
                     float planeY = _FormedPlane.y + _FormedPlane.z * local.x;
                     float flatMargin = 1.0 - smoothstep(0.01, 0.05, abs(worldHit.y - planeY));
                     float sideBand = smoothstep(_ShoulderNormalBand.x,
@@ -827,8 +832,10 @@ Shader "Sealingwax/Prototype Density Raymarch"
                     max(_ShoulderNormalBand.x + 1e-4, _ShoulderNormalBand.y), normal.y);
                 float upperBand = 1.0 - smoothstep(_ShoulderNormalBand.z,
                     max(_ShoulderNormalBand.z + 1e-4, _ShoulderNormalBand.w), normal.y);
+                float2 rimLocal = FormedLocal(worldHit.xz);
+                float rimOutlineR = FormedOutlineRadius(rimLocal);
                 float formedRimMask = formedActive
-                    ? _FormedBlend * smoothstep(_FormedPlane.w - 1.5, _FormedPlane.w - 0.3, length(FormedLocal(worldHit.xz)))
+                    ? _FormedBlend * smoothstep(rimOutlineR - 1.5, rimOutlineR - 0.3, length(rimLocal))
                     : 0.0;
                 float shoulderBand = sideBand * max(upperBand, formedRimMask);
                 float shoulderWeight = saturate(_ShoulderNormalSmoothing) * shoulderBand;

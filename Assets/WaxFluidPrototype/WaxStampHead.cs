@@ -13,9 +13,11 @@ namespace Sealingwax.Prototype
 
         private (float volume, float maxDepth)? measurements;
         private uint measuredRevision;
+        private WaxHeadOutline outline;
         public Texture2D Heightfield => heightfield;
         public string DisplayName => displayName;
         public int Price => price;
+        internal WaxHeadOutline Outline => outline ?? WaxHeadOutline.DefaultCircle;
         public float RecessVolume => Measurements.volume;
         public float MaximumDepth => Measurements.maxDepth;
 
@@ -31,10 +33,13 @@ namespace Sealingwax.Prototype
                 long sum = 0;
                 ushort maximum = 0;
                 const int size = WaxStampHeightfield.Size;
+                WaxHeadOutline activeOutline = Outline;
                 for (int z = 0; z < size; z++)
                 for (int x = 0; x < size; x++)
                 {
-                    if (WaxStampHeightfield.TexelCenter(x, z).sqrMagnitude >= WaxStampHeightfield.Radius * WaxStampHeightfield.Radius)
+                    Vector2 local = WaxStampHeightfield.TexelCenter(x, z);
+                    float r = activeOutline.Sample(local);
+                    if (local.sqrMagnitude >= r * r)
                         continue;
                     ushort depth = pixels[z * size + x];
                     sum += depth;
@@ -49,11 +54,12 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal void Configure(Texture2D texture, string label, int temporaryPrice = 0)
+        internal void Configure(Texture2D texture, string label, int temporaryPrice = 0, WaxHeadOutline headOutline = null)
         {
             heightfield = texture;
             displayName = label;
             price = temporaryPrice;
+            outline = headOutline;
             measurements = null;
         }
 

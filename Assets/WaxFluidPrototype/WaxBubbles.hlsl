@@ -124,7 +124,7 @@ bool ConstrainBubbleToStamp(inout float3 position, float radius)
 {
     if (!_StampActive) return false;
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-    float footprint = _StampRadius + radius;
+    float footprint = StampOutlineRadius(stampXZ) + radius;
     if (dot(stampXZ, stampXZ) >= footprint * footprint) return false;
 
     // StampCeiling offsets the tilted face for a wax particle. Use the bubble's own

@@ -472,11 +472,11 @@ namespace Sealingwax.Prototype
         private void ApplyProductStampHead()
         {
             var equipped = WaxHeadCatalog.EquippedDefinition(productState);
-            if (!string.IsNullOrEmpty(equipped.PatternResource))
+            if (!string.IsNullOrEmpty(equipped.PatternResource) || equipped.Outline != null)
             {
                 if (patternHead == null || loadedPatternHeadId != equipped.HeadId)
                 {
-                    var nextHead = WaxHeadPatternLoader.LoadPatternHead(equipped, out var nextGenerated);
+                    var nextHead = WaxHeadPatternLoader.LoadHead(equipped, out var nextGenerated);
                     if (nextHead != null)
                     {
                         fluid.SetStampMode(WaxStampMode.Product, nextHead);
