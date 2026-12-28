@@ -21,9 +21,12 @@ float FormedGap(float3 origin, float3 direction, float distance, float voxelSize
 {
     float3 world = origin + distance * direction;
     float2 local = FormedLocal(world.xz);
+    float outlineR = FormedOutlineRadius(local);
     // Keep empty columns outside the analytic surface. A finite miss gap also
     // preserves the quadratic cell search near the edge of a filled patch.
-    return FormedFill(local) > 0.0 ? FormedCarvedTop(local, voxelSize, bubbles) - world.y : -FormedDepthRange;
+    return (dot(local, local) < outlineR * outlineR && FormedFill(local) > 0.0)
+        ? FormedCarvedTop(local, voxelSize, bubbles) - world.y
+        : -FormedDepthRange;
 }
 
 // Clip the traversal to the forming disk, the tray, and the maximum recessed ceiling.
@@ -121,16 +124,17 @@ float FirstFormedHit(float3 origin, float3 direction, float entry, float exit, f
         return hit <= exit ? hit : Miss;
     }
 
+    float activePitch = FormedActiveDiameter() / 512.0;
     float2 stepDirection = step(0.0, direction.xz) * 2.0 - 1.0;
-    float2 speed = abs(direction.xz) / FormedPitch;
+    float2 speed = abs(direction.xz) / activePitch;
     // Orient each texel axis along the ray. Knots of the bilinear surface are texel centers.
-    float2 knots = (FormedLocal((origin + entry * direction).xz) / FormedPitch + 255.5) * stepDirection;
+    float2 knots = (FormedLocal((origin + entry * direction).xz) / activePitch + 255.5) * stepDirection;
     float2 spacing = rcp(max(1e-10, speed));
     float2 next = entry + (floor(knots) + 1.0 - knots) * spacing;
     if (speed.x < 1e-8) next.x = Miss;
     if (speed.y < 1e-8) next.y = Miss;
 
-    // The longest projected path crosses at most sqrt(2) * FormedDiameter / FormedPitch cells.
+    // The longest projected path crosses at most sqrt(2) * activeDiameter / activePitch cells.
     [loop]
     for (int cell = 0; cell < 768 && entry < exit; cell++)
     {

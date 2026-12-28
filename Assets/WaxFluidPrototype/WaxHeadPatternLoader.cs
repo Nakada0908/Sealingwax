@@ -70,9 +70,10 @@ namespace Sealingwax.Prototype
                 heightfield = WaxStampHeightfield.CreateTexture(converted, definition.PatternResource + "Heightfield");
                 heightfield.hideFlags = HideFlags.HideAndDontSave;
 
+                WaxHeadOutline outline = definition.Outline ?? WaxHeadOutline.FromHeightfield(converted, definition.RadiusMm);
                 host = new GameObject($"{label}（生成）") { hideFlags = HideFlags.HideAndDontSave };
                 generated = host.AddComponent<WaxStampHead>();
-                generated.Configure(heightfield, label);
+                generated.Configure(heightfield, label, headOutline: outline);
                 return generated;
             }
             catch (Exception)
@@ -89,6 +90,54 @@ namespace Sealingwax.Prototype
                 }
                 return null;
             }
+        }
+
+        internal static WaxStampHead LoadBlankShapeHead(WaxHeadDefinition definition, out WaxStampHead generated)
+        {
+            generated = null;
+            if (definition == null) return null;
+
+            Texture2D heightfield = null;
+            GameObject host = null;
+            try
+            {
+                const int size = WaxStampHeightfield.Size;
+                var blank = new ushort[size * size];
+                string label = string.IsNullOrEmpty(definition.DisplayName) ? definition.HeadId : definition.DisplayName;
+                heightfield = WaxStampHeightfield.CreateTexture(blank, definition.HeadId + "BlankHeightfield");
+                heightfield.hideFlags = HideFlags.HideAndDontSave;
+
+                WaxHeadOutline outline = definition.Outline ?? WaxHeadOutline.Circle(definition.RadiusMm);
+                host = new GameObject($"{label}（無地）") { hideFlags = HideFlags.HideAndDontSave };
+                generated = host.AddComponent<WaxStampHead>();
+                generated.Configure(heightfield, label, headOutline: outline);
+                return generated;
+            }
+            catch (Exception)
+            {
+                if (generated != null)
+                {
+                    WaxStampHead.DestroyGenerated(generated);
+                    generated = null;
+                }
+                else
+                {
+                    if (heightfield != null) CoreUtils.Destroy(heightfield);
+                    if (host != null) CoreUtils.Destroy(host);
+                }
+                return null;
+            }
+        }
+
+        internal static WaxStampHead LoadHead(WaxHeadDefinition definition, out WaxStampHead generated)
+        {
+            generated = null;
+            if (definition == null) return null;
+            if (!string.IsNullOrEmpty(definition.PatternResource))
+                return LoadPatternHead(definition, out generated);
+            if (definition.Outline != null)
+                return LoadBlankShapeHead(definition, out generated);
+            return null;
         }
     }
 }

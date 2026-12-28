@@ -139,6 +139,7 @@ float4 _EmbossHeat; // x = enabled (heats the entire wax surface), yzw = unused.
 float4 _RimHeaterZone; // x = enabled, y = center X (mm), z = inner radius (mm), w = outer radius (mm).
 float4 _RimHeaterParams; // x = heat exchange (/s), y = overheat temp (C), z = boil bubble rate, w = elapsed (s).
 float _StampRadius;
+float4 _StampOutline[16];
 float _ReferencePressGap;
 float _RimPressGap;
 float _GrooveWidth;
@@ -311,18 +312,35 @@ float3 SpoonContactNormal(float2 xz)
     return normalize(float3(-slope.x, 1.0, -slope.y));
 }
 
+float ReadStampOutlineSample(uint index)
+{
+    float4 v = _StampOutline[index >> 2u];
+    uint c = index & 3u;
+    return c == 0u ? v.x : (c == 1u ? v.y : (c == 2u ? v.z : v.w));
+}
+
+float StampOutlineRadius(float2 stampXZ)
+{
+    if (dot(stampXZ, stampXZ) <= 1e-12) return _StampOutline[0].x;
+    float t = frac(atan2(stampXZ.y, stampXZ.x) * (1.0 / 6.28318530718)) * 64.0;
+    uint i0 = (uint)t & 63u;
+    uint i1 = (i0 + 1u) & 63u;
+    return lerp(ReadStampOutlineSample(i0), ReadStampOutlineSample(i1), frac(t));
+}
+
 float StampRecess(float2 stampXZ)
 {
     float result = 0.0;
+    float outlineR = StampOutlineRadius(stampXZ);
     [branch]
     if (_UseStampHeightfield == 0)
     {
-        bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5 && dot(stampXZ, stampXZ) < _StampRadius * _StampRadius;
+        bool inGroove = abs(stampXZ.x) < _GrooveWidth * 0.5 && dot(stampXZ, stampXZ) < outlineR * outlineR;
         result = inGroove ? _GrooveDepth : 0.0;
     }
-    else if (dot(stampXZ, stampXZ) < _StampRadius * _StampRadius)
+    else if (dot(stampXZ, stampXZ) < outlineR * outlineR && dot(stampXZ, stampXZ) < 12.5 * 12.5)
     {
-        float2 uv = 0.5 + stampXZ / (2.0 * _StampRadius);
+        float2 uv = 0.5 + stampXZ / 25.0;
         result = _StampHeightfield.SampleLevel(sampler_StampHeightfield, uv, 0).r * 2.0;
     }
     return result;
@@ -342,14 +360,16 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
     solidHeightHistogram[lane + 128u] = 0u;
     GroupMemoryBarrierWithGroupSync();
 
-    float limit = _StampRadius + _Radius;
+    float maxLimit = _StampRadius + _Radius;
     for (uint id = (uint)_MountedPartCount + lane; id < (uint)_ParticleCount; id += 128u)
     {
         if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray) continue;
         float3 position = _Positions[id].xyz;
         float2 xz = position.xz - float2(_StampOffset, 0.0);
-        if (dot(xz, xz) < limit * limit)
+        if (dot(xz, xz) < maxLimit * maxLimit)
         {
+            float limit = StampOutlineRadius(xz) + _Radius;
+            if (dot(xz, xz) >= limit * limit) continue;
             float zoneOffset = min(StampRecess(xz) + _SolidStampZoneDepth, _StampThickness);
             float particleLimit = position.y + _Radius - _StampSlope * xz.x - zoneOffset;
             if (particleLimit > 0.0)
@@ -398,7 +418,7 @@ float StampCeiling(float3 position)
 float StampThermalGap(float3 position, float height)
 {
     float2 xz = position.xz - float2(_StampOffset, 0.0);
-    float limit = _StampRadius + _Radius;
+    float limit = StampOutlineRadius(xz) + _Radius;
     return _StampActive && dot(xz, xz) < limit * limit
         ? max(0.0, StampCeiling(position, height) - position.y) : _ThermalContactRange;
 }
@@ -420,7 +440,8 @@ bool IsSolidDirectlyAnchored(uint id, float4 particle)
 {
     if (id < (uint)_MountedPartCount) return true;
     float2 xz = particle.xz - float2(_StampOffset, 0.0);
-    if (_StampActive && dot(xz, xz) < _StampRadius * _StampRadius
+    float outlineR = StampOutlineRadius(xz);
+    if (_StampActive && dot(xz, xz) < outlineR * outlineR
         && abs(StampCeiling(particle.xyz) - particle.y) < _HeadAdhesionRange)
         return true;
     if (_SpoonActive && particle.w < 0.5)
@@ -586,8 +607,8 @@ float4 ProjectToContainer(uint id, float4 particle)
         && (any(position < _DomainMin) || any(position > _DomainMax)))
         return float4(position, position.y <= _DeskTopY ? WaxDiscarded : WaxOutsideTray);
 
-    float stampLimit = _StampRadius + _Radius;
     float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    float stampLimit = StampOutlineRadius(stampXZ) + _Radius;
     if (_StampActive && dot(stampXZ, stampXZ) < stampLimit * stampLimit)
     {
         position.y = min(position.y, StampCeiling(position));
@@ -774,7 +795,8 @@ void Predict(uint id : SV_DispatchThreadID)
             return;
         }
         float2 xz = fixedWax.xz - float2(_StampOffset, 0.0);
-        if (_StampActive && dot(xz, xz) < _StampRadius * _StampRadius
+        float outlineR = StampOutlineRadius(xz);
+        if (_StampActive && dot(xz, xz) < outlineR * outlineR
             && abs(StampCeiling(fixedWax.xyz) - fixedWax.y) < _HeadAdhesionRange)
         {
             fixedWax.x += _StampStickShift;
@@ -832,7 +854,8 @@ void Predict(uint id : SV_DispatchThreadID)
     {
         float3 adhesionPosition = previous.xyz;
         float2 adhesionXZ = adhesionPosition.xz - float2(_StampOffset, 0.0);
-        if (dot(adhesionXZ, adhesionXZ) < _StampRadius * _StampRadius)
+        float adhesionOutlineR = StampOutlineRadius(adhesionXZ);
+        if (dot(adhesionXZ, adhesionXZ) < adhesionOutlineR * adhesionOutlineR)
         {
             // 仮のくっつき: 上げる直前の下面・溝に近い液体だけを鉛直に引きずる。
             // 最初の2 mmで付着が切れ、その後は重力と既存PBFで崩れる。固化粒子は上の分岐で固定。
@@ -1046,7 +1069,8 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
         && _StampHeight - abs(_StampSlope) * limit - _DomainMin.y < _ReferencePressGap)
     {
         float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
-        if (dot(stampXZ, stampXZ) < limit * limit)
+        float localLimit = StampOutlineRadius(stampXZ) + _Radius;
+        if (dot(stampXZ, stampXZ) < localLimit * localLimit)
         {
             // In a shallow gap, soften vertical PBF corrections and keep the lateral pressure
             // that drives wax out from under the head. Solid contacts are resolved below.
@@ -1059,7 +1083,8 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     if (_NearSolidWait != 0 && _MountedPartCount == 0)
     {
         float2 waitStampXZ = position.xz - float2(_StampOffset, 0.0);
-        if (dot(waitStampXZ, waitStampXZ) >= limit * limit)
+        float waitLimit = StampOutlineRadius(waitStampXZ) + _Radius;
+        if (dot(waitStampXZ, waitStampXZ) >= waitLimit * waitLimit)
         {
             float solidification = _KindTable[_ParticleKinds[id]].y;
             float factor = lerp(NearSolidCorrectionFloor, 1.0,

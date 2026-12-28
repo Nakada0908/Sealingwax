@@ -155,7 +155,7 @@ namespace Sealingwax.Prototype
                 // Since then, moving and newly frozen particles come from positions projected
                 // under the highest intervening face, or up to the tray floor at the low edge.
                 float floorLimit = DomainMin.y + 2f * CollisionRadius
-                    + Mathf.Abs(slope) * (StampRadius + CollisionRadius) - SolidStampProjectionClearance;
+                    + Mathf.Abs(slope) * (ActiveStampOutline.MaxRadius + CollisionRadius) - SolidStampProjectionClearance;
                 float possibleStop = Mathf.Max(sample.limit,
                     Mathf.Max(floorLimit, sweptHeight - SolidStampProjectionClearance));
                 bool clearToDescend = candidate >= possibleStop;
@@ -317,7 +317,8 @@ namespace Sealingwax.Prototype
             headContactVersion = stateVersion;
             HeadContactCount = HeadContactSolidCount = 0;
             HeadFootprintCount = HeadFootprintSolidCount = 0;
-            const float stampRadiusSquared = StampRadius * StampRadius;
+            WaxHeadOutline outline = ActiveStampOutline;
+            float circleRadiusSquared = outline.MaxRadius * outline.MaxRadius;
             float collisionRadius = CollisionRadius;
             float spacing = ParticleSpacing;
             float halfWidth = pose.width * 0.5f;
@@ -327,7 +328,16 @@ namespace Sealingwax.Prototype
             {
                 Vector4 position = headContactPositions[i];
                 float x = position.x - pose.offset;
-                if (!(x * x + position.z * position.z < stampRadiusSquared)) continue;
+                float rSq = x * x + position.z * position.z;
+                if (outline.IsCircle)
+                {
+                    if (!(rSq < circleRadiusSquared)) continue;
+                }
+                else
+                {
+                    float rLimit = outline.Sample(new Vector2(x, position.z));
+                    if (!(rSq < rLimit * rLimit)) continue;
+                }
                 if (!WaxKindAggregation.IsValidKind(particleKinds[i])) continue;
                 Vector4 thermal = thermalReadback[i];
                 bool solid = !IsParticleLiquid(i, thermal);

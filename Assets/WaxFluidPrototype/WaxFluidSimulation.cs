@@ -159,6 +159,8 @@ namespace Sealingwax.Prototype
         private static class ShaderId
         {
             internal static readonly int StampActive = Shader.PropertyToID("_StampActive");
+            internal static readonly int StampRadius = Shader.PropertyToID("_StampRadius");
+            internal static readonly int StampOutline = Shader.PropertyToID("_StampOutline");
             internal static readonly int StampHeight = Shader.PropertyToID("_StampHeight");
             internal static readonly int StampSlope = Shader.PropertyToID("_StampSlope");
             internal static readonly int StampOffset = Shader.PropertyToID("_StampOffset");
@@ -235,6 +237,7 @@ namespace Sealingwax.Prototype
         private uint stampHeightfieldRevision;
         internal Texture2D ActiveStampHeightfield { get; private set; }
         internal WaxStampHead ActiveStampHead { get; private set; }
+        internal WaxHeadOutline ActiveStampOutline { get; private set; } = WaxHeadOutline.DefaultCircle;
         internal WaxStampMode StampMode { get; private set; }
         internal bool UsesPatternStamp => StampMode != WaxStampMode.Groove;
         internal string StampModeCode => StampMode switch
@@ -269,12 +272,17 @@ namespace Sealingwax.Prototype
             solver.SetTexture(updateBubbles, ShaderId.StampHeightfield, boundHeightfield);
 
             uint revision = texture != null ? texture.updateCount : 0;
-            bool switched = StampMode != mode || ActiveStampHead != head || ActiveStampHeightfield != texture;
+            WaxHeadOutline outline = mode == WaxStampMode.Product && head != null ? head.Outline : WaxHeadOutline.DefaultCircle;
+            solver.SetFloat(ShaderId.StampRadius, outline.MaxRadius);
+            solver.SetVectorArray(ShaderId.StampOutline, outline.Packed);
+            bool switched = StampMode != mode || ActiveStampHead != head || ActiveStampHeightfield != texture
+                || ActiveStampOutline != outline;
             if (!switched && stampHeightfieldRevision == revision) return;
             stampHeightfieldRevision = revision;
             StampMode = mode;
             ActiveStampHead = head;
             ActiveStampHeightfield = texture;
+            ActiveStampOutline = outline;
             if (switched) ResetPatternForming();
             else InvalidateFormedStamp("ヘッド更新");
             fixedPoolSurface = null;
@@ -1019,7 +1027,7 @@ namespace Sealingwax.Prototype
                 && stampOffset == previousStampOffset && GrooveWidth == previousGrooveWidth;
             // The tray's XZ clamp runs after head projection. Keep the footprint inside
             // the walls so that clamp cannot move an unprojected particle under the head.
-            float footprintRadius = StampRadius + CollisionRadius;
+            float footprintRadius = ActiveStampOutline.MaxRadius + CollisionRadius;
             bool footprintInsideTray = stampOffset - footprintRadius > DomainMin.x + CollisionRadius
                 && stampOffset + footprintRadius < DomainMax.x - CollisionRadius;
             UpdateSolidStampReadbackState(active && sameFootprint && !releasing && !wasReleasing

@@ -40,15 +40,31 @@ namespace Sealingwax.Prototype
                 Vector3.zero, Quaternion.identity, DefaultHandleMountHeightMm),
         });
 
+        internal static readonly IReadOnlyList<WaxHeadModelDefinition> BlankShapeModels = Array.AsReadOnly(new[]
+        {
+            new WaxHeadModelDefinition("blank-004", "楕円ヘッド（無地）", "HeadModels/blank_oval_head",
+                Vector3.zero, Quaternion.identity, DefaultHandleMountHeightMm),
+            new WaxHeadModelDefinition("blank-010", "四角ヘッド（無地）", "HeadModels/blank_square_head",
+                Vector3.zero, Quaternion.identity, DefaultHandleMountHeightMm),
+            new WaxHeadModelDefinition("blank-016", "六角ヘッド（無地）", "HeadModels/blank_hex_head",
+                Vector3.zero, Quaternion.identity, DefaultHandleMountHeightMm),
+        });
+
         internal static WaxHeadModelDefinition Find(string headId)
         {
             if (string.IsNullOrEmpty(headId)) return null;
             for (int i = 0; i < All.Count; i++)
                 if (All[i].HeadId == headId) return All[i];
+            for (int i = 0; i < BlankShapeModels.Count; i++)
+                if (BlankShapeModels[i].HeadId == headId) return BlankShapeModels[i];
             return null;
         }
 
         internal static WaxHeadModelDefinition EquippedModel(WaxProductState state)
-            => Find(WaxHeadCatalog.EquippedDefinition(state)?.HeadId);
+        {
+            var equipped = WaxHeadCatalog.EquippedDefinition(state);
+            if (equipped == null) return null;
+            return Find(string.IsNullOrEmpty(equipped.ModelKey) ? equipped.HeadId : equipped.ModelKey);
+        }
     }
 }

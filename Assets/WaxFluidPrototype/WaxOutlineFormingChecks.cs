@@ -1,0 +1,342 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Unity.Collections;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+
+namespace Sealingwax.Prototype
+{
+    internal static class WaxOutlineFormingChecks
+    {
+        private const float Step = WaxFluidSimulation.StepSeconds;
+        private const float Gap = WaxFluidSimulation.RimPressGap;
+        private const float Raised = WaxFluidDemo.RaisedStampHeight;
+        private const float CameraY = 50f;
+        private const float ViewHalfHeight = 22f;
+        private const int AzimuthSamples = WaxHeadOutline.SampleCount;
+
+        internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("無地形状ヘッド3点の輪郭とカタログ検証", 0f) == true) yield break;
+            CheckCatalogAndOutlines();
+            CheckPatternOutlineDerivation();
+            onJudgmentLine?.Invoke("PASS 282 無地形状ヘッド3点の輪郭定義・カタログ・GLB・購入/装備・柄ヘッド輪郭導出");
+            yield return null;
+
+            if (reportProgress?.Invoke("円形ヘッドと楕円ヘッドの押印輪郭比較", 0.35f) == true) yield break;
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "282 流体ソルバーが見つかりません。");
+            var host = new GameObject("282 検証カメラ", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+            var target = new RenderTexture(1024, 1024, 24, RenderTextureFormat.ARGB32);
+            ComputeShader solver = null;
+            WaxStampHead circleGenerated = null;
+            WaxStampHead ovalGenerated = null;
+            try
+            {
+                solver = UnityEngine.Object.Instantiate(shader);
+                var camera = host.GetComponent<Camera>();
+                var request = WaxImprintChecks.ConfigureImprintCamera(camera, target, ViewHalfHeight, CameraY);
+                Require(RenderPipeline.SupportsRenderRequest(camera, request), "282 URP の描画リクエストに対応していません。");
+
+                var circleHead = WaxStampHead.LoadSnowflake(out circleGenerated);
+                Require(circleHead.Outline.IsCircle, "282 既定の雪の結晶ヘッドが円形判定ではありません。");
+                for (int i = 0; i < AzimuthSamples; i++)
+                    Require(Mathf.Approximately(circleHead.Outline[i], WaxFluidSimulation.StampRadius),
+                        $"282 円形ヘッドの r(θ) が一定ではありません: [{i}]={circleHead.Outline[i]}");
+
+                using var fluid = new WaxFluidSimulation(WaxParticleResolution.Standard);
+                fluid.Initialize(solver);
+                using var density = new WaxDensityFieldRenderer(camera, fluid) { Enabled = true, FormedStampBlendOverride = 1f };
+                Require(density.Error == null, density.Error);
+                density.EnableDepthCapture();
+
+                // 1) 円形ヘッド押印・成形
+                fluid.SetStampMode(WaxStampMode.Product, circleHead);
+                WaxPatternFormingChecks.PrepareFormingPile(fluid);
+                fluid.ReadPressStart(0f, 0f);
+                float circleHeight = Raised;
+                for (int steps = 0; circleHeight > Gap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
+                {
+                    float speed = WaxFluidDemo.PressApproachSpeed(circleHeight, Gap, WaxFluidDemo.DefaultPressSpeed);
+                    circleHeight = fluid.Step(true, Mathf.MoveTowards(circleHeight, Gap, speed * Step), 0f);
+                    if (steps % 8 == 7 && circleHeight > Gap) yield return null;
+                }
+                fluid.EvaluateProductForming(Gap);
+                Require(fluid.PatternFormingResult.HasValue && fluid.PatternFormingResult.Value.Formed,
+                    $"282 円形ヘッドの成形に失敗しました: {fluid.PatternFormingResult}");
+                Require(fluid.FormedStamp != null && fluid.FormedStamp.Outline.IsCircle
+                    && Mathf.Approximately(fluid.FormedStamp.Plane.w, WaxFluidSimulation.StampRadius),
+                    "282 円形ヘッドの FormedStamp が従来の円形仕様と一致しません。");
+                density.SetPressedSurface(circleHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+                var circleDepth = WaxImprintChecks.ReadImprintDepth(camera, request, density, "282", out int circleSize);
+                Require(density.ReadFormingVolumeBalance().HasValue, "282 円形ヘッドの体積差バランスを取得できません。");
+                var circleStats = MeasurePoolRadii(circleDepth, circleSize);
+                Require(circleStats.validCount == AzimuthSamples,
+                    $"282 円形ヘッドの有効方位数が不足しています: {circleStats.validCount}/{AzimuthSamples}");
+                onJudgmentLine?.Invoke(FormattableString.Invariant(
+                    $"PASS 282 円形ヘッド r(θ)=12.5mm一定・従来成形一致 (平均={circleStats.mean:F2}mm std={circleStats.std:F2}mm range={circleStats.range:F2}mm)"));
+
+                if (reportProgress?.Invoke("楕円ヘッド（blank-004）の押印輪郭検証", 0.70f) == true) yield break;
+
+                // 2) 無地楕円ヘッド押印・成形
+                var ovalDef = WaxHeadCatalog.Find("blank-004");
+                var ovalHead = WaxHeadPatternLoader.LoadHead(ovalDef, out ovalGenerated);
+                Require(ovalHead != null && !ovalHead.Outline.IsCircle && ovalHead.MaximumDepth == 0f,
+                    "282 楕円ヘッド（blank-004）の無地ヘッド読み込みに失敗しました。");
+
+                fluid.SetStampMode(WaxStampMode.Product, ovalHead);
+                WaxPatternFormingChecks.PrepareFormingPile(fluid);
+                fluid.ReadPressStart(0f, 0f);
+                float ovalHeight = Raised;
+                for (int steps = 0; ovalHeight > Gap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
+                {
+                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, Gap, WaxFluidDemo.DefaultPressSpeed);
+                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, Gap, speed * Step), 0f);
+                    if (steps % 8 == 7 && ovalHeight > Gap) yield return null;
+                }
+                fluid.EvaluateProductForming(Gap);
+                Require(fluid.FormedStamp != null && !fluid.FormedStamp.Outline.IsCircle,
+                    "282 楕円ヘッドの FormedStamp が非円形になっていません。");
+                density.SetPressedSurface(ovalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
+                var ovalDepth = WaxImprintChecks.ReadImprintDepth(camera, request, density, "282", out int ovalSize);
+                var ovalStats = MeasurePoolRadii(ovalDepth, ovalSize);
+                Require(ovalStats.validCount == AzimuthSamples,
+                    $"282 楕円ヘッドの有効方位数が不足しています: {ovalStats.validCount}/{AzimuthSamples}");
+                Require(ovalStats.majorMean > ovalStats.minorMean + 1.0f,
+                    FormattableString.Invariant($"282 楕円ヘッドの蝋プールが長軸方向に伸びていません: 長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm"));
+                Require(ovalStats.std > circleStats.std && ovalStats.range >= 2.0f,
+                    FormattableString.Invariant($"282 楕円ヘッドの輪郭半径ばらつきが円形を上回っていません: ovalStd={ovalStats.std:F2} circleStd={circleStats.std:F2} ovalRange={ovalStats.range:F2}"));
+                onJudgmentLine?.Invoke(FormattableString.Invariant(
+                    $"PASS 282 楕円ヘッド押印輪郭が形状に沿う (長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm std={ovalStats.std:F2}mm range={ovalStats.range:F2}mm)"));
+            }
+            finally
+            {
+                WaxStampHead.DestroyGenerated(circleGenerated);
+                WaxStampHead.DestroyGenerated(ovalGenerated);
+                if (solver != null) UnityEngine.Object.DestroyImmediate(solver);
+                UnityEngine.Object.DestroyImmediate(host);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
+        private static void CheckCatalogAndOutlines()
+        {
+            Require(WaxHeadCatalog.Original.Count == 193, "282 WaxHeadCatalog.Original の件数が変わっています。");
+            var specs = new[]
+            {
+                (id: "blank-004", modelPath: "HeadModels/blank_oval_head"),
+                (id: "blank-010", modelPath: "HeadModels/blank_square_head"),
+                (id: "blank-016", modelPath: "HeadModels/blank_hex_head"),
+            };
+
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var state = new WaxProductState { MoneyYen = 2700 };
+                var transactions = new WaxProductTransactions(state, save);
+
+                foreach (var spec in specs)
+                {
+                    var head = WaxHeadCatalog.Find(spec.id);
+                    Require(head != null && head.PriceYen == 900 && !head.IsDefaultOwned
+                        && head.PatternResource == null && head.ModelKey == spec.id
+                        && head.Outline != null && !head.Outline.IsCircle,
+                        $"282 無地形状ヘッド定義が不正です: {spec.id}");
+
+                    var model = WaxHeadModelCatalog.Find(head.ModelKey);
+                    Require(model != null && model.ResourcePath == spec.modelPath,
+                        $"282 モデルカタログ定義が不正です: {spec.id}");
+                    var prefab = Resources.Load<GameObject>(model.ResourcePath);
+                    Require(prefab != null
+                        && AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/{model.ResourcePath}.glb"
+                        && prefab.GetComponentInChildren<MeshRenderer>() != null
+                        && prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh != null,
+                        $"282 GLB を読み込めません: {model.ResourcePath}");
+
+                    Require(WaxHeadPurchase.TryBuyHead(state, transactions, state.NextTransactionId++, spec.id)
+                        && WaxHeadPurchase.TryEquipHead(state, transactions, state.NextTransactionId++, spec.id)
+                        && WaxHeadModelCatalog.EquippedModel(state) == model,
+                        $"282 購入・装備・モデル解決に失敗しました: {spec.id}");
+                    var loaded = save.Load();
+                    Require(WaxHeadModelCatalog.EquippedModel(loaded) == model,
+                        $"282 セーブ復元後のモデル解決が不一致です: {spec.id}");
+
+                    var preview = WaxHeadPreviewCache.BuildPreview(head);
+                    var circleSwatch = WaxHeadPreviewData.BuildSwatch(head.DiameterMm);
+                    Require(preview != null && preview.Length == WaxHeadPreviewData.PreviewSize * WaxHeadPreviewData.PreviewSize * 3
+                        && !System.Linq.Enumerable.SequenceEqual(preview, circleSwatch),
+                        $"282 プレビューが形状輪郭を反映していません: {spec.id}");
+
+                    var stamp = WaxHeadPatternLoader.LoadHead(head, out var generated);
+                    try
+                    {
+                        Require(stamp != null && WaxStampHeightfield.IsCompatible(stamp.Heightfield)
+                            && stamp.MaximumDepth == 0f && stamp.Outline == head.Outline,
+                            $"282 無地形状ヘッドの読み込みが不正です: {spec.id}");
+                    }
+                    finally
+                    {
+                        WaxStampHead.DestroyGenerated(generated);
+                    }
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+
+            // 楕円ヘッド（29.0 × 21.5 mm → 長半軸 14.5 mm、短半軸 10.75 mm）
+            var oval = WaxHeadCatalog.Find("blank-004").Outline;
+            Require(Mathf.Abs(oval.SampleAngle(0f) - 14.5f) <= 0.05f
+                && Mathf.Abs(oval.SampleAngle(Mathf.PI) - 14.5f) <= 0.05f
+                && Mathf.Abs(oval.SampleAngle(Mathf.PI * 0.5f) - 10.75f) <= 0.05f
+                && Mathf.Abs(oval.SampleAngle(Mathf.PI * 1.5f) - 10.75f) <= 0.05f
+                && oval.MaxRadius > oval.MinRadius + 3.0f,
+                $"282 楕円 r(θ) が期待値と不一致です: min={oval.MinRadius:F3} max={oval.MaxRadius:F3}");
+
+            // 四角ヘッド（20.0 mm、角丸 R0.7 mm → 辺中央 10.0 mm、角 13.852 mm）
+            var square = WaxHeadCatalog.Find("blank-010").Outline;
+            Require(Mathf.Abs(square.SampleAngle(0f) - 10.0f) <= 0.05f
+                && Mathf.Abs(square.SampleAngle(Mathf.PI * 0.5f) - 10.0f) <= 0.05f
+                && Mathf.Abs(square.SampleAngle(Mathf.PI * 0.25f) - 13.852f) <= 0.1f
+                && Mathf.Abs(square.SampleAngle(Mathf.PI * 0.75f) - 13.852f) <= 0.1f,
+                $"282 四角 r(θ) が期待値と不一致です: min={square.MinRadius:F3} max={square.MaxRadius:F3}");
+
+            // 六角ヘッド（対辺 23.0 mm → 頂点 13.279 mm、辺中央 11.5 mm）
+            var hex = WaxHeadCatalog.Find("blank-016").Outline;
+            Require(Mathf.Abs(hex.SampleAngle(0f) - 13.279f) <= 0.05f
+                && Mathf.Abs(hex.SampleAngle(Mathf.PI / 3f) - 13.279f) <= 0.1f
+                && Mathf.Abs(hex.SampleAngle(Mathf.PI / 6f) - 11.5f) <= 0.1f
+                && Mathf.Abs(hex.SampleAngle(Mathf.PI * 0.5f) - 11.5f) <= 0.1f,
+                $"282 六角 r(θ) が期待値と不一致です: min={hex.MinRadius:F3} max={hex.MaxRadius:F3}");
+        }
+
+        private static void CheckPatternOutlineDerivation()
+        {
+            foreach (var circularId in new[] { "model-029", "pattern-tabibito-no-rashinban" })
+            {
+                var head = WaxHeadCatalog.Find(circularId);
+                var stamp = WaxHeadPatternLoader.LoadPatternHead(head, out var generated);
+                try
+                {
+                    Require(stamp != null && stamp.Outline.IsCircle
+                        && Mathf.Approximately(stamp.Outline.MinRadius, WaxStampHeightfield.Radius)
+                        && Mathf.Approximately(stamp.Outline.MaxRadius, WaxStampHeightfield.Radius),
+                        $"282 円形柄ヘッドが円として扱われません: {circularId}");
+                }
+                finally
+                {
+                    WaxStampHead.DestroyGenerated(generated);
+                }
+            }
+
+            var shapedHead = WaxHeadCatalog.Find("pattern-goben-no-ume");
+            var shapedStamp = WaxHeadPatternLoader.LoadPatternHead(shapedHead, out var shapedGenerated);
+            try
+            {
+                Require(shapedStamp != null && !shapedStamp.Outline.IsCircle
+                    && shapedStamp.Outline.MaxRadius > shapedStamp.Outline.MinRadius + 0.5f,
+                    $"282 非円形柄ヘッドの輪郭導出が期待どおりではありません: pattern-goben-no-ume min={shapedStamp?.Outline.MinRadius:F3} max={shapedStamp?.Outline.MaxRadius:F3}");
+            }
+            finally
+            {
+                WaxStampHead.DestroyGenerated(shapedGenerated);
+            }
+        }
+
+        private readonly struct PoolRadiiStats
+        {
+            internal readonly int validCount;
+            internal readonly float mean;
+            internal readonly float std;
+            internal readonly float range;
+            internal readonly float majorMean;
+            internal readonly float minorMean;
+
+            internal PoolRadiiStats(int validCount, float mean, float std, float range, float majorMean, float minorMean)
+            {
+                this.validCount = validCount;
+                this.mean = mean;
+                this.std = std;
+                this.range = range;
+                this.majorMean = majorMean;
+                this.minorMean = minorMean;
+            }
+        }
+
+        private static PoolRadiiStats MeasurePoolRadii(NativeArray<Vector2> depth, int size)
+        {
+            var radii = new float[AzimuthSamples];
+            int valid = 0;
+            float sum = 0f;
+            float min = float.PositiveInfinity;
+            float max = 0f;
+            float stepMm = (2f * ViewHalfHeight) / size * 0.5f;
+            float maxSearchMm = ViewHalfHeight - 0.5f;
+
+            for (int i = 0; i < AzimuthSamples; i++)
+            {
+                float theta = 2f * Mathf.PI * i / AzimuthSamples;
+                float dx = Mathf.Cos(theta);
+                float dz = Mathf.Sin(theta);
+                float lastHit = 0f;
+                for (float r = stepMm; r <= maxSearchMm; r += stepMm)
+                {
+                    float wx = dx * r;
+                    float wz = dz * r;
+                    int px = Mathf.Clamp(Mathf.FloorToInt((wx / (2f * ViewHalfHeight) + 0.5f) * size), 0, size - 1);
+                    int py = Mathf.Clamp(Mathf.FloorToInt((wz / (2f * ViewHalfHeight) + 0.5f) * size), 0, size - 1);
+                    float eye = depth[py * size + px].x;
+                    if (eye > 0f && float.IsFinite(eye))
+                        lastHit = r;
+                }
+                radii[i] = lastHit;
+                if (lastHit > 0f)
+                {
+                    valid++;
+                    sum += lastHit;
+                    if (lastHit < min) min = lastHit;
+                    if (lastHit > max) max = lastHit;
+                }
+            }
+
+            float mean = valid > 0 ? sum / valid : 0f;
+            float variance = 0f;
+            for (int i = 0; i < AzimuthSamples; i++)
+            {
+                if (radii[i] <= 0f) continue;
+                float d = radii[i] - mean;
+                variance += d * d;
+            }
+            float std = valid > 0 ? Mathf.Sqrt(variance / valid) : 0f;
+
+            // Major axis sectors around 0° (0) and 180° (32), minor axis around 90° (16) and 270° (48)
+            float majorSum = 0f; int majorCount = 0;
+            float minorSum = 0f; int minorCount = 0;
+            for (int offset = -2; offset <= 2; offset++)
+            {
+                foreach (int center in new[] { 0, AzimuthSamples / 2 })
+                {
+                    float v = radii[(center + offset + AzimuthSamples) % AzimuthSamples];
+                    if (v > 0f) { majorSum += v; majorCount++; }
+                }
+                foreach (int center in new[] { AzimuthSamples / 4, (AzimuthSamples * 3) / 4 })
+                {
+                    float v = radii[(center + offset + AzimuthSamples) % AzimuthSamples];
+                    if (v > 0f) { minorSum += v; minorCount++; }
+                }
+            }
+            float majorMean = majorCount > 0 ? majorSum / majorCount : 0f;
+            float minorMean = minorCount > 0 ? minorSum / minorCount : 0f;
+            return new PoolRadiiStats(valid, mean, std, valid > 0 ? max - min : 0f, majorMean, minorMean);
+        }
+    }
+}
+#endif

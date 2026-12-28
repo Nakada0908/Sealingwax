@@ -9,6 +9,8 @@ namespace Sealingwax.Prototype
         private sealed partial class DensityPass
         {
             private static readonly int FormedPlaneId = Shader.PropertyToID("_FormedPlane");
+            private static readonly int FormedOutlineId = Shader.PropertyToID("_FormedOutline");
+            private static readonly int FormedTexDiameterId = Shader.PropertyToID("_FormedTexDiameter");
             private static readonly int FormedBlendId = Shader.PropertyToID("_FormedBlend");
             private static readonly int FormedHeightfieldId = Shader.PropertyToID("_FormedHeightfield");
             private static readonly int FormedLocalFillId = Shader.PropertyToID("_FormedLocalFill");
@@ -22,6 +24,8 @@ namespace Sealingwax.Prototype
             private RTHandle formingLocalFill;
             private WaxFormedStamp measuredStamp;
             internal WaxFormedStamp FormedStamp { get; set; }
+            internal WaxHeadOutline ActiveOutline { get; set; } = WaxHeadOutline.DefaultCircle;
+            internal float ActiveTexDiameter { get; set; } = WaxStampHeightfield.Diameter;
             internal float FormedStampBlend { get; set; }
 
             private sealed class FormingData
@@ -83,6 +87,8 @@ namespace Sealingwax.Prototype
                     var gridBuffer = (GraphicsBuffer)forming.Grid;
                     var balance = (GraphicsBuffer)forming.Balance;
                     cmd.SetComputeVectorParam(shader, FormedPlaneId, forming.Stamp.Plane);
+                    cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, forming.Stamp.Outline.Packed);
+                    cmd.SetComputeFloatParam(shader, FormedTexDiameterId, forming.Stamp.FormingDiameter);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, forming.Threshold);
 
                     if (forming.CaptureShoulder)

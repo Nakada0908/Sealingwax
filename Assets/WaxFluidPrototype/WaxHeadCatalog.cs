@@ -9,6 +9,8 @@ namespace Sealingwax.Prototype
         internal string HeadId;
         internal string DisplayName;
         internal string PatternResource;
+        internal string ModelKey;
+        internal WaxHeadOutline Outline;
         internal float RadiusMm;
         internal float DiameterMm => RadiusMm * 2f;
         internal long PriceYen;
@@ -43,6 +45,9 @@ namespace Sealingwax.Prototype
             CreateModelHead("model-029", "蜂"),
             CreateModelHead("model-035", "ペガサス"),
             CreateModelHead("model-047", "バラ窓"),
+            CreateBlankShapeHead("blank-004", "楕円ヘッド（無地）", 12.5f, WaxHeadOutline.Ellipse(14.5f, 10.75f)),
+            CreateBlankShapeHead("blank-010", "四角ヘッド（無地）", 10.0f, WaxHeadOutline.RoundedSquare(10.0f, 0.7f)),
+            CreateBlankShapeHead("blank-016", "六角ヘッド（無地）", 11.5f, WaxHeadOutline.RegularHexagon(11.5f)),
         }).ToArray());
 
         private static WaxHeadDefinition CreateModelHead(string id, string displayName) => new()
@@ -50,8 +55,21 @@ namespace Sealingwax.Prototype
             HeadId = id,
             DisplayName = displayName,
             PatternResource = id,
+            ModelKey = id,
             RadiusMm = 12.5f,
             PriceYen = 900, // 試験導入の暫定価格
+            IsDefaultOwned = false,
+        };
+
+        private static WaxHeadDefinition CreateBlankShapeHead(string id, string displayName, float radiusMm, WaxHeadOutline outline) => new()
+        {
+            HeadId = id,
+            DisplayName = displayName,
+            PatternResource = null,
+            ModelKey = id,
+            Outline = outline,
+            RadiusMm = radiusMm,
+            PriceYen = 900, // 278 と同額の暫定価格
             IsDefaultOwned = false,
         };
 

@@ -390,8 +390,9 @@ namespace Sealingwax.Prototype
         private float MinimumStampHeight(float tiltRadians)
         {
             // Keep the low edge's gap at the configured press limit, including the collision radius.
+            float stampRadius = fluid != null ? fluid.ActiveStampOutline.MaxRadius : WaxFluidSimulation.StampRadius;
             return DoublePressActive ? secondPressHeight : LoweredStampHeights[gapIndex]
-                + Mathf.Abs(Mathf.Tan(tiltRadians)) * (WaxFluidSimulation.StampRadius + fluid.CollisionRadius);
+                + Mathf.Abs(Mathf.Tan(tiltRadians)) * (stampRadius + fluid.CollisionRadius);
         }
 
         private void RefreshStampPose()
