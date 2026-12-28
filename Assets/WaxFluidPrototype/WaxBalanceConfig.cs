@@ -20,6 +20,7 @@ namespace Sealingwax.Prototype
 
         public long MouldPriceHeartYen = 600;
         public long MouldPriceStarYen = 600;
+        public long MouldPriceSphereYen = 600;
         public long MouldPriceSunflowerYen = 800;
         public long MouldPriceDuckYen = 800;
 

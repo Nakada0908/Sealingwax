@@ -47,6 +47,7 @@ namespace Sealingwax.Prototype
             new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
             new() { MouldId = "heart", PriceYen = WaxBalance.Current.MouldPriceHeartYen },
             new() { MouldId = "star", PriceYen = WaxBalance.Current.MouldPriceStarYen },
+            new() { MouldId = "sphere", PriceYen = WaxBalance.Current.MouldPriceSphereYen },
             new() { MouldId = "sunflower", PriceYen = WaxBalance.Current.MouldPriceSunflowerYen },
             new() { MouldId = "duck", PriceYen = WaxBalance.Current.MouldPriceDuckYen },
         });

@@ -30,6 +30,7 @@ namespace Sealingwax.Prototype
             Section("モールドの価格（円）");
             Field("MouldPriceHeartYen", "ハート");
             Field("MouldPriceStarYen", "星");
+            Field("MouldPriceSphereYen", "球体モールド価格");
             Field("MouldPriceSunflowerYen", "ヒマワリ");
             Field("MouldPriceDuckYen", "アヒル");
 
