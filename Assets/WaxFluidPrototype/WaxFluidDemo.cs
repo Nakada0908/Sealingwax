@@ -255,6 +255,7 @@ namespace Sealingwax.Prototype
                 CreateStage();
                 ApplyEquippedFurnace();
                 ApplyEquippedStampVisuals();
+                ApplyEquippedMatVisual();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
                 meltingStage.ApplySpoonModel(WaxSpoonModelCatalog.EquippedModel(productState));
                 emitMeltedParticles = (bead, first, count) =>

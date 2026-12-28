@@ -28,6 +28,10 @@ namespace Sealingwax.Prototype
 
         private readonly Transform marbleSlab;
         private readonly Transform siliconeMat;
+        private readonly Transform matModelRoot;
+        private GameObject loadedMatModel;
+        private string appliedMatId;
+        private bool matModelApplied;
         private readonly Transform furnaceRoot;
         private readonly Transform playerAvatar;
         private Vector2? displayedPlayerPosition;
@@ -62,6 +66,9 @@ namespace Sealingwax.Prototype
         private WaxBaseKind? displayedBaseKind;
         private (WaxFurnace furnace, bool heating)? displayedFurnaceState;
 
+        internal bool HasLoadedMatModel => loadedMatModel != null;
+        internal bool ShowsStandardWorkSurfaces => marbleSlab.gameObject.activeSelf && siliconeMat.gameObject.activeSelf;
+
         internal WaxWorkbenchStage(Transform parent, Shader litShader)
         {
             root = new GameObject("作業台の仮モデル");
@@ -91,6 +98,12 @@ namespace Sealingwax.Prototype
             // Work surfaces: active surface top is always maintained at exact y = 0 mm.
             siliconeMat = CreateProp("シリコンマット", PrimitiveType.Cube, siliconeMaterial, root.transform).transform;
             marbleSlab = CreateProp("大理石", PrimitiveType.Cube, marbleMaterial, root.transform).transform;
+
+            matModelRoot = new GameObject("マットモデル").transform;
+            matModelRoot.SetParent(root.transform, false);
+            matModelRoot.localPosition = Vector3.zero;
+            matModelRoot.localRotation = Quaternion.identity;
+            matModelRoot.localScale = Vector3.one;
 
             GameObject mould = CreateProp("型", PrimitiveType.Cube, electricPlateMaterial, root.transform);
             mould.transform.localPosition = MouldCenter + Vector3.up * 0.1f;
@@ -250,6 +263,69 @@ namespace Sealingwax.Prototype
             }
 
             standardHandleGroup.SetActive(loadedStampHandleModel == null);
+        }
+
+        internal void ApplyMatModel(WaxMatModelDefinition model)
+        {
+            model ??= WaxMatModelCatalog.Default;
+            if (matModelApplied && appliedMatId == model.Id) return;
+
+            if (loadedMatModel != null)
+            {
+                loadedMatModel.SetActive(false);
+                CoreUtils.Destroy(loadedMatModel);
+                loadedMatModel = null;
+            }
+
+            appliedMatId = model.Id;
+            matModelApplied = true;
+            if (model != WaxMatModelCatalog.Default)
+            {
+                loadedMatModel = TryInstantiateMatModel(model, matModelRoot);
+            }
+
+            bool showStandardSurfaces = loadedMatModel == null;
+            marbleSlab.gameObject.SetActive(showStandardSurfaces);
+            siliconeMat.gameObject.SetActive(showStandardSurfaces);
+        }
+
+        private static GameObject TryInstantiateMatModel(WaxMatModelDefinition model, Transform parent)
+        {
+            if (string.IsNullOrEmpty(model.ResourcePath))
+            {
+                Debug.LogWarning($"[マットモデル] Resources パスが空のため標準の作業台を表示します: {model.Id}");
+                return null;
+            }
+
+            GameObject instance = null;
+            try
+            {
+                GameObject prefab = Resources.Load<GameObject>(model.ResourcePath);
+                if (prefab == null || prefab.GetComponentInChildren<MeshRenderer>() == null ||
+                    prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh == null)
+                {
+                    Debug.LogWarning($"[マットモデル] {model.ResourcePath} を読み込めないため標準の作業台を表示します。");
+                    return null;
+                }
+
+                instance = UnityEngine.Object.Instantiate(prefab, parent, false);
+                instance.name = model.Id;
+                instance.transform.SetLocalPositionAndRotation(model.OffsetMm, model.Rotation);
+                instance.transform.localScale = Vector3.one * 1000f;
+                foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
+                    collider.enabled = false;
+                return instance;
+            }
+            catch (Exception error)
+            {
+                if (instance != null)
+                {
+                    instance.SetActive(false);
+                    CoreUtils.Destroy(instance);
+                }
+                Debug.LogWarning($"[マットモデル] {model.ResourcePath} の読み込みに失敗したため標準の作業台を表示します。{error.GetType().Name}: {error.Message}");
+                return null;
+            }
         }
 
         private static GameObject TryInstantiateStampModel(string resourcePath, Transform parent,
@@ -477,6 +553,11 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            if (loadedMatModel != null)
+            {
+                CoreUtils.Destroy(loadedMatModel);
+                loadedMatModel = null;
+            }
             if (loadedFurnaceModel != null)
             {
                 CoreUtils.Destroy(loadedFurnaceModel);

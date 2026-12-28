@@ -23,7 +23,11 @@ namespace Sealingwax.Prototype
             productTransactions = new WaxProductTransactions(productState, save);
             gameClockRemainderSeconds = 0d;
             appliedEquippedFurnaceId = null;
-            if (workbenchStage != null) ApplyEquippedStampVisuals();
+            if (workbenchStage != null)
+            {
+                ApplyEquippedStampVisuals();
+                ApplyEquippedMatVisual();
+            }
         }
 
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
@@ -522,6 +526,9 @@ namespace Sealingwax.Prototype
             ApplyEquippedStampHeadVisual();
             workbenchStage?.ApplyStampHandleModel(WaxHandleModelCatalog.EquippedModel(productState));
         }
+
+        private void ApplyEquippedMatVisual()
+            => workbenchStage?.ApplyMatModel(WaxMatModelCatalog.EquippedModel(productState));
 
         private void ApplyEquippedFurnace()
         {
