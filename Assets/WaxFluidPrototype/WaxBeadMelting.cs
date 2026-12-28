@@ -55,8 +55,14 @@ namespace Sealingwax.Prototype
         private readonly Vector3Int[] addedGlitterByBead = new Vector3Int[MaximumBeads];
         private readonly int[] beadPaletteIndices = new int[MaximumBeads];
         private readonly string[] beadShapeIds = new string[MaximumBeads];
+        private readonly Vector3Int?[] beadLotColors = new Vector3Int?[MaximumBeads];
+        private readonly IReadOnlyDictionary<WaxKind, decimal>[] beadKindRatios =
+            new IReadOnlyDictionary<WaxKind, decimal>[MaximumBeads];
         private readonly Vector2?[] beadEmissionOrigins = new Vector2?[MaximumBeads];
         internal int ActiveBeadCount { get; private set; } = BeadsPerBatch;
+        internal int LoadedBeadCount => HasBatch ? ActiveBeadCount : 0;
+        internal int DemoBeadCount { get; private set; }
+        internal bool HasTrayBeads => LoadedBeadCount > DemoBeadCount;
         private Vector3Int builtInGlitterPerBead;
 
         internal bool HasBatch { get; private set; }
@@ -73,11 +79,9 @@ namespace Sealingwax.Prototype
             get
             {
                 if (!HasBatch) return WaxColorTotals.Zero;
-                if (MixedColorUnits is Vector3Int mixed)
-                    return WaxColorTotals.FromUnits(mixed, BatchParticleCount);
                 WaxColorTotals total = WaxColorTotals.Zero;
                 for (int bead = 0; bead < ActiveBeadCount; bead++)
-                    total += WaxColorTotals.FromUnits(WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]), PortionsPerBead);
+                    total += WaxColorTotals.FromUnits(ColorUnitsForBead(bead), PortionsPerBead);
                 return total;
             }
         }
@@ -133,9 +137,10 @@ namespace Sealingwax.Prototype
         }
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
         internal string ShapeIdForBead(int bead) => beadShapeIds[bead] ?? WaxShopCatalog.ShapeId;
+        internal IReadOnlyDictionary<WaxKind, decimal> KindRatiosForBead(int bead) => beadKindRatios[bead];
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
         internal Vector3Int ColorUnitsForBead(int bead)
-            => MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
+            => beadLotColors[bead] ?? MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
         internal bool AddBatch(WaxGlitterBlend blend = default, WaxGlitterKind addedKind = WaxGlitterKind.None,
             float addedGrams = 0f, Vector3Int? mixedColorUnits = null, int[] paletteIndices = null,
@@ -153,6 +158,8 @@ namespace Sealingwax.Prototype
             portionsByKind = allocation;
             mixedSpoonTemperature = SpoonTemperature;
             ActiveBeadCount = beads;
+            DemoBeadCount = beads;
+            Array.Fill(beadKindRatios, kindRatios, 0, beads);
             if (paletteIndices != null)
             {
                 for (int i = 0; i < ActiveBeadCount; i++)
@@ -179,6 +186,46 @@ namespace Sealingwax.Prototype
             {
                 addedGlitterByBead[bead] = WaxGlitter.Portion(added, bead, ActiveBeadCount);
             }
+            return true;
+        }
+
+        internal bool TryAddLot(WaxLot lot, int count, WaxKind fallback, Func<bool> consume)
+        {
+            int start = LoadedBeadCount;
+            if (count < 1 || count > MaximumBeads - start) return false;
+            var added = AllocateKinds(lot.KindRatios, count);
+            if (added == null) return false;
+            Vector3Int color = WaxParticleColor.ToUnits(lot.MeanColor);
+
+            // 保存前に追加分を準備し、既存の粒の残量と融解の端数を引き継ぐ。
+            var combined = new Dictionary<WaxKind, KindPortions>();
+            void CopyPortions(KindPortions[] source, int offset)
+            {
+                foreach (var portions in source)
+                {
+                    WaxKind kind = portions.Kind ?? fallback;
+                    if (!combined.TryGetValue(kind, out var target))
+                    {
+                        target = new KindPortions(kind, start + count);
+                        combined.Add(kind, target);
+                    }
+                    Array.Copy(portions.End, 0, target.End, offset, portions.End.Length);
+                    Array.Copy(portions.Remaining, 0, target.Remaining, offset, portions.Remaining.Length);
+                    Array.Copy(portions.MeltCredit, 0, target.MeltCredit, offset, portions.MeltCredit.Length);
+                }
+            }
+            CopyPortions(portionsByKind, 0);
+            CopyPortions(added, start);
+            var allocation = combined.Values.OrderBy(portions => portions.Kind).ToArray();
+            if (!consume()) return false;
+
+            if (!IsMixed) mixedSpoonTemperature = SpoonTemperature;
+            portionsByKind = allocation;
+            ActiveBeadCount = start + count;
+            HasBatch = true;
+            Array.Fill(beadShapeIds, lot.ShapeId, start, count);
+            Array.Fill(beadLotColors, color, start, count);
+            Array.Fill(beadKindRatios, lot.KindRatios, start, count);
             return true;
         }
 
@@ -225,6 +272,7 @@ namespace Sealingwax.Prototype
 
         internal Vector3Int GlitterForPortion(int bead, int portion, int? emittedPortion = null)
         {
+            if (bead >= DemoBeadCount) return Vector3Int.zero;
             Vector3Int units = WaxGlitter.Portion(builtInGlitterPerBead, portion, PortionsPerBead);
             int pickup = IsMixed ? emittedPortion ?? portion : portion;
             if (pickup < PortionsPickingUpAddedGlitter)
@@ -236,6 +284,7 @@ namespace Sealingwax.Prototype
         {
             HasBatch = false;
             ActiveBeadCount = BeadsPerBatch;
+            DemoBeadCount = 0;
             MixedColorUnits = null;
             Heating = false;
             Temperature = AmbientTemperature;
@@ -243,6 +292,8 @@ namespace Sealingwax.Prototype
             portionsByKind = Array.Empty<KindPortions>();
             Array.Clear(addedGlitterByBead, 0, addedGlitterByBead.Length);
             Array.Clear(beadShapeIds, 0, beadShapeIds.Length);
+            Array.Clear(beadLotColors, 0, beadLotColors.Length);
+            Array.Clear(beadKindRatios, 0, beadKindRatios.Length);
             Array.Clear(beadEmissionOrigins, 0, beadEmissionOrigins.Length);
             builtInGlitterPerBead = Vector3Int.zero;
         }

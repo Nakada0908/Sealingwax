@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 
@@ -258,11 +259,12 @@ namespace Sealingwax.Prototype
             GUI.enabled = operationsEnabled;
             GUILayout.EndHorizontal();
             DrawLabel("ビーズ5粒＝1シール分 1.5g（1粒0.3g）。投入は最大8粒。");
-            if (beadMelting.HasBatch && beadMelting.MixedColorUnits.HasValue)
+            DrawTray();
+            if (!beadMelting.HasTrayBeads && beadMelting.HasBatch && beadMelting.MixedColorUnits.HasValue)
             {
                 DrawLabel("初期色：混合ストックの均一色");
             }
-            else if (beadMelting.HasBatch)
+            else if (!beadMelting.HasTrayBeads && beadMelting.HasBatch)
             {
                 DrawLabel(GetBeadPaletteText(), wrappedLabelStyle);
             }
@@ -306,7 +308,7 @@ namespace Sealingwax.Prototype
                 ResetMeasurements();
             }
             GUI.enabled = operationsEnabled;
-            DrawLabel("投入は1回分まで。入れ直すときはリセット。");
+            DrawLabel("皿からは最大8粒まで追加できます。入れ直すときはリセット。");
             DrawLabel(meltingElapsedText.Get((RoundDisplayTime(simulatedTime), paused),
                 static v => $"経過 {v.time:F1}秒{(v.paused ? "（一時停止中）" : "")}"));
             GUILayout.Space(4f);
@@ -357,6 +359,95 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
             GUI.enabled = previousEnabled;
             DrawMouldControls();
+        }
+
+        private readonly List<(long id, string label, Texture2D chip, int bulk)> trayRows = new();
+        private readonly List<(string label, Texture2D chip)> spoonRows = new();
+
+        private string BeadSummary(string shapeId, IReadOnlyDictionary<WaxKind, decimal> ratios, Color color)
+        {
+            string kind = WaxKindLabel(fluid.Kind);
+            if (ratios != null)
+            {
+                var kinds = ratios.Where(pair => pair.Value > 0m)
+                    .OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).ToArray();
+                if (kinds.Length > 0) kind = WaxKindLabel(kinds[0].Key);
+                if (kinds.Length > 1) kind = $"混合（主成分：{kind}）";
+            }
+            return $"{MouldName(shapeId)}／{kind}／#{ColorUtility.ToHtmlStringRGB(color.gamma)}";
+        }
+
+        private void DrawTray()
+        {
+            // 入れ切ったロットも、次の Layout までは同じ位置に描画する。
+            if (Event.current.type == EventType.Layout)
+            {
+                trayRows.Clear();
+                foreach (var lot in productState.Lots)
+                {
+                    decimal remaining = WaxWorkshopAdapter.AvailableBeads(lot);
+                    if (remaining < 1m) continue;
+                    Color color = lot.MeanColor;
+                    string summary = BeadSummary(lot.ShapeId, lot.KindRatios, color);
+                    int bulk = WaxWorkshopAdapter.TrayLoadCount(lot, beadMelting, true);
+                    trayRows.Add((lot.LotId, $"#{lot.LotId}　{summary}　残り{remaining}粒", GetLotChip(color), bulk));
+                }
+                spoonRows.Clear();
+                for (int bead = 0; bead < beadMelting.LoadedBeadCount; bead++)
+                {
+                    Color color = WaxParticleColor.ToColor(beadMelting.ColorUnitsForBead(bead));
+                    string summary = BeadSummary(beadMelting.ShapeIdForBead(bead), beadMelting.KindRatiosForBead(bead), color);
+                    spoonRows.Add((summary, GetLotChip(color)));
+                }
+            }
+
+            DrawLabel($"スプーンの中身　{spoonRows.Count}/{WaxBeadMelting.MaximumBeads}粒", statusStyle);
+            for (int i = 0; i < spoonRows.Count; i++)
+                DrawBeadSummary(spoonRows[i].label, spoonRows[i].chip, i);
+            DrawLabel("皿", statusStyle);
+            bool enabled = GUI.enabled;
+            bool full = spoonRows.Count >= WaxBeadMelting.MaximumBeads;
+            if (full) DrawLabel("スプーンが満杯です（最大8粒）。");
+            if (trayRows.Count == 0) DrawLabel("投入できる在庫がありません。");
+            int capacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
+            for (int i = 0; i < trayRows.Count; i++)
+            {
+                var (id, label, chip, bulk) = trayRows[i];
+                DrawBeadSummary(label, chip, i + WaxBeadMelting.MaximumBeads);
+                GUILayout.BeginHorizontal();
+                GUI.enabled = enabled && fluid.SpoonActive && !full && bulk > 0 && capacity >= fluid.PortionsPerBead;
+                if (DrawButton("1粒入れる")) LoadFromTray(id, bulk: false);
+                GUI.enabled = GUI.enabled && capacity >= bulk * fluid.PortionsPerBead;
+                if (DrawButton(bulk > 0 ? $"まとめて（{bulk}粒）" : "まとめて")) LoadFromTray(id, bulk: true);
+                GUILayout.EndHorizontal();
+                GUI.enabled = enabled;
+            }
+        }
+
+        private void DrawBeadSummary(string label, Texture2D chip, int index)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(chip, InventoryChipOptions);
+            DrawLabel(label, wrappedLabelStyle, index: index);
+            GUILayout.EndHorizontal();
+        }
+
+        private void LoadFromTray(long lotId, bool bulk)
+        {
+            int start = beadMelting.LoadedBeadCount;
+            if (!CommitWorkshopTransaction(id => WaxWorkshopAdapter.TryLoadFromTray(
+                productState, productTransactions, id, lotId, beadMelting, fluid.Kind, bulk))) return;
+            if (start == 0)
+            {
+                ClearSpoonResidueRecord();
+                beadReturnMessage = null;
+                selectingDropPosition = false;
+                escapePit = WaxEscapePit.Prepare(unchecked(++pitBatchSeed), escapePitChance);
+                pouredPit = default;
+            }
+            meltingStage.BeginBeadDrop(beadMelting, start);
+            UpdateTrialPresentation();
+            ResetMeasurements();
         }
 
         private void DrawDropPositionControls()

@@ -15,7 +15,7 @@ namespace Sealingwax.Prototype
         private bool TryStartMouldCast(string shapeId)
         {
             if (!CanStartMouldCast) return false;
-            return fluid.TryPourToMould((grams, composition) => CommitMouldTransaction(id =>
+            return fluid.TryPourToMould((grams, composition) => CommitWorkshopTransaction(id =>
                 WaxMouldCasting.StartCast(productState, productTransactions, id, shapeId, grams,
                     composition.ColourTotals, composition.KindRatios, composition.GlitterKind, composition.GlitterUnits)));
         }
@@ -36,14 +36,14 @@ namespace Sealingwax.Prototype
 
         private bool FinishMouldCast(bool cancel)
         {
-            bool saved = CommitMouldTransaction(id => cancel
+            bool saved = CommitWorkshopTransaction(id => cancel
                 ? WaxMouldCasting.CancelCast(productState, productTransactions, id)
                 : WaxMouldCasting.CompleteCast(productState, productTransactions, id));
             if (saved) fluid.RemoveMouldParticles();
             return saved;
         }
 
-        private bool CommitMouldTransaction(Func<long, bool> commit)
+        private bool CommitWorkshopTransaction(Func<long, bool> commit)
         {
             long id = productState.NextTransactionId++;
             bool committed = false;

@@ -322,12 +322,12 @@ namespace Sealingwax.Prototype
             beadPositionsDirty = false;
         }
 
-        internal void BeginBeadDrop(WaxBeadMelting melting)
+        internal void BeginBeadDrop(WaxBeadMelting melting, int firstBead = 0)
         {
             beadDropActive = true;
             beadDropElapsed = 0f;
             beadPositionsDirty = true;
-            for (int bead = 0; bead < melting.ActiveBeadCount; bead++)
+            for (int bead = firstBead; bead < melting.ActiveBeadCount; bead++)
             {
                 float x;
                 float z;
@@ -338,7 +338,8 @@ namespace Sealingwax.Prototype
                 }
                 else
                 {
-                    float angle = 2f * Mathf.PI * bead / melting.ActiveBeadCount;
+                    int slots = melting.HasTrayBeads ? WaxBeadMelting.MaximumBeads : melting.ActiveBeadCount;
+                    float angle = 2f * Mathf.PI * bead / slots;
                     x = Mathf.Cos(angle) * BeadContactRingRadius;
                     z = Mathf.Sin(angle) * BeadContactRingRadius;
                 }
@@ -362,6 +363,7 @@ namespace Sealingwax.Prototype
             float limit = WaxFluidSimulation.SpoonRadius - BeadRadius;
             for (int bead = 0; bead < count; bead++)
             {
+                if (melting.HasTrayBeads && melting.RemainingParticles(bead) == 0) continue;
                 Vector3 velocity = beadVelocities[bead] + Vector3.down * (BeadGravity * seconds);
                 Vector3 center = beadCenters[bead] + velocity * seconds;
                 Vector2 radial = new(center.x, center.z);
@@ -395,6 +397,7 @@ namespace Sealingwax.Prototype
             for (int a = 0; a < count; a++)
             for (int b = a + 1; b < count; b++)
             {
+                if (melting.HasTrayBeads && (melting.RemainingParticles(a) == 0 || melting.RemainingParticles(b) == 0)) continue;
                 Vector3 delta = beadCenters[b] - beadCenters[a];
                 float distance = delta.magnitude;
                 if (distance >= 2f * BeadRadius) continue;
@@ -412,6 +415,7 @@ namespace Sealingwax.Prototype
             }
             for (int bead = 0; bead < count; bead++)
             {
+                if (melting.HasTrayBeads && melting.RemainingParticles(bead) == 0) continue;
                 Vector3 center = beadCenters[bead];
                 Vector2 radial = new(center.x, center.z);
                 if (radial.magnitude > limit)

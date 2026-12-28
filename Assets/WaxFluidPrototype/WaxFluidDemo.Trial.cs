@@ -800,8 +800,10 @@ namespace Sealingwax.Prototype
 
         private void ReturnUnmeltedBeads()
         {
-            if (!beadMelting.HasBatch) return;
-            int portions = beadMelting.RemainingPortions;
+            if (!beadMelting.HasBatch || beadMelting.DemoBeadCount == 0) return;
+            int portions = 0;
+            for (int bead = 0; bead < beadMelting.DemoBeadCount; bead++)
+                portions += beadMelting.RemainingParticles(bead);
             // A tilt can materialize the remainder before it reaches the rim.
             // On cancellation return still-solid beads that have not left the spoon.
             if (fluid.LooseBeadStart < fluid.Count
@@ -816,8 +818,9 @@ namespace Sealingwax.Prototype
                 fluid.Positions.GetData(positions, 0, start, count);
                 fluid.ThermalState.GetData(thermal, 0, start, count);
                 for (int i = 0; i < count; i++)
-                    if (positions[i].w < 0.5f && thermal[i].z > 0.5f) portions++;
+                    if (trayLooseParticles?[start + i] != true && positions[i].w < 0.5f && thermal[i].z > 0.5f) portions++;
             }
+            trayLooseParticles = null;
 
             if (beadMelting.MixedColorUnits is Vector3Int mixed)
                 thinSheetStock.ReturnMixedBatchRemainder(portions, mixed);

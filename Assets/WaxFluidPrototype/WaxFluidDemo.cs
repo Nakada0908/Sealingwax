@@ -111,6 +111,7 @@ namespace Sealingwax.Prototype
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
         private WaxBeadMelting beadMelting;
+        private bool[] trayLooseParticles;
         private WaxThinSheetStock thinSheetStock;
         private readonly WaxSpoonFilmStock spoonFilmStock = new();
         private WaxKindStock waxKindStock = new();
@@ -429,7 +430,16 @@ namespace Sealingwax.Prototype
         {
             if (beadMelting.RemainingPortions > fluid.Capacity - fluid.Count) return false;
             return beadMelting.ReleaseRemaining((bead, first, count) =>
-                meltingStage.EmitSolidBead(bead, first, count, beadMelting));
+            {
+                int start = fluid.Count;
+                if (!meltingStage.EmitSolidBead(bead, first, count, beadMelting)) return false;
+                if (beadMelting.DemoBeadCount > 0 && bead >= beadMelting.DemoBeadCount)
+                {
+                    trayLooseParticles ??= new bool[fluid.Capacity];
+                    Array.Fill(trayLooseParticles, true, start, count);
+                }
+                return true;
+            });
         }
 
         private void Advance()
