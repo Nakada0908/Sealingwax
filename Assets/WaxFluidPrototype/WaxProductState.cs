@@ -231,6 +231,18 @@ namespace Sealingwax.Prototype
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
+    internal sealed class WaxMouldCastSession
+    {
+        internal string ShapeId;
+        internal decimal AmountGrams;
+        internal WaxColorTotals ColourTotals;
+        internal Dictionary<WaxKind, decimal> KindRatios;
+        internal WaxGlitterKind GlitterKind;
+        internal long GlitterUnits;
+        internal int PieceCount;
+    }
+
+    [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
     internal sealed class WaxProductState
     {
         internal long MoneyYen;
@@ -245,6 +257,7 @@ namespace Sealingwax.Prototype
         internal HashSet<string> OwnedHeadIds = new();
         internal string EquippedHeadId = "";
         internal HashSet<string> OwnedMouldIds = new();
+        [JsonProperty(Required = Required.Default)] internal WaxMouldCastSession CastSession;
         [JsonProperty(Required = Required.Default)] internal HashSet<string> OwnedFurnaceIds = new() { WaxFurnaceCatalog.DefaultFurnaceId };
         [JsonProperty(Required = Required.Default)] internal string EquippedFurnaceId = WaxFurnaceCatalog.DefaultFurnaceId;
         internal WaxRequestProgress RequestProgress = new();

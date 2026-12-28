@@ -201,6 +201,7 @@ namespace Sealingwax.Prototype
             new CheckStep("248", "248 製品縦切りの統合・回帰ゲート", WaxProductIntegrationChecks.RunCore),
             new CheckStep("251", "251 金額・経済バランス設定", WaxBalanceChecks.RunCore),
             new CheckStep("253", "253 製品セーブの再試行とバックアップ復旧", WaxProductFoundationChecks.RunSaveRetryCore),
+            new CheckStep("269", "269 モールド鋳造と在庫への反映", WaxMouldCastingChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
