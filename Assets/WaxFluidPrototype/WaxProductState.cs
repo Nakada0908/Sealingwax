@@ -260,6 +260,7 @@ namespace Sealingwax.Prototype
         [JsonProperty(Required = Required.Default)] internal WaxMouldCastSession CastSession;
         [JsonProperty(Required = Required.Default)] internal HashSet<string> OwnedFurnaceIds = new() { WaxFurnaceCatalog.DefaultFurnaceId };
         [JsonProperty(Required = Required.Default)] internal string EquippedFurnaceId = WaxFurnaceCatalog.DefaultFurnaceId;
+        [JsonProperty(Required = Required.Default)] internal string EquippedSpoonId = WaxSpoonModelCatalog.DefaultId;
         internal WaxRequestProgress RequestProgress = new();
         internal bool TutorialCompleted;
         [JsonProperty(Required = Required.Default)] internal long GameTimeSeconds;
@@ -348,6 +349,7 @@ namespace Sealingwax.Prototype
                     EquippedFurnaceId = WaxFurnaceCatalog.DefaultFurnaceId;
             }
             EquippedFurnaceId ??= "";
+            EquippedSpoonId = WaxSpoonModelCatalog.EquippedModel(this).Id;
         }
     }
 }
