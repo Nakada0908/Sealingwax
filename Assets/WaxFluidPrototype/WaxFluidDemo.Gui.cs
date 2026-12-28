@@ -542,6 +542,7 @@ namespace Sealingwax.Prototype
                     else
                     {
                         DrawStampHeadList();
+                        DrawHandleModelList();
                         GUILayout.Space(4f);
                         DrawStampAmountControls();
                         DrawStampWorkControls();
