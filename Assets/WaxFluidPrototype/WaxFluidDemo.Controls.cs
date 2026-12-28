@@ -356,6 +356,7 @@ namespace Sealingwax.Prototype
             DrawSpoonPeelControls();
             GUILayout.Space(4f);
             GUI.enabled = previousEnabled;
+            DrawMouldControls();
         }
 
         private void DrawDropPositionControls()
@@ -976,7 +977,8 @@ namespace Sealingwax.Prototype
         private void DrawSolidificationControls()
         {
             DrawLabel("05-2 固まり方（仮設定）");
-            if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）") && !SheetReturnBlocked)
+            if (DrawButton("単色の固化蝋を用意（赤1.5g・片面試験）") && !SheetReturnBlocked
+                && CancelMouldCastIfActive())
             {
                 ReturnUnmeltedBeads();
                 beadMelting.Reset();

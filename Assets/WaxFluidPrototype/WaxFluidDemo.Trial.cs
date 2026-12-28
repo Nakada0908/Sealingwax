@@ -17,6 +17,8 @@ namespace Sealingwax.Prototype
         {
             productSave = save;
             productState = save.Load();
+            fluid?.RemoveMouldParticles();
+            selectedMouldId = WaxShopCatalog.ShapeId;
             productTransactions = new WaxProductTransactions(productState, save);
             gameClockRemainderSeconds = 0d;
         }
@@ -266,6 +268,7 @@ namespace Sealingwax.Prototype
         }
 
         private bool CanFinishSpoonBatch => meltingMode && fluid.SpoonActive && beadMelting.HasBatch
+            && productState?.CastSession == null
             && lastSpoonResidueDestination == SpoonResidueDestination.None;
 
         private bool CanCompleteSpoonFilm => CanFinishSpoonBatch && fluid.NormalPouredCount > 0;
@@ -658,7 +661,7 @@ namespace Sealingwax.Prototype
 
         private void SelectTrialMode(bool useMelting)
         {
-            if (meltingMode == useMelting || SheetReturnBlocked) return;
+            if (meltingMode == useMelting || SheetReturnBlocked || !CancelMouldCastIfActive()) return;
             if (CanFinishSpoonBatch)
             {
                 CompleteSpoonFilm();
@@ -833,6 +836,7 @@ namespace Sealingwax.Prototype
             bool preserveSpoonFilm = false)
         {
             if (SheetReturnBlocked || !ClearPoolFilm() || !ClearUnderlay()) return false;
+            if (!CancelMouldCastIfActive()) return false;
 #if !UNITY_EDITOR
             usePresetAmount = false;
 #endif

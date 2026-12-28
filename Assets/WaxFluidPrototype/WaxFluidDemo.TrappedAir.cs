@@ -13,7 +13,7 @@ namespace Sealingwax.Prototype
 #if UNITY_EDITOR
         private void StartTrappedAirTrial(bool closed)
         {
-            if (SheetReturnBlocked) return;
+            if (SheetReturnBlocked || !CancelMouldCastIfActive()) return;
             ReturnUnmeltedBeads();
             beadMelting.Reset();
             meltingMode = false;
