@@ -15,6 +15,7 @@ namespace Sealingwax.Prototype
         internal Vector3 ModelOffsetMm;
         internal float ModelYawDegrees;
         internal Vector3 CandleOffsetMm;
+        internal WaxFurnace FurnaceKind => HasCandle ? WaxFurnace.Candle : WaxFurnace.Electric;
     }
 
     internal static class WaxFurnaceModelCatalog
@@ -31,7 +32,7 @@ namespace Sealingwax.Prototype
             CandleOffsetMm = Vector3.zero,
         };
 
-        internal static IReadOnlyList<WaxFurnaceModelDefinition> Trial { get; } = Array.AsReadOnly(new WaxFurnaceModelDefinition[]
+        internal static IReadOnlyList<WaxFurnaceModelDefinition> Trial277 { get; } = Array.AsReadOnly(new WaxFurnaceModelDefinition[]
         {
             new()
             {
@@ -124,6 +125,40 @@ namespace Sealingwax.Prototype
                 ModelYawDegrees = 180f,
             },
         });
+
+        // 284 試験導入（電気炉3点）。
+        internal static IReadOnlyList<WaxFurnaceModelDefinition> ElectricTrial284 { get; } = Array.AsReadOnly(new WaxFurnaceModelDefinition[]
+        {
+            new()
+            {
+                ModelKey = "pkg60-005",
+                ResourcePath = "FurnaceModels/direct-melt-pot",
+                SupportHeightMm = 70f,
+                HasCandle = false,
+                ModelOffsetMm = new Vector3(0f, 0f, -4f),
+                ModelYawDegrees = 180f,
+            },
+            new()
+            {
+                ModelKey = "pkg60-011",
+                ResourcePath = "FurnaceModels/spoon-heater-dock",
+                SupportHeightMm = 22.8f,
+                HasCandle = false,
+                ModelOffsetMm = new Vector3(3f, 0f, 0f),
+                ModelYawDegrees = 180f,
+            },
+            new()
+            {
+                ModelKey = "pkg60-017",
+                ResourcePath = "FurnaceModels/flat-spoon-hotplate",
+                SupportHeightMm = 22f,
+                HasCandle = false,
+                ModelYawDegrees = 90f,
+            },
+        });
+
+        internal static IReadOnlyList<WaxFurnaceModelDefinition> Trial { get; } = Array.AsReadOnly(
+            Trial277.Concat(ElectricTrial284).ToArray());
 
         internal static IReadOnlyList<WaxFurnaceModelDefinition> All { get; } = Array.AsReadOnly(new WaxFurnaceModelDefinition[]
         {

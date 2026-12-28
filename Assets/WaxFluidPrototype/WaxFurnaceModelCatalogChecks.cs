@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
@@ -40,11 +41,14 @@ namespace Sealingwax.Prototype
                 "pkg54-wooden", "pkg59-quiet-kiln", "pkg60-001", "pkg60-007", "pkg60-013",
                 "pkg60-019", "pkg60-030", "pkg60-036", "pkg60-048",
             };
-            Require(WaxFurnaceCatalog.All.Count == 14 && WaxFurnaceModelCatalog.All.Count == 14,
+            // 277 の14件照合は従来の3炉と277試験導入11炉が対象。284追加分は RunElectricFurnaces で全体を検証する。
+            var targetFurnaces = WaxFurnaceCatalog.Original.Concat(WaxFurnaceCatalog.Trial277).ToArray();
+            var targetModels = WaxFurnaceModelCatalog.All.Except(WaxFurnaceModelCatalog.ElectricTrial284).ToArray();
+            Require(targetFurnaces.Length == 14 && targetModels.Length == 14,
                 "277 炉とモデルの登録件数が14件ずつではありません。");
             Require(Resources.Load<GameObject>(WaxFurnaceModelCatalog.CandleResourcePath) != null,
                 "277 ティーライトを読み込めません。");
-            foreach (var model in WaxFurnaceModelCatalog.All)
+            foreach (var model in targetModels)
             {
                 Require(Resources.Load<GameObject>(model.ResourcePath) != null,
                     $"277 GLB を読み込めません: {model.ResourcePath}");
@@ -61,7 +65,7 @@ namespace Sealingwax.Prototype
                 var state = new WaxProductState { MoneyYen = 100_000 };
                 var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
                 var transactions = new WaxProductTransactions(state, save);
-                foreach (var furnace in WaxFurnaceCatalog.All)
+                foreach (var furnace in targetFurnaces)
                 {
                     var model = WaxFurnaceModelCatalog.Find(furnace.ModelKey);
                     Require(model != null, $"277 モデルが未登録です: {furnace.ModelKey}");
@@ -75,6 +79,109 @@ namespace Sealingwax.Prototype
                         $"277 所持・装備・モデル解決に失敗しました: {furnace.FurnaceId}");
                 }
                 onJudgmentLine?.Invoke("PASS 277 全14炉の ModelKey・所持・装備・EquippedModel");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+            yield return null;
+        }
+
+        internal static IEnumerable<object> RunElectricFurnaces(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("電気炉3点（005・011・017）の登録・装備・支持高", 0f) == true) yield break;
+
+            Require(WaxFurnaceCatalog.All.Count == 17 && WaxFurnaceModelCatalog.All.Count == 17 &&
+                WaxFurnaceCatalog.ElectricTrial284.Count == 3 && WaxFurnaceModelCatalog.ElectricTrial284.Count == 3,
+                "284 炉とモデルの全体件数（17件）または追加分（3件）が一致しません。");
+
+            var expected = new[]
+            {
+                (furnaceId: "direct-melt-pot", modelKey: "pkg60-005", supportMm: 70f,
+                    offsetMm: new Vector3(0f, 0f, -4f), yawDeg: 180f),
+                (furnaceId: "spoon-heater-dock", modelKey: "pkg60-011", supportMm: 22.8f,
+                    offsetMm: new Vector3(3f, 0f, 0f), yawDeg: 180f),
+                (furnaceId: "flat-spoon-hotplate", modelKey: "pkg60-017", supportMm: 22f,
+                    offsetMm: Vector3.zero, yawDeg: 90f),
+            };
+            float expectedBubbleChance = WaxFluidSimulation.BubbleGateBaseChance * WaxFluidSimulation.ElectricFurnaceBubbleRateFactor;
+            float restBottomY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonRestHeight;
+            var motion = new WaxSpoonStationMotion();
+            Require(motion.Start(WaxSpoonStation.Furnace), "284 炉ステーションへの移動を開始できません。");
+            motion.Advance(WaxSpoonStationMotion.Duration);
+
+            foreach (var item in expected)
+            {
+                var furnace = WaxFurnaceCatalog.Find(item.furnaceId);
+                var model = WaxFurnaceModelCatalog.Find(item.modelKey);
+                Require(furnace != null && model != null &&
+                    furnace.ModelKey == item.modelKey &&
+                    WaxFurnaceModelCatalog.ForFurnace(furnace) == model &&
+                    furnace.PriceYen == 1_500 && !furnace.IsDefaultOwned,
+                    $"284 電気炉の登録定義が不正です: {item.furnaceId}");
+                if (item.furnaceId == "direct-melt-pot")
+                {
+                    Require(furnace.DisplayName.Contains("開発中", StringComparison.Ordinal) &&
+                        furnace.DisplayName.Contains("仮", StringComparison.Ordinal),
+                        "284 005 の表示名に開発中・仮扱いの表記がありません。");
+                }
+
+                var prefab = Resources.Load<GameObject>(model.ResourcePath);
+                Require(prefab != null &&
+                    AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/{model.ResourcePath}.glb" &&
+                    prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh != null,
+                    $"284 GLB を読み込めません: {model.ResourcePath}");
+                Require(!model.HasCandle && model.FurnaceKind == WaxFurnace.Electric &&
+                    Mathf.Approximately(WaxBubbleGate.EffectiveProbability(model.FurnaceKind, false), expectedBubbleChance),
+                    $"284 電気炉区分または気泡補正が一致しません: {item.modelKey}");
+                Require(Mathf.Approximately(model.SupportHeightMm, item.supportMm) &&
+                    model.ModelOffsetMm == item.offsetMm &&
+                    Mathf.Approximately(model.ModelYawDegrees, item.yawDeg),
+                    $"284 支持高または配置パラメータが根拠値と一致しません: {item.modelKey}");
+
+                motion.SetFurnaceSupportHeight(model.SupportHeightMm);
+                Vector3 expectedOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(item.supportMm);
+                Require(motion.Offset == expectedOffset &&
+                    Mathf.Approximately(motion.Offset.y + restBottomY, WaxWorkbenchStage.DeskTopY + item.supportMm),
+                    $"284 ステーション高さが根拠支持高と一致しません: {item.modelKey}");
+            }
+            onJudgmentLine?.Invoke("PASS 284 005・011・017 のカタログ登録・GLB解決・電気炉区分・支持高・配置");
+
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var state = new WaxProductState { MoneyYen = 10_000 };
+                var transactions = new WaxProductTransactions(state, save);
+                foreach (var item in expected)
+                {
+                    var furnace = WaxFurnaceCatalog.Find(item.furnaceId);
+                    var model = WaxFurnaceModelCatalog.Find(item.modelKey);
+                    Require(WaxFurnacePurchase.TryBuyFurnace(state, transactions, state.NextTransactionId++, item.furnaceId) &&
+                        WaxFurnaceCatalog.IsOwned(state, item.furnaceId) &&
+                        WaxFurnacePurchase.TryEquipFurnace(state, transactions, state.NextTransactionId++, item.furnaceId) &&
+                        WaxFurnaceCatalog.EquippedDefinition(state) == furnace &&
+                        WaxFurnaceModelCatalog.EquippedModel(state) == model,
+                        $"284 購入または装備切り替えに失敗しました: {item.furnaceId}");
+
+                    var loaded = save.Load();
+                    Require(loaded.EquippedFurnaceId == item.furnaceId &&
+                        WaxFurnaceCatalog.IsOwned(loaded, item.furnaceId) &&
+                        WaxFurnaceCatalog.EquippedDefinition(loaded) == furnace &&
+                        WaxFurnaceModelCatalog.EquippedModel(loaded) == model,
+                        $"284 保存・再読込後の装備復元が一致しません: {item.furnaceId}");
+                }
+
+                Require(WaxFurnacePurchase.TryEquipFurnace(state, transactions, state.NextTransactionId++, WaxFurnaceCatalog.DefaultFurnaceId) &&
+                    save.Load().EquippedFurnaceId == WaxFurnaceCatalog.DefaultFurnaceId,
+                    "284 標準炉へ戻した後の保存・再読込に失敗しました。");
+                var last = expected[^1];
+                Require(WaxFurnacePurchase.TryEquipFurnace(state, transactions, state.NextTransactionId++, last.furnaceId) &&
+                    WaxFurnaceModelCatalog.EquippedModel(save.Load()).ModelKey == last.modelKey,
+                    "284 標準炉から電気炉への再装備・再読込に失敗しました。");
+                onJudgmentLine?.Invoke("PASS 284 005・011・017 の購入・装備切り替え・保存・再読込");
             }
             finally
             {

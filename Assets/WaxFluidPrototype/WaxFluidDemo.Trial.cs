@@ -12,6 +12,7 @@ namespace Sealingwax.Prototype
         private WaxProductSave productSave;
         private WaxProductTransactions productTransactions;
         private long finishTransactionId;
+        private string appliedEquippedFurnaceId;
 
         private void LoadProductState(WaxProductSave save)
         {
@@ -21,6 +22,7 @@ namespace Sealingwax.Prototype
             selectedMouldId = WaxShopCatalog.ShapeId;
             productTransactions = new WaxProductTransactions(productState, save);
             gameClockRemainderSeconds = 0d;
+            appliedEquippedFurnaceId = null;
             if (workbenchStage != null) ApplyEquippedStampVisuals();
         }
 
@@ -523,8 +525,15 @@ namespace Sealingwax.Prototype
 
         private void ApplyEquippedFurnace()
         {
-            var model = WaxFurnaceModelCatalog.EquippedModel(productState);
+            var definition = WaxFurnaceCatalog.EquippedDefinition(productState);
+            var model = WaxFurnaceModelCatalog.ForFurnace(definition);
             workbenchStage?.ApplyFurnaceModel(model);
+            if (appliedEquippedFurnaceId != definition.FurnaceId)
+            {
+                appliedEquippedFurnaceId = definition.FurnaceId;
+                furnace = model.FurnaceKind;
+                if (fluid != null) ApplyFurnaceSelection();
+            }
             if (spoonStationMotion.SetFurnaceSupportHeight(model.SupportHeightMm) && fluid != null)
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
