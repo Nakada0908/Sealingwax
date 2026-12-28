@@ -11,6 +11,9 @@ namespace Sealingwax.Prototype
         private enum ControlTab
         {
             Work, Wax, View,
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            Debug,
+#endif
 #if UNITY_EDITOR
             Tests,
 #endif
@@ -20,6 +23,9 @@ namespace Sealingwax.Prototype
         private static readonly GUIContent[] StampTabs =
             {
                 new("押す・離す"), new("蝋と温度"), new("表示"),
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                new("デバッグ"),
+#endif
 #if UNITY_EDITOR
                 new("検証"),
 #endif
@@ -28,6 +34,9 @@ namespace Sealingwax.Prototype
         private static readonly GUIContent[] MeltingTabs =
             {
                 new("溶かす・注ぐ"), new("蝋と温度"), new("表示"),
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                new("デバッグ"),
+#endif
 #if UNITY_EDITOR
                 new("検証"),
 #endif
@@ -506,6 +515,11 @@ namespace Sealingwax.Prototype
                 case ControlTab.View:
                     DrawViewControls();
                     break;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                case ControlTab.Debug:
+                    DrawDebugCheats();
+                    break;
+#endif
 #if UNITY_EDITOR
                 case ControlTab.Tests:
                     DrawDebugTemperatureControls();
@@ -739,9 +753,6 @@ namespace Sealingwax.Prototype
                 productState.ShowCustomerPreferenceDebug = !productState.ShowCustomerPreferenceDebug;
                 productSave?.Save(productState);
             }
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-            DrawDebugCheats();
-#endif
             GUILayout.Space(8f);
             DrawRaymarchDebugDisplayControls();
         }

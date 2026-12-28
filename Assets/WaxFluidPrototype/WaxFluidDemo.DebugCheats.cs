@@ -5,7 +5,6 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private const long InfiniteMoneyFloorYen = 999_999;
-        private bool showDebugCheats;
         private bool infiniteMoney;
 
         private void UpdateDebugCheats()
@@ -20,9 +19,21 @@ namespace Sealingwax.Prototype
         private void DrawDebugCheats()
         {
             if (productState == null || productSave == null) return;
-            if (DrawButton(showDebugCheats ? "▼ デバッグチート" : "▶ デバッグチート"))
-                showDebugCheats = !showDebugCheats;
-            if (!showDebugCheats) return;
+
+            if (DrawButton("全開放＋所持金無限（ワンボタン）"))
+            {
+                infiniteMoney = true;
+                productState.MoneyYen = InfiniteMoneyFloorYen;
+                foreach (var colour in WaxShopCatalog.Colours)
+                    productState.UnlockedColourIds.Add(colour.ColourId);
+                foreach (var head in WaxHeadCatalog.All)
+                    productState.OwnedHeadIds.Add(head.HeadId);
+                foreach (var mould in WaxShopCatalog.AllMoulds)
+                    productState.OwnedMouldIds.Add(mould.MouldId);
+                foreach (var furnace in WaxFurnaceCatalog.All)
+                    productState.OwnedFurnaceIds.Add(furnace.FurnaceId);
+                productSave.Save(productState);
+            }
 
             if (DrawButton(infiniteMoney ? "所持金無限：オン" : "所持金無限：オフ"))
                 infiniteMoney = !infiniteMoney;
