@@ -10,6 +10,60 @@ namespace Sealingwax.Prototype
     // 03-1 uses an independent CPU sink; 03-2 exercises the real GPU solver without a scene.
     public static class WaxBeadMeltingChecks
     {
+        internal static IEnumerable<object> CheckBeadShapes(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("ビーズの形メッシュとロットからの仕込み", 0f) == true) yield break;
+
+            GameObject primitive = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            try
+            {
+                Mesh sphere = primitive.GetComponent<MeshFilter>().sharedMesh;
+                using var shapes = new WaxBeadShapeMeshes(sphere);
+                foreach (var mould in WaxShopCatalog.AllMoulds)
+                {
+                    string id = mould.MouldId;
+                    Mesh mesh = shapes.Get(id);
+                    Require(mesh != null && mesh.vertexCount > 0 && mesh.triangles.Length >= 3,
+                        $"273 {id} の頂点または面がありません。");
+                    foreach (Vector3 vertex in mesh.vertices)
+                        Require(!float.IsNaN(vertex.sqrMagnitude) && !float.IsInfinity(vertex.sqrMagnitude),
+                            $"273 {id} に無効な頂点があります。");
+                    Require(shapes.Get(id) == mesh && (id == "sphere" ? mesh == sphere : mesh.name == id),
+                        $"273 {id} のメッシュが一致しません。");
+                }
+                Require(shapes.Get("unknown") == shapes.Get("octagon"), "273 未知の形が八角形になりません。");
+            }
+            finally
+            {
+                UnityEngine.Rendering.CoreUtils.Destroy(primitive);
+            }
+            onJudgmentLine?.Invoke("[273] PASS 全形状の頂点・面、メッシュの再利用と未知の形の八角形への代替");
+
+            var state = new WaxProductState
+            {
+                WorkshopBatch = new WaxLot(1, "heart", 1.5m, WaxParticleColor.BatchColorUnits,
+                    WaxKind.Tenacious, WaxGlitterKind.None, 0, false)
+            };
+            var batch = new WaxBeadMelting();
+            Require(WaxWorkshopAdapter.TryPrepareBatch(state, batch), "273 工房の仕込みに失敗しました。");
+            for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
+                Require(batch.ShapeIdForBead(bead) == state.WorkshopBatch.ShapeId, "273 ロットの形が反映されません。");
+
+            batch.Reset();
+            string[] ids = { "heart", "heart", "star", "sphere", "star" };
+            Require(batch.AddBatch(shapeIds: ids), "273 形の混在する仕込みに失敗しました。");
+            for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
+                Require(batch.ShapeIdForBead(bead) == ids[bead], "273 粒ごとの形が一致しません。");
+
+            batch.Reset();
+            Require(batch.AddBatch(paletteIndices: WaxParticleColor.DefaultBeadPaletteIndices),
+                "273 試験ビーズの仕込みに失敗しました。");
+            for (int bead = 0; bead < batch.ActiveBeadCount; bead++)
+                Require(batch.ShapeIdForBead(bead) == "octagon", "273 試験ビーズが八角形になりません。");
+            onJudgmentLine?.Invoke("[273] PASS 工房ロット、形の混在、試験ビーズの粒ごとの形");
+        }
+
         internal static IEnumerable<object> CheckMixedBatch(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
