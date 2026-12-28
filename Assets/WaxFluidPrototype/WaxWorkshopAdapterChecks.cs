@@ -106,6 +106,74 @@ namespace Sealingwax.Prototype
             }
         }
 
+        internal static IEnumerable<object> CheckTrayReset(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("276 リセット時の皿の未融解ビーズ返却", 0f) == true) yield break;
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var state = new WaxProductState();
+                var transactions = new WaxProductTransactions(state, save);
+                var melting = new WaxBeadMelting();
+                var ratios = new Dictionary<WaxKind, decimal> { [WaxKind.Runny] = 0.25m, [WaxKind.Tenacious] = 0.75m };
+                var colour = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 2000) + new WaxColorTotals(1, 2, 3);
+                var mixed = WaxLot.CreateMixed(state.NextLotId++, "heart", 0.6m, colour, ratios,
+                    WaxGlitterKind.Silver, 101, true);
+                var goldColour = WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, 3100);
+                var gold = new WaxLot(state.NextLotId++, "star", 0.93m, goldColour,
+                    WaxKind.Sunflower, WaxGlitterKind.None, 0, false);
+                state.Lots.Add(mixed);
+                state.Lots.Add(gold);
+
+                bool Load(WaxLot lot, bool bulk) => WaxWorkshopAdapter.TryLoadFromTray(
+                    state, transactions, state.NextTransactionId++, lot.LotId, melting, WaxKind.GlueGun, bulk);
+                bool Return(long id) => melting.TryReturnTrayBeads(beads =>
+                    WaxWorkshopAdapter.TryReturnToTray(state, transactions, id, beads));
+                void Reset()
+                {
+                    Require(Return(state.NextTransactionId++), "276 返却を確定できません。");
+                    melting.Reset();
+                    Require(WaxProductSave.Snapshot(save.Load()) == WaxProductSave.Snapshot(state),
+                        "276 返却後の保存内容が不一致です。");
+                }
+
+                Require(Load(mixed, true) && Load(gold, true) && state.FindLot(mixed.LotId) == null &&
+                    gold.AmountGrams == 0.03m, "276 複数ロットからの投入に失敗しました。");
+                Require(!Return(state.NextTransactionId - 1) && state.FindLot(mixed.LotId) == null &&
+                    gold.AmountGrams == 0.03m, "276 取引の再送で在庫が変わりました。");
+                Reset();
+                var restored = state.FindLot(mixed.LotId);
+                Require(state.Lots.Count == 2 && restored != null && restored.AmountGrams == 0.6m &&
+                    restored.ShapeId == "heart" && restored.ColourTotals == colour && restored.IsReuse &&
+                    restored.GlitterKind == WaxGlitterKind.Silver && restored.GlitterUnits == 101 &&
+                    restored.KindRatios.Count == ratios.Count && ratios.All(pair => restored.KindRatios[pair.Key] == pair.Value) &&
+                    state.FindLot(gold.LotId) == gold && gold.AmountGrams == 0.93m && gold.ColourTotals == goldColour,
+                    "276 溶融前の返却で元のロットの量・組成が復元されませんでした。");
+                onJudgmentLine?.Invoke("[276] PASS 溶融前の全量返却、消えたロットの再生成と保存");
+
+                Require(Load(restored, false), "276 溶融用の粒を投入できません。");
+                melting.Heating = true;
+                melting.Step(10f, WaxKind.GlueGun, (_, _, _) => true);
+                Require(melting.RemainingParticles(0) == 0 && Load(gold, false), "276 溶融と追加投入に失敗しました。");
+                melting.Step(1f, WaxKind.GlueGun, (_, _, _) => true);
+                int remaining = melting.RemainingParticles(1);
+                Require(remaining > 0 && remaining < melting.PortionsPerBead && Load(restored, false) &&
+                    state.FindLot(mixed.LotId) == null && melting.RemainingParticles(2) == melting.PortionsPerBead,
+                    "276 溶融済み・部分融解・未融解の粒を用意できません。");
+                Reset();
+                Require(state.Lots.Count == 2 && state.FindLot(mixed.LotId)?.AmountGrams == 0.3m &&
+                    gold.AmountGrams == 0.63m, "276 未融解の1粒だけが返却されませんでした。");
+                onJudgmentLine?.Invoke("[276] PASS 溶融後の未融解ビーズ1粒だけを0.3g返却");
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
