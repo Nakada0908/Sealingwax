@@ -53,6 +53,9 @@ namespace Sealingwax.Prototype
         private readonly Vector3Int[] displayedBeadColors = new Vector3Int[WaxBeadMelting.MaximumBeads];
         private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.MaximumBeads];
         private readonly Mesh spoonMesh;
+        private readonly GameObject standardBowl;
+        private readonly GameObject standardHandle;
+        private GameObject spoonModel;
         private readonly MeshRenderer filmRenderer;
         private Mesh filmMesh;
         private Material filmMaterial;
@@ -60,6 +63,7 @@ namespace Sealingwax.Prototype
         private readonly Transform stirrer;
         private readonly GameObject stirrerRod;
         private readonly GameObject stirrerSpatula;
+        private GameObject spatulaModel;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
         private const float StirringOrbitRadius = 8f;
         private float stirringPhase;
@@ -93,16 +97,17 @@ namespace Sealingwax.Prototype
             dropMarkerMaterial.SetFloat("_Smoothness", 0.4f);
 
             spoonMesh = CreateSpoonMesh();
-            var bowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
-            bowl.transform.SetParent(root.transform, false);
-            bowl.GetComponent<MeshFilter>().sharedMesh = spoonMesh;
-            bowl.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
+            standardBowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
+            standardBowl.transform.SetParent(root.transform, false);
+            standardBowl.GetComponent<MeshFilter>().sharedMesh = spoonMesh;
+            standardBowl.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
             var coating = new GameObject("スプーン内面の薄膜", typeof(MeshFilter), typeof(MeshRenderer));
             coating.transform.SetParent(root.transform, false);
             filmRenderer = coating.GetComponent<MeshRenderer>();
             coating.SetActive(false);
 
-            Transform spoonHandle = new GameObject("スプーンの柄").transform;
+            standardHandle = new GameObject("スプーンの柄");
+            Transform spoonHandle = standardHandle.transform;
             spoonHandle.SetParent(root.transform, false);
             spoonHandle.localPosition = new Vector3(WaxFluidSimulation.SpoonRadius, Floor(WaxFluidSimulation.SpoonRadius) - 0.3f, 0f);
             spoonHandle.localRotation = Quaternion.Euler(0f, 0f, 14f);
@@ -169,6 +174,53 @@ namespace Sealingwax.Prototype
             emissionGlitter = new Vector3Int[particleOffsets.Length];
             emissionKinds = new uint[particleOffsets.Length];
             root.SetActive(false);
+        }
+
+        internal void ApplySpoonModel(WaxSpoonModelDefinition model)
+        {
+            if (spoonModel != null)
+            {
+                spoonModel.SetActive(false);
+                UnityEngine.Rendering.CoreUtils.Destroy(spoonModel);
+            }
+
+            // 薄膜・ビーズ・攪拌道具は従来どおり root のローカル座標で描く。
+            spoonModel = model == null || model == WaxSpoonModelCatalog.Default
+                ? null : TryInstantiateModel(model, root.transform);
+            standardBowl.SetActive(spoonModel == null);
+            standardHandle.SetActive(spoonModel == null);
+        }
+
+        private static GameObject TryInstantiateModel(WaxSpoonModelDefinition model, Transform parent)
+        {
+            GameObject instance = null;
+            try
+            {
+                var prefab = Resources.Load<GameObject>(model.ResourcePath);
+                if (prefab == null || prefab.GetComponentInChildren<MeshRenderer>() == null ||
+                    prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh == null)
+                {
+                    Debug.LogWarning($"[道具モデル] {model.ResourcePath} を読み込めないため標準形状を表示します。");
+                    return null;
+                }
+
+                instance = UnityEngine.Object.Instantiate(prefab, parent, false);
+                instance.transform.SetLocalPositionAndRotation(model.OffsetMm, model.Rotation);
+                instance.transform.localScale = Vector3.one * 1000f;
+                foreach (var collider in instance.GetComponentsInChildren<Collider>(true))
+                    collider.enabled = false;
+                return instance;
+            }
+            catch (Exception error)
+            {
+                if (instance != null)
+                {
+                    instance.SetActive(false);
+                    UnityEngine.Rendering.CoreUtils.Destroy(instance);
+                }
+                Debug.LogWarning($"[道具モデル] {model.ResourcePath} の読み込みに失敗したため標準形状を表示します。{error.Message}");
+                return null;
+            }
         }
 
         internal void SetFilm(WaxSpoonFilm film)
@@ -457,7 +509,10 @@ namespace Sealingwax.Prototype
             displayedStirrerShape = shape;
             bool spatula = shape == WaxStirrerShape.Spatula;
             stirrerRod.SetActive(!spatula);
-            stirrerSpatula.SetActive(spatula);
+            if (spatula && spatulaModel == null)
+                spatulaModel = TryInstantiateModel(WaxSpoonModelCatalog.Spatula, stirrer);
+            if (spatulaModel != null) spatulaModel.SetActive(spatula);
+            stirrerSpatula.SetActive(spatula && spatulaModel == null);
         }
 
         internal void ResetTools()

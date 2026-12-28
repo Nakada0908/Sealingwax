@@ -62,6 +62,7 @@ namespace Sealingwax.Prototype
         private int cachedBeadPaletteCount = -1;
         private string cachedBeadPaletteText;
         private string spoonPeelMessage;
+        private bool spoonListOpen;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
         {
@@ -164,6 +165,7 @@ namespace Sealingwax.Prototype
 
         private void DrawSpoonControls()
         {
+            DrawSpoonModelList();
             bool enabled = GUI.enabled;
             GUILayout.BeginHorizontal();
             if (DrawButton(FluorineSpoonSelected ? "普通のスプーン" : "普通のスプーン（選択中）"))
@@ -214,6 +216,28 @@ namespace Sealingwax.Prototype
                 DrawLabel(sealMeltResultText.Get(returned, static grams => grams == 0m
                     ? "全量が混合ストックに収まらないため、封蝋を残しました。"
                     : $"封蝋を溶かして {grams:F1}g を混合ストックに戻しました。"), wrappedLabelStyle);
+        }
+
+        private void DrawSpoonModelList()
+        {
+            var equipped = WaxSpoonModelCatalog.EquippedModel(productState);
+            if (DrawButton($"スプーン一覧（{equipped.DisplayName}）")) spoonListOpen = !spoonListOpen;
+            if (!spoonListOpen) return;
+
+            bool enabled = GUI.enabled;
+            foreach (var model in WaxSpoonModelCatalog.All)
+            {
+                GUI.enabled = enabled && model != equipped;
+                if (!GUILayout.Button(model == equipped ? $"{model.DisplayName}（装備中）" : model.DisplayName))
+                    continue;
+
+                long id = productState.NextTransactionId++;
+                if (!WaxSpoonModelCatalog.TryEquip(productState, productTransactions, id, model)) continue;
+                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+                meltingStage.ApplySpoonModel(model);
+                spoonListOpen = false;
+            }
+            GUI.enabled = enabled;
         }
 
         private void DrawUnsoldSealControls()
