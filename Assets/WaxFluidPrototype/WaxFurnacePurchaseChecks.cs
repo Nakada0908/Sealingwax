@@ -51,7 +51,7 @@ namespace Sealingwax.Prototype
                 defaultFurnace.PriceYen == 0 &&
                 defaultFurnace.IsDefaultOwned,
                 "246b 標準炉の定義が不一致です。");
-            Require(WaxFurnaceCatalog.All.Count == 3 &&
+            Require(WaxFurnaceCatalog.Original.Count == 3 &&
                 WaxFurnaceCatalog.Find("wooden-standard") == defaultFurnace,
                 "246b カタログ件数または標準炉参照が不一致です。");
 
