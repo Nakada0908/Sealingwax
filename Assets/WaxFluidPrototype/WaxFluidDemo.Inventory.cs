@@ -453,7 +453,8 @@ namespace Sealingwax.Prototype
             GUI.Box(windowRect, GUIContent.none);
             GUILayout.BeginArea(new Rect(x + 16f, y + 12f, width - 32f, height - 24f));
 
-            if (listedHeads != null) DrawHeadList();
+            if (furnaceListOpen) DrawFurnaceList();
+            else if (listedHeads != null) DrawHeadList();
             else DrawInventoryContents();
 
             GUILayout.EndArea();

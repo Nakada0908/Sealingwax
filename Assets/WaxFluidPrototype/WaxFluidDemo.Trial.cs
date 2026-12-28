@@ -150,6 +150,7 @@ namespace Sealingwax.Prototype
         private void ToggleInventory()
         {
             inventoryOpen = !inventoryOpen;
+            if (!inventoryOpen) furnaceListOpen = false;
             if (inventoryOpen)
             {
                 SyncSelectedInventoryFilm();

@@ -312,6 +312,8 @@ namespace Sealingwax.Prototype
             furnaceModelApplied = true;
             placeholderFurnaceRoot.gameObject.SetActive(false);
 
+            furnaceModelWrapper.localPosition = model.ModelOffsetMm;
+            furnaceModelWrapper.localRotation = Quaternion.Euler(0f, model.ModelYawDegrees, 0f);
             loadedFurnaceModel = TryInstantiateFurnaceAsset(model.ResourcePath, furnaceModelWrapper, model.ModelKey);
             if (loadedFurnaceModel != null && model.HasCandle)
             {

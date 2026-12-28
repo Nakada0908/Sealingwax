@@ -207,6 +207,7 @@ namespace Sealingwax.Prototype
             new CheckStep("274", "274 モールドとビーズ輪郭の整合", WaxBeadMeltingChecks.CheckBeadOutlines),
             new CheckStep("275", "275 皿からの混ぜ入れと在庫消費", WaxWorkshopAdapterChecks.CheckTray),
             new CheckStep("276", "276 リセット時の皿の未融解ビーズ返却", WaxWorkshopAdapterChecks.CheckTrayReset),
+            new CheckStep("277", "277 全炉のモデル読み込みと装備切り替え", WaxFurnaceModelCatalogChecks.RunAllFurnaces),
         };
 
         private static IEnumerator<object> activeRun;

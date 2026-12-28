@@ -48,6 +48,8 @@ namespace Sealingwax.Prototype
         private readonly WaxHeadPreviewCache headPreviews = new();
         private List<(WaxHeadDefinition head, GUIContent content)> listedHeads;
         private Vector2 headListScroll;
+        private bool furnaceListOpen;
+        private Vector2 furnaceListScroll;
         private GUIStyle headCellStyle;
         private const float HeadCellHeight = 168f;
         private static readonly GUILayoutOption[] HeadCellOptions = { GUILayout.Width(116f), GUILayout.Height(HeadCellHeight) };
@@ -382,6 +384,12 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("操作", statusStyle);
+            if (GUILayout.Button("炉一覧", InventoryCloseButtonOptions))
+            {
+                furnaceListOpen = true;
+                furnaceListScroll = Vector2.zero;
+                ToggleInventory();
+            }
             if (GUILayout.Button("ヘッド一覧", InventoryCloseButtonOptions))
             {
                 RefreshHeadList();
@@ -482,6 +490,37 @@ namespace Sealingwax.Prototype
             if (finishTransactionId == transactionId) finishTransactionId = productState.NextTransactionId;
             if (owned && fluid.StampMode == WaxStampMode.Product) ApplyProductStampHead();
             RefreshHeadList();
+        }
+
+        private void DrawFurnaceList()
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"炉一覧　所持金 {productState.MoneyYen:N0}円", statusStyle);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("閉じる (Tab)", InventoryCloseButtonOptions)) ToggleInventory();
+            GUILayout.EndHorizontal();
+
+            bool enabled = GUI.enabled;
+            var equipped = WaxFurnaceCatalog.EquippedDefinition(productState);
+            furnaceListScroll = GUILayout.BeginScrollView(furnaceListScroll, InventoryScrollOptions);
+            foreach (var entry in WaxFurnaceCatalog.All)
+            {
+                bool isEquipped = entry == equipped;
+                bool owned = WaxFurnaceCatalog.IsOwned(productState, entry.FurnaceId);
+                string action = isEquipped ? "装備中" : owned ? "装備" : $"購入 {entry.PriceYen:N0}円";
+                GUI.enabled = enabled && !isEquipped && (owned || entry.PriceYen <= productState.MoneyYen);
+                if (!GUILayout.Button($"{entry.DisplayName}　{action}")) continue;
+
+                long id = productState.NextTransactionId++;
+                bool committed = owned
+                    ? WaxFurnacePurchase.TryEquipFurnace(productState, productTransactions, id, entry.FurnaceId)
+                    : WaxFurnacePurchase.TryBuyFurnace(productState, productTransactions, id, entry.FurnaceId);
+                if (!committed) continue;
+                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+                if (owned) ApplyEquippedFurnace();
+            }
+            GUI.enabled = enabled;
+            GUILayout.EndScrollView();
         }
 
         private void DrawControlTab()

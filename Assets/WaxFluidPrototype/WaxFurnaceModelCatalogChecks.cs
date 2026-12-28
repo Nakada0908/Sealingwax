@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
@@ -26,6 +27,59 @@ namespace Sealingwax.Prototype
             CheckResourcePathsMatchFiles();
             onJudgmentLine?.Invoke("PASS 246c Resources パスと FurnaceModels 配下4つの .glb 実在対応");
 
+            yield return null;
+        }
+
+        internal static IEnumerable<object> RunAllFurnaces(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("全炉のモデル読み込みと装備切り替え", 0f) == true) yield break;
+
+            var candleKeys = new HashSet<string>
+            {
+                "pkg54-wooden", "pkg59-quiet-kiln", "pkg60-001", "pkg60-007", "pkg60-013",
+                "pkg60-019", "pkg60-030", "pkg60-036", "pkg60-048",
+            };
+            Require(WaxFurnaceCatalog.All.Count == 14 && WaxFurnaceModelCatalog.All.Count == 14,
+                "277 炉とモデルの登録件数が14件ずつではありません。");
+            Require(Resources.Load<GameObject>(WaxFurnaceModelCatalog.CandleResourcePath) != null,
+                "277 ティーライトを読み込めません。");
+            foreach (var model in WaxFurnaceModelCatalog.All)
+            {
+                Require(Resources.Load<GameObject>(model.ResourcePath) != null,
+                    $"277 GLB を読み込めません: {model.ResourcePath}");
+                Require(model.SupportHeightMm > 0f, $"277 支持面の高さが正ではありません: {model.ModelKey}");
+                Require(model.HasCandle == candleKeys.Contains(model.ModelKey),
+                    $"277 ティーライト表示が炉の種別と一致しません: {model.ModelKey}");
+            }
+            onJudgmentLine?.Invoke("PASS 277 全14モデルとティーライトの読み込み・支持高・表示フラグ");
+
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var state = new WaxProductState { MoneyYen = 100_000 };
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var transactions = new WaxProductTransactions(state, save);
+                foreach (var furnace in WaxFurnaceCatalog.All)
+                {
+                    var model = WaxFurnaceModelCatalog.Find(furnace.ModelKey);
+                    Require(model != null, $"277 モデルが未登録です: {furnace.ModelKey}");
+                    if (!furnace.IsDefaultOwned)
+                        Require(WaxFurnacePurchase.TryBuyFurnace(state, transactions, state.NextTransactionId++, furnace.FurnaceId),
+                            $"277 購入できません: {furnace.FurnaceId}");
+                    Require(WaxFurnaceCatalog.IsOwned(state, furnace.FurnaceId) &&
+                        WaxFurnacePurchase.TryEquipFurnace(state, transactions, state.NextTransactionId++, furnace.FurnaceId) &&
+                        WaxFurnaceCatalog.EquippedDefinition(state) == furnace &&
+                        WaxFurnaceModelCatalog.EquippedModel(state) == model,
+                        $"277 所持・装備・モデル解決に失敗しました: {furnace.FurnaceId}");
+                }
+                onJudgmentLine?.Invoke("PASS 277 全14炉の ModelKey・所持・装備・EquippedModel");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
             yield return null;
         }
 
@@ -118,8 +172,11 @@ namespace Sealingwax.Prototype
             Require(Directory.Exists(furnaceDir),
                 $"246c FurnaceModels ディレクトリが存在しません: {furnaceDir}");
 
+            // 246c の4ファイル照合は従来の炉とティーライトが対象。試験導入分は277で読み込む。
+            var trialFiles = WaxFurnaceModelCatalog.Trial.Select(model =>
+                Path.Combine(furnaceDir, Path.GetFileName(model.ResourcePath) + ".glb"));
             var expectedResources = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var model in WaxFurnaceModelCatalog.All)
+            foreach (var model in WaxFurnaceModelCatalog.All.Except(WaxFurnaceModelCatalog.Trial))
             {
                 Require(!string.IsNullOrEmpty(model.ResourcePath) && model.ResourcePath.StartsWith("FurnaceModels/", StringComparison.Ordinal),
                     $"246c ResourcePath が FurnaceModels/ 配下ではありません: {model.ResourcePath}");
@@ -134,7 +191,7 @@ namespace Sealingwax.Prototype
             string candleGlbPath = Path.Combine(resourcesRoot, WaxFurnaceModelCatalog.CandleResourcePath + ".glb");
             Require(File.Exists(candleGlbPath), $"246c キャンドルの GLB ファイルが存在しません: {candleGlbPath}");
 
-            string[] actualFiles = Directory.GetFiles(furnaceDir, "*.glb");
+            string[] actualFiles = Directory.GetFiles(furnaceDir, "*.glb").Except(trialFiles).ToArray();
             Require(actualFiles.Length == 4,
                 $"246c FurnaceModels 配下の .glb 件数が 4 件ではありません: {actualFiles.Length}");
             var actualResources = new HashSet<string>(StringComparer.Ordinal);
