@@ -212,6 +212,7 @@ namespace Sealingwax.Prototype
             new CheckStep("279", "279 スプーン・へらのモデル読み込みと装備の保存・復元", WaxSpoonModelCatalogChecks.RunCore),
             new CheckStep("280", "280 ハンドル・モデルヘッドのGLB読み込みと装備の保存・復元", WaxHandleModelCatalogChecks.RunCore),
             new CheckStep("282", "282 ヘッド輪郭に沿う成形と無地形状ヘッド3点", WaxOutlineFormingChecks.RunCore),
+            new CheckStep("283", "283 ペン着色マスクのヘッド輪郭追随", WaxPenOutlineChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

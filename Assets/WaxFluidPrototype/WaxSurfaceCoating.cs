@@ -334,17 +334,18 @@ namespace Sealingwax.Prototype
             const int resolution = WaxFreehandPenLayer.Resolution;
             const float pitch = WaxFreehandPenLayer.TexelSize;
             grooveComponents ??= new int[resolution * resolution];
-            float stampRadius = WaxFluidSimulation.StampRadius;
-            float shoulderRadius = stampRadius - fluid.ParticleSpacing;
             WaxFormedStamp formed = fluid.FormedStamp;
             bool hasFormedPattern = formed != null && formed.Heightfield == imprintHeightfield;
+            WaxHeadOutline outline = hasFormedPattern ? formed.Outline
+                : (fluid.ActiveStampOutline ?? WaxHeadOutline.DefaultCircle);
             const float radiansPerBin = 2f * Mathf.PI / RimAzimuthBins;
             for (int bin = 0; bin < RimAzimuthBins; bin++)
             {
                 float angle = bin * radiansPerBin;
                 var dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float rimStartRadius = outline.SampleAngle(angle);
                 float peak = 0f;
-                for (float r = stampRadius; r <= HalfExtent; r += CellSize)
+                for (float r = rimStartRadius; r <= HalfExtent; r += CellSize)
                 {
                     Vector2 offset = dir * r;
                     float surface = SampleHeight(origin.x + offset.x, origin.y + offset.y);
@@ -367,7 +368,8 @@ namespace Sealingwax.Prototype
                     continue;
                 }
                 float landAtX = landHeight + slope * local.x;
-                if (local.sqrMagnitude >= stampRadius * stampRadius)
+                float outlineRadius = outline.Sample(local);
+                if (local.sqrMagnitude >= outlineRadius * outlineRadius)
                 {
                     // Outside the head, use the nearest azimuth's peak above the press plane
                     // so the lower slope and skirt stay unpaintable even where the rim is low.
@@ -385,6 +387,7 @@ namespace Sealingwax.Prototype
                 if (depth < PatternDepthThreshold)
                 {
                     // The raised shoulder can extend one particle spacing inside the head.
+                    float shoulderRadius = Mathf.Max(0f, outlineRadius - fluid.ParticleSpacing);
                     bool raisedShoulder = local.sqrMagnitude >= shoulderRadius * shoulderRadius
                         && surface >= landAtX + fluid.ParticleSpacing * 0.5f;
                     grooveComponents[index] = raisedShoulder ? Rim : Land;
