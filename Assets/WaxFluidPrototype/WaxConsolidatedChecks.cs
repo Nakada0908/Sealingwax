@@ -208,6 +208,7 @@ namespace Sealingwax.Prototype
             new CheckStep("275", "275 皿からの混ぜ入れと在庫消費", WaxWorkshopAdapterChecks.CheckTray),
             new CheckStep("276", "276 リセット時の皿の未融解ビーズ返却", WaxWorkshopAdapterChecks.CheckTrayReset),
             new CheckStep("277", "277 全炉のモデル読み込みと装備切り替え", WaxFurnaceModelCatalogChecks.RunAllFurnaces),
+            new CheckStep("278", "278 蜂・ペガサス・バラ窓の柄読み込みと装備切り替え", WaxHeadPatternCatalogChecks.RunModelHeads),
         };
 
         private static IEnumerator<object> activeRun;

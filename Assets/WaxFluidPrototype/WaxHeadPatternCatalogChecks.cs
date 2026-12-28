@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using UnityEditor;
+using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
@@ -32,12 +34,90 @@ namespace Sealingwax.Prototype
             yield return null;
         }
 
+        internal static IEnumerable<object> RunModelHeads(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("モデルヘッドの柄読み込みと装備切り替え", 0f) == true) yield break;
+            var models = new[]
+            {
+                (id: "model-029", name: "蜂", depthMm: 0.60f),
+                (id: "model-035", name: "ペガサス", depthMm: 0.60f),
+                (id: "model-047", name: "バラ窓", depthMm: 0.56f),
+            };
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            Require(shader != null, "278 流体ソルバーが見つかりません。");
+            using var fluid = new WaxFluidSimulation();
+            fluid.Initialize(shader);
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            WaxStampHead generated = null;
+            try
+            {
+                var state = new WaxProductState { MoneyYen = 2700 };
+                var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
+                var transactions = new WaxProductTransactions(state, save);
+                foreach (var model in models)
+                {
+                    var head = WaxHeadCatalog.Find(model.id);
+                    Require(head != null && head.DisplayName == model.name && head.PatternResource == model.id &&
+                        head.RadiusMm == WaxStampHeightfield.Radius && head.PriceYen == 900 && !head.IsDefaultOwned,
+                        $"278 ヘッド定義が不一致です: {model.id}");
+                    Require(WaxHeadPurchase.TryBuyHead(state, transactions, state.NextTransactionId++, model.id) &&
+                        state.OwnedHeadIds.Contains(model.id) &&
+                        WaxHeadPurchase.TryEquipHead(state, transactions, state.NextTransactionId++, model.id) &&
+                        WaxHeadCatalog.EquippedDefinition(state) == head,
+                        $"278 購入・所持・装備に失敗しました: {model.id}");
+
+                    var stamp = WaxHeadPatternLoader.LoadPatternHead(head, out var nextGenerated);
+                    try
+                    {
+                        Require(stamp != null && WaxStampHeightfield.IsCompatible(stamp.Heightfield),
+                            $"278 柄を読み込めません: {model.id}");
+                        CheckModelDimensions(stamp, model.depthMm);
+                        fluid.SetStampMode(WaxStampMode.Product, stamp);
+                        Require(fluid.ActiveStampHead == stamp && fluid.ActiveStampHeightfield == stamp.Heightfield,
+                            $"278 成形用のヘッドを切り替えられません: {model.id}");
+                    }
+                    finally
+                    {
+                        WaxStampHead.DestroyGenerated(generated);
+                        generated = nextGenerated;
+                    }
+                    onJudgmentLine?.Invoke($"PASS 278 {model.name} 柄読み込み・寸法・購入・装備切り替え");
+                    yield return null;
+                }
+            }
+            finally
+            {
+                WaxStampHead.DestroyGenerated(generated);
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void CheckModelDimensions(WaxStampHead stamp, float expectedDepthMm)
+        {
+            const float tolerance = WaxStampHeightfield.DepthUnit;
+            Require(stamp.MaximumDepth > 0f && stamp.MaximumDepth <= WaxHeadPatternData.PatternMaxDepthMm + tolerance &&
+                Mathf.Abs(stamp.MaximumDepth - expectedDepthMm) <= tolerance,
+                $"278 最大深さが不一致です: {stamp.DisplayName} {stamp.MaximumDepth}mm");
+
+            const int size = WaxStampHeightfield.Size;
+            const float radius = WaxStampHeightfield.Radius;
+            var pixels = stamp.Heightfield.GetPixelData<ushort>(0);
+            for (int z = 0; z < size; z++)
+            for (int x = 0; x < size; x++)
+            {
+                if (pixels[z * size + x] != 0 && WaxStampHeightfield.TexelCenter(x, z).sqrMagnitude >= radius * radius)
+                    throw new InvalidDataException($"278 柄が半径の外にあります: {stamp.DisplayName} ({x}, {z})");
+            }
+        }
+
         private static void CheckCatalog()
         {
-            Require(WaxHeadCatalog.All.Count == 193, "241b ヘッドの総数が193件ではありません。");
+            Require(WaxHeadCatalog.Original.Count == 193, "241b ヘッドの総数が193件ではありません。");
             var headIds = new HashSet<string>();
             var resources = new HashSet<string>();
-            foreach (var head in WaxHeadCatalog.All)
+            foreach (var head in WaxHeadCatalog.Original)
             {
                 Require(headIds.Add(head.HeadId), $"241b ヘッドIDが重複しています: {head.HeadId}");
                 if (string.IsNullOrEmpty(head.PatternResource)) continue;
