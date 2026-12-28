@@ -17,7 +17,7 @@ namespace Sealingwax.Prototype
             CheckColours();
             onJudgmentLine?.Invoke("PASS 241c 全白・全黒の円内色と円外の背景色、不正な入力長");
 
-            var heads = WaxHeadCatalog.All;
+            var heads = WaxHeadCatalog.Original;
             Require(heads.Count == 193, "241c ヘッドの総数が193件ではありません。");
             for (int i = 0; i < heads.Count; i++)
             {

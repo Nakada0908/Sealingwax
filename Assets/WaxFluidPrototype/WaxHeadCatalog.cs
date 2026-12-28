@@ -27,7 +27,8 @@ namespace Sealingwax.Prototype
             IsDefaultOwned = true,
         };
 
-        internal static IReadOnlyList<WaxHeadDefinition> All { get; } = Array.AsReadOnly(new WaxHeadDefinition[]
+        // 241b・241c の対象は従来の193件。試験導入分は278で検証する。
+        internal static IReadOnlyList<WaxHeadDefinition> Original { get; } = Array.AsReadOnly(new WaxHeadDefinition[]
         {
             Default,
             new() { HeadId = "small", DisplayName = "小ヘッド", PatternResource = null, RadiusMm = 10.0f, PriceYen = WaxBalance.Current.HeadPriceSmallYen, IsDefaultOwned = false },
@@ -36,6 +37,23 @@ namespace Sealingwax.Prototype
             new() { HeadId = "pattern-goben-no-ume", DisplayName = "五弁の梅", PatternResource = "goben-no-ume", RadiusMm = 12.5f, PriceYen = WaxBalance.Current.PatternHeadPriceYen, IsDefaultOwned = false },
             new() { HeadId = "pattern-tabibito-no-rashinban", DisplayName = "旅人の羅針盤", PatternResource = "tabibito-no-rashinban", RadiusMm = 12.5f, PriceYen = WaxBalance.Current.PatternHeadPriceYen, IsDefaultOwned = false },
         }.Concat(WaxHeadPatternCatalog.All).ToArray());
+
+        internal static IReadOnlyList<WaxHeadDefinition> All { get; } = Array.AsReadOnly(Original.Concat(new[]
+        {
+            CreateModelHead("model-029", "蜂"),
+            CreateModelHead("model-035", "ペガサス"),
+            CreateModelHead("model-047", "バラ窓"),
+        }).ToArray());
+
+        private static WaxHeadDefinition CreateModelHead(string id, string displayName) => new()
+        {
+            HeadId = id,
+            DisplayName = displayName,
+            PatternResource = id,
+            RadiusMm = 12.5f,
+            PriceYen = 900, // 試験導入の暫定価格
+            IsDefaultOwned = false,
+        };
 
         internal static WaxHeadDefinition Find(string headId)
         {
