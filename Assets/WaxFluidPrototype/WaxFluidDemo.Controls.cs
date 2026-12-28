@@ -63,6 +63,7 @@ namespace Sealingwax.Prototype
         private string cachedBeadPaletteText;
         private string spoonPeelMessage;
         private bool spoonListOpen;
+        private bool handleListOpen;
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
         {
@@ -236,6 +237,28 @@ namespace Sealingwax.Prototype
                 if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
                 meltingStage.ApplySpoonModel(model);
                 spoonListOpen = false;
+            }
+            GUI.enabled = enabled;
+        }
+
+        private void DrawHandleModelList()
+        {
+            var equipped = WaxHandleModelCatalog.EquippedModel(productState);
+            if (DrawButton($"ハンドル一覧（{equipped.DisplayName}）")) handleListOpen = !handleListOpen;
+            if (!handleListOpen) return;
+
+            bool enabled = GUI.enabled;
+            foreach (var model in WaxHandleModelCatalog.All)
+            {
+                GUI.enabled = enabled && model != equipped;
+                if (!GUILayout.Button(model == equipped ? $"{model.DisplayName}（装備中）" : model.DisplayName))
+                    continue;
+
+                long id = productState.NextTransactionId++;
+                if (!WaxHandleModelCatalog.TryEquip(productState, productTransactions, id, model)) continue;
+                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+                workbenchStage?.ApplyStampHandleModel(model);
+                handleListOpen = false;
             }
             GUI.enabled = enabled;
         }

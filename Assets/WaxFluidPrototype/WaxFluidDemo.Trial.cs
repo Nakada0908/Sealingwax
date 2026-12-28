@@ -21,6 +21,7 @@ namespace Sealingwax.Prototype
             selectedMouldId = WaxShopCatalog.ShapeId;
             productTransactions = new WaxProductTransactions(productState, save);
             gameClockRemainderSeconds = 0d;
+            if (workbenchStage != null) ApplyEquippedStampVisuals();
         }
 
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
@@ -483,12 +484,14 @@ namespace Sealingwax.Prototype
                         patternHead = nextHead;
                         generatedPatternHead = nextGenerated;
                         loadedPatternHeadId = equipped.HeadId;
+                        ApplyEquippedStampHeadVisual();
                         return;
                     }
                 }
                 else
                 {
                     fluid.SetStampMode(WaxStampMode.Product, patternHead);
+                    ApplyEquippedStampHeadVisual();
                     return;
                 }
             }
@@ -501,6 +504,21 @@ namespace Sealingwax.Prototype
                 generatedPatternHead = patternHead = null;
                 loadedPatternHeadId = null;
             }
+            ApplyEquippedStampHeadVisual();
+        }
+
+        private void ApplyEquippedStampHeadVisual()
+        {
+            var headModel = fluid != null && fluid.StampMode == WaxStampMode.Product
+                ? WaxHeadModelCatalog.EquippedModel(productState)
+                : null;
+            workbenchStage?.ApplyStampHeadModel(headModel);
+        }
+
+        private void ApplyEquippedStampVisuals()
+        {
+            ApplyEquippedStampHeadVisual();
+            workbenchStage?.ApplyStampHandleModel(WaxHandleModelCatalog.EquippedModel(productState));
         }
 
         private void ApplyEquippedFurnace()
@@ -547,6 +565,7 @@ namespace Sealingwax.Prototype
             else
             {
                 fluid.SetStampMode(mode);
+                ApplyEquippedStampHeadVisual();
             }
             UpdateGrooveGuide();
             ResetTrial(usePresetAmount: fluid.IsTrappedAirTrial);

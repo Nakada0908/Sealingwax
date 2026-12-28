@@ -49,6 +49,15 @@ namespace Sealingwax.Prototype
         private readonly Material stampWoodMaterial;
 
         private Transform stampHandleRoot;
+        private MeshRenderer stampHeadRenderer;
+        private Transform stampVisualRoot;
+        private GameObject standardHandleGroup;
+        private GameObject loadedStampHeadModel;
+        private GameObject loadedStampHandleModel;
+        private string appliedStampHeadId;
+        private bool stampHeadModelApplied;
+        private string appliedStampHandleId;
+        private bool stampHandleModelApplied;
 
         private WaxBaseKind? displayedBaseKind;
         private (WaxFurnace furnace, bool heating)? displayedFurnaceState;
@@ -144,37 +153,143 @@ namespace Sealingwax.Prototype
         {
             if (stampTransform == null || stampHandleRoot != null) return;
 
+            stampHeadRenderer = stampTransform.GetComponent<MeshRenderer>();
             Vector3 parentScale = stampTransform.localScale;
-            var handleObject = new GameObject("スタンプのハンドル");
-            stampHandleRoot = handleObject.transform;
-            stampHandleRoot.SetParent(stampTransform, false);
-            // PrimitiveType.Cylinder has height 2 in local space, so local y = +1 sits flush on top of the brass head.
-            stampHandleRoot.localPosition = new Vector3(0f, 1f, 0f);
-            stampHandleRoot.localScale = new Vector3(
+            // PrimitiveType.Cylinder has height 2 in local space, so local y = -1 sits at the exact press-face center (0 mm).
+            var visualRootObject = new GameObject("スタンプ見た目ルート");
+            stampVisualRoot = visualRootObject.transform;
+            stampVisualRoot.SetParent(stampTransform, false);
+            stampVisualRoot.localPosition = new Vector3(0f, -1f, 0f);
+            stampVisualRoot.localRotation = Quaternion.identity;
+            stampVisualRoot.localScale = new Vector3(
                 1f / Mathf.Max(1e-4f, parentScale.x),
                 1f / Mathf.Max(1e-4f, parentScale.y),
                 1f / Mathf.Max(1e-4f, parentScale.z));
 
+            var handleObject = new GameObject("スタンプのハンドル");
+            stampHandleRoot = handleObject.transform;
+            stampHandleRoot.SetParent(stampVisualRoot, false);
+            stampHandleRoot.localPosition = new Vector3(0f, WaxFluidSimulation.StampThickness, 0f);
+            stampHandleRoot.localRotation = Quaternion.identity;
+            stampHandleRoot.localScale = Vector3.one;
+
+            standardHandleGroup = new GameObject("標準ハンドル");
+            standardHandleGroup.transform.SetParent(stampHandleRoot, false);
+            standardHandleGroup.transform.localPosition = Vector3.zero;
+            standardHandleGroup.transform.localRotation = Quaternion.identity;
+            standardHandleGroup.transform.localScale = Vector3.one;
+
             // Dimensions are in mm above the top face of the brass stamp head.
-            GameObject flange = CreateProp("ハンドル座金", PrimitiveType.Cylinder, brassMaterial, stampHandleRoot);
+            GameObject flange = CreateProp("ハンドル座金", PrimitiveType.Cylinder, brassMaterial, standardHandleGroup.transform);
             flange.transform.localPosition = new Vector3(0f, 0.5f, 0f);
             flange.transform.localScale = new Vector3(10.2f, 0.5f, 10.2f);
 
-            GameObject ferrule = CreateProp("ハンドル口金", PrimitiveType.Cylinder, brassMaterial, stampHandleRoot);
+            GameObject ferrule = CreateProp("ハンドル口金", PrimitiveType.Cylinder, brassMaterial, standardHandleGroup.transform);
             ferrule.transform.localPosition = new Vector3(0f, 1.8f, 0f);
             ferrule.transform.localScale = new Vector3(8.4f, 1.8f, 8.4f);
 
-            GameObject neck = CreateProp("ハンドル首", PrimitiveType.Cylinder, stampWoodMaterial, stampHandleRoot);
+            GameObject neck = CreateProp("ハンドル首", PrimitiveType.Cylinder, stampWoodMaterial, standardHandleGroup.transform);
             neck.transform.localPosition = new Vector3(0f, 7.1f, 0f);
             neck.transform.localScale = new Vector3(6.6f, 3.5f, 6.6f);
 
-            GameObject grip = CreateProp("ハンドル握り", PrimitiveType.Cylinder, stampWoodMaterial, stampHandleRoot);
+            GameObject grip = CreateProp("ハンドル握り", PrimitiveType.Cylinder, stampWoodMaterial, standardHandleGroup.transform);
             grip.transform.localPosition = new Vector3(0f, 17.6f, 0f);
             grip.transform.localScale = new Vector3(11.8f, 7.0f, 11.8f);
 
-            GameObject pommel = CreateProp("ハンドル頭部", PrimitiveType.Sphere, stampWoodMaterial, stampHandleRoot);
+            GameObject pommel = CreateProp("ハンドル頭部", PrimitiveType.Sphere, stampWoodMaterial, standardHandleGroup.transform);
             pommel.transform.localPosition = new Vector3(0f, 26.2f, 0f);
             pommel.transform.localScale = new Vector3(13.0f, 10.6f, 13.0f);
+        }
+
+        internal void ApplyStampHeadModel(WaxHeadModelDefinition model)
+        {
+            if (stampVisualRoot == null || stampHandleRoot == null) return;
+            string headId = model?.HeadId;
+            if (stampHeadModelApplied && appliedStampHeadId == headId) return;
+
+            if (loadedStampHeadModel != null)
+            {
+                loadedStampHeadModel.SetActive(false);
+                CoreUtils.Destroy(loadedStampHeadModel);
+                loadedStampHeadModel = null;
+            }
+
+            appliedStampHeadId = headId;
+            stampHeadModelApplied = true;
+            if (model != null)
+            {
+                loadedStampHeadModel = TryInstantiateStampModel(
+                    model.ResourcePath, stampVisualRoot, model.OffsetMm, model.Rotation, model.HeadId);
+            }
+
+            bool usingModelHead = loadedStampHeadModel != null;
+            if (stampHeadRenderer != null) stampHeadRenderer.enabled = !usingModelHead;
+            stampHandleRoot.localPosition = new Vector3(
+                0f, usingModelHead ? model.HandleMountHeightMm : WaxFluidSimulation.StampThickness, 0f);
+        }
+
+        internal void ApplyStampHandleModel(WaxHandleModelDefinition model)
+        {
+            if (stampHandleRoot == null || standardHandleGroup == null) return;
+            model ??= WaxHandleModelCatalog.Default;
+            if (stampHandleModelApplied && appliedStampHandleId == model.Id) return;
+
+            if (loadedStampHandleModel != null)
+            {
+                loadedStampHandleModel.SetActive(false);
+                CoreUtils.Destroy(loadedStampHandleModel);
+                loadedStampHandleModel = null;
+            }
+
+            appliedStampHandleId = model.Id;
+            stampHandleModelApplied = true;
+            if (model != WaxHandleModelCatalog.Default)
+            {
+                loadedStampHandleModel = TryInstantiateStampModel(
+                    model.ResourcePath, stampHandleRoot, model.OffsetMm, model.Rotation, model.Id);
+            }
+
+            standardHandleGroup.SetActive(loadedStampHandleModel == null);
+        }
+
+        private static GameObject TryInstantiateStampModel(string resourcePath, Transform parent,
+            Vector3 offsetMm, Quaternion rotation, string label)
+        {
+            if (string.IsNullOrEmpty(resourcePath))
+            {
+                Debug.LogWarning($"[押印モデル] Resources パスが空のため標準形状を表示します: {label}");
+                return null;
+            }
+
+            GameObject instance = null;
+            try
+            {
+                GameObject prefab = Resources.Load<GameObject>(resourcePath);
+                if (prefab == null || prefab.GetComponentInChildren<MeshRenderer>() == null ||
+                    prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh == null)
+                {
+                    Debug.LogWarning($"[押印モデル] {resourcePath} を読み込めないため標準形状を表示します。");
+                    return null;
+                }
+
+                instance = UnityEngine.Object.Instantiate(prefab, parent, false);
+                instance.name = label;
+                instance.transform.SetLocalPositionAndRotation(offsetMm, rotation);
+                instance.transform.localScale = Vector3.one * 1000f;
+                foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
+                    collider.enabled = false;
+                return instance;
+            }
+            catch (Exception error)
+            {
+                if (instance != null)
+                {
+                    instance.SetActive(false);
+                    CoreUtils.Destroy(instance);
+                }
+                Debug.LogWarning($"[押印モデル] {resourcePath} の読み込みに失敗したため標準形状を表示します。{error.GetType().Name}: {error.Message}");
+                return null;
+            }
         }
 
         internal void Update(WaxBaseKind baseKind, WaxFurnace furnace, bool heating)
@@ -372,7 +487,25 @@ namespace Sealingwax.Prototype
                 CoreUtils.Destroy(loadedCandleModel);
                 loadedCandleModel = null;
             }
-            if (stampHandleRoot != null)
+            if (loadedStampHeadModel != null)
+            {
+                CoreUtils.Destroy(loadedStampHeadModel);
+                loadedStampHeadModel = null;
+            }
+            if (loadedStampHandleModel != null)
+            {
+                CoreUtils.Destroy(loadedStampHandleModel);
+                loadedStampHandleModel = null;
+            }
+            if (stampVisualRoot != null)
+            {
+                CoreUtils.Destroy(stampVisualRoot.gameObject);
+                stampVisualRoot = null;
+                stampHandleRoot = null;
+                standardHandleGroup = null;
+                stampHeadRenderer = null;
+            }
+            else if (stampHandleRoot != null)
             {
                 CoreUtils.Destroy(stampHandleRoot.gameObject);
                 stampHandleRoot = null;

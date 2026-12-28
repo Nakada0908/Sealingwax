@@ -254,6 +254,7 @@ namespace Sealingwax.Prototype
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
                 ApplyEquippedFurnace();
+                ApplyEquippedStampVisuals();
                 meltingStage = new WaxMeltingStage(transform, litShader, fluid);
                 meltingStage.ApplySpoonModel(WaxSpoonModelCatalog.EquippedModel(productState));
                 emitMeltedParticles = (bead, first, count) =>
