@@ -534,6 +534,7 @@ namespace Sealingwax.Prototype
                     // スプーンの固化蝋を回収すると、注いだ蝋を引き継いで押印試験に移る場合がある。
                     if (spoonPeelMessage != null) DrawLabel(spoonPeelMessage, wrappedLabelStyle);
                     if (beadReturnMessage != null) DrawLabel(beadReturnMessage, wrappedLabelStyle);
+                    DrawMatModelList();
                     if (meltingMode)
                     {
                         bool spoonSettingsEnabled = GUI.enabled;
