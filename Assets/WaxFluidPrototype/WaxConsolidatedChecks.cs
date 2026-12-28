@@ -204,6 +204,7 @@ namespace Sealingwax.Prototype
             new CheckStep("269", "269 モールド鋳造と在庫への反映", WaxMouldCastingChecks.RunCore),
             new CheckStep("270", "270 工房でのモールド鋳造", WaxFluidDemo.RunMouldWorkshopChecks),
             new CheckStep("273", "273 ビーズの形メッシュとロットからの仕込み", WaxBeadMeltingChecks.CheckBeadShapes),
+            new CheckStep("274", "274 モールドとビーズ輪郭の整合", WaxBeadMeltingChecks.CheckBeadOutlines),
         };
 
         private static IEnumerator<object> activeRun;

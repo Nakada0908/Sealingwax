@@ -1,3 +1,5 @@
+// 新しい型は WaxShopCatalog にモールドを登録し、Outlines に同じ MouldId の輪郭点列を1件追加すれば完了。
+// それ以外のコード変更は不要。輪郭は XZ 平面で直径1を目安に、反時計回りに始点を重複させずに並べる。
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -6,6 +8,95 @@ namespace Sealingwax.Prototype
 {
     internal sealed class WaxBeadShapeMeshes : IDisposable
     {
+        // sphere は球プリミティブを使うため、輪郭を登録しない。
+        internal static readonly IReadOnlyDictionary<string, Vector2[]> Outlines = new Dictionary<string, Vector2[]>
+        {
+            ["octagon"] = new Vector2[]
+            {
+                new(0f, 0.5f), new(-0.3535534f, 0.3535534f), new(-0.5f, 0f),
+                new(-0.3535534f, -0.3535534f), new(0f, -0.5f), new(0.3535534f, -0.3535534f),
+                new(0.5f, 0f), new(0.3535534f, 0.3535534f),
+            },
+            ["heart"] = new Vector2[]
+            {
+                new(0f, 0.2357768f), new(-0.0004708f, 0.2418929f), new(-0.0037126f, 0.2595507f),
+                new(-0.0122304f, 0.2867582f), new(-0.0280213f, 0.3204497f), new(-0.0523757f, 0.3568323f),
+                new(-0.0857407f, 0.3918073f), new(-0.1276573f, 0.421413f), new(-0.1767767f, 0.4422331f),
+                new(-0.2309543f, 0.4517232f), new(-0.2874148f, 0.4484177f), new(-0.3429726f, 0.4319975f),
+                new(-0.3942903f, 0.4032198f), new(-0.4381518f, 0.3637264f), new(-0.4717282f, 0.3157645f),
+                new(-0.4928118f, 0.2618655f), new(-0.5f, 0.2045268f), new(-0.4928118f, 0.145941f),
+                new(-0.4717282f, 0.0878073f), new(-0.4381518f, 0.0312438f), new(-0.3942903f, -0.0231954f),
+                new(-0.3429726f, -0.0754105f), new(-0.2874148f, -0.1255813f), new(-0.2309543f, -0.1739615f),
+                new(-0.1767767f, -0.2206795f), new(-0.1276573f, -0.2655826f), new(-0.0857407f, -0.3081481f),
+                new(-0.0523757f, -0.3474766f), new(-0.0280213f, -0.382367f), new(-0.0122304f, -0.4114566f),
+                new(-0.0037126f, -0.4334036f), new(-0.0004708f, -0.4470772f), new(0f, -0.4517232f),
+                new(0.0004708f, -0.4470772f), new(0.0037126f, -0.4334036f), new(0.0122304f, -0.4114566f),
+                new(0.0280213f, -0.382367f), new(0.0523757f, -0.3474766f), new(0.0857407f, -0.3081481f),
+                new(0.1276573f, -0.2655826f), new(0.1767767f, -0.2206795f), new(0.2309543f, -0.1739615f),
+                new(0.2874148f, -0.1255813f), new(0.3429726f, -0.0754105f), new(0.3942903f, -0.0231954f),
+                new(0.4381518f, 0.0312438f), new(0.4717282f, 0.0878073f), new(0.4928118f, 0.145941f),
+                new(0.5f, 0.2045268f), new(0.4928118f, 0.2618655f), new(0.4717282f, 0.3157645f),
+                new(0.4381518f, 0.3637264f), new(0.3942903f, 0.4032198f), new(0.3429726f, 0.4319975f),
+                new(0.2874148f, 0.4484177f), new(0.2309543f, 0.4517232f), new(0.1767767f, 0.4422331f),
+                new(0.1276573f, 0.421413f), new(0.0857407f, 0.3918073f), new(0.0523757f, 0.3568323f),
+                new(0.0280213f, 0.3204497f), new(0.0122304f, 0.2867582f), new(0.0037126f, 0.2595507f),
+                new(0.0004708f, 0.2418929f),
+            },
+            ["star"] = new Vector2[]
+            {
+                new(0f, 0.5f), new(-0.1351906f, 0.1860739f), new(-0.4755283f, 0.1545085f),
+                new(-0.218743f, -0.0710739f), new(-0.2938926f, -0.4045085f), new(0f, -0.23f),
+                new(0.2938926f, -0.4045085f), new(0.218743f, -0.0710739f), new(0.4755283f, 0.1545085f),
+                new(0.1351906f, 0.1860739f),
+            },
+            ["sunflower"] = new Vector2[]
+            {
+                new(0f, 0.5f), new(-0.0317438f, 0.4843162f), new(-0.0587368f, 0.4461502f),
+                new(-0.0808932f, 0.4066774f), new(-0.1035276f, 0.3863703f), new(-0.1332832f, 0.3926395f),
+                new(-0.1722075f, 0.4157458f), new(-0.2146672f, 0.435302f), new(-0.25f, 0.4330127f),
+                new(-0.269649f, 0.4035582f), new(-0.2739426f, 0.357009f), new(-0.2733942f, 0.3117464f),
+                new(-0.2828427f, 0.2828427f), new(-0.3117464f, 0.2733942f), new(-0.357009f, 0.2739426f),
+                new(-0.4035582f, 0.269649f), new(-0.4330127f, 0.25f), new(-0.435302f, 0.2146672f),
+                new(-0.4157458f, 0.1722075f), new(-0.3926395f, 0.1332832f), new(-0.3863703f, 0.1035276f),
+                new(-0.4066774f, 0.0808932f), new(-0.4461502f, 0.0587368f), new(-0.4843162f, 0.0317438f),
+                new(-0.5f, 0f), new(-0.4843162f, -0.0317438f), new(-0.4461502f, -0.0587368f),
+                new(-0.4066774f, -0.0808932f), new(-0.3863703f, -0.1035276f), new(-0.3926395f, -0.1332832f),
+                new(-0.4157458f, -0.1722075f), new(-0.435302f, -0.2146672f), new(-0.4330127f, -0.25f),
+                new(-0.4035582f, -0.269649f), new(-0.357009f, -0.2739426f), new(-0.3117464f, -0.2733942f),
+                new(-0.2828427f, -0.2828427f), new(-0.2733942f, -0.3117464f), new(-0.2739426f, -0.357009f),
+                new(-0.269649f, -0.4035582f), new(-0.25f, -0.4330127f), new(-0.2146672f, -0.435302f),
+                new(-0.1722075f, -0.4157458f), new(-0.1332832f, -0.3926395f), new(-0.1035276f, -0.3863703f),
+                new(-0.0808932f, -0.4066774f), new(-0.0587368f, -0.4461502f), new(-0.0317438f, -0.4843162f),
+                new(0f, -0.5f), new(0.0317438f, -0.4843162f), new(0.0587368f, -0.4461502f),
+                new(0.0808932f, -0.4066774f), new(0.1035276f, -0.3863703f), new(0.1332832f, -0.3926395f),
+                new(0.1722075f, -0.4157458f), new(0.2146672f, -0.435302f), new(0.25f, -0.4330127f),
+                new(0.269649f, -0.4035582f), new(0.2739426f, -0.357009f), new(0.2733942f, -0.3117464f),
+                new(0.2828427f, -0.2828427f), new(0.3117464f, -0.2733942f), new(0.357009f, -0.2739426f),
+                new(0.4035582f, -0.269649f), new(0.4330127f, -0.25f), new(0.435302f, -0.2146672f),
+                new(0.4157458f, -0.1722075f), new(0.3926395f, -0.1332832f), new(0.3863703f, -0.1035276f),
+                new(0.4066774f, -0.0808932f), new(0.4461502f, -0.0587368f), new(0.4843162f, -0.0317438f),
+                new(0.5f, 0f), new(0.4843162f, 0.0317438f), new(0.4461502f, 0.0587368f),
+                new(0.4066774f, 0.0808932f), new(0.3863703f, 0.1035276f), new(0.3926395f, 0.1332832f),
+                new(0.4157458f, 0.1722075f), new(0.435302f, 0.2146672f), new(0.4330127f, 0.25f),
+                new(0.4035582f, 0.269649f), new(0.357009f, 0.2739426f), new(0.3117464f, 0.2733942f),
+                new(0.2828427f, 0.2828427f), new(0.2733942f, 0.3117464f), new(0.2739426f, 0.357009f),
+                new(0.269649f, 0.4035582f), new(0.25f, 0.4330127f), new(0.2146672f, 0.435302f),
+                new(0.1722075f, 0.4157458f), new(0.1332832f, 0.3926395f), new(0.1035276f, 0.3863703f),
+                new(0.0808932f, 0.4066774f), new(0.0587368f, 0.4461502f), new(0.0317438f, 0.4843162f),
+            },
+            ["duck"] = new Vector2[]
+            {
+                new(0.5f, 0.14f), new(0.46f, 0.20f), new(0.35f, 0.22f),
+                new(0.31f, 0.31f), new(0.23f, 0.37f), new(0.12f, 0.38f),
+                new(0.02f, 0.34f), new(-0.04f, 0.26f), new(-0.05f, 0.16f),
+                new(0.00f, 0.07f), new(-0.15f, 0.04f), new(-0.32f, 0.07f),
+                new(-0.50f, 0.18f), new(-0.45f, -0.03f), new(-0.36f, -0.17f),
+                new(-0.21f, -0.25f), new(0.00f, -0.28f), new(0.19f, -0.24f),
+                new(0.32f, -0.15f), new(0.37f, -0.04f), new(0.34f, 0.06f),
+                new(0.29f, 0.09f), new(0.43f, 0.09f)
+            }
+        };
+
         private readonly Mesh sphere;
         private readonly Dictionary<string, Mesh> meshes = new();
 
@@ -17,18 +108,11 @@ namespace Sealingwax.Prototype
         internal Mesh Get(string shapeId)
         {
             if (shapeId == "sphere") return sphere;
-            if (WaxShopCatalog.FindMould(shapeId) == null) shapeId = WaxShopCatalog.ShapeId;
+            if (WaxShopCatalog.FindMould(shapeId) == null || !Outlines.ContainsKey(shapeId))
+                shapeId = WaxShopCatalog.ShapeId;
             if (meshes.TryGetValue(shapeId, out Mesh mesh)) return mesh;
 
-            Vector2[] outline = shapeId switch
-            {
-                "heart" => Heart(),
-                "star" => RadialOutline(10, i => i % 2 == 0 ? 0.5f : 0.23f),
-                "sunflower" => RadialOutline(96, i => 0.45f + 0.05f * Mathf.Cos(i * Mathf.PI / 4f)),
-                "duck" => Duck(),
-                _ => RadialOutline(8, i => 0.5f)
-            };
-            mesh = Extrude(shapeId, outline);
+            mesh = Extrude(shapeId, Outlines[shapeId]);
             meshes.Add(shapeId, mesh);
             return mesh;
         }
@@ -40,50 +124,7 @@ namespace Sealingwax.Prototype
             meshes.Clear();
         }
 
-        // XZ 平面で +Z から反時計回りに輪郭を並べる。
-        private static Vector2[] RadialOutline(int count, Func<int, float> radius)
-        {
-            var points = new Vector2[count];
-            for (int i = 0; i < count; i++)
-            {
-                float angle = 2f * Mathf.PI * i / count;
-                points[i] = radius(i) * new Vector2(-Mathf.Sin(angle), Mathf.Cos(angle));
-            }
-            return points;
-        }
-
-        private static Vector2[] Heart()
-        {
-            var points = new Vector2[64];
-            for (int i = 0; i < points.Length; i++)
-            {
-                float t = 2f * Mathf.PI * i / points.Length;
-                float sin = Mathf.Sin(t);
-                float x = -16f * sin * sin * sin;
-                float z = 13f * Mathf.Cos(t) - 5f * Mathf.Cos(2f * t)
-                    - 2f * Mathf.Cos(3f * t) - Mathf.Cos(4f * t);
-                points[i] = new Vector2(x, z);
-            }
-            return points;
-        }
-
-        private static Vector2[] Duck()
-        {
-            // くちばし、頭、首、尾、胴の順に一続きの輪郭にする。
-            return new Vector2[]
-            {
-                new(0.5f, 0.14f), new(0.46f, 0.20f), new(0.35f, 0.22f),
-                new(0.31f, 0.31f), new(0.23f, 0.37f), new(0.12f, 0.38f),
-                new(0.02f, 0.34f), new(-0.04f, 0.26f), new(-0.05f, 0.16f),
-                new(0.00f, 0.07f), new(-0.15f, 0.04f), new(-0.32f, 0.07f),
-                new(-0.50f, 0.18f), new(-0.45f, -0.03f), new(-0.36f, -0.17f),
-                new(-0.21f, -0.25f), new(0.00f, -0.28f), new(0.19f, -0.24f),
-                new(0.32f, -0.15f), new(0.37f, -0.04f), new(0.34f, 0.06f),
-                new(0.29f, 0.09f), new(0.43f, 0.09f)
-            };
-        }
-
-        private static Mesh Extrude(string shapeId, Vector2[] outline)
+        internal static Mesh Extrude(string shapeId, Vector2[] outline)
         {
             int count = outline.Length;
             Vector2 min = outline[0], max = outline[0];
