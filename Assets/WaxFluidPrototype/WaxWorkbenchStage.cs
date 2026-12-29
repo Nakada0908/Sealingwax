@@ -68,6 +68,10 @@ namespace Sealingwax.Prototype
 
         internal bool HasLoadedMatModel => loadedMatModel != null;
         internal bool ShowsStandardWorkSurfaces => marbleSlab.gameObject.activeSelf && siliconeMat.gameObject.activeSelf;
+        internal bool HasLoadedFurnaceModel => loadedFurnaceModel != null;
+        internal bool ShowsPlaceholderFurnace => placeholderFurnaceRoot.gameObject.activeSelf;
+        internal Vector3 FurnaceModelWrapperLocalScale => furnaceModelWrapper.localScale;
+        internal Vector3 CandleModelWrapperLocalScale => candleModelWrapper.localScale;
 
         internal WaxWorkbenchStage(Transform parent, Shader litShader)
         {
@@ -501,11 +505,11 @@ namespace Sealingwax.Prototype
 
             appliedFurnaceModelKey = model.ModelKey;
             furnaceModelApplied = true;
-            placeholderFurnaceRoot.gameObject.SetActive(false);
 
             furnaceModelWrapper.localPosition = model.ModelOffsetMm;
             furnaceModelWrapper.localRotation = Quaternion.Euler(0f, model.ModelYawDegrees, 0f);
             loadedFurnaceModel = TryInstantiateFurnaceAsset(model.ResourcePath, furnaceModelWrapper, model.ModelKey);
+            placeholderFurnaceRoot.gameObject.SetActive(loadedFurnaceModel == null);
             if (loadedFurnaceModel != null && model.HasCandle)
             {
                 candleModelWrapper.localPosition = model.CandleOffsetMm;

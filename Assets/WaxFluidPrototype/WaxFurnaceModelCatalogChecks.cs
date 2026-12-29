@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 246c WaxFurnaceCatalog の全定義に対応するモデル項目と ModelKey 一致");
 
             CheckSupportHeightsAndScale();
-            onJudgmentLine?.Invoke("PASS 246c 支持面の高さ（37.6 / 37.6 / 80.0）・ModelScale（0.001）・ステーション追随");
+            onJudgmentLine?.Invoke("PASS 246c 支持面の高さ（37.6 / 37.6 / 80.0）・ModelScale（1000）・ステーション追随");
 
             CheckCandlePlacement();
             onJudgmentLine?.Invoke("PASS 246c キャンドル有無と配置（wooden-standard / quiet-kiln のみ、astral なし）");
@@ -224,8 +224,8 @@ namespace Sealingwax.Prototype
 
         private static void CheckSupportHeightsAndScale()
         {
-            Require(Mathf.Approximately(WaxFurnaceModelCatalog.ModelScale, 0.001f),
-                "246c ModelScale が 0.001f ではありません。");
+            Require(Mathf.Approximately(WaxFurnaceModelCatalog.ModelScale, 1000f),
+                "246c ModelScale が 1000f ではありません。");
 
             var wooden = WaxFurnaceModelCatalog.Find(WaxFurnaceCatalog.Find("wooden-standard").ModelKey);
             var quietKiln = WaxFurnaceModelCatalog.Find(WaxFurnaceCatalog.Find("quiet-kiln").ModelKey);
@@ -307,6 +307,104 @@ namespace Sealingwax.Prototype
 
             Require(actualResources.SetEquals(expectedResources),
                 "246c カタログの Resources パス集合が FurnaceModels 配下の4ファイルと一致しません。");
+        }
+
+        internal static IEnumerable<object> RunFurnaceScale(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("炉モデルのスケール（1000）・当初3炉のGLB高さと支持高・仮炉フォールバック", 0f) == true)
+                yield break;
+
+            Require(Mathf.Approximately(WaxFurnaceModelCatalog.ModelScale, 1000f),
+                "291 ModelScale が 1000f ではありません。");
+
+            var originalIds = new[] { "wooden-standard", "quiet-kiln", "astral" };
+            foreach (string furnaceId in originalIds)
+            {
+                var furnace = WaxFurnaceCatalog.Find(furnaceId);
+                Require(furnace != null, $"291 炉定義が見つかりません: {furnaceId}");
+                var model = WaxFurnaceModelCatalog.ForFurnace(furnace);
+                var prefab = Resources.Load<GameObject>(model.ResourcePath);
+                Require(prefab != null, $"291 GLB を読み込めません: {model.ResourcePath}");
+                float heightMeters = MeasurePrefabHeightMeters(prefab);
+                float scaledHeightMm = heightMeters * WaxFurnaceModelCatalog.ModelScale;
+                float diffMm = Mathf.Abs(scaledHeightMm - model.SupportHeightMm);
+                Require(diffMm <= 2f,
+                    $"291 {furnaceId} の GLB 高さ×{WaxFurnaceModelCatalog.ModelScale} ({scaledHeightMm:F2}mm) が支持面高さ ({model.SupportHeightMm:F2}mm) と ±2mm 以内で一致しません (差={diffMm:F2}mm)。");
+            }
+            onJudgmentLine?.Invoke("PASS 291 ModelScale（1000）と当初3炉（wooden-standard / quiet-kiln / astral）の GLB 高さ ×1000 が支持面高さと ±2mm 以内で一致");
+            yield return null;
+
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Require(lit != null, "291 検証用のシェーダーが見つかりません。");
+
+            var parent = new GameObject("291 furnace check");
+            try
+            {
+                using var stage = new WaxWorkbenchStage(parent.transform, lit);
+                Vector3 expectedScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+                Require(stage.FurnaceModelWrapperLocalScale == expectedScale &&
+                    stage.CandleModelWrapperLocalScale == expectedScale,
+                    "291 炉ラッパーまたはキャンドルラッパーの localScale が ModelScale（1000）と一致しません。");
+
+                stage.ApplyFurnaceModel(WaxFurnaceModelCatalog.Default);
+                Require(stage.HasLoadedFurnaceModel && !stage.ShowsPlaceholderFurnace,
+                    "291 正常な炉モデルの適用後に仮炉が非表示になっていません。");
+
+                var broken = new WaxFurnaceModelDefinition
+                {
+                    ModelKey = "broken-291",
+                    ResourcePath = "FurnaceModels/missing_furnace_291",
+                    SupportHeightMm = 37.6f,
+                    HasCandle = false,
+                };
+                stage.ApplyFurnaceModel(broken);
+                Require(!stage.HasLoadedFurnaceModel && stage.ShowsPlaceholderFurnace,
+                    "291 GLB 読み込み失敗時に仮炉が再表示されていません。");
+
+                stage.ApplyFurnaceModel(WaxFurnaceModelCatalog.Default);
+                Require(stage.HasLoadedFurnaceModel && !stage.ShowsPlaceholderFurnace,
+                    "291 正常な炉モデルへ戻した後に仮炉が非表示になっていません。");
+                onJudgmentLine?.Invoke("PASS 291 炉ラッパー localScale（1000）と GLB 失敗時の仮炉再表示フォールバック");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        private static float MeasurePrefabHeightMeters(GameObject prefab)
+        {
+            Matrix4x4 worldToRoot = prefab.transform.worldToLocalMatrix;
+            float minY = float.PositiveInfinity;
+            float maxY = float.NegativeInfinity;
+            int meshCount = 0;
+            foreach (var filter in prefab.GetComponentsInChildren<MeshFilter>(includeInactive: true))
+            {
+                if (filter.sharedMesh == null) continue;
+                meshCount++;
+                Matrix4x4 toRoot = worldToRoot * filter.transform.localToWorldMatrix;
+                Bounds bounds = filter.sharedMesh.bounds;
+                Vector3 min = bounds.min;
+                Vector3 max = bounds.max;
+                for (int ix = 0; ix <= 1; ix++)
+                {
+                    float x = ix == 0 ? min.x : max.x;
+                    for (int iy = 0; iy <= 1; iy++)
+                    {
+                        float y = iy == 0 ? min.y : max.y;
+                        for (int iz = 0; iz <= 1; iz++)
+                        {
+                            float z = iz == 0 ? min.z : max.z;
+                            float transformedY = toRoot.MultiplyPoint3x4(new Vector3(x, y, z)).y;
+                            if (transformedY < minY) minY = transformedY;
+                            if (transformedY > maxY) maxY = transformedY;
+                        }
+                    }
+                }
+            }
+            Require(meshCount > 0, $"291 プレハブ内にメッシュがありません: {prefab.name}");
+            return maxY - minY;
         }
     }
 }
