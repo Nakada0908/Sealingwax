@@ -36,8 +36,8 @@ namespace Sealingwax.Prototype
             var defaults = ScriptableObject.CreateInstance<WaxBalanceConfig>();
             try
             {
-                Require(defaults.RandomShopWaxSlotCount == 5,
-                    "294 WaxBalanceConfig の RandomShopWaxSlotCount 既定値が 5 ではありません。");
+                Require(defaults.RandomShopWaxSlotCount == 6,
+                    "294 WaxBalanceConfig の RandomShopWaxSlotCount 既定値が 6 ではありません。");
             }
             finally
             {
@@ -45,8 +45,8 @@ namespace Sealingwax.Prototype
             }
 
             int original = WaxBalance.Current.RandomShopWaxSlotCount;
-            Require(original == 5,
-                $"294 現行 WaxBalanceConfig アセットの RandomShopWaxSlotCount が 5 ではありません: {original}");
+            Require(original == 6,
+                $"294 現行 WaxBalanceConfig アセットの RandomShopWaxSlotCount が 6 ではありません: {original}");
 
             try
             {
