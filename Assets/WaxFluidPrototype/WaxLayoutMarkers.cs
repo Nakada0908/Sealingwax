@@ -262,6 +262,11 @@ namespace Sealingwax.Prototype
             Scene scene = stageParent != null && stageParent.gameObject.scene.IsValid()
                 ? stageParent.gameObject.scene
                 : SceneManager.GetActiveScene();
+            return ResolveFromScene(scene, stageParent);
+        }
+
+        internal static WaxLayoutSnapshot ResolveFromScene(Scene scene, Transform stageParent = null)
+        {
             if (!scene.IsValid() || !scene.isLoaded)
                 return WaxLayoutSnapshot.Default;
 
@@ -473,13 +478,29 @@ namespace Sealingwax.Prototype
             bool selectRoot,
             out int createdCount,
             out int existingCount)
+            => EnsureMarkersInScene(
+                SceneManager.GetActiveScene(),
+                persistMaterialAsset,
+                selectRoot,
+                out createdCount,
+                out existingCount,
+                recordUndo: true,
+                markSceneDirty: true);
+
+        internal static GameObject EnsureMarkersInScene(
+            Scene scene,
+            bool persistMaterialAsset,
+            bool selectRoot,
+            out int createdCount,
+            out int existingCount,
+            bool recordUndo = true,
+            bool markSceneDirty = true)
         {
             createdCount = 0;
             existingCount = 0;
 
-            Scene scene = SceneManager.GetActiveScene();
             if (!scene.IsValid() || !scene.isLoaded)
-                throw new InvalidOperationException("開いているシーンが無効なためレイアウトマーカーを生成できません。");
+                throw new InvalidOperationException("対象シーンが無効なためレイアウトマーカーを生成できません。");
 
             GameObject[] rootObjects = scene.GetRootGameObjects();
             GameObject root = null;
@@ -499,7 +520,8 @@ namespace Sealingwax.Prototype
                 SceneManager.MoveGameObjectToScene(root, scene);
                 root.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
                 root.transform.localScale = Vector3.one;
-                Undo.RegisterCreatedObjectUndo(root, "レイアウトマーカー作成");
+                if (recordUndo)
+                    Undo.RegisterCreatedObjectUndo(root, "レイアウトマーカー作成");
                 dirty = true;
             }
 
@@ -543,12 +565,13 @@ namespace Sealingwax.Prototype
                         : CreateTranslucentMaterial(def.Color);
                 }
 
-                Undo.RegisterCreatedObjectUndo(cube, $"{def.MarkerName}作成");
+                if (recordUndo)
+                    Undo.RegisterCreatedObjectUndo(cube, $"{def.MarkerName}作成");
                 createdCount++;
                 dirty = true;
             }
 
-            if (dirty)
+            if (dirty && markSceneDirty)
                 EditorSceneManager.MarkSceneDirty(scene);
             if (selectRoot && root != null)
                 Selection.activeGameObject = root;
