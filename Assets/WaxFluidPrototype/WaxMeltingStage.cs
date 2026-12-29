@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
         // ビーズの見た目用物理。単位は mm、秒。摩擦と反発は手触りに合わせて調整できる。
         private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
+        internal const float BeadBaseDiameterMm = 2f * BeadRadius;
         internal const float MaxDropRadius = WaxFluidSimulation.SpoonRadius - BeadRadius;
         private const float DropJitterRadius = 1.5f;
         private const float DropMarkerHeightOffset = 0.35f;
@@ -357,18 +358,16 @@ namespace Sealingwax.Prototype
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
                 float depth = Mathf.Max(0f, level - beadContacts[bead].y);
                 float halfHeight = Mathf.Lerp(0.5f * Mathf.Min(depth, radius), radius, fraction);
-                Vector3 radii = new(radius, halfHeight, radius);
+                Vector3 visualScale = WaxBeadShapeMeshes.ApplyVisualScale(
+                    new Vector3(2f * radius, 2f * halfHeight, 2f * radius));
+                float visualHalfHeight = visualScale.y * 0.5f;
                 Transform prop = beads[bead].transform;
-                prop.localScale = 2f * radii;
-                if (beadDropActive)
-                    prop.localPosition = beadCenters[bead];
-                else
-                {
-                    float floor = Floor(beadCenters[bead].x, beadCenters[bead].z);
-                    float stackHeight = Mathf.Max(0f, beadCenters[bead].y - floor - BeadRadius);
-                    prop.localPosition = new Vector3(beadCenters[bead].x,
-                        floor + halfHeight + stackHeight * fraction, beadCenters[bead].z);
-                }
+                prop.localScale = visualScale;
+                float floor = Floor(beadCenters[bead].x, beadCenters[bead].z);
+                float stackHeight = Mathf.Max(0f, beadCenters[bead].y - floor - BeadRadius);
+                prop.localPosition = new Vector3(beadCenters[bead].x,
+                    floor + visualHalfHeight + stackHeight * WaxBeadShapeMeshes.VisualThicknessScale * fraction,
+                    beadCenters[bead].z);
             }
             displayedContained = contained;
             beadPositionsDirty = false;

@@ -97,6 +97,14 @@ namespace Sealingwax.Prototype
             }
         };
 
+        // ビーズ見た目の全形状共通スケール（単位メッシュ 1×1×1 を 2*BeadRadius=9.6mm で描く基準に対する倍率）。
+        // 幅は一回り小さく（約 8.16mm）、厚みは従来の 1/3（約 3.20mm）に揃える。
+        internal const float VisualWidthScale = 0.85f;
+        internal const float VisualThicknessScale = 1f / 3f;
+        internal static readonly Vector3 VisualScale = new(VisualWidthScale, VisualThicknessScale, VisualWidthScale);
+
+        internal static Vector3 ApplyVisualScale(Vector3 baseScale) => Vector3.Scale(baseScale, VisualScale);
+
         private readonly Mesh sphere;
         private readonly Dictionary<string, Mesh> meshes = new();
 
@@ -163,6 +171,7 @@ namespace Sealingwax.Prototype
             AddCaps(outline, triangles);
             var mesh = new Mesh { name = shapeId, vertices = vertices, triangles = triangles.ToArray() };
             mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
             return mesh;
         }
 
