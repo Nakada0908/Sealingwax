@@ -227,6 +227,7 @@ namespace Sealingwax.Prototype
             new CheckStep("300", "300 プレーンな部屋・実寸の机・ゾーン非表示・一人称床基準", WaxEnvironmentSetChecks.RunCore),
             new CheckStep("289", "289 ヘッド一覧の日本語名・検索・並び替え・絞り込み・形アイコン", WaxHeadListImprovementChecks.RunCore),
             new CheckStep("302", "302 座り視点カメラ・パン範囲とマット左右端・机寸法と既定モード", WaxSeatedCameraChecks.RunCore),
+            new CheckStep("307", "307 塗りつぶし柄の半数ドーム化とフラット維持", WaxHeadPatternCatalogChecks.RunDomeHalfSplit),
         };
 
         private static IEnumerator<object> activeRun;
