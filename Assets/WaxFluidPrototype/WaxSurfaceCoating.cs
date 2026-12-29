@@ -96,18 +96,25 @@ namespace Sealingwax.Prototype
         internal void PaintSegment(Vector2 startWorldXZ, Vector2 endWorldXZ, float radius, WaxPenColor color,
             WaxFreehandSurfacePicker surfacePicker)
         {
-            if (!surfacePicker.IsValid || surfacePicker.Origin != Origin) return;
+            if (surfacePicker == null || !surfacePicker.IsValid || surfacePicker.Origin != Origin) return;
+            PaintLocalSegment(startWorldXZ - Origin, endWorldXZ - Origin, radius, color, surfacePicker);
+        }
+
+        internal void PaintLocalSegment(Vector2 startLocalXZ, Vector2 endLocalXZ, float radius, WaxPenColor color,
+            WaxFreehandSurfacePicker surfacePicker)
+        {
+            if (surfacePicker == null || !surfacePicker.IsValid) return;
             float clampedRadius = Mathf.Clamp(radius, MinRadius, MaxRadius);
             float snapDistance = clampedRadius * SnapRadiusMultiplier;
             float step = Mathf.Min(TexelSize, clampedRadius * 0.5f);
-            int steps = Mathf.CeilToInt(Vector2.Distance(startWorldXZ, endWorldXZ) / step);
+            int steps = Mathf.CeilToInt(Vector2.Distance(startLocalXZ, endLocalXZ) / step);
             Vector2Int previous = new(-1, -1);
             for (int i = 0; i <= steps; i++)
             {
-                Vector2 point = steps == 0 ? startWorldXZ : Vector2.Lerp(startWorldXZ, endWorldXZ, (float)i / steps);
+                Vector2 point = steps == 0 ? startLocalXZ : Vector2.Lerp(startLocalXZ, endLocalXZ, (float)i / steps);
                 Vector2 center;
                 int region;
-                if (surfacePicker.TrySnapToGroove(point, snapDistance, out Vector2Int snapped))
+                if (surfacePicker.TrySnapToGrooveLocal(point, snapDistance, out Vector2Int snapped))
                 {
                     if (snapped == previous) continue;
                     previous = snapped;
@@ -116,9 +123,9 @@ namespace Sealingwax.Prototype
                 }
                 else
                 {
-                    if (!surfacePicker.CanPaintAt(point)) continue;
+                    if (!surfacePicker.CanPaintAtLocal(point)) continue;
                     previous = new Vector2Int(-1, -1);
-                    center = (point - Origin + Vector2.one * HalfExtent) / TexelSize - Vector2.one * 0.5f;
+                    center = (point + Vector2.one * HalfExtent) / TexelSize - Vector2.one * 0.5f;
                     region = WaxFreehandSurfacePicker.Rim;
                 }
                 EnsureAllocated();
@@ -144,6 +151,67 @@ namespace Sealingwax.Prototype
             }
             touchedTexels.Clear();
             HasStrokes = true;
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+        }
+
+        internal Vector4 ShaderBoundsForWorldOrigin(Vector2 worldOriginXZ) => HasStrokes && texture != null
+            ? new Vector4(worldOriginXZ.x, worldOriginXZ.y, 1f / Extent, Resolution)
+            : Vector4.zero;
+
+        internal Color32 SampleLocalPixel(Vector2 localXZ)
+        {
+            if (texture == null || !HasStrokes) return default;
+            Vector2 texel = (localXZ + Vector2.one * HalfExtent) / TexelSize;
+            int x = Mathf.Clamp(Mathf.FloorToInt(texel.x), 0, Resolution - 1);
+            int z = Mathf.Clamp(Mathf.FloorToInt(texel.y), 0, Resolution - 1);
+            return texture.GetRawTextureData<Color32>()[z * Resolution + x];
+        }
+
+        internal byte[] CopyRawPixels()
+        {
+            if (!HasStrokes || texture == null) return null;
+            NativeArray<Color32> raw = texture.GetRawTextureData<Color32>();
+            var bytes = new byte[Resolution * Resolution * 4];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                Color32 pixel = raw[i];
+                int offset = i * 4;
+                bytes[offset] = pixel.r;
+                bytes[offset + 1] = pixel.g;
+                bytes[offset + 2] = pixel.b;
+                bytes[offset + 3] = pixel.a;
+            }
+            return bytes;
+        }
+
+        internal void LoadRawPixels(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0)
+            {
+                Clear();
+                return;
+            }
+            const int expectedLength = Resolution * Resolution * 4;
+            if (bytes.Length != expectedLength)
+                throw new FormatException($"ペンレイヤーのバイト長が不正です: {bytes.Length} (expected {expectedLength})");
+            EnsureAllocated();
+            NativeArray<Color32> raw = texture.GetRawTextureData<Color32>();
+            bool hasAny = false;
+            const float inv255 = 1f / 255f;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                int offset = i * 4;
+                byte r = bytes[offset];
+                byte g = bytes[offset + 1];
+                byte b = bytes[offset + 2];
+                byte a = bytes[offset + 3];
+                if (a > 0) hasAny = true;
+                raw[i] = new Color32(r, g, b, a);
+                pixels[i] = new Color(r * inv255, g * inv255, b * inv255, a * inv255);
+            }
+            Array.Clear(strokeCoverage, 0, strokeCoverage.Length);
+            touchedTexels.Clear();
+            HasStrokes = hasAny;
             texture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
         }
 
@@ -236,7 +304,7 @@ namespace Sealingwax.Prototype
     // Cached CPU heightmap for ray projection and a mask for paintable surface and pen snapping.
     internal sealed class WaxFreehandSurfacePicker
     {
-        private const int GridSize = 128;
+        internal const int GridSize = 128;
         private const float HalfExtent = WaxFreehandPenLayer.HalfExtent;
         private const float Extent = WaxFreehandPenLayer.Extent;
         private const float CellSize = Extent / GridSize;
@@ -261,8 +329,49 @@ namespace Sealingwax.Prototype
 
         internal bool IsValid { get; private set; }
         internal Vector2 Origin => origin;
+        internal float FallbackHeight => fallbackHeight;
 
         internal void Invalidate() => IsValid = false;
+
+        internal float[] CopyHeights()
+        {
+            if (!IsValid || heights == null) return null;
+            var copy = new float[heights.Length];
+            Array.Copy(heights, copy, heights.Length);
+            return copy;
+        }
+
+        internal int[] CopyPaintMask()
+        {
+            if (!IsValid || grooveComponents == null) return null;
+            var copy = new int[grooveComponents.Length];
+            Array.Copy(grooveComponents, copy, grooveComponents.Length);
+            return copy;
+        }
+
+        internal void LoadLocalData(float[] localHeights, int[] paintMask, float localFallbackHeight)
+        {
+            const int expectedHeights = GridSize * GridSize;
+            const int expectedMask = WaxFreehandPenLayer.Resolution * WaxFreehandPenLayer.Resolution;
+            if (localHeights == null || localHeights.Length != expectedHeights)
+                throw new FormatException($"ローカル高さ配列の長さが不正です: {localHeights?.Length ?? 0} (expected {expectedHeights})");
+            if (paintMask == null || paintMask.Length != expectedMask)
+                throw new FormatException($"塗布マスク配列の長さが不正です: {paintMask?.Length ?? 0} (expected {expectedMask})");
+
+            heights ??= new float[expectedHeights];
+            grooveComponents ??= new int[expectedMask];
+            Array.Copy(localHeights, heights, expectedHeights);
+            Array.Copy(paintMask, grooveComponents, expectedMask);
+
+            float highest = 0f;
+            for (int i = 0; i < heights.Length; i++)
+                if (heights[i] > highest) highest = heights[i];
+
+            origin = Vector2.zero;
+            fallbackHeight = localFallbackHeight;
+            maxHeight = Mathf.Max(localFallbackHeight, highest) + 0.5f;
+            IsValid = true;
+        }
 
         internal void Build(WaxFluidSimulation fluid, Vector2 originXZ, float referenceHeight, float particleRadius,
             Texture2D imprintHeightfield, float tiltRadians)
@@ -438,29 +547,34 @@ namespace Sealingwax.Prototype
 
         internal int PaintRegionAt(int index) => grooveComponents[index];
 
-        private int PaintRegionAt(Vector2 worldXZ)
+        internal int PaintRegionAtLocal(Vector2 localXZ)
         {
             const int resolution = WaxFreehandPenLayer.Resolution;
-            Vector2 texel = (worldXZ - origin + Vector2.one * HalfExtent) / WaxFreehandPenLayer.TexelSize;
+            Vector2 texel = (localXZ + Vector2.one * HalfExtent) / WaxFreehandPenLayer.TexelSize;
             int x = Mathf.FloorToInt(texel.x);
             int z = Mathf.FloorToInt(texel.y);
             if (!IsValid || x < 0 || x >= resolution || z < 0 || z >= resolution
-                || SampleHeight(worldXZ.x, worldXZ.y) <= 0f) return OutsideSurface;
+                || SampleHeightLocal(localXZ.x, localXZ.y) <= 0f) return OutsideSurface;
             return PaintRegionAt(z * resolution + x);
         }
 
-        internal bool CanPaintAt(Vector2 worldXZ) => PaintRegionAt(worldXZ) >= Rim;
+        internal bool CanPaintAt(Vector2 worldXZ) => CanPaintAtLocal(worldXZ - origin);
+
+        internal bool CanPaintAtLocal(Vector2 localXZ) => PaintRegionAtLocal(localXZ) >= Rim;
 
         internal bool TrySnapToGroove(Vector2 worldXZ, float distance, out Vector2Int snapped)
+            => TrySnapToGrooveLocal(worldXZ - origin, distance, out snapped);
+
+        internal bool TrySnapToGrooveLocal(Vector2 localXZ, float distance, out Vector2Int snapped)
         {
             snapped = default;
             // Land can attract a stroke to a nearby groove, but a rim stroke stays freehand.
-            int region = PaintRegionAt(worldXZ);
+            int region = PaintRegionAtLocal(localXZ);
             if (region == OutsideSurface || region == Rim) return false;
 
             const int resolution = WaxFreehandPenLayer.Resolution;
             const float pitch = WaxFreehandPenLayer.TexelSize;
-            Vector2 texel = (worldXZ - origin + Vector2.one * HalfExtent) / pitch - Vector2.one * 0.5f;
+            Vector2 texel = (localXZ + Vector2.one * HalfExtent) / pitch - Vector2.one * 0.5f;
             float reach = distance / pitch;
             float bestSquared = reach * reach;
             int nearestX = Mathf.Clamp(Mathf.RoundToInt(texel.x), 0, resolution - 1);
@@ -488,17 +602,23 @@ namespace Sealingwax.Prototype
             return found;
         }
 
-        internal bool TryProject(Ray ray, out Vector2 worldXZ)
+        internal bool TryProjectWorldToLocal(Ray worldRay, Vector3 pieceWorldPosition, out Vector2 localXZ)
         {
-            Vector3 o = ray.origin;
-            Vector3 d = ray.direction;
+            var localRay = new Ray(worldRay.origin - pieceWorldPosition, worldRay.direction);
+            return TryProjectLocal(localRay, out localXZ, requireInsideBounds: true);
+        }
+
+        internal bool TryProjectLocal(Ray localRay, out Vector2 localXZ, bool requireInsideBounds = false)
+        {
+            Vector3 o = localRay.origin;
+            Vector3 d = localRay.direction;
             if (d.x * d.x + d.z * d.z < 1e-8f)
             {
-                worldXZ = new Vector2(o.x, o.z);
-                return true;
+                localXZ = new Vector2(o.x, o.z);
+                return !requireInsideBounds || IsInsideLocalBounds(localXZ);
             }
 
-            if (IsValid && TryIntersectBox(o, d, out float tEntry, out float tExit))
+            if (IsValid && TryIntersectLocalBox(o, d, out float tEntry, out float tExit))
             {
                 const float Step = 0.25f;
                 float tStart = Mathf.Max(0f, tEntry);
@@ -507,7 +627,7 @@ namespace Sealingwax.Prototype
                 {
                     float sampleT = Mathf.Min(t, tExit);
                     Vector3 p = o + d * sampleT;
-                    float surfaceY = SampleHeight(p.x, p.z);
+                    float surfaceY = SampleHeightLocal(p.x, p.z);
                     if (surfaceY > 0f && p.y <= surfaceY)
                     {
                         float lo = prevT;
@@ -516,13 +636,13 @@ namespace Sealingwax.Prototype
                         {
                             float mid = 0.5f * (lo + hi);
                             Vector3 mp = o + d * mid;
-                            float mh = SampleHeight(mp.x, mp.z);
+                            float mh = SampleHeightLocal(mp.x, mp.z);
                             if (mh > 0f && mp.y <= mh) hi = mid;
                             else lo = mid;
                         }
                         Vector3 hit = o + d * hi;
-                        worldXZ = new Vector2(hit.x, hit.z);
-                        return true;
+                        localXZ = new Vector2(hit.x, hit.z);
+                        return !requireInsideBounds || IsInsideLocalBounds(localXZ);
                     }
                     prevT = sampleT;
                 }
@@ -530,25 +650,43 @@ namespace Sealingwax.Prototype
 
             if (Mathf.Abs(d.y) <= 1e-6f)
             {
-                worldXZ = default;
+                localXZ = default;
                 return false;
             }
             float planeT = (fallbackHeight - o.y) / d.y;
             if (planeT < 0f)
             {
-                worldXZ = default;
+                localXZ = default;
                 return false;
             }
             Vector3 planeHit = o + d * planeT;
-            worldXZ = new Vector2(planeHit.x, planeHit.z);
+            localXZ = new Vector2(planeHit.x, planeHit.z);
+            return !requireInsideBounds || IsInsideLocalBounds(localXZ);
+        }
+
+        internal bool TryProject(Ray ray, out Vector2 worldXZ)
+        {
+            var localRay = new Ray(new Vector3(ray.origin.x - origin.x, ray.origin.y, ray.origin.z - origin.y), ray.direction);
+            if (!TryProjectLocal(localRay, out Vector2 localXZ, requireInsideBounds: false))
+            {
+                worldXZ = default;
+                return false;
+            }
+            worldXZ = localXZ + origin;
             return true;
         }
 
+        private static bool IsInsideLocalBounds(Vector2 localXZ)
+            => Mathf.Abs(localXZ.x) <= HalfExtent && Mathf.Abs(localXZ.y) <= HalfExtent;
+
         internal float SampleHeight(float worldX, float worldZ)
+            => SampleHeightLocal(worldX - origin.x, worldZ - origin.y);
+
+        internal float SampleHeightLocal(float localX, float localZ)
         {
             if (!IsValid) return -1f;
-            float fx = (worldX - origin.x + HalfExtent) / CellSize - 0.5f;
-            float fz = (worldZ - origin.y + HalfExtent) / CellSize - 0.5f;
+            float fx = (localX + HalfExtent) / CellSize - 0.5f;
+            float fz = (localZ + HalfExtent) / CellSize - 0.5f;
             if (fx < -0.5f || fx > GridSize - 0.5f || fz < -0.5f || fz > GridSize - 0.5f) return -1f;
 
             int x0 = Mathf.Clamp(Mathf.FloorToInt(fx), 0, GridSize - 1);
@@ -577,13 +715,13 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private bool TryIntersectBox(Vector3 o, Vector3 d, out float tEntry, out float tExit)
+        private bool TryIntersectLocalBox(Vector3 o, Vector3 d, out float tEntry, out float tExit)
         {
             tEntry = float.NegativeInfinity;
             tExit = float.PositiveInfinity;
-            return IntersectSlab(o.x, d.x, origin.x - HalfExtent, origin.x + HalfExtent, ref tEntry, ref tExit)
+            return IntersectSlab(o.x, d.x, -HalfExtent, HalfExtent, ref tEntry, ref tExit)
                 && IntersectSlab(o.y, d.y, 0f, maxHeight, ref tEntry, ref tExit)
-                && IntersectSlab(o.z, d.z, origin.y - HalfExtent, origin.y + HalfExtent, ref tEntry, ref tExit)
+                && IntersectSlab(o.z, d.z, -HalfExtent, HalfExtent, ref tEntry, ref tExit)
                 && tExit >= 0f;
         }
 

@@ -74,7 +74,6 @@ namespace Sealingwax.Prototype
 
             densityRenderer.ClearSurfaceCoatings();
             freehandPenDragging = false;
-            freehandSurfacePicker.Invalidate();
             ClearUnderlay();
             ClearPoolFilm();
             secondPressHeight = target;

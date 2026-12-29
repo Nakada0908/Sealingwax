@@ -156,14 +156,14 @@ namespace Sealingwax.Prototype
             new CheckStep("191b-6", "191b 炉上のこぼれ廃棄", WaxSpoonStationChecks.RunOutsideTraySpillCore),
             new CheckStep("191b-7", "191b 放出中の攪拌密度フェード", WaxStirrerSpeedCapChecks.RunEmissionDensityFadeCore),
             new CheckStep("192", "192 シートの全色保持", WaxSpoonFilmChecks.RunAllColorsCore),
-            new CheckStep("203", "203 ペンの溝吸着・ふち塗り・陸と円盤外の無着色・描画合成", WaxPenChecks.RunCore),
+            new CheckStep("203", "203 完成品ペンの溝吸着・ふち塗り・陸と円盤外の無着色・描画合成・完成台ゲート", WaxPenChecks.RunCore),
             new CheckStep("197", "197 近傍探索グリッド範囲", WaxSpoonStationChecks.RunGridRangeCore),
             new CheckStep("199-1", "199 グルーの攪拌による濁り", WaxGlueCloudinessChecks.CheckStirring),
             new CheckStep("199-2", "199 グルーの濁りの保持", WaxGlueCloudinessChecks.CheckPersistence),
             new CheckStep("199-3", "199 グルー以外・異種混色時の濁り", WaxGlueCloudinessChecks.CheckOtherKinds),
             new CheckStep("202-1", "202 50℃以下の有限時間冷却", WaxThermalChecks.CheckCoolingTail),
             new CheckStep("202-2", "202 50℃より上の冷却曲線", WaxThermalChecks.CheckAboveCoolingTail),
-            new CheckStep("213", "213 注いだ蝋の平均40℃での離型と塗布", WaxHeadReleaseChecks.CheckTemperatureRelease),
+            new CheckStep("213", "213 注いだ蝋の平均40℃での離型と上昇後の状態保持", WaxHeadReleaseChecks.CheckTemperatureRelease),
             new CheckStep("232", "232 製品レイヤー基盤", WaxProductFoundationChecks.RunCore),
             new CheckStep("233", "233 完成品の確定と保持", WaxFluidDemo.RunFinishedPieceChecks),
             new CheckStep("233a", "233a 工房の材料予約・投入・復帰", WaxWorkshopAdapterChecks.RunCore),
@@ -233,6 +233,7 @@ namespace Sealingwax.Prototype
             new CheckStep("310", "310 レイアウトマーカー（不在フォールバック・箱フィットと底面接地・機能位置追従）", WaxLayoutMarkerChecks.RunCore),
             new CheckStep("312", "312 本番アトリエシーン（ブートストラップ・7マーカー配置・机リファレンス上面とPlay時非表示）", WaxAtelierSceneChecks.RunCore),
             new CheckStep("313", "313 座り視点の半球180°回転範囲（ヨー±90°・ピッチ全体制限±80°・基準角復帰）", WaxSeatedCameraChecks.RunHemisphereLook),
+            new CheckStep("311", "311 塗りの分離（完成品所有・ローカル座標・完成台位置非依存・保存・展示保持）", WaxPaintSeparationChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

@@ -334,7 +334,7 @@ namespace Sealingwax.Prototype
                 + TemperatureReleaseFailure(fluid, hold + extraSteps));
             onJudgmentLine?.Invoke($"PASS 213 標準1.5g 押し切り後 {hold * WaxFluidSimulation.StepSeconds:F2}秒で平均40℃到達、{timing}、離型可");
             CheckTemperatureBoundary(fluid);
-            onJudgmentLine?.Invoke("PASS 213 台の外に未固化の蝋がある場合は41℃で待機、40℃で離型可、上昇後も塗布可");
+            onJudgmentLine?.Invoke("PASS 213 台の外に未固化の蝋がある場合は41℃で待機、40℃で離型可、上昇後も離型条件を保持（マット上の塗布は不可）");
         }
 
         private static string TemperatureReleaseFailure(WaxFluidSimulation fluid, int hold)
@@ -409,7 +409,19 @@ namespace Sealingwax.Prototype
             fluid.ReadPouredCount();
             fluid.ReadThermalSummary();
             Require(fluid.SolidFraction < 0.98f && fluid.CanReleaseHead,
-                "[213] ヘッドを上げた後の塗布判定で離型条件が失われました。");
+                "[213] ヘッドを上げた後に離型条件が失われました。");
+            var host = new GameObject("213 完成台ゲート確認") { hideFlags = HideFlags.HideAndDontSave };
+            host.SetActive(false);
+            var demo = host.AddComponent<WaxFluidDemo>();
+            try
+            {
+                Require(!demo.CanPaintFinishedPieceOnTray,
+                    "[213] ヘッド上昇のみで完成品確定前にペン塗布ゲートが開いています。");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
             fluid.SetReheating(1);
             Require(!fluid.CanReleaseHead, "[213] 再加熱で前回の接触層の判定が残っています。");
         }

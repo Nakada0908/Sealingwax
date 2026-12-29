@@ -338,15 +338,14 @@ namespace Sealingwax.Prototype
                 properties.SetVector(Id.DebugLightDir, lightDir);
             }
 
-            internal void SetSurfaceCoatings(WaxPowderCoating? powder, WaxFreehandPenLayer freehandPen)
+            internal void SetSurfaceCoatings(WaxPowderCoating? powder)
             {
-                bool hasPen = freehandPen != null && freehandPen.HasStrokes && freehandPen.Texture != null;
-                bool applied = powder.HasValue || hasPen;
+                bool applied = powder.HasValue;
                 if (!applied && hasCoatings == false) return;
                 hasCoatings = applied;
                 (powder?.ShaderVectors ?? default).ApplyTo(properties, Id.PowderBrush, Id.PowderTint);
-                properties.SetTexture(Id.FreehandPenTex, hasPen ? freehandPen.Texture : Texture2D.blackTexture);
-                properties.SetVector(Id.FreehandPenBounds, hasPen ? freehandPen.ShaderBounds : Vector4.zero);
+                properties.SetTexture(Id.FreehandPenTex, Texture2D.blackTexture);
+                properties.SetVector(Id.FreehandPenBounds, Vector4.zero);
             }
 
             internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(properties);

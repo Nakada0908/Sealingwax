@@ -32,10 +32,13 @@ namespace Sealingwax.Prototype
         [JsonProperty(Required = Required.Default)] internal WaxPenColor? PenColor;
         [JsonProperty(Required = Required.Default)] internal string HeightMapBase64;
         [JsonProperty(Required = Required.Default)] internal string PenMapBase64;
+        [JsonProperty(Required = Required.Default)] internal WaxPiecePaintData PaintData;
         internal WaxPieceLocation Location;
         internal long CreatedSeq;
 
-        internal void CaptureAppearance(WaxFormedStamp formed, WaxFreehandSurfacePicker surface, WaxFreehandPenLayer pen)
+        internal bool HasPaintStrokes => PaintData != null && PaintData.HasStrokes;
+
+        internal void CaptureAppearance(WaxFormedStamp formed, WaxFreehandSurfacePicker surface)
         {
             var heights = new byte[CellCount * 2];
             for (int z = 0; z < SnapshotResolution; z++)
@@ -47,7 +50,7 @@ namespace Sealingwax.Prototype
                 float height = fill > 0f
                     ? formed.Plane.y + formed.Plane.z * local.x
                         + Mathf.Min(WaxStampHeightfield.Sample(formed.Heightfield, local), fill)
-                    : surface.SampleHeight(formed.Plane.x + local.x, local.y);
+                    : surface.SampleHeightLocal(local.x, local.y);
                 // 面のない位置は 0。各行は X 順、行の並びは Z 順で、下位バイトを先に格納する。
                 ushort units = (ushort)Mathf.Clamp(Mathf.RoundToInt(height / HeightUnitMm), 0, ushort.MaxValue);
                 int index = (z * SnapshotResolution + x) * 2;
@@ -55,17 +58,32 @@ namespace Sealingwax.Prototype
                 heights[index + 1] = (byte)(units >> 8);
             }
             HeightMapBase64 = Convert.ToBase64String(heights);
+            PaintData = surface != null && surface.IsValid ? WaxPiecePaintData.CreateUnpainted(surface) : null;
+            PenColor = null;
+            PenMapBase64 = Convert.ToBase64String(new byte[CellCount * 4]);
+        }
+
+        internal void SyncPaintFromLayer(WaxFreehandPenLayer penLayer)
+        {
+            PaintData ??= new WaxPiecePaintData();
+            PaintData.ApplyPenLayer(penLayer);
             var paint = new byte[CellCount * 4];
-            PenColor = pen.HasStrokes ? CapturePaint(pen, formed.Plane.x, paint) : null;
+            PenColor = penLayer != null && penLayer.HasStrokes ? CapturePaintLocal(penLayer, paint) : null;
             PenMapBase64 = Convert.ToBase64String(paint);
         }
 
-        private static WaxPenColor? CapturePaint(WaxFreehandPenLayer pen, float stampOffset, byte[] paint)
+        internal void ClearPaint()
+        {
+            PaintData?.ClearPaint();
+            PenColor = null;
+            PenMapBase64 = Convert.ToBase64String(new byte[CellCount * 4]);
+        }
+
+        private static WaxPenColor? CapturePaintLocal(WaxFreehandPenLayer pen, byte[] paint)
         {
             const int pitch = (int)(SnapshotSizeMm / WaxFreehandPenLayer.TexelSize) / SnapshotResolution;
             const int resolution = WaxFreehandPenLayer.Resolution;
-            var lowerLeft = new Vector2(stampOffset, 0f) - pen.Origin
-                + Vector2.one * (WaxFreehandPenLayer.HalfExtent - SnapshotSizeMm * 0.5f);
+            var lowerLeft = Vector2.one * (WaxFreehandPenLayer.HalfExtent - SnapshotSizeMm * 0.5f);
             int left = Mathf.RoundToInt(lowerLeft.x / WaxFreehandPenLayer.TexelSize);
             int bottom = Mathf.RoundToInt(lowerLeft.y / WaxFreehandPenLayer.TexelSize);
             var pixels = pen.Texture.GetRawTextureData<Color32>();
