@@ -737,10 +737,12 @@ namespace Sealingwax.Prototype
                 if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
                 closeView = false;
                 CancelActivePointerTools();
-                playerPosition = WaxFirstPersonInteractions.ClampFirstPersonPosition(playerPosition);
+                firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
                 (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
-                    WaxFirstPersonInteractions.EyeWorldPosition(playerPosition), new Vector3(0f, 4f, 0f));
+                    WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
+                    WaxEnvironmentLayout.FirstPersonInitialLookTarget);
                 workbenchStage?.SetPlayerAvatarVisible(false);
+                workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
                 SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
                 PositionCamera();
                 UpdateTrialPresentation();
@@ -752,6 +754,7 @@ namespace Sealingwax.Prototype
             bool wasFirstPerson = IsFirstPersonMode;
             bool wantMelting = mode == WaxPlayMode.MeltingTrial;
             playMode.TryTransitionTo(mode);
+            workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             if (wasFirstPerson)
             {
                 SetFirstPersonCursorLock(false);

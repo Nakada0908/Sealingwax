@@ -150,9 +150,13 @@ namespace Sealingwax.Prototype
     // 一人称モードの調整定数・データ駆動の対象→操作対応表・幾何レイキャスト・移動範囲。
     internal static class WaxFirstPersonInteractions
     {
-        // 成人の目線相当（作業台天板 y=-2mm 基準で world y=78mm。上げたスタンプハンドル上端より上）。
-        internal const float EyeHeightMm = 80f;
-        internal const float InteractionReachMm = 140f;
+        // 項目300：床に立つ成人の目線基準（床から1600mm＝机天板 DeskTopY の 850mm 上）。
+        internal const float EyeHeightFromFloorMm = WaxEnvironmentLayout.EyeHeightFromFloorMm;
+        internal const float EyeHeightMm = WaxEnvironmentLayout.EyeHeightAboveDeskMm;
+        internal const float InteractionReachMm = 2000f;
+        internal const float FirstPersonMoveSpeedMmPerSecond = 1200f;
+        internal const float FirstPersonNearClipMm = 5f;
+        internal const float FirstPersonFarClipMm = 10000f;
         internal const float FirstPersonFovDegrees = 58f;
         internal const float MouseSensitivityDegreesPerPixel = 0.18f;
         internal const float MinPitchDegrees = -80f;
@@ -350,8 +354,39 @@ namespace Sealingwax.Prototype
             return ClampFirstPersonPosition(next);
         }
 
+        internal static Vector2 ClampFloorPosition(Vector2 position)
+        {
+            Rect walkable = WaxEnvironmentLayout.FloorWalkableBoundsXZ;
+            Vector2 clamped = ClampToRect(position, walkable);
+            clamped = PushOutOfRect(clamped, WaxEnvironmentLayout.DeskObstacleBoundsXZ, walkable);
+            return ClampToRect(clamped, walkable);
+        }
+
+        internal static Vector2 StepFirstPersonFloor(
+            Vector2 current,
+            float yawDegrees,
+            float strafeInput,
+            float forwardInput,
+            float deltaSeconds)
+        {
+            if (!(deltaSeconds > 0f)) return ClampFloorPosition(current);
+            Vector2 input = new(strafeInput, forwardInput);
+            float magnitude = input.magnitude;
+            if (!(magnitude > 0f)) return ClampFloorPosition(current);
+
+            input /= magnitude;
+            float yawRadians = yawDegrees * Mathf.Deg2Rad;
+            float sinYaw = Mathf.Sin(yawRadians);
+            float cosYaw = Mathf.Cos(yawRadians);
+            Vector2 forward = new(sinYaw, cosYaw);
+            Vector2 right = new(cosYaw, -sinYaw);
+            Vector2 direction = right * input.x + forward * input.y;
+            Vector2 next = current + direction * (FirstPersonMoveSpeedMmPerSecond * deltaSeconds);
+            return ClampFloorPosition(next);
+        }
+
         internal static Vector3 EyeWorldPosition(Vector2 playerXZ)
-            => new(playerXZ.x, WaxWorkbenchStage.DeskTopY + EyeHeightMm, playerXZ.y);
+            => new(playerXZ.x, WaxEnvironmentLayout.FloorY + WaxEnvironmentLayout.EyeHeightFromFloorMm, playerXZ.y);
 
         internal static (float yaw, float pitch) LookAtAngles(Vector3 eyePosition, Vector3 targetPosition)
         {
