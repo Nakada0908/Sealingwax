@@ -8,6 +8,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private readonly WaxBlendingSession blendingSession = new();
+        private readonly WaxHueRingPickerState blendingTargetPickerState = new(WaxParticleColor.Red);
         private bool cameraConfiguredForBlending;
         private WaxInventorySort blendingLotSort = WaxInventorySort.Hue;
         private readonly List<WaxLot> blendingOrderedLots = new();
@@ -33,6 +34,7 @@ namespace Sealingwax.Prototype
             SetFirstPersonCursorLock(false);
             blendingGramInputs.Clear();
             SyncBlendingHexInputFromTarget();
+            blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
             cameraConfiguredForBlending = true;
             PositionCamera();
             return true;
@@ -42,6 +44,7 @@ namespace Sealingwax.Prototype
         {
             if (productState == null || !blendingSession.TryExit(productState)) return false;
             blendingGramInputs.Clear();
+            blendingTargetPickerState.EndRingDrag();
             cameraConfiguredForBlending = false;
             PositionCamera();
             return true;
@@ -322,6 +325,7 @@ namespace Sealingwax.Prototype
                 if (blendingSession.TrySetTargetColorFromHex(blendingTargetHexInput))
                 {
                     SyncBlendingHexInputFromTarget();
+                    blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
                     blendingSession.StatusMessage = "目標色を更新しました。";
                 }
                 else
@@ -331,13 +335,23 @@ namespace Sealingwax.Prototype
             }
             GUILayout.EndHorizontal();
 
+            blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
+            if (hueRingPicker.Draw(blendingTargetPickerState, ringSize: 108f, labelStyle: GUI.skin.label))
+            {
+                if (blendingSession.TrySetTargetColor(blendingTargetPickerState.CurrentColor))
+                    SyncBlendingHexInputFromTarget();
+            }
+
             float r = DrawBlendingColorSlider("R", target.r);
             float g = DrawBlendingColorSlider("G", target.g);
             float b = DrawBlendingColorSlider("B", target.b);
             if (r != target.r || g != target.g || b != target.b)
             {
                 if (blendingSession.TrySetTargetColor(new Color(r, g, b, 1f)))
+                {
                     SyncBlendingHexInputFromTarget();
+                    blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
+                }
             }
 
             GUILayout.BeginHorizontal();
@@ -514,6 +528,7 @@ namespace Sealingwax.Prototype
                 if (blendingSession.TryApplyRecipe(productState, pendingApplyIndex))
                 {
                     SyncBlendingHexInputFromTarget();
+                    blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
                     blendingSession.StatusMessage = $"レシピ「{productState.Recipes[pendingApplyIndex].Name}」を呼び出しました。";
                 }
                 else

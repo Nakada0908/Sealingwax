@@ -229,6 +229,7 @@ namespace Sealingwax.Prototype
             new CheckStep("302", "302 座り視点カメラ・パン範囲とマット左右端・机寸法と既定モード", WaxSeatedCameraChecks.RunCore),
             new CheckStep("307", "307 塗りつぶし柄の半数ドーム化とフラット維持", WaxHeadPatternCatalogChecks.RunDomeHalfSplit),
             new CheckStep("290", "290 全柄ヘッドの無地ヘッド統一・無地形状3点維持・サイズ拡縮・フォールバック", WaxHeadModelCatalogChecks.RunCore),
+            new CheckStep("306", "306 色相環ピッカー（HSV⇔RGB往復・調合目標色・在庫ロット色検索）", WaxHueRingPickerChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

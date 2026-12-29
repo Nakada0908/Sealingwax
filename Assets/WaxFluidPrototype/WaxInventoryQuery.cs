@@ -60,7 +60,7 @@ namespace Sealingwax.Prototype
 
         internal static float HueOf(Color colour)
         {
-            Color.RGBToHSV(colour, out float hue, out float saturation, out _);
+            WaxColorHsv.RgbToHsv(colour, out float hue, out float saturation, out _);
             return saturation < 0.0001f ? -1f : hue;
         }
 
@@ -114,6 +114,78 @@ namespace Sealingwax.Prototype
                 int compare = distanceA.CompareTo(distanceB);
                 return compare != 0 ? compare : a.LotId.CompareTo(b.LotId);
             }
+        }
+    }
+
+    // 在庫ロットの並び替え・色コード検索・色相環ピッカー検索の UI 状態。
+    internal sealed class WaxLotColourSearchState
+    {
+        internal WaxInventorySort SortMode { get; private set; } = WaxInventorySort.Hue;
+        internal Color? SearchColour { get; private set; }
+        internal string HexInput { get; set; } = "";
+        internal bool HexInvalid { get; private set; }
+        internal bool PickerOpen { get; private set; }
+        internal WaxHueRingPickerState PickerState { get; } = new(WaxParticleColor.Red);
+
+        internal void SetSort(WaxInventorySort mode)
+        {
+            SortMode = mode;
+            SearchColour = null;
+            HexInvalid = false;
+        }
+
+        internal bool TryApplyHex(string hex)
+        {
+            HexInput = hex ?? "";
+            if (!WaxInventoryQuery.TryParseHex(HexInput, out Color colour))
+            {
+                HexInvalid = true;
+                return false;
+            }
+            SearchColour = colour;
+            HexInvalid = false;
+            PickerState.SyncFromRgb(colour);
+            return true;
+        }
+
+        internal void OpenPicker()
+        {
+            if (SearchColour is Color current)
+                PickerState.SyncFromRgb(current);
+            else if (WaxInventoryQuery.TryParseHex(HexInput, out Color parsed))
+                PickerState.SyncFromRgb(parsed);
+            PickerOpen = true;
+        }
+
+        internal void CancelPicker()
+        {
+            PickerState.EndRingDrag();
+            PickerOpen = false;
+        }
+
+        internal void ApplyPickerColour()
+        {
+            SearchColour = PickerState.CurrentColor;
+            HexInput = WaxColorHsv.FormatHex(PickerState.CurrentColor);
+            HexInvalid = false;
+            PickerState.EndRingDrag();
+            PickerOpen = false;
+        }
+
+        internal void ClearSearch()
+        {
+            SearchColour = null;
+            HexInvalid = false;
+            PickerState.EndRingDrag();
+            PickerOpen = false;
+        }
+
+        internal void QueryInto(IReadOnlyList<WaxLot> lots, List<WaxLot> destination)
+        {
+            if (SearchColour is Color target)
+                WaxInventoryQuery.NearestByColourInto(lots, target, lots.Count, destination);
+            else
+                WaxInventoryQuery.SortInto(lots, SortMode, destination);
         }
     }
 }
