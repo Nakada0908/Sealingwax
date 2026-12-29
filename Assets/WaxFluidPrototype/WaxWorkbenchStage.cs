@@ -70,7 +70,7 @@ namespace Sealingwax.Prototype
         private GameObject standardHandleGroup;
         private GameObject loadedStampHeadModel;
         private GameObject loadedStampHandleModel;
-        private string appliedStampHeadId;
+        private string appliedStampHeadKey;
         private bool stampHeadModelApplied;
         private string appliedStampHandleId;
         private bool stampHandleModelApplied;
@@ -80,6 +80,10 @@ namespace Sealingwax.Prototype
 
         internal bool HasLoadedMatModel => loadedMatModel != null;
         internal bool ShowsStandardWorkSurfaces => marbleSlab.gameObject.activeSelf && siliconeMat.gameObject.activeSelf;
+        internal bool HasLoadedStampHeadModel => loadedStampHeadModel != null;
+        internal bool ShowsPlaceholderStampHead => stampHeadRenderer != null && stampHeadRenderer.enabled;
+        internal Vector3 LoadedStampHeadLocalScale => loadedStampHeadModel != null ? loadedStampHeadModel.transform.localScale : Vector3.zero;
+        internal float StampHandleMountLocalY => stampHandleRoot != null ? stampHandleRoot.localPosition.y : 0f;
         internal bool HasLoadedFurnaceModel => loadedFurnaceModel != null;
         internal bool ShowsPlaceholderFurnace => placeholderFurnaceRoot.gameObject.activeSelf;
         internal Vector3 FurnaceModelWrapperLocalScale => furnaceModelWrapper.localScale;
@@ -269,11 +273,15 @@ namespace Sealingwax.Prototype
             pommel.transform.localScale = new Vector3(13.0f, 10.6f, 13.0f);
         }
 
-        internal void ApplyStampHeadModel(WaxHeadModelDefinition model)
+        internal void ApplyStampHeadVisual(WaxHeadHeldVisual visual)
+            => ApplyStampHeadModel(visual.Model, visual.ScaleFactor);
+
+        internal void ApplyStampHeadModel(WaxHeadModelDefinition model, float scaleFactor = 1f)
         {
             if (stampVisualRoot == null || stampHandleRoot == null) return;
-            string headId = model?.HeadId;
-            if (stampHeadModelApplied && appliedStampHeadId == headId) return;
+            float effectiveScale = scaleFactor > 0f && float.IsFinite(scaleFactor) ? scaleFactor : 1f;
+            string headKey = model == null ? null : $"{model.HeadId}|{model.ResourcePath}|{effectiveScale:R}";
+            if (stampHeadModelApplied && appliedStampHeadKey == headKey) return;
 
             if (loadedStampHeadModel != null)
             {
@@ -282,18 +290,18 @@ namespace Sealingwax.Prototype
                 loadedStampHeadModel = null;
             }
 
-            appliedStampHeadId = headId;
+            appliedStampHeadKey = headKey;
             stampHeadModelApplied = true;
             if (model != null)
             {
                 loadedStampHeadModel = TryInstantiateStampModel(
-                    model.ResourcePath, stampVisualRoot, model.OffsetMm, model.Rotation, model.HeadId);
+                    model.ResourcePath, stampVisualRoot, model.OffsetMm, model.Rotation, model.HeadId, effectiveScale);
             }
 
             bool usingModelHead = loadedStampHeadModel != null;
             if (stampHeadRenderer != null) stampHeadRenderer.enabled = !usingModelHead;
             stampHandleRoot.localPosition = new Vector3(
-                0f, usingModelHead ? model.HandleMountHeightMm : WaxFluidSimulation.StampThickness, 0f);
+                0f, usingModelHead ? model.HandleMountHeightMm * effectiveScale : WaxFluidSimulation.StampThickness, 0f);
         }
 
         internal void ApplyStampHandleModel(WaxHandleModelDefinition model)
@@ -384,7 +392,7 @@ namespace Sealingwax.Prototype
         }
 
         private static GameObject TryInstantiateStampModel(string resourcePath, Transform parent,
-            Vector3 offsetMm, Quaternion rotation, string label)
+            Vector3 offsetMm, Quaternion rotation, string label, float scaleFactor = 1f)
         {
             if (string.IsNullOrEmpty(resourcePath))
             {
@@ -405,8 +413,8 @@ namespace Sealingwax.Prototype
 
                 instance = UnityEngine.Object.Instantiate(prefab, parent, false);
                 instance.name = label;
-                instance.transform.SetLocalPositionAndRotation(offsetMm, rotation);
-                instance.transform.localScale = Vector3.one * 1000f;
+                instance.transform.SetLocalPositionAndRotation(offsetMm * scaleFactor, rotation);
+                instance.transform.localScale = Vector3.one * (WaxHeadModelCatalog.ModelScale * scaleFactor);
                 foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
                     collider.enabled = false;
                 return instance;

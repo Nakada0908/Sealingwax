@@ -550,10 +550,10 @@ namespace Sealingwax.Prototype
 
         private void ApplyEquippedStampHeadVisual()
         {
-            var headModel = fluid != null && fluid.StampMode == WaxStampMode.Product
-                ? WaxHeadModelCatalog.EquippedModel(productState)
-                : null;
-            workbenchStage?.ApplyStampHeadModel(headModel);
+            var headVisual = fluid != null && fluid.StampMode == WaxStampMode.Product
+                ? WaxHeadModelCatalog.EquippedHeldVisual(productState)
+                : default;
+            workbenchStage?.ApplyStampHeadVisual(headVisual);
         }
 
         private void ApplyEquippedStampVisuals()
