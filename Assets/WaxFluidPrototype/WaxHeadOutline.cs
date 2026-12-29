@@ -2,6 +2,15 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
+    internal enum WaxHeadShapeKind : byte
+    {
+        Circle = 0,
+        Ellipse = 1,
+        Square = 2,
+        Hexagon = 3,
+        Custom = 4,
+    }
+
     internal sealed class WaxHeadOutline
     {
         internal const int SampleCount = 64;
@@ -31,6 +40,7 @@ namespace Sealingwax.Prototype
         private readonly float paramC;
 
         internal bool IsCircle { get; }
+        internal WaxHeadShapeKind ShapeKind { get; }
         internal float MinRadius { get; }
         internal float MaxRadius { get; }
         internal Vector4[] Packed => packed;
@@ -61,6 +71,15 @@ namespace Sealingwax.Prototype
             MaxRadius = exactMaxRadius ?? max;
             IsCircle = isCircle;
             this.analyticKind = isCircle ? AnalyticKind.None : analyticKind;
+            ShapeKind = isCircle
+                ? WaxHeadShapeKind.Circle
+                : analyticKind switch
+                {
+                    AnalyticKind.Ellipse => WaxHeadShapeKind.Ellipse,
+                    AnalyticKind.RoundedSquare => WaxHeadShapeKind.Square,
+                    AnalyticKind.RegularHexagon => WaxHeadShapeKind.Hexagon,
+                    _ => WaxHeadShapeKind.Custom,
+                };
             this.paramA = paramA;
             this.paramB = paramB;
             this.paramC = paramC;

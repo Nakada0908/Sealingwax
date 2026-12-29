@@ -9,13 +9,17 @@ namespace Sealingwax.Prototype
     {
         private readonly Dictionary<string, Texture2D> previews = new();
 
+        internal bool ContainsCached(string headId)
+            => !string.IsNullOrEmpty(headId) && previews.TryGetValue(headId, out var tex) && tex != null;
+
         internal Texture2D Get(WaxHeadDefinition head)
         {
-            if (previews.TryGetValue(head.HeadId, out var texture)) return texture;
+            string key = head?.HeadId ?? "__fallback__";
+            if (previews.TryGetValue(key, out var cached) && cached != null) return cached;
 
-            byte[] colours = BuildPreview(head);
+            byte[] colours = BuildIconOrFallback(head, out _);
             const int size = WaxHeadPreviewData.PreviewSize;
-            const int stride = size * 3;
+            const int stride = size * 4;
             var rowBuffer = new byte[stride];
             for (int row = 0; row < size / 2; row++)
             {
@@ -26,13 +30,14 @@ namespace Sealingwax.Prototype
                 Buffer.BlockCopy(rowBuffer, 0, colours, bottomOffset, stride);
             }
 
-            texture = new Texture2D(size, size, TextureFormat.RGB24, mipChain: false, linear: false)
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false, linear: false)
             {
-                hideFlags = HideFlags.HideAndDontSave
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
             };
             texture.LoadRawTextureData(colours);
             texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-            previews.Add(head.HeadId, texture);
+            previews[key] = texture;
             return texture;
         }
 
@@ -40,6 +45,39 @@ namespace Sealingwax.Prototype
         {
             foreach (var texture in previews.Values) CoreUtils.Destroy(texture);
             previews.Clear();
+        }
+
+        internal static byte[] BuildIconRgba(WaxHeadDefinition head)
+        {
+            if (head == null) return null;
+            byte[] luminance = null;
+            if (!string.IsNullOrEmpty(head.PatternResource))
+            {
+                luminance = WaxHeadPatternLoader.LoadLuminance(head.PatternResource);
+                if (luminance == null) return null;
+            }
+            return WaxHeadPreviewData.BuildIconRgba(head, luminance);
+        }
+
+        internal static byte[] BuildIconOrFallback(WaxHeadDefinition head, out bool usedFallback)
+        {
+            const int expected = WaxHeadPreviewData.PreviewSize * WaxHeadPreviewData.PreviewSize * 4;
+            try
+            {
+                byte[] rgba = BuildIconRgba(head);
+                if (rgba != null && rgba.Length == expected)
+                {
+                    usedFallback = false;
+                    return rgba;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            usedFallback = true;
+            byte[] legacy = head != null ? BuildPreview(head) : WaxHeadPreviewData.BuildSwatch(25f);
+            return WaxHeadPreviewData.ConvertRgbToRgba(legacy);
         }
 
         internal static byte[] BuildPreview(WaxHeadDefinition head)
