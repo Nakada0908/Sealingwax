@@ -290,28 +290,27 @@ namespace Sealingwax.Prototype
             const int size = WaxFinishedPiece.SnapshotResolution;
             const int middle = size / 2;
             var formed = fluid.FormedStamp;
-            var origin = new Vector2(formed.Plane.x, 0f);
-            freehandSurfacePicker.Build(fluid, origin, formed.Plane.y, VisualRadius, formed.Heightfield,
-                stampTiltDegrees * Mathf.Deg2Rad);
-            if (painted)
-            {
-                densityRenderer.PaintFreehandPen(origin, origin, origin, WaxFreehandPenLayer.DefaultRadius,
-                    WaxPenColor.Blue, freehandSurfacePicker);
-                Require(densityRenderer.FreehandPen.HasStrokes, "244 中央の柄に塗布できません。");
-            }
+            var origin = new Vector2(formed.Plane.x, formed.CenterZ);
+            var picker = new WaxFreehandSurfacePicker();
+            picker.BuildHeights(fluid, origin, formed.Plane.y, VisualRadius);
 
-            // 確定すると成形面とペン層が消えるため、先にセル中心の実測値を取る。
+            // 確定すると成形面が消えるため、先にセル中心の実測値を取る。
             const float pitch = WaxFinishedPiece.SnapshotSizeMm / size;
             var center = new Vector2(pitch * 0.5f, pitch * 0.5f);
             float fill = WaxStampHeightfield.Sample(formed.LocalFill, center);
             float centerHeight = fill > 0f
                 ? formed.Plane.y + formed.Plane.z * center.x + Mathf.Min(WaxStampHeightfield.Sample(formed.Heightfield, center), fill)
-                : freehandSurfacePicker.SampleHeight(origin.x + center.x, center.y);
-            float rimHeight = freehandSurfacePicker.SampleHeight(origin.x + (middle - 0.5f) * pitch,
-                8.5f * pitch);
+                : picker.SampleHeightLocal(center.x, center.y);
+            float rimHeight = picker.SampleHeightLocal((middle - 0.5f) * pitch, 8.5f * pitch);
             Require(centerHeight > 0f && rimHeight > 0f, "244 中央またはふちの高さを取得できません。");
             Require(TryFinishPiece() && productState.FinishedPieces.Count == before + 1, "244 確定に失敗しました。");
             var piece = productState.FinishedPieces[before];
+            if (painted)
+            {
+                Require(TryPaintFinishedPieceLocal(Vector2.zero, Vector2.zero, WaxFreehandPenLayer.DefaultRadius,
+                    WaxPenColor.Blue, saveState: true), "244 完成台の中央の柄に塗布できません。");
+                Require(piece.HasPaintStrokes, "244 中央の柄の塗布データが記録されていません。");
+            }
             Require(piece.HeightMapBase64 != null && piece.PenMapBase64 != null, "244 外観マップがありません。");
             var heights = WaxFinishedPiece.RestoreHeightMap(piece.HeightMapBase64);
             Require(Mathf.Abs(heights[middle, middle] - centerHeight) <= 0.01f

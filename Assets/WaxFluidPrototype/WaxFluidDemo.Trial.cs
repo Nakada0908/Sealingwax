@@ -28,6 +28,7 @@ namespace Sealingwax.Prototype
             gameClockRemainderSeconds = 0d;
             appliedEquippedFurnaceId = null;
             SyncMouldCavityFromState();
+            SyncFinishedPieceWorkspace();
             if (workbenchStage != null)
             {
                 ApplyEquippedStampVisuals();
@@ -70,14 +71,17 @@ namespace Sealingwax.Prototype
         {
             if (!CanFinishPiece || SheetReturnBlocked) return false;
 
+            WaxFinishedPiece finishedPiece = null;
             bool committed = productTransactions.TryCommit(finishTransactionId, () =>
             {
-                productState.FinishedPieces.Add(CaptureFinishedPiece());
+                finishedPiece = CaptureFinishedPiece();
+                productState.FinishedPieces.Add(finishedPiece);
                 productState.NextTransactionId++;
                 return true;
             });
             if (!committed) return false;
 
+            EnsureFinishedPieceWorkspace().BindPiece(finishedPiece, FinishedTrayPieceWorldPosition);
             UpdateWorkFlow(pieceFinished: true);
             // 通常の押印リセットは注いだ蝋を再現するため、空のスプーンへ戻る経路を使う。
             meltingMode = true;
@@ -105,9 +109,10 @@ namespace Sealingwax.Prototype
                 Location = WaxPieceLocation.Hand
             };
             var formed = fluid.FormedStamp;
+            var origin = new Vector2(formed.Plane.x, formed.CenterZ);
             var surface = new WaxFreehandSurfacePicker();
-            surface.BuildHeights(fluid, new Vector2(formed.Plane.x, 0f), formed.Plane.y, VisualRadius);
-            piece.CaptureAppearance(formed, surface, densityRenderer.FreehandPen);
+            surface.Build(fluid, origin, formed.Plane.y, VisualRadius, formed.Heightfield, Mathf.Atan(formed.Plane.z));
+            piece.CaptureAppearance(formed, surface);
             var kindCounts = fluid.ReadKindCounts();
             if (pressedFilm != null)
             {
@@ -463,7 +468,6 @@ namespace Sealingwax.Prototype
             {
                 densityRenderer.ClearSurfaceCoatings();
                 freehandPenDragging = false;
-                freehandSurfacePicker.Invalidate();
                 densityRenderer.PoolFilmSheet?.MarkConsumed();
                 fluid.ReadPressStart(stampTiltDegrees * Mathf.Deg2Rad, stampOffset);
                 patternFormingSummaryPending = fluid.StampMode == WaxStampMode.Product;
@@ -990,7 +994,6 @@ namespace Sealingwax.Prototype
             if (fluid.RimEmbossHeaterActive) fluid.SetRimEmbossHeater(false);
             densityRenderer.ClearSurfaceCoatings();
             freehandPenDragging = false;
-            freehandSurfacePicker.Invalidate();
             imprintMeasurement = null;
             fluid.SetReheating(side);
             InvalidateSurfaceDetails();
@@ -1071,7 +1074,6 @@ namespace Sealingwax.Prototype
             // Preserve stamp tilt, offset and press speed so the same initial state can be replayed.
             densityRenderer.ClearSurfaceCoatings();
             freehandPenDragging = false;
-            freehandSurfacePicker.Invalidate();
             ClearCutResult();
             imprintMeasurement = null;
             spoonPeelMessage = null;

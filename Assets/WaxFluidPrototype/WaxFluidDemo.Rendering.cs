@@ -68,6 +68,7 @@ namespace Sealingwax.Prototype
             densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
                 && (rimObservationMask & 16) == 0;
             UpdateImprintPresentation();
+            SyncFinishedPieceWorkspace();
             if (densityRenderer.Enabled)
             {
                 densityRenderer.UseMatteRim = matteRim;
@@ -286,12 +287,14 @@ namespace Sealingwax.Prototype
             demoCamera.orthographic = true;
             demoCamera.nearClipPlane = 0.1f;
             demoCamera.farClipPlane = 200f;
-            demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
+            demoCamera.orthographicSize = focusFinishedTray ? 24f : closeView ? CloseViewSize : meltingMode ? 49f : 32f;
             Vector3 matCenter = activeLayout.WorkMatCenter;
-            Vector3 focus = closeView
+            Vector3 focus = focusFinishedTray
+                ? FinishedTrayPieceWorldPosition
+                : closeView
                 ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(matCenter.x + stampOffset, 0f, matCenter.z)
                 : meltingMode ? new Vector3(matCenter.x - 18f, 0f, matCenter.z + 12f) : new Vector3(matCenter.x, 0f, matCenter.z);
-            if (ShowingCutBuffers)
+            if (!focusFinishedTray && ShowingCutBuffers)
                 focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);
             Transform view = demoCamera.transform;
             if (topView)
@@ -453,6 +456,8 @@ namespace Sealingwax.Prototype
             surfaceRenderer = null;
             densityRenderer?.Dispose();
             densityRenderer = null;
+            finishedPieceWorkspace?.Dispose();
+            finishedPieceWorkspace = null;
             cutPositions?.Release();
             cutColors?.Release();
             cutGlitter?.Release();

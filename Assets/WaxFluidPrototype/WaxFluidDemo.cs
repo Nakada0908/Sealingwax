@@ -147,9 +147,10 @@ namespace Sealingwax.Prototype
         private bool selectingDropPosition;
         private Vector2? dropPointXZ;
         private int dropJitterSequence;
-        private readonly WaxFreehandSurfacePicker freehandSurfacePicker = new();
+        private WaxFinishedPieceWorkspace finishedPieceWorkspace;
         private bool freehandPenDragging;
-        private Vector2 freehandPenLastXZ;
+        private Vector2 freehandPenLastLocalXZ;
+        private bool focusFinishedTray;
         private readonly Rect[] activeGuiPanelRects = new Rect[3];
         private int activeGuiPanelCount;
         private float spoonTiltDegrees;
@@ -284,6 +285,8 @@ namespace Sealingwax.Prototype
                     GlitterAuroraShift = glitterAuroraShift
                 };
                 ResetMeasurements();
+                EnsureFinishedPieceWorkspace();
+                SyncFinishedPieceWorkspace();
                 workFlow.Reset();
                 UpdateWorkFlow();
             }

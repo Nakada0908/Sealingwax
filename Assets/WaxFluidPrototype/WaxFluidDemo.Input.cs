@@ -23,8 +23,7 @@ namespace Sealingwax.Prototype
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
             selectingDropPosition = false;
-            freehandPenDragging = false;
-            freehandSurfacePicker.Invalidate();
+            CommitActivePenStroke();
         }
 
         private void SetFirstPersonCursorLock(bool locked)
@@ -291,16 +290,20 @@ namespace Sealingwax.Prototype
                 CancelActivePointerTools();
                 return;
             }
+            if (HandleFreehandPenPointer())
+            {
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
+                selectingDropPosition = false;
+                return;
+            }
             if (!meltingMode)
             {
                 manualStirring = false;
                 manualStirVelocity = Vector3.zero;
                 selectingDropPosition = false;
-                HandleFreehandPenPointer();
                 return;
             }
-            freehandPenDragging = false;
-            freehandSurfacePicker.Invalidate();
             if (spoonStationMotion.IsMoving)
             {
                 manualStirring = false;

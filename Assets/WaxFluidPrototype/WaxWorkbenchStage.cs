@@ -39,6 +39,7 @@ namespace Sealingwax.Prototype
         private static readonly Bounds DefaultTrayBounds = new(new Vector3(0f, 0.6f, 0f), new Vector3(16f, 1.2f, 16f));
         private static readonly Bounds DefaultResetBounds = new(new Vector3(0f, 0.7f, 0f), new Vector3(14f, 1.4f, 10f));
         private static readonly Bounds DefaultHeadStandBounds = new(new Vector3(0f, 4.5f, 0f), new Vector3(76f, 9f, 36f));
+        internal const float FinishedTrayFloorThickness = 2f;
         private static readonly Bounds DefaultFinishedTrayBounds = new(new Vector3(0f, 2.5f, 0f), new Vector3(84f, 5f, 50f));
         private static readonly Bounds DefaultPlaceholderFurnaceBounds = new(new Vector3(0f, 5.55f, 0f), new Vector3(25f, 11.1f, 25f));
 
@@ -140,6 +141,19 @@ namespace Sealingwax.Prototype
         internal Vector3 HeadStandRootLocalScale => headStandRoot.localScale;
         internal Vector3 FinishedTrayRootLocalPosition => finishedTrayRoot.localPosition;
         internal Vector3 FinishedTrayRootLocalScale => finishedTrayRoot.localScale;
+        internal Vector3 FinishedTrayPieceWorldPosition => root.transform.TransformPoint(FinishedTrayPiecePlacementPosition(activeLayout));
+
+        internal static Vector3 FinishedTrayPiecePlacementPosition(WaxLayoutSnapshot layout)
+        {
+            WaxLayoutSnapshot resolved = layout ?? WaxLayoutSnapshot.Default;
+            if (resolved.FinishedTray.HasMarker && resolved.FinishedTray.Box.IsValid)
+            {
+                WaxLayoutMarkerBox box = resolved.FinishedTray.Box;
+                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(DefaultFinishedTrayBounds, box);
+                return new Vector3(box.Center.x, box.BottomY + FinishedTrayFloorThickness * fit.Scale, box.Center.z);
+            }
+            return resolved.FinishedTrayPosition + Vector3.up * FinishedTrayFloorThickness;
+        }
         internal Vector3 WorkSurfaceRootLocalPosition => workSurfaceRoot.localPosition;
         internal Vector3 WorkSurfaceRootLocalScale => workSurfaceRoot.localScale;
         internal Vector3 MatModelRootLocalPosition => matModelRoot.localPosition;
@@ -1156,7 +1170,7 @@ namespace Sealingwax.Prototype
 
             const float width = 84f;
             const float depth = 50f;
-            const float floorThickness = 2f;
+            const float floorThickness = FinishedTrayFloorThickness;
             const float rimThickness = 3f;
             const float rimHeight = 5f;
 

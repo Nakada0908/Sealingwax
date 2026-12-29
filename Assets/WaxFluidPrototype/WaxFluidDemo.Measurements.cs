@@ -299,8 +299,9 @@ namespace Sealingwax.Prototype
                 powderSettings += " powder_applied=none";
             }
             string penSettings = FormattableString.Invariant($"pen_color_selection={penColor} pen_radius_mm={freehandPenRadius:F2} pen_snap_distance_mm={freehandPenRadius * WaxFreehandPenLayer.SnapRadiusMultiplier:F2}");
-            penSettings += densityRenderer.FreehandPen.HasStrokes
-                ? $" pen_applied=texture pen_visible={coatingsVisible}" : " pen_applied=none";
+            bool hasFinishedPen = finishedPieceWorkspace != null && finishedPieceWorkspace.HasStrokes;
+            penSettings += hasFinishedPen
+                ? " pen_applied=finished_piece pen_visible=true" : " pen_applied=none";
             string sheetSettings = FormattableString.Invariant($"thin_sheet_kit_unlocked={thinSheetKitUnlocked} thin_sheet_color_selection={WaxParticleColor.PaletteName(thinSheetColorIndex)} thin_sheet_beads={thinSheetBeads} thin_sheet_thickness_setting_mm={thinSheetThickness:F2} emboss_duration_setting_s={embossHeatingSeconds:F2} sheet_size={sheetSize}");
             sheetSettings += FormattableString.Invariant($" thin_sheet_stock={thinSheetStock.Count}/{WaxThinSheetStock.Capacity} mixed_stock_g={thinSheetStock.MixedGrams:F3} mixed_stock_rgb=({thinSheetStock.MixedR:F4},{thinSheetStock.MixedG:F4},{thinSheetStock.MixedB:F4}) thin_sheet_batch_residue_g={thinSheetStock.BatchResidueGrams:F3}");
             string lastMelt = lastSealMeltReturnGrams is decimal returned
