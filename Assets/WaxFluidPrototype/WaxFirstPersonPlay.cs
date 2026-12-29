@@ -198,9 +198,10 @@ namespace Sealingwax.Prototype
         internal const float MouseSensitivityDegreesPerPixel = 0.18f;
         internal const float MinPitchDegrees = -80f;
         internal const float MaxPitchDegrees = 80f;
-        // 項目302：座り視点のパン／チルト半角（単一定数）。マット左右端と左右ステーションまで届く範囲。
-        internal const float SeatedYawPanHalfRangeDegrees = 35f;
-        internal const float SeatedPitchTiltHalfRangeDegrees = 18f;
+        // 項目313：座り視点の回転範囲（単一定数）。左右は基準角から ±90°（半球180°）、上下は全体のピッチ制限を使用。
+        internal const float SeatedYawPanHalfRangeDegrees = 90f;
+        internal const float SeatedMinPitchDegrees = MinPitchDegrees;
+        internal const float SeatedMaxPitchDegrees = MaxPitchDegrees;
         internal const float WallMarginMm = 2f;
 
         internal static readonly Rect WalkableBounds = new(
@@ -445,15 +446,13 @@ namespace Sealingwax.Prototype
 
         internal static (float yaw, float pitch) ClampSeatedAngles(float yawDegrees, float pitchDegrees)
         {
-            (float baseYaw, float basePitch) = SeatedDefaultLookAngles();
+            (float baseYaw, _) = SeatedDefaultLookAngles();
             float clampedYawDelta = Mathf.Clamp(
                 Mathf.DeltaAngle(baseYaw, yawDegrees),
                 -SeatedYawPanHalfRangeDegrees,
                 SeatedYawPanHalfRangeDegrees);
             float clampedYaw = Mathf.Repeat(baseYaw + clampedYawDelta, 360f);
-            float minPitch = Mathf.Max(MinPitchDegrees, basePitch - SeatedPitchTiltHalfRangeDegrees);
-            float maxPitch = Mathf.Min(MaxPitchDegrees, basePitch + SeatedPitchTiltHalfRangeDegrees);
-            float clampedPitch = Mathf.Clamp(pitchDegrees, minPitch, maxPitch);
+            float clampedPitch = Mathf.Clamp(pitchDegrees, SeatedMinPitchDegrees, SeatedMaxPitchDegrees);
             return (clampedYaw, clampedPitch);
         }
 
