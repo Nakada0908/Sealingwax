@@ -203,6 +203,7 @@ namespace Sealingwax.Prototype
             new CheckStep("253", "253 製品セーブの再試行とバックアップ復旧", WaxProductFoundationChecks.RunSaveRetryCore),
             new CheckStep("269", "269 モールド鋳造と在庫への反映", WaxMouldCastingChecks.RunCore),
             new CheckStep("270", "270 工房でのモールド鋳造", WaxFluidDemo.RunMouldWorkshopChecks),
+            new CheckStep("271", "271 型の空洞と物理的な流し込み鋳造", WaxFluidDemo.RunMouldStageAChecks),
             new CheckStep("273", "273 ビーズの形メッシュとロットからの仕込み", WaxBeadMeltingChecks.CheckBeadShapes),
             new CheckStep("274", "274 モールドとビーズ輪郭の整合", WaxBeadMeltingChecks.CheckBeadOutlines),
             new CheckStep("275", "275 皿からの混ぜ入れと在庫消費", WaxWorkshopAdapterChecks.CheckTray),

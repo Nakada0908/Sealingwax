@@ -17,12 +17,13 @@ namespace Sealingwax.Prototype
         private void LoadProductState(WaxProductSave save)
         {
             productSave = save;
+            fluid?.RemoveMouldParticles(clearCavity: true);
             productState = save.Load();
-            fluid?.RemoveMouldParticles();
             selectedMouldId = WaxShopCatalog.ShapeId;
             productTransactions = new WaxProductTransactions(productState, save);
             gameClockRemainderSeconds = 0d;
             appliedEquippedFurnaceId = null;
+            SyncMouldCavityFromState();
             if (workbenchStage != null)
             {
                 ApplyEquippedStampVisuals();

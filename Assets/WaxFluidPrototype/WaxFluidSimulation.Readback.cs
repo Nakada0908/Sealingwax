@@ -30,6 +30,8 @@ namespace Sealingwax.Prototype
         private (int version, int count, int mountedCount) solidStampReadbackState;
         private AsyncGPUReadbackRequest headContactReadbackRequest;
         private Vector4[] headContactPositions;
+        private bool positionsReadbackRequested;
+        private bool thermalPositionsValid;
         private readonly WaxKindAggregation kindAggregation = new();
         private (float height, float slope, float offset, float width)? headContactReadbackPose;
         private (float height, float slope, float offset, float width)? headContactPose;
@@ -191,12 +193,12 @@ namespace Sealingwax.Prototype
             if (thermalReadbackPending)
             {
                 if (!baseReadbackRequest.done || (thermalReadbackCount > 0 && !thermalReadbackRequest.done)
-                    || (headContactReadbackPose.HasValue && !headContactReadbackRequest.done))
+                    || (positionsReadbackRequested && !headContactReadbackRequest.done))
                     return;
                 if (thermalReadbackVersion == stateVersion)
                 {
                     if (baseReadbackRequest.hasError || (thermalReadbackCount > 0 && thermalReadbackRequest.hasError)
-                        || (headContactReadbackPose.HasValue && headContactReadbackRequest.hasError))
+                        || (positionsReadbackRequested && headContactReadbackRequest.hasError))
                     {
                         ReadThermalSummary(measureHeadContact);
                     }
@@ -205,17 +207,20 @@ namespace Sealingwax.Prototype
                         baseRiseReadback[0] = baseReadbackRequest.GetData<float>()[0];
                         if (thermalReadbackCount > 0)
                             CopyParticleVectors(thermalReadbackRequest, thermalReadback, thermalReadbackCount);
+                        thermalPositionsValid = positionsReadbackRequested;
+                        if (positionsReadbackRequested)
+                            CopyParticleVectors(headContactReadbackRequest, headContactPositions, thermalReadbackCount);
                         SummarizeThermalState(thermalReadbackCount);
                         headContactPose = null;
                         if (measureHeadContact && headContactReadbackPose.HasValue
                             && headContactReadbackPose == CurrentHeadContactPose)
                         {
-                            CopyParticleVectors(headContactReadbackRequest, headContactPositions, thermalReadbackCount);
                             SummarizeHeadContact(thermalReadbackCount, headContactReadbackPose.Value);
                         }
                     }
                 }
                 thermalReadbackPending = false;
+                positionsReadbackRequested = false;
             }
             // 仮の表示更新間隔 (秒)。リセット前の要求は stateVersion で破棄する。
             if (Time.unscaledTime < nextThermalReadbackTime) return;
@@ -227,7 +232,8 @@ namespace Sealingwax.Prototype
                 baseReadbackRequest = AsyncGPUReadback.Request(baseTemperatureRise);
                 if (Count > 0) thermalReadbackRequest = RequestParticleVectors(ThermalState, thermalReadbackCount);
                 headContactReadbackPose = Count > 0 && measureHeadContact ? CurrentHeadContactPose : null;
-                if (headContactReadbackPose.HasValue)
+                positionsReadbackRequested = Count > 0 && (headContactReadbackPose.HasValue || ActiveMouldCavity != null);
+                if (positionsReadbackRequested)
                 {
                     // Queue the pose, positions and phase data at the same solver step.
                     headContactPositions ??= new Vector4[Capacity];
@@ -288,16 +294,20 @@ namespace Sealingwax.Prototype
         {
             ReadBaseTemperature();
             headContactPose = null;
+            thermalPositionsValid = false;
             if (Count > 0)
             {
                 using var scope = ThermalReadbackWait.Auto();
                 ThermalState.GetData(thermalReadback, 0, 0, Count);
                 var pose = measureHeadContact ? CurrentHeadContactPose : null;
-                if (pose.HasValue)
+                bool readPositions = pose.HasValue || ActiveMouldCavity != null;
+                if (readPositions)
                 {
                     headContactPositions ??= new Vector4[Capacity];
                     Positions.GetData(headContactPositions, 0, 0, Count);
-                    SummarizeHeadContact(Count, pose.Value);
+                    thermalPositionsValid = true;
+                    if (pose.HasValue)
+                        SummarizeHeadContact(Count, pose.Value);
                 }
             }
         }
@@ -380,6 +390,9 @@ namespace Sealingwax.Prototype
             double poured = 0;
             ThermalPouredCount = 0;
             SpoonLiquidCount = MouldSolidCount = 0;
+            var cavity = ActiveMouldCavity;
+            bool sampleCavity = cavity != null && thermalPositionsValid;
+            if (sampleCavity) MouldParticleCount = 0;
             kindAggregation.Clear();
             for (int i = 0; i < count; i++)
             {
@@ -389,7 +402,11 @@ namespace Sealingwax.Prototype
                 bool liquid = IsParticleLiquid(i, thermal);
                 kindAggregation.Add(kindId, liquid);
                 if (spoonActive && thermal.y == 0f && liquid) SpoonLiquidCount++;
-                if (IsMouldParticle(i) && !liquid) MouldSolidCount++;
+                if (sampleCavity && cavity.ContainsParticle(headContactPositions[i]))
+                {
+                    MouldParticleCount++;
+                    if (!liquid) MouldSolidCount++;
+                }
                 temperature += thermal.x;
                 coefficient += WaxThermalModel.ViscosityAt(thermal.x, (WaxKind)kindId);
                 if (thermal.y >= 0.5f)

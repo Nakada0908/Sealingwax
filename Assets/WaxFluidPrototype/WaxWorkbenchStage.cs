@@ -14,6 +14,7 @@ namespace Sealingwax.Prototype
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
         internal static readonly Vector3 MouldCenter = new(0f, 0f, -25.5f);
         internal static readonly Vector2 MouldSize = new(58f, 9f);
+        internal static readonly Vector3 MouldSpoonOffset = new(MouldCenter.x - WaxFluidSimulation.PourRimTargetX, 0f, MouldCenter.z);
         internal static readonly Vector3 FurnaceSpoonOffset = new(-46f, 9f, 28f);
 
         internal static Vector3 FurnaceSpoonOffsetForSupportHeight(float supportHeightMm)
@@ -51,6 +52,9 @@ namespace Sealingwax.Prototype
         private readonly Material electricPlateMaterial;
         private readonly Material electricIndicatorMaterial;
         private readonly Material stampWoodMaterial;
+        private readonly Material mouldCavityRimMaterial;
+        private GameObject mouldCavityRim;
+        private string displayedMouldCavityId;
 
         private Transform stampHandleRoot;
         private MeshRenderer stampHeadRenderer;
@@ -93,6 +97,7 @@ namespace Sealingwax.Prototype
             electricPlateMaterial = CreateLitMaterial(litShader, new Color(0.24f, 0.23f, 0.23f), 0.35f, 0.35f, enableEmission: true);
             electricIndicatorMaterial = CreateLitMaterial(litShader, new Color(0.32f, 0.34f, 0.36f), 0.40f, 0.10f, enableEmission: true);
             stampWoodMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.17f, 0.11f), 0.45f, 0.0f);
+            mouldCavityRimMaterial = CreateLitMaterial(litShader, new Color(0.45f, 0.42f, 0.39f), 0.35f, 0.45f);
 
             // Desk slab underneath all work surfaces (top at y = -2 mm).
             GameObject desk = CreateProp("作業台（天板）", PrimitiveType.Cube, deskMaterial, root.transform);
@@ -555,8 +560,121 @@ namespace Sealingwax.Prototype
             }
         }
 
+        internal void UpdateMouldCavity(string shapeId)
+        {
+            if (displayedMouldCavityId == shapeId && (mouldCavityRim != null) == !string.IsNullOrEmpty(shapeId))
+                return;
+
+            if (mouldCavityRim != null)
+            {
+                var filter = mouldCavityRim.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null) CoreUtils.Destroy(filter.sharedMesh);
+                CoreUtils.Destroy(mouldCavityRim);
+                mouldCavityRim = null;
+            }
+            displayedMouldCavityId = shapeId;
+            if (string.IsNullOrEmpty(shapeId)) return;
+
+            var cavity = WaxMouldCavity.Create(shapeId);
+            Vector2[] inner;
+            if (cavity.IsCircle)
+            {
+                const int segments = 48;
+                inner = new Vector2[segments];
+                for (int i = 0; i < segments; i++)
+                {
+                    float angle = 2f * Mathf.PI * i / segments;
+                    inner[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * WaxMouldCavity.RadiusMm;
+                }
+            }
+            else
+            {
+                inner = cavity.Vertices;
+            }
+
+            mouldCavityRim = new GameObject($"型の空洞枠（{shapeId}）", typeof(MeshFilter), typeof(MeshRenderer));
+            mouldCavityRim.transform.SetParent(root.transform, false);
+            mouldCavityRim.transform.localPosition = MouldCenter;
+            mouldCavityRim.GetComponent<MeshFilter>().sharedMesh = BuildHollowWallMesh(
+                inner, 0.5f, 0.2f, WaxMouldCavity.WallHeightMm);
+            mouldCavityRim.GetComponent<MeshRenderer>().sharedMaterial = mouldCavityRimMaterial;
+        }
+
+        private static Mesh BuildHollowWallMesh(Vector2[] inner, float thickness, float bottomY, float topY)
+        {
+            int n = inner.Length;
+            var outer = new Vector2[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 prev = inner[(i - 1 + n) % n];
+                Vector2 curr = inner[i];
+                Vector2 next = inner[(i + 1) % n];
+                Vector2 e0 = (curr - prev).normalized;
+                Vector2 e1 = (next - curr).normalized;
+                // CCW 輪郭の外向き法線は (e.y, -e.x)。
+                Vector2 n0 = new(e0.y, -e0.x);
+                Vector2 n1 = new(e1.y, -e1.x);
+                Vector2 miter = n0 + n1;
+                float len = miter.magnitude;
+                if (len > 1e-4f)
+                {
+                    miter /= len;
+                    float scale = 1f / Mathf.Max(0.5f, Vector2.Dot(miter, n0));
+                    outer[i] = curr + miter * (thickness * Mathf.Min(scale, 2f));
+                }
+                else
+                {
+                    outer[i] = curr + n0 * thickness;
+                }
+            }
+
+            var vertices = new Vector3[n * 16];
+            var triangles = new int[n * 24];
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                int v = i * 16;
+                int t = i * 24;
+                Vector3 ib0 = new(inner[i].x, bottomY, inner[i].y);
+                Vector3 it0 = new(inner[i].x, topY, inner[i].y);
+                Vector3 it1 = new(inner[j].x, topY, inner[j].y);
+                Vector3 ib1 = new(inner[j].x, bottomY, inner[j].y);
+                Vector3 ob0 = new(outer[i].x, bottomY, outer[i].y);
+                Vector3 ot0 = new(outer[i].x, topY, outer[i].y);
+                Vector3 ot1 = new(outer[j].x, topY, outer[j].y);
+                Vector3 ob1 = new(outer[j].x, bottomY, outer[j].y);
+
+                // 外面
+                vertices[v + 0] = ob0; vertices[v + 1] = ot0; vertices[v + 2] = ot1; vertices[v + 3] = ob1;
+                // 内面（空洞側を向く）
+                vertices[v + 4] = ib1; vertices[v + 5] = it1; vertices[v + 6] = it0; vertices[v + 7] = ib0;
+                // 上面
+                vertices[v + 8] = it0; vertices[v + 9] = it1; vertices[v + 10] = ot1; vertices[v + 11] = ot0;
+                // 底面
+                vertices[v + 12] = ob0; vertices[v + 13] = ob1; vertices[v + 14] = ib1; vertices[v + 15] = ib0;
+
+                for (int f = 0; f < 4; f++)
+                {
+                    int fv = v + f * 4;
+                    int ft = t + f * 6;
+                    triangles[ft + 0] = fv + 0; triangles[ft + 1] = fv + 1; triangles[ft + 2] = fv + 2;
+                    triangles[ft + 3] = fv + 0; triangles[ft + 4] = fv + 2; triangles[ft + 5] = fv + 3;
+                }
+            }
+            var mesh = new Mesh { name = "mould_cavity_rim", vertices = vertices, triangles = triangles };
+            mesh.RecalculateNormals();
+            return mesh;
+        }
+
         public void Dispose()
         {
+            if (mouldCavityRim != null)
+            {
+                var filter = mouldCavityRim.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null) CoreUtils.Destroy(filter.sharedMesh);
+                CoreUtils.Destroy(mouldCavityRim);
+                mouldCavityRim = null;
+            }
             if (loadedMatModel != null)
             {
                 CoreUtils.Destroy(loadedMatModel);
@@ -733,7 +851,7 @@ namespace Sealingwax.Prototype
         }
     }
 
-    internal enum WaxSpoonStation { Work, Furnace }
+    internal enum WaxSpoonStation { Work, Furnace, Mould }
 
     // Only the pose offset moves; the solver's existing MoveSpoon kernel carries contained particles.
     internal sealed class WaxSpoonStationMotion
@@ -770,7 +888,12 @@ namespace Sealingwax.Prototype
         {
             if (IsMoving || Station == target) return false;
             origin = Offset + localOffset;
-            destination = target == WaxSpoonStation.Furnace ? furnaceSpoonOffset : Vector3.zero;
+            destination = target switch
+            {
+                WaxSpoonStation.Furnace => furnaceSpoonOffset,
+                WaxSpoonStation.Mould => WaxWorkbenchStage.MouldSpoonOffset,
+                _ => Vector3.zero
+            };
             Offset = origin;
             Station = target;
             elapsed = 0f;

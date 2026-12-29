@@ -140,6 +140,11 @@ float4 _RimHeaterZone; // x = enabled, y = center X (mm), z = inner radius (mm),
 float4 _RimHeaterParams; // x = heat exchange (/s), y = overheat temp (C), z = boil bubble rate, w = elapsed (s).
 float _StampRadius;
 float4 _StampOutline[16];
+int _MouldActive;
+int _MouldVertexCount;
+float4 _MouldParams; // xy = center XZ (mm), z = max radius (mm), w = wall height (mm).
+float4 _MouldInterior; // xy = interior anchor XZ (mm), zw = unused.
+float4 _MouldOutline[64]; // 2 vertices per vector (xy, zw), CCW local XZ (mm).
 float _ReferencePressGap;
 float _RimPressGap;
 float _GrooveWidth;
@@ -500,6 +505,147 @@ float StirrerGripDensityFade(uint id, float3 position)
     return lerp(1.0, _StirrerGripFadeFloor, t);
 }
 
+float2 ReadMouldVertex(uint index)
+{
+    float4 packed = _MouldOutline[index >> 1u];
+    return (index & 1u) == 0u ? packed.xy : packed.zw;
+}
+
+bool MouldIsInside(float2 p)
+{
+    if (_MouldVertexCount == 0)
+        return dot(p, p) <= _MouldParams.z * _MouldParams.z;
+
+    bool inside = false;
+    uint count = (uint)_MouldVertexCount;
+    for (uint i = 0u; i < count; i++)
+    {
+        float2 a = ReadMouldVertex(i);
+        float2 b = ReadMouldVertex((i + 1u) % count);
+        if ((a.y > p.y) != (b.y > p.y))
+        {
+            float intersectX = a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if (p.x < intersectX) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+float MouldSignedDistance(float2 p, out float2 closest, out float2 edgeInward)
+{
+    if (_MouldVertexCount == 0)
+    {
+        float dist = length(p);
+        float2 dir = dist > 1e-5 ? p / dist : float2(1.0, 0.0);
+        closest = dir * _MouldParams.z;
+        edgeInward = -dir;
+        return _MouldParams.z - dist;
+    }
+
+    bool inside = false;
+    float minDistSq = 1e20;
+    closest = p;
+    edgeInward = float2(0.0, 1.0);
+    uint count = (uint)_MouldVertexCount;
+    for (uint i = 0u; i < count; i++)
+    {
+        float2 a = ReadMouldVertex(i);
+        float2 b = ReadMouldVertex((i + 1u) % count);
+        if ((a.y > p.y) != (b.y > p.y))
+        {
+            float intersectX = a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if (p.x < intersectX) inside = !inside;
+        }
+        float2 ab = b - a;
+        float lenSq = dot(ab, ab);
+        float t = lenSq > 1e-10 ? saturate(dot(p - a, ab) / lenSq) : 0.0;
+        float2 q = a + t * ab;
+        float2 diff = p - q;
+        float dSq = dot(diff, diff);
+        if (dSq < minDistSq)
+        {
+            minDistSq = dSq;
+            closest = q;
+            if (lenSq > 1e-10)
+            {
+                float invLen = rsqrt(lenSq);
+                edgeInward = float2(-ab.y, ab.x) * invLen;
+            }
+        }
+    }
+    float dist = sqrt(minDistSq);
+    return inside ? dist : -dist;
+}
+
+float4 ProjectToMouldCavity(uint id, float4 particle)
+{
+    if (_MouldActive == 0 || (_SpoonActive && particle.w < 0.5) || particle.w >= WaxOutsideTray)
+        return particle;
+
+    float2 center = _MouldParams.xy;
+    float maxRadius = _MouldParams.z;
+    float wallHeight = _MouldParams.w;
+    float bound = maxRadius + _Radius + _Spacing;
+    float boundSq = bound * bound;
+
+    float4 previous = _Positions[id];
+    float2 prevLocal = previous.xz - center;
+    float2 curLocal = particle.xz - center;
+    if (dot(prevLocal, prevLocal) > boundSq && dot(curLocal, curLocal) > boundSq)
+        return particle;
+
+    bool prevInTray = previous.w >= 0.5 && previous.w < WaxOutsideTray;
+    bool wasInCavity = prevInTray && dot(prevLocal, prevLocal) <= boundSq && MouldIsInside(prevLocal);
+
+    if (wasInCavity)
+    {
+        float2 closest;
+        float2 edgeInward;
+        float sd = MouldSignedDistance(curLocal, closest, edgeInward);
+        if (sd < _Radius)
+        {
+            float2 diff = curLocal - closest;
+            float diffLen = length(diff);
+            float2 inward = edgeInward;
+            if (diffLen > 1e-5)
+                inward = sd >= 0.0 ? diff / diffLen : -diff / diffLen;
+            float2 candidate = closest + inward * _Radius;
+            if (!MouldIsInside(candidate))
+            {
+                candidate = closest + inward * (_Radius * 0.25);
+                if (!MouldIsInside(candidate))
+                {
+                    candidate = MouldIsInside(prevLocal) ? prevLocal : _MouldInterior.xy;
+                }
+            }
+            particle.xz = center + candidate;
+        }
+    }
+    else if (particle.y <= wallHeight)
+    {
+        float2 closest;
+        float2 edgeInward;
+        float sd = MouldSignedDistance(curLocal, closest, edgeInward);
+        if (sd > -_Radius)
+        {
+            float2 diff = curLocal - closest;
+            float diffLen = length(diff);
+            float2 outward = -edgeInward;
+            if (diffLen > 1e-5)
+                outward = sd >= 0.0 ? -diff / diffLen : diff / diffLen;
+            float2 candidate = closest + outward * _Radius;
+            if (MouldIsInside(candidate))
+            {
+                float curLen = length(curLocal);
+                float2 radial = curLen > 1e-5 ? curLocal / curLen : outward;
+                candidate = radial * (maxRadius + _Radius);
+            }
+            particle.xz = center + candidate;
+        }
+    }
+    return particle;
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Outside-tray releases
 // keep their own motion state until the desk is reached.
 float4 ProjectToContainer(uint id, float4 particle)
@@ -613,8 +759,10 @@ float4 ProjectToContainer(uint id, float4 particle)
     {
         position.y = min(position.y, StampCeiling(position));
     }
-    particle.xyz = _SpoonActive && particle.w < 0.5
-        ? position : clamp(position, _DomainMin + _Radius, _DomainMax - _Radius);
+    particle.xyz = position;
+    particle = ProjectToMouldCavity(id, particle);
+    if (!(_SpoonActive && particle.w < 0.5))
+        particle.xyz = clamp(particle.xyz, _DomainMin + _Radius, _DomainMax - _Radius);
     return particle;
 }
 
