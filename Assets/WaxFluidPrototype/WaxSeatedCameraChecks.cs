@@ -99,16 +99,17 @@ namespace Sealingwax.Prototype
         private static void CheckSeatedPanCoversMatEdges(Action<string> onJudgmentLine)
         {
             float panHalf = WaxFirstPersonInteractions.SeatedYawPanHalfRangeDegrees;
-            float tiltHalf = WaxFirstPersonInteractions.SeatedPitchTiltHalfRangeDegrees;
-            Require(panHalf > 0f && panHalf < 90f,
+            float minPitch = WaxFirstPersonInteractions.SeatedMinPitchDegrees;
+            float maxPitch = WaxFirstPersonInteractions.SeatedMaxPitchDegrees;
+            Require(panHalf > 0f && panHalf <= 90f,
                 $"302 座り視点の左右パン半角が妥当な範囲外です: {panHalf}");
-            Require(tiltHalf > 0f && tiltHalf < 60f,
-                $"302 座り視点の上下チルト半角が妥当な範囲外です: {tiltHalf}");
+            Require(minPitch == WaxFirstPersonInteractions.MinPitchDegrees
+                && maxPitch == WaxFirstPersonInteractions.MaxPitchDegrees
+                && minPitch < maxPitch,
+                $"302 座り視点のピッチ範囲が全体制限と不一致です: [{minPitch}, {maxPitch}]");
 
             Vector3 eye = WaxEnvironmentLayout.SeatedEyeWorldPosition;
             var (baseYaw, basePitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
-            float minPitch = Mathf.Max(WaxFirstPersonInteractions.MinPitchDegrees, basePitch - tiltHalf);
-            float maxPitch = Mathf.Min(WaxFirstPersonInteractions.MaxPitchDegrees, basePitch + tiltHalf);
 
             var mats = new List<(string name, float widthMm, float depthMm)>
             {
@@ -248,6 +249,141 @@ namespace Sealingwax.Prototype
             Require(unknownThrew, "302 未知の WaxFirstPersonCameraMode で例外が発生しませんでした。");
 
             onJudgmentLine?.Invoke("PASS 302 実プレイの既定カメラは座り視点（歩行モード温存・再突入既定復帰・未知値ガード）");
+        }
+
+        internal static IEnumerable<object> RunHemisphereLook(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("座り視点の半球180°回転範囲（ヨー±90°・ピッチ±80°・基準角復帰）", 0f) == true)
+                yield break;
+
+            // a. 定数検証（単一定数で一元管理・感度は不変更）
+            float panHalf = WaxFirstPersonInteractions.SeatedYawPanHalfRangeDegrees;
+            float minPitch = WaxFirstPersonInteractions.SeatedMinPitchDegrees;
+            float maxPitch = WaxFirstPersonInteractions.SeatedMaxPitchDegrees;
+            float sens = WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel;
+
+            Require(Mathf.Abs(panHalf - 90f) <= Tolerance,
+                $"313 座り視点のヨー半角が 90° ではありません: {panHalf:F3}°");
+            Require(Mathf.Abs(minPitch - (-80f)) <= Tolerance
+                && minPitch == WaxFirstPersonInteractions.MinPitchDegrees,
+                $"313 座り視点の最小ピッチが全体制限 -80° と不一致です: {minPitch:F3}° vs {WaxFirstPersonInteractions.MinPitchDegrees:F3}°");
+            Require(Mathf.Abs(maxPitch - 80f) <= Tolerance
+                && maxPitch == WaxFirstPersonInteractions.MaxPitchDegrees,
+                $"313 座り視点の最大ピッチが全体制限 +80° と不一致です: {maxPitch:F3}° vs {WaxFirstPersonInteractions.MaxPitchDegrees:F3}°");
+            Require(Mathf.Abs(sens - 0.18f) <= 1e-6f,
+                $"313 マウス感度が既定値 0.18 から変更されています: {sens:F6}");
+
+            var (baseYaw, basePitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+
+            // b. ヨー ±90° の端点到達と範囲外クランプ（180°超の折り返しを避けて ±95°/±150° を使用）
+            var (clampLeftEdgeYaw, clampLeftEdgePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw - 90f, basePitch);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampLeftEdgeYaw) - (-90f)) <= Tolerance
+                && Mathf.Abs(clampLeftEdgePitch - basePitch) <= Tolerance,
+                $"313 ClampSeatedAngles の左端点 -90° が不正です: delta={Mathf.DeltaAngle(baseYaw, clampLeftEdgeYaw):F3}°, pitch={clampLeftEdgePitch:F3}°");
+
+            var (clampRightEdgeYaw, clampRightEdgePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw + 90f, basePitch);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampRightEdgeYaw) - 90f) <= Tolerance
+                && Mathf.Abs(clampRightEdgePitch - basePitch) <= Tolerance,
+                $"313 ClampSeatedAngles の右端点 +90° が不正です: delta={Mathf.DeltaAngle(baseYaw, clampRightEdgeYaw):F3}°, pitch={clampRightEdgePitch:F3}°");
+
+            var (stepLeftEdgeYaw, stepLeftEdgePitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, -90f / sens, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepLeftEdgeYaw) - (-90f)) <= Tolerance
+                && Mathf.Abs(stepLeftEdgePitch - basePitch) <= Tolerance,
+                $"313 StepSeatedLook の左端点 -90° が不正です: delta={Mathf.DeltaAngle(baseYaw, stepLeftEdgeYaw):F3}°, pitch={stepLeftEdgePitch:F3}°");
+
+            var (stepRightEdgeYaw, stepRightEdgePitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 90f / sens, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepRightEdgeYaw) - 90f) <= Tolerance
+                && Mathf.Abs(stepRightEdgePitch - basePitch) <= Tolerance,
+                $"313 StepSeatedLook の右端点 +90° が不正です: delta={Mathf.DeltaAngle(baseYaw, stepRightEdgeYaw):F3}°, pitch={stepRightEdgePitch:F3}°");
+
+            float[] overYawOffsets = { 95f, 150f };
+            for (int i = 0; i < overYawOffsets.Length; i++)
+            {
+                float offset = overYawOffsets[i];
+                var (overLeftYaw, _) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw - offset, basePitch);
+                Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, overLeftYaw) - (-90f)) <= Tolerance,
+                    $"313 ClampSeatedAngles(-{offset:F0}°) が -90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, overLeftYaw):F3}°");
+                var (overRightYaw, _) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw + offset, basePitch);
+                Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, overRightYaw) - 90f) <= Tolerance,
+                    $"313 ClampSeatedAngles(+{offset:F0}°) が +90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, overRightYaw):F3}°");
+            }
+
+            var (stepOverLeftYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, -150f / sens, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepOverLeftYaw) - (-90f)) <= Tolerance,
+                $"313 StepSeatedLook(-150°) が -90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, stepOverLeftYaw):F3}°");
+            var (stepOverRightYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 150f / sens, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepOverRightYaw) - 90f) <= Tolerance,
+                $"313 StepSeatedLook(+150°) が +90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, stepOverRightYaw):F3}°");
+
+            var (pushLeftYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(stepLeftEdgeYaw, basePitch, -50f, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, pushLeftYaw) - (-90f)) <= Tolerance,
+                $"313 左端点からの追加入力が -90° に留まりませんでした: {Mathf.DeltaAngle(baseYaw, pushLeftYaw):F3}°");
+            var (pushRightYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(stepRightEdgeYaw, basePitch, 50f, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, pushRightYaw) - 90f) <= Tolerance,
+                $"313 右端点からの追加入力が +90° に留まりませんでした: {Mathf.DeltaAngle(baseYaw, pushRightYaw):F3}°");
+
+            // c. ピッチ -80° / +80° 到達と範囲外クランプ
+            var (_, clampMinPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, -80f);
+            Require(Mathf.Abs(clampMinPitch - (-80f)) <= Tolerance,
+                $"313 ClampSeatedAngles の最小ピッチ -80° が不正です: {clampMinPitch:F3}°");
+            var (_, clampMaxPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, 80f);
+            Require(Mathf.Abs(clampMaxPitch - 80f) <= Tolerance,
+                $"313 ClampSeatedAngles の最大ピッチ +80° が不正です: {clampMaxPitch:F3}°");
+
+            var (stepMinPitchYaw, stepMinPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, (basePitch - (-80f)) / sens);
+            Require(Mathf.Abs(stepMinPitch - (-80f)) <= Tolerance
+                && Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepMinPitchYaw)) <= Tolerance,
+                $"313 StepSeatedLook の最小ピッチ -80° が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, stepMinPitchYaw):F3}°, pitch={stepMinPitch:F3}°");
+            var (stepMaxPitchYaw, stepMaxPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, (basePitch - 80f) / sens);
+            Require(Mathf.Abs(stepMaxPitch - 80f) <= Tolerance
+                && Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepMaxPitchYaw)) <= Tolerance,
+                $"313 StepSeatedLook の最大ピッチ +80° が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, stepMaxPitchYaw):F3}°, pitch={stepMaxPitch:F3}°");
+
+            float[] overPitches = { 85f, 150f };
+            for (int i = 0; i < overPitches.Length; i++)
+            {
+                float p = overPitches[i];
+                var (_, clampedNegPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, -p);
+                Require(Mathf.Abs(clampedNegPitch - (-80f)) <= Tolerance,
+                    $"313 ClampSeatedAngles(-{p:F0}°) が -80° にクランプされませんでした: {clampedNegPitch:F3}°");
+                var (_, clampedPosPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, p);
+                Require(Mathf.Abs(clampedPosPitch - 80f) <= Tolerance,
+                    $"313 ClampSeatedAngles(+{p:F0}°) が +80° にクランプされませんでした: {clampedPosPitch:F3}°");
+            }
+
+            var (_, stepOverMinPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, 2000f);
+            Require(Mathf.Abs(stepOverMinPitch - (-80f)) <= Tolerance,
+                $"313 StepSeatedLook(deltaY=+2000) が -80° にクランプされませんでした: {stepOverMinPitch:F3}°");
+            var (_, stepOverMaxPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, -2000f);
+            Require(Mathf.Abs(stepOverMaxPitch - 80f) <= Tolerance,
+                $"313 StepSeatedLook(deltaY=-2000) が +80° にクランプされませんでした: {stepOverMaxPitch:F3}°");
+
+            // d. 基準角への復帰（デルタ 0 で基準どおり＋端点からの往復復帰）
+            var (zeroYaw, zeroPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, 0f);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, zeroYaw)) <= Tolerance
+                && Mathf.Abs(zeroPitch - basePitch) <= Tolerance,
+                $"313 StepSeatedLook(0, 0) が基準角を保持しませんでした: yawDelta={Mathf.DeltaAngle(baseYaw, zeroYaw):F3}°, pitch={zeroPitch:F3}° vs {basePitch:F3}°");
+
+            var (clampBaseYaw, clampBasePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, basePitch);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampBaseYaw)) <= Tolerance
+                && Mathf.Abs(clampBasePitch - basePitch) <= Tolerance,
+                $"313 ClampSeatedAngles(base) が基準角を保持しませんでした: yawDelta={Mathf.DeltaAngle(baseYaw, clampBaseYaw):F3}°, pitch={clampBasePitch:F3}° vs {basePitch:F3}°");
+
+            var (returnFromLeftUpYaw, returnFromLeftUpPitch) = WaxFirstPersonInteractions.StepSeatedLook(
+                stepLeftEdgeYaw, stepMinPitch, 90f / sens, (-80f - basePitch) / sens);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, returnFromLeftUpYaw)) <= Tolerance
+                && Mathf.Abs(returnFromLeftUpPitch - basePitch) <= Tolerance,
+                $"313 左上端(-90°, -80°)からの基準角復帰が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, returnFromLeftUpYaw):F3}°, pitch={returnFromLeftUpPitch:F3}° vs {basePitch:F3}°");
+
+            var (returnFromRightDownYaw, returnFromRightDownPitch) = WaxFirstPersonInteractions.StepSeatedLook(
+                stepRightEdgeYaw, stepMaxPitch, -90f / sens, (80f - basePitch) / sens);
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, returnFromRightDownYaw)) <= Tolerance
+                && Mathf.Abs(returnFromRightDownPitch - basePitch) <= Tolerance,
+                $"313 右下端(+90°, +80°)からの基準角復帰が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, returnFromRightDownYaw):F3}°, pitch={returnFromRightDownPitch:F3}° vs {basePitch:F3}°");
+
+            onJudgmentLine?.Invoke(
+                $"PASS 313 座り視点の半球180°回転範囲: ヨー±{panHalf:F1}°（端点到達・範囲外クランプ）・ピッチ[{minPitch:F1}°, {maxPitch:F1}°]（全体制限到達・範囲外クランプ）・基準角復帰(baseYaw={baseYaw:F1}°, basePitch={basePitch:F1}°・delta0維持・端点往復)");
         }
     }
 }
