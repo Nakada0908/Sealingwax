@@ -34,16 +34,6 @@ namespace Sealingwax.Prototype
             Cursor.visible = !firstPersonCursorLocked;
         }
 
-        private bool IsPointerOverGuiPanel(Vector2 screenPosition)
-        {
-            Vector2 guiPos = new(screenPosition.x, Screen.height - screenPosition.y);
-            for (int i = 0; i < activeGuiPanelCount; i++)
-            {
-                if (activeGuiPanelRects[i].Contains(guiPos)) return true;
-            }
-            return false;
-        }
-
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
