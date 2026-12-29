@@ -98,6 +98,74 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("[274] PASS モールドと既定形の輪郭登録、全輪郭の点数・座標・メッシュの面");
         }
 
+        internal static IEnumerable<object> CheckBeadVisualSize(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("ビーズ見た目の大きさ（全形状の厚み約1/3と幅目安）", 0f) == true) yield break;
+
+            Require(Mathf.Approximately(WaxMeltingStage.BeadBaseDiameterMm, 9.6f),
+                $"288 シミュレーション基準直径が変わっています（{WaxMeltingStage.BeadBaseDiameterMm:F2}mm）。");
+            Require(WaxBeadShapeMeshes.VisualScale == new Vector3(
+                    WaxBeadShapeMeshes.VisualWidthScale,
+                    WaxBeadShapeMeshes.VisualThicknessScale,
+                    WaxBeadShapeMeshes.VisualWidthScale),
+                "288 VisualScale の成分が定数と一致しません。");
+            Require(WaxBeadShapeMeshes.VisualWidthScale > 0f && WaxBeadShapeMeshes.VisualWidthScale < 1f,
+                $"288 幅スケールが範囲外です（{WaxBeadShapeMeshes.VisualWidthScale:F3}）。");
+            Require(WaxBeadShapeMeshes.VisualThicknessScale >= 0.28f && WaxBeadShapeMeshes.VisualThicknessScale <= 0.39f,
+                $"288 厚みスケールが約1/3の範囲外です（{WaxBeadShapeMeshes.VisualThicknessScale:F3}）。");
+
+            float refWidthMm;
+            float refThicknessMm;
+            float refThicknessRatio;
+            GameObject primitive = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            try
+            {
+                Mesh sphere = primitive.GetComponent<MeshFilter>().sharedMesh;
+                using var shapes = new WaxBeadShapeMeshes(sphere);
+                Vector3 renderedScale = WaxBeadShapeMeshes.ApplyVisualScale(
+                    Vector3.one * WaxMeltingStage.BeadBaseDiameterMm);
+
+                Mesh octagon = shapes.Get(WaxShopCatalog.ShapeId);
+                Require(octagon != null && octagon.vertexCount > 0 && octagon.triangles.Length >= 3,
+                    "288 octagon の頂点または面がありません。");
+                Vector3 refVisualSize = Vector3.Scale(octagon.bounds.size, renderedScale);
+                refWidthMm = Mathf.Max(refVisualSize.x, refVisualSize.z);
+                refThicknessMm = refVisualSize.y;
+                refThicknessRatio = refThicknessMm / WaxMeltingStage.BeadBaseDiameterMm;
+
+                foreach (var mould in WaxShopCatalog.AllMoulds)
+                {
+                    string id = mould.MouldId;
+                    Mesh mesh = shapes.Get(id);
+                    Require(mesh != null && mesh.vertexCount > 0 && mesh.triangles.Length >= 3,
+                        $"288 {id} の頂点または面がありません。");
+                    foreach (Vector3 vertex in mesh.vertices)
+                        Require(!float.IsNaN(vertex.sqrMagnitude) && !float.IsInfinity(vertex.sqrMagnitude),
+                            $"288 {id} に無効な頂点があります。");
+
+                    Vector3 visualSize = Vector3.Scale(mesh.bounds.size, renderedScale);
+                    float thicknessMm = visualSize.y;
+                    float widthMm = Mathf.Max(visualSize.x, visualSize.z);
+                    float thicknessRatio = thicknessMm / WaxMeltingStage.BeadBaseDiameterMm;
+                    Require(thicknessRatio >= 0.28f && thicknessRatio <= 0.39f,
+                        $"288 {id} の厚み比率が約1/3の範囲外です（{thicknessRatio:F3}）。");
+                    Require(widthMm >= 7.0f && widthMm <= 10.5f && widthMm < WaxMeltingStage.BeadBaseDiameterMm,
+                        $"288 {id} の幅が目安範囲外です（{widthMm:F2}mm）。");
+                    Require(Mathf.Abs(thicknessMm - refThicknessMm) < 1e-3f
+                            && Mathf.Abs(widthMm - refWidthMm) < 1e-3f,
+                        $"288 {id} の見た目サイズが共通規則と一致しません（幅 {widthMm:F3}mm・厚み {thicknessMm:F3}mm）。");
+                }
+                Require(shapes.Get("unknown") == shapes.Get("octagon"), "288 未知の形が八角形になりません。");
+            }
+            finally
+            {
+                UnityEngine.Rendering.CoreUtils.Destroy(primitive);
+            }
+            onJudgmentLine?.Invoke(FormattableString.Invariant(
+                $"[288] PASS 全{WaxShopCatalog.AllMoulds.Count}形状のメッシュ生成と共通スケール（幅 {refWidthMm:F2}mm・厚み {refThicknessMm:F2}mm・従来比 {refThicknessRatio:F3}）"));
+        }
+
         internal static IEnumerable<object> CheckMixedBatch(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
