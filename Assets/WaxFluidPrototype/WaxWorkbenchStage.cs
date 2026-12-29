@@ -170,15 +170,34 @@ namespace Sealingwax.Prototype
             bool hideMarkerRenderers = false)
         {
             activeLayout = layout ?? WaxLayoutSnapshot.Default;
-            if (hideMarkerRenderers && activeLayout.MarkerRenderers.Length > 0)
+            if (hideMarkerRenderers)
             {
-                hiddenMarkerRenderers = new (Renderer, bool)[activeLayout.MarkerRenderers.Length];
+                var toHide = new HashSet<Renderer>();
                 for (int i = 0; i < activeLayout.MarkerRenderers.Length; i++)
                 {
                     Renderer r = activeLayout.MarkerRenderers[i];
-                    if (r == null) continue;
-                    hiddenMarkerRenderers[i] = (r, r.enabled);
-                    r.enabled = false;
+                    if (r != null) toHide.Add(r);
+                }
+                Renderer[] referenceRenderers = WaxLayoutMarkers.CollectEditorReferenceRenderers(parent);
+                for (int i = 0; i < referenceRenderers.Length; i++)
+                {
+                    Renderer r = referenceRenderers[i];
+                    if (r != null) toHide.Add(r);
+                }
+
+                if (toHide.Count > 0)
+                {
+                    hiddenMarkerRenderers = new (Renderer, bool)[toHide.Count];
+                    int idx = 0;
+                    foreach (Renderer r in toHide)
+                    {
+                        hiddenMarkerRenderers[idx++] = (r, r.enabled);
+                        r.enabled = false;
+                    }
+                }
+                else
+                {
+                    hiddenMarkerRenderers = Array.Empty<(Renderer, bool)>();
                 }
             }
             else
