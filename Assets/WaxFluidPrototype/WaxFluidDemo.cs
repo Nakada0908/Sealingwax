@@ -309,6 +309,18 @@ namespace Sealingwax.Prototype
             {
                 WaxGameClock.TryAdvanceRealTime(productState, ref gameClockRemainderSeconds, Time.unscaledDeltaTime);
             }
+            if (IsBlendingScreenOpen)
+            {
+                HandleKeyboard();
+                HandlePointer();
+                UpdateTrialPresentation();
+                if (!surfaceMode)
+                {
+                    DrawParticles();
+                }
+                DrawBubbles();
+                return;
+            }
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             ApplyEquippedFurnace();
             ApplySpoonSelection();

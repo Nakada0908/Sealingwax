@@ -42,6 +42,11 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            if (IsBlendingScreenOpen)
+            {
+                if (keyboard.escapeKey.wasPressedThisFrame) TryExitBlendingScreen();
+                return;
+            }
             if (!IsScreenOverlayOpen && keyboard.tabKey.wasPressedThisFrame)
             {
                 ToggleInventory();
@@ -105,7 +110,10 @@ namespace Sealingwax.Prototype
                             return;
                         }
                     }
-                    if (WaxScreenFlow.TryGoTo(productState, zoneScreen))
+                    bool enteredScreen = zoneScreen == WaxScreenId.Blending
+                        ? TryEnterBlendingScreen()
+                        : WaxScreenFlow.TryGoTo(productState, zoneScreen);
+                    if (enteredScreen)
                     {
                         CancelActivePointerTools();
                         SetFirstPersonCursorLock(false);

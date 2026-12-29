@@ -295,6 +295,11 @@ namespace Sealingwax.Prototype
             bool screenOverlayWasOpen = IsScreenOverlayOpen;
             if (!overlayWasOpen) listedHeads = null;
             UpdateFpsReadout();
+            if (IsBlendingScreenOpen && startupError == null && fluid != null)
+            {
+                DrawBlendingScreen();
+                return;
+            }
             if (closeView && startupError == null && fluid != null)
             {
                 bool previousCloseEnabled = GUI.enabled;
@@ -426,6 +431,10 @@ namespace Sealingwax.Prototype
                 RefreshHeadList();
                 headListScroll = Vector2.zero;
                 ToggleInventory();
+            }
+            if (GUILayout.Button("調合", GUILayout.Width(64f), GUILayout.Height(24f)))
+            {
+                TryEnterBlendingScreen();
             }
             GUILayout.EndHorizontal();
             DrawWorkFlowGuide();

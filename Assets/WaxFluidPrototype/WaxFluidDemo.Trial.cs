@@ -21,6 +21,10 @@ namespace Sealingwax.Prototype
             productState = save.Load();
             selectedMouldId = WaxShopCatalog.ShapeId;
             productTransactions = new WaxProductTransactions(productState, save);
+            blendingSession.ResetUiState();
+            blendingGramInputs.Clear();
+            SyncBlendingHexInputFromTarget();
+            cameraConfiguredForBlending = false;
             gameClockRemainderSeconds = 0d;
             appliedEquippedFurnaceId = null;
             SyncMouldCavityFromState();
