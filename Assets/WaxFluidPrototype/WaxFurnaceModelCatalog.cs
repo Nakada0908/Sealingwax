@@ -20,7 +20,7 @@ namespace Sealingwax.Prototype
 
     internal static class WaxFurnaceModelCatalog
     {
-        internal const float ModelScale = 0.001f;
+        internal const float ModelScale = 1000f;
         internal const string CandleResourcePath = "FurnaceModels/tea-light";
 
         internal static WaxFurnaceModelDefinition Default { get; } = new()
