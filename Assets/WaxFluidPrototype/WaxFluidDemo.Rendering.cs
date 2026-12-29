@@ -33,11 +33,20 @@ namespace Sealingwax.Prototype
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
                 meltingMode && beadMelting.Heating);
+            bool blendingOpen = IsBlendingScreenOpen;
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
-            workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode);
+            workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
-            if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
-            else if (closeView && meltingMode) PositionCamera();
+            if (blendingOpen != cameraConfiguredForBlending)
+            {
+                cameraConfiguredForBlending = blendingOpen;
+                PositionCamera();
+            }
+            if (!blendingOpen)
+            {
+                if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
+                else if (closeView && meltingMode) PositionCamera();
+            }
             // 密度レイマーチは平行投影専用のため、一人称（透視投影）時は透視対応のスプラッティング表面表示を使う。
             bool canUseDensityRaymarch = useDensityRaymarch && demoCamera != null && demoCamera.orthographic;
             surfaceRenderer.Enabled = surfaceMode && !canUseDensityRaymarch && isActiveAndEnabled;
@@ -228,6 +237,17 @@ namespace Sealingwax.Prototype
 
         private void PositionCamera()
         {
+            if (IsBlendingScreenOpen)
+            {
+                // 背景として作業場（調合台ゾーン周辺）を見やすい固定の平行投影視点で表示する。
+                demoCamera.orthographic = true;
+                demoCamera.orthographicSize = 46f;
+                demoCamera.farClipPlane = 200f;
+                Vector3 blendFocus = new(-42f, 0f, 36f);
+                demoCamera.transform.position = blendFocus + new Vector3(52f, 48f, -64f);
+                demoCamera.transform.LookAt(blendFocus + new Vector3(0f, 4f, 0f));
+                return;
+            }
             if (IsFirstPersonMode)
             {
                 demoCamera.orthographic = false;
