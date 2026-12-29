@@ -76,7 +76,7 @@ namespace Sealingwax.Prototype
             bool Emit(int bead, int first, int count) => stage.Emit(bead, first, count, batch.Temperature, batch);
 
             var station = new WaxSpoonStationMotion();
-            station.SetFurnaceSupportHeight(WaxFurnaceModelCatalog.Default.SupportHeightMm);
+            station.SetFurnaceSupportHeight(WaxFurnaceModelCatalog.Default);
             stage.BeginBeadDrop(batch);
 
             // WaxFluidDemo.Advance と同じ順序で、ビーズ、匙、粒子を同じ固定刻みで進める。

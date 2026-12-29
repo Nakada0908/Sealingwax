@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -20,7 +21,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 246c WaxFurnaceCatalog の全定義に対応するモデル項目と ModelKey 一致");
 
             CheckSupportHeightsAndScale();
-            onJudgmentLine?.Invoke("PASS 246c 支持面の高さ（37.6 / 37.6 / 80.0）・ModelScale（1000）・ステーション追随");
+            onJudgmentLine?.Invoke("PASS 246c 支持面の高さ（基礎 37.6 / 37.6 / 80.0・実効 28.2 / 28.2 / 60.0）・ModelScale（1000）・ステーション追随");
 
             CheckCandlePlacement();
             onJudgmentLine?.Invoke("PASS 246c キャンドル有無と配置（wooden-standard / quiet-kiln のみ、astral なし）");
@@ -140,11 +141,12 @@ namespace Sealingwax.Prototype
                     Mathf.Approximately(model.ModelYawDegrees, item.yawDeg),
                     $"284 支持高または配置パラメータが根拠値と一致しません: {item.modelKey}");
 
-                motion.SetFurnaceSupportHeight(model.SupportHeightMm);
-                Vector3 expectedOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(item.supportMm);
+                motion.SetFurnaceSupportHeight(model);
+                float effectiveSupportMm = item.supportMm * WaxFurnaceModelCatalog.DisplayScale;
+                Vector3 expectedOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(effectiveSupportMm);
                 Require(motion.Offset == expectedOffset &&
-                    Mathf.Approximately(motion.Offset.y + restBottomY, WaxWorkbenchStage.DeskTopY + item.supportMm),
-                    $"284 ステーション高さが根拠支持高と一致しません: {item.modelKey}");
+                    Mathf.Approximately(motion.Offset.y + restBottomY, WaxWorkbenchStage.DeskTopY + effectiveSupportMm),
+                    $"284 ステーション高さが実効支持高（基礎×0.75）と一致しません: {item.modelKey}");
             }
             onJudgmentLine?.Invoke("PASS 284 005・011・017 のカタログ登録・GLB解決・電気炉区分・支持高・配置");
 
@@ -240,22 +242,28 @@ namespace Sealingwax.Prototype
 
             float restBottomY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonRestHeight;
             var motion = new WaxSpoonStationMotion();
-            motion.SetFurnaceSupportHeight(wooden.SupportHeightMm);
-            Vector3 expectedWooden = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(37.6f);
+            motion.SetFurnaceSupportHeight(wooden);
+            float expectedWoodenMm = 37.6f * WaxFurnaceModelCatalog.DisplayScale;
+            Require(Mathf.Approximately(expectedWoodenMm, 28.2f),
+                "246c wooden-standard の実効支持面高さが 28.2mm ではありません。");
+            Vector3 expectedWooden = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(expectedWoodenMm);
             Require(motion.FurnaceOffset == expectedWooden &&
-                Mathf.Approximately(motion.FurnaceOffset.y + restBottomY, WaxWorkbenchStage.DeskTopY + 37.6f),
-                "246c wooden-standard のステーション高さが支持面 37.6mm に一致しません。");
+                Mathf.Approximately(motion.FurnaceOffset.y + restBottomY, WaxWorkbenchStage.DeskTopY + expectedWoodenMm),
+                "246c wooden-standard のステーション高さが実効支持面 28.2mm に一致しません。");
 
             Require(motion.Start(WaxSpoonStation.Furnace), "246c 炉ステーションへの移動を開始できません。");
             motion.Advance(WaxSpoonStationMotion.Duration);
             Require(!motion.IsMoving && motion.Offset == expectedWooden,
-                "246c 到着後のスプーン位置が wooden-standard の支持面高さに一致しません。");
+                "246c 到着後のスプーン位置が wooden-standard の実効支持面高さに一致しません。");
 
-            Vector3 expectedAstral = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(80.0f);
-            Require(motion.SetFurnaceSupportHeight(astral.SupportHeightMm) &&
+            float expectedAstralMm = 80.0f * WaxFurnaceModelCatalog.DisplayScale;
+            Require(Mathf.Approximately(expectedAstralMm, 60.0f),
+                "246c astral の実効支持面高さが 60.0mm ではありません。");
+            Vector3 expectedAstral = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(expectedAstralMm);
+            Require(motion.SetFurnaceSupportHeight(astral) &&
                 motion.Offset == expectedAstral &&
-                Mathf.Approximately(motion.Offset.y + restBottomY, WaxWorkbenchStage.DeskTopY + 80.0f),
-                "246c 炉切替後にスプーン高さが astral の支持面 80.0mm に追随しません。");
+                Mathf.Approximately(motion.Offset.y + restBottomY, WaxWorkbenchStage.DeskTopY + expectedAstralMm),
+                "246c 炉切替後にスプーン高さが astral の実効支持面 60.0mm に追随しません。");
         }
 
         private static void CheckCandlePlacement()
@@ -342,10 +350,10 @@ namespace Sealingwax.Prototype
             try
             {
                 using var stage = new WaxWorkbenchStage(parent.transform, lit);
-                Vector3 expectedScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+                Vector3 expectedScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
                 Require(stage.FurnaceModelWrapperLocalScale == expectedScale &&
                     stage.CandleModelWrapperLocalScale == expectedScale,
-                    "291 炉ラッパーまたはキャンドルラッパーの localScale が ModelScale（1000）と一致しません。");
+                    "291 炉ラッパーまたはキャンドルラッパーの localScale が EffectiveModelScale（750）と一致しません。");
 
                 stage.ApplyFurnaceModel(WaxFurnaceModelCatalog.Default);
                 Require(stage.HasLoadedFurnaceModel && !stage.ShowsPlaceholderFurnace,
@@ -365,7 +373,7 @@ namespace Sealingwax.Prototype
                 stage.ApplyFurnaceModel(WaxFurnaceModelCatalog.Default);
                 Require(stage.HasLoadedFurnaceModel && !stage.ShowsPlaceholderFurnace,
                     "291 正常な炉モデルへ戻した後に仮炉が非表示になっていません。");
-                onJudgmentLine?.Invoke("PASS 291 炉ラッパー localScale（1000）と GLB 失敗時の仮炉再表示フォールバック");
+                onJudgmentLine?.Invoke("PASS 291 炉ラッパー localScale（実効 750 = 1000×0.75）と GLB 失敗時の仮炉再表示フォールバック");
             }
             finally
             {
@@ -405,6 +413,134 @@ namespace Sealingwax.Prototype
             }
             Require(meshCount > 0, $"291 プレハブ内にメッシュがありません: {prefab.name}");
             return maxY - minY;
+        }
+
+        internal static IEnumerable<object> RunDisplayScale(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("炉モデルの表示倍率（0.75）・実効スケール（750）・支持高スケール", 0f) == true)
+                yield break;
+
+            // 1. 表示倍率定数の単一定義（値 0.75f）と実効スケール（750 = 1000 * 0.75）。
+            Require(Mathf.Approximately(WaxFurnaceModelCatalog.ModelScale, 1000f) &&
+                Mathf.Approximately(WaxFurnaceModelCatalog.DisplayScale, 0.75f) &&
+                Mathf.Approximately(WaxFurnaceModelCatalog.EffectiveModelScale, 750f) &&
+                Mathf.Approximately(WaxFurnaceModelCatalog.EffectiveModelScale,
+                    WaxFurnaceModelCatalog.ModelScale * WaxFurnaceModelCatalog.DisplayScale),
+                "295 ModelScale（1000）・DisplayScale（0.75）・EffectiveModelScale（750）の関係が不正です。");
+
+            var furnaceTypes = new[]
+            {
+                typeof(WaxFurnaceModelCatalog),
+                typeof(WaxFurnaceModelDefinition),
+                typeof(WaxFurnaceCatalog),
+                typeof(WaxWorkbenchStage),
+                typeof(WaxSpoonStationMotion),
+            };
+            var displayScaleFields = new List<FieldInfo>();
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (var type in furnaceTypes)
+            {
+                foreach (var field in type.GetFields(flags))
+                {
+                    if (field.Name == "DisplayScale")
+                        displayScaleFields.Add(field);
+                }
+            }
+            Require(displayScaleFields.Count == 1 &&
+                displayScaleFields[0].DeclaringType == typeof(WaxFurnaceModelCatalog) &&
+                displayScaleFields[0].IsLiteral &&
+                !displayScaleFields[0].IsInitOnly &&
+                displayScaleFields[0].IsAssembly &&
+                displayScaleFields[0].FieldType == typeof(float) &&
+                displayScaleFields[0].GetRawConstantValue() is float rawValue &&
+                Mathf.Approximately(rawValue, 0.75f),
+                $"295 DisplayScale 定数が単一箇所（WaxFurnaceModelCatalog, internal const float = 0.75f）に定義されていません（検出件数={displayScaleFields.Count}）。");
+            onJudgmentLine?.Invoke("PASS 295 表示倍率定数 DisplayScale（0.75f）が WaxFurnaceModelCatalog に単一定義");
+
+            // 2. 全カタログ炉の実効モデルスケール 750（=1000×0.75）とオフセット追随。
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Require(lit != null, "295 検証用のシェーダーが見つかりません。");
+            Vector3 expectedScale = Vector3.one * 750f;
+            var parent = new GameObject("295 furnace display scale check");
+            try
+            {
+                using var stage = new WaxWorkbenchStage(parent.transform, lit);
+                Require(stage.FurnaceModelWrapperLocalScale == expectedScale &&
+                    stage.CandleModelWrapperLocalScale == expectedScale,
+                    "295 初期状態の炉ラッパーまたはキャンドルラッパーの localScale が 750 ではありません。");
+
+                int total = WaxFurnaceModelCatalog.All.Count;
+                for (int i = 0; i < total; i++)
+                {
+                    var model = WaxFurnaceModelCatalog.All[i];
+                    if (reportProgress?.Invoke($"炉モデル表示倍率確認 ({model.ModelKey})", (float)i / total) == true)
+                        yield break;
+
+                    stage.ApplyFurnaceModel(model);
+                    Require(stage.HasLoadedFurnaceModel && !stage.ShowsPlaceholderFurnace,
+                        $"295 炉モデルを読み込めません: {model.ModelKey}");
+                    Require(stage.FurnaceModelWrapperLocalScale == expectedScale &&
+                        Vector3.Distance(stage.LoadedFurnaceLossyScale, expectedScale) <= 1e-2f,
+                        $"295 {model.ModelKey} の実効モデルスケールが 750 ではありません (wrapper={stage.FurnaceModelWrapperLocalScale}, loaded={stage.LoadedFurnaceLossyScale})。");
+                    Require(Vector3.Distance(stage.FurnaceModelWrapperLocalPosition, model.ModelOffsetMm * 0.75f) <= 1e-3f,
+                        $"295 {model.ModelKey} の炉モデルオフセットが 0.75 倍になっていません。");
+
+                    if (model.HasCandle)
+                    {
+                        Require(stage.CandleModelWrapperLocalScale == expectedScale &&
+                            Vector3.Distance(stage.LoadedCandleLossyScale, expectedScale) <= 1e-2f,
+                            $"295 {model.ModelKey} のキャンドル実効スケールが 750 ではありません (wrapper={stage.CandleModelWrapperLocalScale}, loaded={stage.LoadedCandleLossyScale})。");
+                        Require(Vector3.Distance(stage.CandleModelWrapperLocalPosition, model.CandleOffsetMm * 0.75f) <= 1e-3f,
+                            $"295 {model.ModelKey} のキャンドルオフセットが 0.75 倍になっていません。");
+                    }
+                    yield return null;
+                }
+                onJudgmentLine?.Invoke($"PASS 295 全{total}炉の実効モデルスケール 750（=1000×0.75）とオフセット追随");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+
+            // 3. 全カタログ炉の使用支持高さが基礎値 ×0.75（原作3点の 28.2 / 28.2 / 60.0 を含む）。
+            float restBottomY = WaxFluidSimulation.SpoonBaseHeight + WaxFluidSimulation.SpoonRestHeight;
+            var motion = new WaxSpoonStationMotion();
+            Require(motion.Start(WaxSpoonStation.Furnace), "295 炉ステーションへの移動を開始できません。");
+            motion.Advance(WaxSpoonStationMotion.Duration);
+
+            foreach (var model in WaxFurnaceModelCatalog.All)
+            {
+                float expectedSupportMm = model.SupportHeightMm * 0.75f;
+                float effectiveMm = WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model);
+                Require(Mathf.Abs(effectiveMm - expectedSupportMm) <= 1e-3f,
+                    $"295 {model.ModelKey} の EffectiveSupportHeightMm ({effectiveMm:F4}mm) が基礎値×0.75 ({expectedSupportMm:F4}mm) と一致しません。");
+
+                motion.SetFurnaceSupportHeight(model);
+                float appliedSupportMm = motion.Offset.y + restBottomY - WaxWorkbenchStage.DeskTopY;
+                Require(Mathf.Abs(appliedSupportMm - expectedSupportMm) <= 1e-3f,
+                    $"295 {model.ModelKey} のステーション支持高さ ({appliedSupportMm:F4}mm) が基礎値×0.75 ({expectedSupportMm:F4}mm) と一致しません。");
+            }
+
+            var originalChecks = new[]
+            {
+                (furnaceId: "wooden-standard", baseMm: 37.6f, expectedEffectiveMm: 28.2f),
+                (furnaceId: "quiet-kiln", baseMm: 37.6f, expectedEffectiveMm: 28.2f),
+                (furnaceId: "astral", baseMm: 80.0f, expectedEffectiveMm: 60.0f),
+            };
+            foreach (var item in originalChecks)
+            {
+                var model = WaxFurnaceModelCatalog.ForFurnace(WaxFurnaceCatalog.Find(item.furnaceId));
+                float effectiveMm = WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model);
+                motion.SetFurnaceSupportHeight(model);
+                float appliedSupportMm = motion.Offset.y + restBottomY - WaxWorkbenchStage.DeskTopY;
+                Require(Mathf.Approximately(model.SupportHeightMm, item.baseMm) &&
+                    Mathf.Abs(effectiveMm - item.expectedEffectiveMm) <= 1e-3f &&
+                    Mathf.Abs(appliedSupportMm - item.expectedEffectiveMm) <= 1e-3f,
+                    $"295 原作炉 {item.furnaceId} の支持高さが 基礎={item.baseMm:F1}mm / 実効={item.expectedEffectiveMm:F1}mm に一致しません (actual={appliedSupportMm:F4}mm)。");
+            }
+            onJudgmentLine?.Invoke($"PASS 295 全{WaxFurnaceModelCatalog.All.Count}炉の支持高さが基礎値×0.75（原作3炉: 28.2 / 28.2 / 60.0 mm）");
         }
     }
 }

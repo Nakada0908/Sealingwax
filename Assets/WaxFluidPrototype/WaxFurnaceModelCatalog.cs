@@ -21,6 +21,8 @@ namespace Sealingwax.Prototype
     internal static class WaxFurnaceModelCatalog
     {
         internal const float ModelScale = 1000f;
+        internal const float DisplayScale = 0.75f;
+        internal const float EffectiveModelScale = ModelScale * DisplayScale;
         internal const string CandleResourcePath = "FurnaceModels/tea-light";
 
         internal static WaxFurnaceModelDefinition Default { get; } = new()
@@ -194,5 +196,8 @@ namespace Sealingwax.Prototype
 
         internal static WaxFurnaceModelDefinition EquippedModel(WaxProductState state)
             => ForFurnace(WaxFurnaceCatalog.EquippedDefinition(state));
+
+        internal static float EffectiveSupportHeightMm(WaxFurnaceModelDefinition model)
+            => (model ?? Default).SupportHeightMm * DisplayScale;
     }
 }

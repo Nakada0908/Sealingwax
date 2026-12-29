@@ -542,7 +542,7 @@ namespace Sealingwax.Prototype
                 furnace = model.FurnaceKind;
                 if (fluid != null) ApplyFurnaceSelection();
             }
-            if (spoonStationMotion.SetFurnaceSupportHeight(model.SupportHeightMm) && fluid != null)
+            if (spoonStationMotion.SetFurnaceSupportHeight(model) && fluid != null)
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
                     spoonStationMotion.Offset);

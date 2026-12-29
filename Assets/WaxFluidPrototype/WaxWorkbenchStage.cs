@@ -76,6 +76,10 @@ namespace Sealingwax.Prototype
         internal bool ShowsPlaceholderFurnace => placeholderFurnaceRoot.gameObject.activeSelf;
         internal Vector3 FurnaceModelWrapperLocalScale => furnaceModelWrapper.localScale;
         internal Vector3 CandleModelWrapperLocalScale => candleModelWrapper.localScale;
+        internal Vector3 FurnaceModelWrapperLocalPosition => furnaceModelWrapper.localPosition;
+        internal Vector3 CandleModelWrapperLocalPosition => candleModelWrapper.localPosition;
+        internal Vector3 LoadedFurnaceLossyScale => loadedFurnaceModel != null ? loadedFurnaceModel.transform.lossyScale : Vector3.zero;
+        internal Vector3 LoadedCandleLossyScale => loadedCandleModel != null ? loadedCandleModel.transform.lossyScale : Vector3.zero;
 
         internal WaxWorkbenchStage(Transform parent, Shader litShader)
         {
@@ -138,12 +142,12 @@ namespace Sealingwax.Prototype
             furnaceModelWrapper = new GameObject("炉モデルラッパー").transform;
             furnaceModelWrapper.SetParent(furnaceRoot, false);
             furnaceModelWrapper.localPosition = Vector3.zero;
-            furnaceModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+            furnaceModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
 
             candleModelWrapper = new GameObject("キャンドルラッパー").transform;
             candleModelWrapper.SetParent(furnaceRoot, false);
             candleModelWrapper.localPosition = Vector3.zero;
-            candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+            candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
 
             // Zone floor pads (visual-only) and placeholder player avatar.
             Material shopZoneMaterial = CreateLitMaterial(litShader, new Color(0.58f, 0.42f, 0.18f), 0.20f, 0.0f);
@@ -511,13 +515,15 @@ namespace Sealingwax.Prototype
             appliedFurnaceModelKey = model.ModelKey;
             furnaceModelApplied = true;
 
-            furnaceModelWrapper.localPosition = model.ModelOffsetMm;
+            furnaceModelWrapper.localPosition = model.ModelOffsetMm * WaxFurnaceModelCatalog.DisplayScale;
             furnaceModelWrapper.localRotation = Quaternion.Euler(0f, model.ModelYawDegrees, 0f);
+            furnaceModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
             loadedFurnaceModel = TryInstantiateFurnaceAsset(model.ResourcePath, furnaceModelWrapper, model.ModelKey);
             placeholderFurnaceRoot.gameObject.SetActive(loadedFurnaceModel == null);
             if (loadedFurnaceModel != null && model.HasCandle)
             {
-                candleModelWrapper.localPosition = model.CandleOffsetMm;
+                candleModelWrapper.localPosition = model.CandleOffsetMm * WaxFurnaceModelCatalog.DisplayScale;
+                candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
                 loadedCandleModel = TryInstantiateFurnaceAsset(
                     WaxFurnaceModelCatalog.CandleResourcePath, candleModelWrapper, "tea-light");
             }
@@ -869,9 +875,10 @@ namespace Sealingwax.Prototype
         internal Vector3 FurnaceOffset => furnaceSpoonOffset;
         internal bool CanHeat => !IsMoving && Station == WaxSpoonStation.Furnace;
 
-        internal bool SetFurnaceSupportHeight(float supportHeightMm)
+        internal bool SetFurnaceSupportHeight(WaxFurnaceModelDefinition model)
         {
-            Vector3 nextOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(supportHeightMm);
+            Vector3 nextOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(
+                WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model));
             if (furnaceSpoonOffset == nextOffset) return false;
             furnaceSpoonOffset = nextOffset;
             if (Station != WaxSpoonStation.Furnace) return false;
