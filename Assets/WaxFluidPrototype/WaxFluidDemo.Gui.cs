@@ -902,6 +902,10 @@ namespace Sealingwax.Prototype
                 new Color(0.46f, 0.42f, 0.34f, 0.90f), leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.ResetStationLabelPosition, "リセット台",
                 new Color(0.44f, 0.24f, 0.22f, 0.90f), leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.HeadStandLabelPosition, "ヘッド置き場",
+                new Color(0.44f, 0.32f, 0.16f, 0.90f), leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.FinishedTrayLabelPosition, "完成品トレイ",
+                new Color(0.36f, 0.38f, 0.32f, 0.90f), leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.MouldLabelPosition, "型", marbleTint, leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.ActiveSurfaceLabelPosition, workbenchStage.ActiveSurfaceLabelText,
                 siliconeActive ? siliconeTint : marbleTint, leftBound, rightBound);
@@ -920,16 +924,19 @@ namespace Sealingwax.Prototype
                     new Color(0.45f, 0.22f, 0.16f, 0.90f), leftBound, rightBound, xOffsetPixels: 72f);
             }
 
-            for (int i = 0; i < WaxPlayerZones.All.Length; i++)
+            if (WaxEnvironmentLayout.ShouldShowZones(playMode.Current))
             {
-                WaxPlayerZone zone = WaxPlayerZones.All[i];
-                Color zoneTint = zone.Screen switch
+                for (int i = 0; i < WaxPlayerZones.All.Length; i++)
                 {
-                    WaxScreenId.Shop => new Color(0.50f, 0.36f, 0.14f, 0.90f),
-                    WaxScreenId.Display => new Color(0.32f, 0.28f, 0.48f, 0.90f),
-                    _ => new Color(0.20f, 0.40f, 0.26f, 0.90f),
-                };
-                DrawWorkbenchLabel(workbenchStage.ZoneLabelPosition(zone), zone.Name, zoneTint, leftBound, rightBound);
+                    WaxPlayerZone zone = WaxPlayerZones.All[i];
+                    Color zoneTint = zone.Screen switch
+                    {
+                        WaxScreenId.Shop => new Color(0.50f, 0.36f, 0.14f, 0.90f),
+                        WaxScreenId.Display => new Color(0.32f, 0.28f, 0.48f, 0.90f),
+                        _ => new Color(0.20f, 0.40f, 0.26f, 0.90f),
+                    };
+                    DrawWorkbenchLabel(workbenchStage.ZoneLabelPosition(zone), zone.Name, zoneTint, leftBound, rightBound);
+                }
             }
             if (!IsFirstPersonMode)
             {
@@ -986,7 +993,8 @@ namespace Sealingwax.Prototype
             }
 
             GUI.backgroundColor = previousBackground;
-            DrawPlayerZonePrompt(leftBound, rightBound);
+            if (WaxEnvironmentLayout.ShouldShowZones(playMode.Current))
+                DrawPlayerZonePrompt(leftBound, rightBound);
         }
 
         private void DrawPlayerZonePrompt(float leftBound, float rightBound)

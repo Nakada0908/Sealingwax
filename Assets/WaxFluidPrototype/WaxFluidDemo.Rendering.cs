@@ -36,6 +36,7 @@ namespace Sealingwax.Prototype
             bool blendingOpen = IsBlendingScreenOpen;
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
+            workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             if (blendingOpen != cameraConfiguredForBlending)
             {
@@ -242,6 +243,7 @@ namespace Sealingwax.Prototype
                 // 背景として作業場（調合台ゾーン周辺）を見やすい固定の平行投影視点で表示する。
                 demoCamera.orthographic = true;
                 demoCamera.orthographicSize = 46f;
+                demoCamera.nearClipPlane = 0.1f;
                 demoCamera.farClipPlane = 200f;
                 Vector3 blendFocus = new(-42f, 0f, 36f);
                 demoCamera.transform.position = blendFocus + new Vector3(52f, 48f, -64f);
@@ -252,14 +254,15 @@ namespace Sealingwax.Prototype
             {
                 demoCamera.orthographic = false;
                 demoCamera.fieldOfView = WaxFirstPersonInteractions.FirstPersonFovDegrees;
-                demoCamera.nearClipPlane = 0.1f;
-                demoCamera.farClipPlane = 400f;
+                demoCamera.nearClipPlane = WaxFirstPersonInteractions.FirstPersonNearClipMm;
+                demoCamera.farClipPlane = WaxFirstPersonInteractions.FirstPersonFarClipMm;
                 demoCamera.transform.SetPositionAndRotation(
-                    WaxFirstPersonInteractions.EyeWorldPosition(playerPosition),
+                    WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
                     Quaternion.Euler(firstPersonPitch, firstPersonYaw, 0f));
                 return;
             }
             demoCamera.orthographic = true;
+            demoCamera.nearClipPlane = 0.1f;
             demoCamera.farClipPlane = 200f;
             demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
             Vector3 focus = closeView

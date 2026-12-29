@@ -162,6 +162,7 @@ namespace Sealingwax.Prototype
         private float? firstPourAt;
         private float? spoonTemperatureAtFirstPour;
         private Vector2 playerPosition = WaxPlayerMovement.DefaultPosition;
+        private Vector2 firstPersonPosition = WaxEnvironmentLayout.FirstPersonSpawnXZ;
         private double gameClockRemainderSeconds;
         private decimal? lastSealMeltReturnGrams;
         private readonly WaxFluidFrameWindow frameWindow = new();

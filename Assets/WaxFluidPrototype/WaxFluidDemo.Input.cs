@@ -82,10 +82,15 @@ namespace Sealingwax.Prototype
                     }
                     else if (hasMoveInput)
                     {
-                        playerPosition = IsFirstPersonMode
-                            ? WaxFirstPersonInteractions.StepFirstPerson(
-                                playerPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime)
-                            : WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                        if (IsFirstPersonMode)
+                        {
+                            firstPersonPosition = WaxFirstPersonInteractions.StepFirstPersonFloor(
+                                firstPersonPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime);
+                        }
+                        else
+                        {
+                            playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                        }
                         WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
                     }
                     return;
@@ -93,12 +98,19 @@ namespace Sealingwax.Prototype
 
                 if (hasMoveInput)
                 {
-                    playerPosition = IsFirstPersonMode
-                        ? WaxFirstPersonInteractions.StepFirstPerson(
-                            playerPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime)
-                        : WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                    if (IsFirstPersonMode)
+                    {
+                        firstPersonPosition = WaxFirstPersonInteractions.StepFirstPersonFloor(
+                            firstPersonPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime);
+                    }
+                    else
+                    {
+                        playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                    }
                 }
-                zoneScreen = WaxPlayerZones.ScreenAt(playerPosition);
+                zoneScreen = WaxEnvironmentLayout.ShouldShowZones(playMode.Current)
+                    ? WaxPlayerZones.ScreenAt(playerPosition)
+                    : WaxScreenId.Workshop;
                 if (interactPressed)
                 {
                     if (IsFirstPersonMode)
@@ -107,8 +119,8 @@ namespace Sealingwax.Prototype
                         if (firstPersonTargetPrompt.ExecutableAction != WaxInteractAction.None)
                         {
                             TryExecuteFirstPersonAction(firstPersonTargetPrompt.ExecutableAction);
-                            return;
                         }
+                        return;
                     }
                     bool enteredScreen = zoneScreen == WaxScreenId.Blending
                         ? TryEnterBlendingScreen()

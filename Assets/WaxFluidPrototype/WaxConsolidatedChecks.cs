@@ -224,6 +224,7 @@ namespace Sealingwax.Prototype
             new CheckStep("296", "296 作業の流れ（6ステップ）ステートマシン", WaxWorkFlowChecks.RunCore),
             new CheckStep("299", "299 実プレイモード切替・対象対応表・ステップ連動ヒント", WaxFirstPersonPlayChecks.RunCore),
             new CheckStep("297", "297 調合モードの分離・一連の調合・作業入口の無効化", WaxBlendingScreenChecks.RunCore),
+            new CheckStep("300", "300 プレーンな部屋・実寸の机・ゾーン非表示・一人称床基準", WaxEnvironmentSetChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

@@ -12,8 +12,10 @@ namespace Sealingwax.Prototype
         internal const float DeskTopY = -2f;
         private const float PlayerAvatarHalfHeight = 6f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
-        internal static readonly Vector3 TrayPosition = new(-46f, DeskTopY, 2f);
-        internal static readonly Vector3 ResetStationPosition = new(-46f, DeskTopY, -18f);
+        internal static readonly Vector3 TrayPosition = WaxEnvironmentLayout.TrayPosition;
+        internal static readonly Vector3 ResetStationPosition = WaxEnvironmentLayout.ResetStationPosition;
+        internal static readonly Vector3 HeadStandPosition = WaxEnvironmentLayout.HeadStandPosition;
+        internal static readonly Vector3 FinishedTrayPosition = WaxEnvironmentLayout.FinishedTrayPosition;
         internal static readonly Vector3 MouldCenter = new(0f, 0f, -25.5f);
         internal static readonly Vector2 MouldSize = new(58f, 9f);
         internal static readonly Vector3 MouldSpoonOffset = new(MouldCenter.x - WaxFluidSimulation.PourRimTargetX, 0f, MouldCenter.z);
@@ -31,6 +33,10 @@ namespace Sealingwax.Prototype
 
         private readonly Transform marbleSlab;
         private readonly Transform siliconeMat;
+        private readonly Transform floorTransform;
+        private readonly Transform deskTopTransform;
+        private readonly Transform deskLegTransform;
+        private readonly GameObject zonePadsRoot;
         private readonly Transform matModelRoot;
         private GameObject loadedMatModel;
         private string appliedMatId;
@@ -82,6 +88,24 @@ namespace Sealingwax.Prototype
         internal Vector3 CandleModelWrapperLocalPosition => candleModelWrapper.localPosition;
         internal Vector3 LoadedFurnaceLossyScale => loadedFurnaceModel != null ? loadedFurnaceModel.transform.lossyScale : Vector3.zero;
         internal Vector3 LoadedCandleLossyScale => loadedCandleModel != null ? loadedCandleModel.transform.lossyScale : Vector3.zero;
+        internal bool ZonesVisible => zonePadsRoot != null && zonePadsRoot.activeSelf;
+        internal Vector3 DeskScaleMm => deskTopTransform.localScale;
+        internal float DeskTopWorldY => root.transform.TransformPoint(
+            deskTopTransform.localPosition + Vector3.up * (deskTopTransform.localScale.y * 0.5f)).y;
+        internal float FloorWorldY => root.transform.TransformPoint(
+            floorTransform.localPosition + Vector3.up * (floorTransform.localScale.y * 0.5f)).y;
+        internal float DeskLegBottomWorldY => root.transform.TransformPoint(
+            deskLegTransform.localPosition - Vector3.up * (deskLegTransform.localScale.y * 0.5f)).y;
+        internal float DeskLegTopWorldY => root.transform.TransformPoint(
+            deskLegTransform.localPosition + Vector3.up * (deskLegTransform.localScale.y * 0.5f)).y;
+        internal float ActiveWorkSurfaceTopWorldY
+        {
+            get
+            {
+                Transform active = displayedBaseKind == WaxBaseKind.SiliconeMat ? siliconeMat : marbleSlab;
+                return root.transform.TransformPoint(active.localPosition + Vector3.up * (active.localScale.y * 0.5f)).y;
+            }
+        }
 
         internal WaxWorkbenchStage(Transform parent, Shader litShader)
         {
@@ -105,10 +129,11 @@ namespace Sealingwax.Prototype
             stampWoodMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.17f, 0.11f), 0.45f, 0.0f);
             mouldCavityRimMaterial = CreateLitMaterial(litShader, new Color(0.45f, 0.42f, 0.39f), 0.35f, 0.45f);
 
-            // Desk slab underneath all work surfaces (top at y = -2 mm).
-            GameObject desk = CreateProp("作業台（天板）", PrimitiveType.Cube, deskMaterial, root.transform);
-            desk.transform.localPosition = new Vector3(0f, DeskTopY - 2f, 12f);
-            desk.transform.localScale = new Vector3(156f, 4f, 146f);
+            // Plain room shell (floor, 4 walls, ceiling) providing real-world scale reference.
+            floorTransform = BuildPlainRoom(root.transform, litShader);
+
+            // Real-size workbench desk (1500 x 700 x 750 mm); top face aligns exactly with DeskTopY (-2 mm).
+            (deskTopTransform, deskLegTransform) = BuildRealSizeDesk(root.transform, deskMaterial, furnaceWoodMaterial);
 
             // Work surfaces: active surface top is always maintained at exact y = 0 mm.
             siliconeMat = CreateProp("シリコンマット", PrimitiveType.Cube, siliconeMaterial, root.transform).transform;
@@ -133,6 +158,9 @@ namespace Sealingwax.Prototype
             GameObject resetProp = CreateProp("リセット台", PrimitiveType.Cube, resetPropMaterial, root.transform);
             resetProp.transform.localPosition = ResetStationPosition + Vector3.up * 0.7f;
             resetProp.transform.localScale = new Vector3(14f, 1.4f, 10f);
+
+            BuildHeadStand(root.transform, furnaceWoodMaterial, furnaceBrassMaterial);
+            BuildFinishedTray(root.transform, trayPropMaterial);
 
             // Furnace & candle assembly.
             furnaceRoot = new GameObject("炉").transform;
@@ -162,6 +190,8 @@ namespace Sealingwax.Prototype
             candleModelWrapper.localScale = Vector3.one * WaxFurnaceModelCatalog.EffectiveModelScale;
 
             // Zone floor pads (visual-only) and placeholder player avatar.
+            zonePadsRoot = new GameObject("ゾーン表示（仮）");
+            zonePadsRoot.transform.SetParent(root.transform, false);
             Material shopZoneMaterial = CreateLitMaterial(litShader, new Color(0.58f, 0.42f, 0.18f), 0.20f, 0.0f);
             Material displayZoneMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.34f, 0.56f), 0.20f, 0.0f);
             Material blendingZoneMaterial = CreateLitMaterial(litShader, new Color(0.26f, 0.48f, 0.32f), 0.20f, 0.0f);
@@ -174,7 +204,7 @@ namespace Sealingwax.Prototype
                     WaxScreenId.Display => displayZoneMaterial,
                     _ => blendingZoneMaterial,
                 };
-                GameObject pad = CreateProp($"{zone.Name}ゾーン（仮）", PrimitiveType.Cube, zoneMaterial, root.transform);
+                GameObject pad = CreateProp($"{zone.Name}ゾーン（仮）", PrimitiveType.Cube, zoneMaterial, zonePadsRoot.transform);
                 pad.transform.localPosition = new Vector3(zone.Bounds.center.x, DeskTopY + 0.1f, zone.Bounds.center.y);
                 pad.transform.localScale = new Vector3(zone.Bounds.width, 0.2f, zone.Bounds.height);
             }
@@ -467,6 +497,12 @@ namespace Sealingwax.Prototype
                 playerAvatar.gameObject.SetActive(visible);
         }
 
+        internal void SetZonesVisible(bool visible)
+        {
+            if (zonePadsRoot != null && zonePadsRoot.activeSelf != visible)
+                zonePadsRoot.SetActive(visible);
+        }
+
         internal Vector3 PlayerLabelPosition => root.transform.TransformPoint(
             new Vector3(playerAvatar.localPosition.x, DeskTopY + PlayerAvatarHalfHeight * 2f + 2f, playerAvatar.localPosition.z));
 
@@ -476,13 +512,15 @@ namespace Sealingwax.Prototype
         internal Vector3 FurnaceLabelPosition => root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
         internal Vector3 TrayLabelPosition => root.transform.TransformPoint(TrayPosition + Vector3.up * 2.5f);
         internal Vector3 ResetStationLabelPosition => root.transform.TransformPoint(ResetStationPosition + Vector3.up * 2.5f);
+        internal Vector3 HeadStandLabelPosition => root.transform.TransformPoint(HeadStandPosition + Vector3.up * 10f);
+        internal Vector3 FinishedTrayLabelPosition => root.transform.TransformPoint(FinishedTrayPosition + Vector3.up * 6f);
         internal Vector3 MouldLabelPosition => root.transform.TransformPoint(MouldCenter + Vector3.up * 1.5f);
 
         private Bounds MakeWorldBounds(Vector3 localCenter, Vector3 localSize)
             => new(root.transform.TransformPoint(localCenter), Vector3.Scale(localSize, root.transform.lossyScale));
 
-        internal Bounds TrayWorldBounds => MakeWorldBounds(TrayPosition + Vector3.up * 1.2f, new Vector3(18f, 3f, 18f));
-        internal Bounds ResetStationWorldBounds => MakeWorldBounds(ResetStationPosition + Vector3.up * 1.2f, new Vector3(16f, 3.5f, 12f));
+        internal Bounds TrayWorldBounds => MakeWorldBounds(TrayPosition + Vector3.up * 1.5f, new Vector3(22f, 6f, 22f));
+        internal Bounds ResetStationWorldBounds => MakeWorldBounds(ResetStationPosition + Vector3.up * 1.5f, new Vector3(20f, 6f, 16f));
         internal Bounds ActiveWorkMatWorldBounds => displayedBaseKind == WaxBaseKind.SiliconeMat
             ? MakeWorldBounds(new Vector3(0f, -0.5f, 0f), new Vector3(72f, 2.5f, 70f))
             : MakeWorldBounds(new Vector3(0f, -0.5f, 0f), new Vector3(62f, 2f, 62f));
@@ -755,6 +793,145 @@ namespace Sealingwax.Prototype
                 CoreUtils.Destroy(material);
             }
             ownedMaterials.Clear();
+        }
+
+        private Transform BuildPlainRoom(Transform parent, Shader litShader)
+        {
+            var roomRoot = new GameObject("プレーンな部屋");
+            roomRoot.transform.SetParent(parent, false);
+
+            Material floorMaterial = CreateLitMaterial(litShader, new Color(0.36f, 0.31f, 0.26f), 0.14f, 0.0f);
+            Material wallMaterial = CreateLitMaterial(litShader, new Color(0.76f, 0.74f, 0.70f), 0.08f, 0.0f);
+            Material ceilingMaterial = CreateLitMaterial(litShader, new Color(0.84f, 0.83f, 0.80f), 0.06f, 0.0f);
+
+            float cx = WaxEnvironmentLayout.RoomCenterXZ.x;
+            float cz = WaxEnvironmentLayout.RoomCenterXZ.y;
+            float w = WaxEnvironmentLayout.RoomWidthMm;
+            float d = WaxEnvironmentLayout.RoomDepthMm;
+            float h = WaxEnvironmentLayout.RoomHeightMm;
+            float t = WaxEnvironmentLayout.RoomShellThicknessMm;
+            float floorY = WaxEnvironmentLayout.FloorY;
+            float ceilingY = WaxEnvironmentLayout.CeilingY;
+            float midY = floorY + h * 0.5f;
+
+            GameObject floor = CreateRoomShell("床", floorMaterial, roomRoot.transform,
+                new Vector3(cx, floorY - t * 0.5f, cz), new Vector3(w + t * 2f, t, d + t * 2f));
+            CreateRoomShell("壁（奥）", wallMaterial, roomRoot.transform,
+                new Vector3(cx, midY, cz + (d + t) * 0.5f), new Vector3(w + t * 2f, h, t));
+            CreateRoomShell("壁（手前）", wallMaterial, roomRoot.transform,
+                new Vector3(cx, midY, cz - (d + t) * 0.5f), new Vector3(w + t * 2f, h, t));
+            CreateRoomShell("壁（左）", wallMaterial, roomRoot.transform,
+                new Vector3(cx - (w + t) * 0.5f, midY, cz), new Vector3(t, h, d));
+            CreateRoomShell("壁（右）", wallMaterial, roomRoot.transform,
+                new Vector3(cx + (w + t) * 0.5f, midY, cz), new Vector3(t, h, d));
+            CreateRoomShell("天井", ceilingMaterial, roomRoot.transform,
+                new Vector3(cx, ceilingY + t * 0.5f, cz), new Vector3(w + t * 2f, t, d + t * 2f));
+
+            return floor.transform;
+        }
+
+        private static GameObject CreateRoomShell(
+            string name, Material material, Transform parent, Vector3 localPosition, Vector3 localScale)
+        {
+            GameObject shell = CreateProp(name, PrimitiveType.Cube, material, parent);
+            shell.transform.localPosition = localPosition;
+            shell.transform.localScale = localScale;
+            var renderer = shell.GetComponent<MeshRenderer>();
+            if (renderer != null) renderer.shadowCastingMode = ShadowCastingMode.Off;
+            return shell;
+        }
+
+        private static (Transform deskTop, Transform firstLeg) BuildRealSizeDesk(
+            Transform parent, Material topMaterial, Material legMaterial)
+        {
+            var deskRoot = new GameObject("作業机（実寸）");
+            deskRoot.transform.SetParent(parent, false);
+
+            float cx = WaxEnvironmentLayout.DeskCenterXZ.x;
+            float cz = WaxEnvironmentLayout.DeskCenterXZ.y;
+            float w = WaxEnvironmentLayout.DeskWidthMm;
+            float d = WaxEnvironmentLayout.DeskDepthMm;
+            float h = WaxEnvironmentLayout.DeskHeightMm;
+            float topThickness = WaxEnvironmentLayout.DeskTopThicknessMm;
+            float legThickness = WaxEnvironmentLayout.DeskLegThicknessMm;
+            float legInset = WaxEnvironmentLayout.DeskLegInsetMm;
+            float legHeight = h - topThickness;
+            float legCenterY = WaxEnvironmentLayout.FloorY + legHeight * 0.5f;
+
+            GameObject top = CreateProp("作業台（天板）", PrimitiveType.Cube, topMaterial, deskRoot.transform);
+            top.transform.localPosition = new Vector3(cx, DeskTopY - topThickness * 0.5f, cz);
+            top.transform.localScale = new Vector3(w, topThickness, d);
+
+            float legOffsetX = w * 0.5f - legInset - legThickness * 0.5f;
+            float legOffsetZ = d * 0.5f - legInset - legThickness * 0.5f;
+            Vector2[] legOffsets =
+            {
+                new(-legOffsetX, -legOffsetZ),
+                new(legOffsetX, -legOffsetZ),
+                new(-legOffsetX, legOffsetZ),
+                new(legOffsetX, legOffsetZ),
+            };
+            Transform firstLeg = null;
+            for (int i = 0; i < legOffsets.Length; i++)
+            {
+                GameObject leg = CreateProp($"作業台の脚 {i + 1}", PrimitiveType.Cube, legMaterial, deskRoot.transform);
+                leg.transform.localPosition = new Vector3(cx + legOffsets[i].x, legCenterY, cz + legOffsets[i].y);
+                leg.transform.localScale = new Vector3(legThickness, legHeight, legThickness);
+                if (firstLeg == null) firstLeg = leg.transform;
+            }
+            return (top.transform, firstLeg);
+        }
+
+        private static void BuildHeadStand(Transform parent, Material woodMaterial, Material brassMaterial)
+        {
+            var standRoot = new GameObject("ヘッド置き場");
+            standRoot.transform.SetParent(parent, false);
+            standRoot.transform.localPosition = HeadStandPosition;
+
+            GameObject baseBoard = CreateProp("ヘッド置き台座", PrimitiveType.Cube, woodMaterial, standRoot.transform);
+            baseBoard.transform.localPosition = new Vector3(0f, 3f, 0f);
+            baseBoard.transform.localScale = new Vector3(76f, 6f, 36f);
+
+            const float spacingX = 24f;
+            for (int i = -1; i <= 1; i++)
+            {
+                GameObject headSample = CreateProp($"ヘッド見本 {i + 2}", PrimitiveType.Cylinder, brassMaterial, standRoot.transform);
+                headSample.transform.localPosition = new Vector3(i * spacingX, 7.5f, 0f);
+                headSample.transform.localScale = new Vector3(22f, 1.5f, 22f);
+            }
+        }
+
+        private static void BuildFinishedTray(Transform parent, Material trayMaterial)
+        {
+            var trayRoot = new GameObject("完成品トレイ");
+            trayRoot.transform.SetParent(parent, false);
+            trayRoot.transform.localPosition = FinishedTrayPosition;
+
+            const float width = 84f;
+            const float depth = 50f;
+            const float floorThickness = 2f;
+            const float rimThickness = 3f;
+            const float rimHeight = 5f;
+
+            GameObject bottom = CreateProp("完成品トレイ底板", PrimitiveType.Cube, trayMaterial, trayRoot.transform);
+            bottom.transform.localPosition = new Vector3(0f, floorThickness * 0.5f, 0f);
+            bottom.transform.localScale = new Vector3(width, floorThickness, depth);
+
+            GameObject north = CreateProp("完成品トレイ縁（奥）", PrimitiveType.Cube, trayMaterial, trayRoot.transform);
+            north.transform.localPosition = new Vector3(0f, rimHeight * 0.5f, (depth - rimThickness) * 0.5f);
+            north.transform.localScale = new Vector3(width, rimHeight, rimThickness);
+
+            GameObject south = CreateProp("完成品トレイ縁（手前）", PrimitiveType.Cube, trayMaterial, trayRoot.transform);
+            south.transform.localPosition = new Vector3(0f, rimHeight * 0.5f, -(depth - rimThickness) * 0.5f);
+            south.transform.localScale = new Vector3(width, rimHeight, rimThickness);
+
+            GameObject west = CreateProp("完成品トレイ縁（左）", PrimitiveType.Cube, trayMaterial, trayRoot.transform);
+            west.transform.localPosition = new Vector3(-(width - rimThickness) * 0.5f, rimHeight * 0.5f, 0f);
+            west.transform.localScale = new Vector3(rimThickness, rimHeight, depth - rimThickness * 2f);
+
+            GameObject east = CreateProp("完成品トレイ縁（右）", PrimitiveType.Cube, trayMaterial, trayRoot.transform);
+            east.transform.localPosition = new Vector3((width - rimThickness) * 0.5f, rimHeight * 0.5f, 0f);
+            east.transform.localScale = new Vector3(rimThickness, rimHeight, depth - rimThickness * 2f);
         }
 
         private GameObject BuildCandleFurnace(
