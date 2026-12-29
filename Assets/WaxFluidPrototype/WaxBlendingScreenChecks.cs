@@ -169,19 +169,41 @@ namespace Sealingwax.Prototype
                 "297 生成された新ロットの量・形・ラメ・色が不一致です。");
 
             // ガイド計算・選択反映・ガイド実行
+            // 直前の手動調合で金ロット(#2)を全量消費しているため、赤(#1)1粒の在庫＋解放済み「金」1粒の購入ガイドになる。
             Color target = (WaxParticleColor.Red + WaxParticleColor.Gold) * 0.5f;
             Require(session.TrySetTargetColor(target), "297 目標色設定に失敗しました。");
             session.SetGuidePieces(2);
             Require(session.TryRefreshGuide(state) && session.LastGuide != null
-                && session.LastGuide.Steps.Count > 0,
+                && session.LastGuide.Class == WaxGuideClass.NeedsPurchase
+                && session.LastGuide.Steps.Count == 2
+                && session.LastGuide.Steps.Any(step => step.LotId == 1 && step.Pieces == 1)
+                && session.LastGuide.Steps.Any(step => step.LotId == 0 && step.ColourId == "gold" && step.Pieces == 1),
                 "297 ガイド計算に失敗しました。");
             decimal beforeGuideGrams = state.Lots.Sum(lot => lot.AmountGrams);
-            Require(session.TryApplyGuideStockToSelection(state) && session.SelectedLotCount > 0,
+            long beforeGuideMoney = state.MoneyYen;
+            WaxColorTotals beforeGuideColours = state.Lots.Aggregate(WaxColorTotals.Zero, (sum, lot) => sum + lot.ColourTotals);
+            decimal purchasedGuideGrams = session.LastGuide.Steps
+                .Where(step => step.LotId == 0)
+                .Sum(step => step.Grams);
+            long? goldUnitPrice = WaxShopPurchase.PriceFor("gold", 1);
+            Require(goldUnitPrice.HasValue && purchasedGuideGrams == WaxBeadMelting.GramsPerBead,
+                "297 ガイド購入ステップの価格またはグラム数が不一致です。");
+            WaxColorTotals purchasedGuideColours = WaxColorTotals.FromUnits(
+                WaxParticleColor.GoldUnits, WaxBeadMelting.ParticlesPerBead);
+            Require(session.TryApplyGuideStockToSelection(state)
+                && session.SelectedLotCount == 1
+                && session.TryGetSelectedGrams(1, out decimal guideStockRedGrams)
+                && guideStockRedGrams == WaxBeadMelting.GramsPerBead,
                 "297 ガイドの在庫分を選択へ反映できませんでした。");
             Require(session.TryExecuteGuide(state, transactions, out long guidedLotId)
-                && state.FindLot(guidedLotId) != null
-                && state.Lots.Sum(lot => lot.AmountGrams) == beforeGuideGrams,
-                "297 ガイド実行または総量保存に失敗しました。");
+                && state.FindLot(guidedLotId) is WaxLot guidedLot
+                && guidedLot.AmountGrams == WaxBeadMelting.GramsPerBead * 2
+                && guidedLot.ShapeId == "heart"
+                && state.MoneyYen == beforeGuideMoney - goldUnitPrice.Value
+                && state.Lots.Sum(lot => lot.AmountGrams) == beforeGuideGrams + purchasedGuideGrams
+                && state.Lots.Aggregate(WaxColorTotals.Zero, (sum, lot) => sum + lot.ColourTotals)
+                    == beforeGuideColours + purchasedGuideColours,
+                "297 ガイド実行または購入分を含む総量保存に失敗しました。");
 
             // 特注色購入の結線
             long moneyBeforeCustom = state.MoneyYen;
