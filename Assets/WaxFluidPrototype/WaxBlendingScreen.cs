@@ -249,6 +249,17 @@ namespace Sealingwax.Prototype
             return TrySetTargetColor(parsed);
         }
 
+        internal bool TrySetTargetColorFromHsv(float hue, float saturation, float value)
+        {
+            if (float.IsNaN(hue) || float.IsInfinity(hue)
+                || float.IsNaN(saturation) || float.IsInfinity(saturation)
+                || float.IsNaN(value) || float.IsInfinity(value))
+            {
+                return false;
+            }
+            return TrySetTargetColor(WaxColorHsv.HsvToRgb(hue, saturation, value));
+        }
+
         internal void SetGuidePieces(int pieces)
         {
             GuidePieces = Math.Max(1, pieces);
@@ -396,13 +407,7 @@ namespace Sealingwax.Prototype
             return committed;
         }
 
-        internal static string FormatHex(Color linearColor)
-        {
-            int r = Mathf.Clamp(Mathf.RoundToInt(linearColor.r * 255f), 0, 255);
-            int g = Mathf.Clamp(Mathf.RoundToInt(linearColor.g * 255f), 0, 255);
-            int b = Mathf.Clamp(Mathf.RoundToInt(linearColor.b * 255f), 0, 255);
-            return $"#{r:X2}{g:X2}{b:X2}";
-        }
+        internal static string FormatHex(Color linearColor) => WaxColorHsv.FormatHex(linearColor);
 
         private static bool IsValidComponent(float value) => value >= 0f && value <= 1f;
     }

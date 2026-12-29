@@ -191,7 +191,11 @@ namespace Sealingwax.Prototype
         private void ToggleInventory()
         {
             inventoryOpen = !inventoryOpen;
-            if (!inventoryOpen) furnaceListOpen = false;
+            if (!inventoryOpen)
+            {
+                furnaceListOpen = false;
+                lotSearch.CancelPicker();
+            }
             if (inventoryOpen)
             {
                 SetFirstPersonCursorLock(false);
