@@ -221,6 +221,7 @@ namespace Sealingwax.Prototype
             new CheckStep("291", "291 炉モデルのスケール（1000）・当初3炉のGLB高さと支持高・仮炉フォールバック", WaxFurnaceModelCatalogChecks.RunFurnaceScale),
             new CheckStep("294", "294 ショップの日替わりランダム品揃え（可変枠数・未所持優先）", WaxDailyRandomLineupChecks.RunCore),
             new CheckStep("295", "295 炉モデルの表示倍率（0.75）・実効スケール（750）・支持高スケール", WaxFurnaceModelCatalogChecks.RunDisplayScale),
+            new CheckStep("296", "296 作業の流れ（6ステップ）ステートマシン", WaxWorkFlowChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

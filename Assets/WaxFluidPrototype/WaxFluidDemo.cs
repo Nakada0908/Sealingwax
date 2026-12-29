@@ -110,6 +110,7 @@ namespace Sealingwax.Prototype
         private WaxWorkbenchStage workbenchStage;
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
+        private readonly WaxWorkFlow workFlow = new();
         private WaxBeadMelting beadMelting;
         private bool[] trayLooseParticles;
         private WaxThinSheetStock thinSheetStock;
@@ -271,6 +272,8 @@ namespace Sealingwax.Prototype
                     GlitterAuroraShift = glitterAuroraShift
                 };
                 ResetMeasurements();
+                workFlow.Reset();
+                UpdateWorkFlow();
             }
             catch (Exception error)
             {
@@ -348,6 +351,7 @@ namespace Sealingwax.Prototype
                 QueueRimObservation("冷却後", 16);
             fluid.UpdateThermalSummary(pressed && !meltingMode);
             if (meltingMode) UpdateMouldCastSync();
+            UpdateWorkFlow();
             fluid.UpdateGroundedPoolGate(HasUnpressedPouredPoolState && (spoonFilmStock.Count > 0
                 || (thinSheetKitUnlocked && thinSheetStock.Count > 0)));
             fluid.UpdateBubbleSummary();

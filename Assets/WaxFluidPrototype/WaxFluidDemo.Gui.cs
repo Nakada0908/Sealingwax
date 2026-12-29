@@ -114,6 +114,12 @@ namespace Sealingwax.Prototype
         private GUIStyle summaryLabelStyle;
         private GUIStyle summaryValueStyle;
         private GUIStyle workbenchLabelStyle;
+        private GUIStyle workFlowStepStyle;
+        private GUIStyle workFlowCurrentStepStyle;
+        private readonly GUIContent[] workFlowDoneContents = new GUIContent[WaxWorkFlow.StepCount];
+        private readonly GUIContent[] workFlowCurrentContents = new GUIContent[WaxWorkFlow.StepCount];
+        private readonly GUIContent[] workFlowPendingContents = new GUIContent[WaxWorkFlow.StepCount];
+        private readonly GUIContent[] workFlowHintContents = new GUIContent[WaxWorkFlow.StepCount];
         private readonly GUIContent workbenchLabelContent = new();
         private readonly Dictionary<(string file, int line, int index), GUIContent> panelContent = new();
         private float scrollTop;
@@ -188,6 +194,27 @@ namespace Sealingwax.Prototype
                 padding = new RectOffset(6, 6, 2, 2)
             };
             workbenchLabelStyle.normal.background = Texture2D.whiteTexture;
+            workFlowStepStyle = new GUIStyle(panelSkin.box)
+            {
+                fontSize = 11,
+                alignment = TextAnchor.MiddleCenter,
+                padding = new RectOffset(2, 2, 3, 3),
+                margin = new RectOffset(1, 1, 2, 2)
+            };
+            workFlowStepStyle.normal.background = Texture2D.whiteTexture;
+            workFlowCurrentStepStyle = new GUIStyle(workFlowStepStyle)
+            {
+                fontStyle = FontStyle.Bold
+            };
+            for (int i = 0; i < WaxWorkFlow.StepCount; i++)
+            {
+                var step = (WaxWorkStep)i;
+                string label = WaxWorkFlow.Label(step);
+                workFlowDoneContents[i] = new GUIContent($"✓{label}");
+                workFlowCurrentContents[i] = new GUIContent($"▶{label}");
+                workFlowPendingContents[i] = new GUIContent(label);
+                workFlowHintContents[i] = new GUIContent($"次：{WaxWorkFlow.Hint(step)}");
+            }
         }
 
         private Vector2 BeginPanelScroll(Vector2 scroll, float panelHeight)
@@ -397,6 +424,7 @@ namespace Sealingwax.Prototype
                 ToggleInventory();
             }
             GUILayout.EndHorizontal();
+            DrawWorkFlowGuide();
             GUILayout.BeginHorizontal();
             if (DrawButton(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
             {
@@ -423,6 +451,45 @@ namespace Sealingwax.Prototype
                 controlsScroll = Vector2.zero;
             }
             GUILayout.Space(4f);
+        }
+
+        private void DrawWorkFlowGuide()
+        {
+            WaxWorkStep current = workFlow.CurrentStep;
+            Color previousBackground = GUI.backgroundColor;
+            Color previousContent = GUI.contentColor;
+
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < WaxWorkFlow.StepCount; i++)
+            {
+                var step = (WaxWorkStep)i;
+                bool isCurrent = step == current;
+                bool isDone = workFlow.IsCompleted(step);
+                if (isCurrent)
+                {
+                    GUI.backgroundColor = new Color(0.76f, 0.50f, 0.12f, 1f);
+                    GUI.contentColor = Color.white;
+                    GUILayout.Box(workFlowCurrentContents[i], workFlowCurrentStepStyle, GUILayout.ExpandWidth(true));
+                }
+                else if (isDone)
+                {
+                    GUI.backgroundColor = new Color(0.22f, 0.44f, 0.28f, 1f);
+                    GUI.contentColor = Color.white;
+                    GUILayout.Box(workFlowDoneContents[i], workFlowStepStyle, GUILayout.ExpandWidth(true));
+                }
+                else
+                {
+                    GUI.backgroundColor = new Color(0.28f, 0.28f, 0.30f, 1f);
+                    GUI.contentColor = new Color(0.80f, 0.80f, 0.82f, 1f);
+                    GUILayout.Box(workFlowPendingContents[i], workFlowStepStyle, GUILayout.ExpandWidth(true));
+                }
+            }
+            GUI.backgroundColor = previousBackground;
+            GUI.contentColor = previousContent;
+            GUILayout.EndHorizontal();
+            GUILayout.Label(workFlowHintContents[(int)current], wrappedLabelStyle);
+            GUILayout.EndVertical();
         }
 
         private void RefreshHeadList()
