@@ -103,7 +103,7 @@ namespace Sealingwax.Prototype
                     // レイアウト A で塗布（溝 + ふち）
                     demo.ApplyLayoutForCheck(layoutA);
                     Require(Vector3.Distance(demo.FinishedTrayPieceWorldPosition, posA) <= 1e-3f,
-                        "311 レイアウトAの完成台配置位置が一致しません。");
+                        $"311 レイアウトAの完成台配置位置が一致しません: actual={demo.FinishedTrayPieceWorldPosition}, expected={posA}");
                     Ray grooveRayA = RayThrough(posA + new Vector3(0f, 1.5f, 0f), slantDir, 30f);
                     Ray rimRayA = RayThrough(posA + new Vector3(rimLocal.x, 1.5f, rimLocal.y), slantDir, 30f);
                     Require(demo.TryPaintFinishedPieceWorldRay(grooveRayA, grooveRayA, WaxFreehandPenLayer.DefaultRadius,
@@ -243,6 +243,7 @@ namespace Sealingwax.Prototype
             var target = new RenderTexture(PaintCheckRenderSize, PaintCheckRenderSize, 24,
                 RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             using var presenter = new WaxFinishedPiecePresenter(null);
+            presenter.PieceObject.hideFlags = HideFlags.HideAndDontSave;
             presenter.PieceObject.layer = PaintCheckIsolatedLayer;
             try
             {

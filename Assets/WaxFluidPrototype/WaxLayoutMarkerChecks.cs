@@ -1,6 +1,8 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -17,64 +19,34 @@ namespace Sealingwax.Prototype
             if (reportProgress?.Invoke("レイアウトマーカー（不在フォールバック・箱フィット・機能位置追従）", 0f) == true)
                 yield break;
 
-            var disabledExisting = new List<(GameObject obj, bool wasActive)>();
+            Scene previewScene = EditorSceneManager.NewPreviewScene();
             try
             {
-                DisableExistingMarkersInActiveScene(disabledExisting);
+                Require(previewScene.IsValid() && previewScene.isLoaded,
+                    "310 検証用の一時プレビューシーンを作成できませんでした。");
 
-                CheckFallbackWhenMarkersAbsent(onJudgmentLine);
+                CheckFallbackWhenMarkersAbsent(previewScene, onJudgmentLine);
                 yield return null;
 
                 if (reportProgress?.Invoke("マーカー生成・冪等性・箱フィット数値確認", 0.35f) == true)
                     yield break;
-                CheckMarkerGenerationAndBoxFit(onJudgmentLine);
+                CheckMarkerGenerationAndBoxFit(previewScene, onJudgmentLine);
                 yield return null;
 
                 if (reportProgress?.Invoke("機能位置（炉・型・マット中心）の追従確認", 0.7f) == true)
                     yield break;
-                CheckFunctionalPositionsFollowMarkers(onJudgmentLine);
+                CheckFunctionalPositionsFollowMarkers(previewScene, onJudgmentLine);
             }
             finally
             {
-                for (int i = 0; i < disabledExisting.Count; i++)
-                {
-                    var (obj, wasActive) = disabledExisting[i];
-                    if (obj != null) obj.SetActive(wasActive);
-                }
+                if (previewScene.IsValid())
+                    EditorSceneManager.ClosePreviewScene(previewScene);
             }
         }
 
-        private static void DisableExistingMarkersInActiveScene(List<(GameObject obj, bool wasActive)> disabled)
+        private static void CheckFallbackWhenMarkersAbsent(Scene previewScene, Action<string> onJudgmentLine)
         {
-            Scene scene = SceneManager.GetActiveScene();
-            if (!scene.IsValid() || !scene.isLoaded) return;
-
-            var names = new HashSet<string> { WaxLayoutMarkers.RootObjectName };
-            for (int i = 0; i < WaxLayoutMarkers.Definitions.Length; i++)
-                names.Add(WaxLayoutMarkers.Definitions[i].MarkerName);
-
-            GameObject[] roots = scene.GetRootGameObjects();
-            for (int i = 0; i < roots.Length; i++)
-                DisableMatchingRecursive(roots[i].transform, names, disabled);
-        }
-
-        private static void DisableMatchingRecursive(
-            Transform current, HashSet<string> names, List<(GameObject obj, bool wasActive)> disabled)
-        {
-            if (current == null) return;
-            if (names.Contains(current.name) && current.gameObject.activeSelf)
-            {
-                disabled.Add((current.gameObject, true));
-                current.gameObject.SetActive(false);
-                return;
-            }
-            for (int i = 0; i < current.childCount; i++)
-                DisableMatchingRecursive(current.GetChild(i), names, disabled);
-        }
-
-        private static void CheckFallbackWhenMarkersAbsent(Action<string> onJudgmentLine)
-        {
-            WaxLayoutSnapshot resolved = WaxLayoutMarkers.ResolveFromScene();
+            WaxLayoutSnapshot resolved = WaxLayoutMarkers.ResolveFromScene(previewScene);
             Require(!resolved.HasAnyMarker && !resolved.HasAnyFunctionalMarker,
                 "310 マーカー不在時に HasAnyMarker が false になっていません。");
 
@@ -103,8 +75,12 @@ namespace Sealingwax.Prototype
             Require(lit != null, "310 検証用シェーダーが見つかりません。");
 
             var parent = new GameObject("310 fallback stage check");
+            SceneManager.MoveGameObjectToScene(parent, previewScene);
             try
             {
+                WaxLayoutSnapshot fromParent = WaxLayoutMarkers.ResolveFromScene(parent.transform);
+                Require(!fromParent.HasAnyMarker && !fromParent.HasAnyFunctionalMarker,
+                    "310 空のプレビューシーン内で parent 基準解決時にマーカーが検出されました。");
                 using var stage = new WaxWorkbenchStage(parent.transform, lit, resolved, hideMarkerRenderers: false);
                 Require(Vector3.Distance(stage.FurnaceLocalPosition, WaxWorkbenchStage.FurnaceSidePosition) <= Tolerance
                     && Vector3.Distance(stage.FurnaceLocalScale, Vector3.one) <= Tolerance,
@@ -140,7 +116,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 310 マーカー不在時に全7ステーション・ステージ・スプーン・粒子ドメインが従来定数へフォールバック");
         }
 
-        private static void CheckMarkerGenerationAndBoxFit(Action<string> onJudgmentLine)
+        private static void CheckMarkerGenerationAndBoxFit(Scene previewScene, Action<string> onJudgmentLine)
         {
             // 1. 代表ケースの箱フィット数値検証（拡大 2.0・縮小 0.5・底面接地・XZ中心揃え）
             Bounds modelBounds = new(new Vector3(5f, 15f, -3f), new Vector3(20f, 30f, 10f));
@@ -172,15 +148,19 @@ namespace Sealingwax.Prototype
             string testRootName = WaxLayoutMarkers.RootObjectName;
             GameObject generatedRoot = null;
             var parent = new GameObject("310 box fit check");
+            SceneManager.MoveGameObjectToScene(parent, previewScene);
             try
             {
-                generatedRoot = WaxLayoutMarkers.EnsureMarkersInActiveScene(
+                generatedRoot = WaxLayoutMarkers.EnsureMarkersInScene(
+                    previewScene,
                     persistMaterialAsset: false,
                     selectRoot: false,
                     out int createdFirst,
-                    out int existingFirst);
-                Require(generatedRoot != null && generatedRoot.name == testRootName,
-                    "310 ルートオブジェクト「レイアウトマーカー」が生成されませんでした。");
+                    out int existingFirst,
+                    recordUndo: false,
+                    markSceneDirty: false);
+                Require(generatedRoot != null && generatedRoot.name == testRootName && generatedRoot.scene == previewScene,
+                    "310 ルートオブジェクト「レイアウトマーカー」が検証用プレビューシーンに生成されませんでした。");
                 Require(createdFirst == WaxLayoutMarkers.Definitions.Length && existingFirst == 0,
                     $"310 初回マーカー生成件数が不正です: created={createdFirst}, existing={existingFirst}");
 
@@ -189,11 +169,14 @@ namespace Sealingwax.Prototype
                 Vector3 customMarkerPos = new(-90f, 36f, 40f);
                 firstFurnace.localPosition = customMarkerPos;
 
-                WaxLayoutMarkers.EnsureMarkersInActiveScene(
+                WaxLayoutMarkers.EnsureMarkersInScene(
+                    previewScene,
                     persistMaterialAsset: false,
                     selectRoot: false,
                     out int createdSecond,
-                    out int existingSecond);
+                    out int existingSecond,
+                    recordUndo: false,
+                    markSceneDirty: false);
                 Require(createdSecond == 0 && existingSecond == WaxLayoutMarkers.Definitions.Length,
                     $"310 2回目実行で既存マーカーが保持されていません: created={createdSecond}, existing={existingSecond}");
                 Require(generatedRoot.transform.Find(WaxLayoutMarkers.FurnaceMarkerName) == firstFurnace
@@ -238,31 +221,26 @@ namespace Sealingwax.Prototype
             }
             finally
             {
-                if (generatedRoot != null)
-                {
-                    // Destroy temporary in-memory materials created with persistMaterialAsset=false.
-                    foreach (var renderer in generatedRoot.GetComponentsInChildren<Renderer>(includeInactive: true))
-                    {
-                        if (renderer.sharedMaterial != null)
-                            UnityEngine.Object.DestroyImmediate(renderer.sharedMaterial);
-                    }
-                    UnityEngine.Object.DestroyImmediate(generatedRoot);
-                }
+                DestroyTemporaryMarkerRoot(generatedRoot, previewScene);
                 UnityEngine.Object.DestroyImmediate(parent);
             }
         }
 
-        private static void CheckFunctionalPositionsFollowMarkers(Action<string> onJudgmentLine)
+        private static void CheckFunctionalPositionsFollowMarkers(Scene previewScene, Action<string> onJudgmentLine)
         {
             GameObject generatedRoot = null;
             var parent = new GameObject("310 functional tracking check");
+            SceneManager.MoveGameObjectToScene(parent, previewScene);
             try
             {
-                generatedRoot = WaxLayoutMarkers.EnsureMarkersInActiveScene(
+                generatedRoot = WaxLayoutMarkers.EnsureMarkersInScene(
+                    previewScene,
                     persistMaterialAsset: false,
                     selectRoot: false,
                     out _,
-                    out _);
+                    out _,
+                    recordUndo: false,
+                    markSceneDirty: false);
 
                 // 非既定位置へ3つの機能マーカー（炉・型プレート・作業マット）を移動する。
                 Transform furnaceMarker = generatedRoot.transform.Find(WaxLayoutMarkers.FurnaceMarkerName);
@@ -343,16 +321,28 @@ namespace Sealingwax.Prototype
             }
             finally
             {
-                if (generatedRoot != null)
-                {
-                    foreach (var renderer in generatedRoot.GetComponentsInChildren<Renderer>(includeInactive: true))
-                    {
-                        if (renderer.sharedMaterial != null)
-                            UnityEngine.Object.DestroyImmediate(renderer.sharedMaterial);
-                    }
-                    UnityEngine.Object.DestroyImmediate(generatedRoot);
-                }
+                DestroyTemporaryMarkerRoot(generatedRoot, previewScene);
                 UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
+        private static void DestroyTemporaryMarkerRoot(GameObject root, Scene expectedScene)
+        {
+            if (root == null || root.scene != expectedScene) return;
+
+            var temporaryMaterials = new HashSet<Material>();
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(includeInactive: true))
+            {
+                Material mat = renderer.sharedMaterial;
+                if (mat != null && !EditorUtility.IsPersistent(mat))
+                    temporaryMaterials.Add(mat);
+            }
+
+            UnityEngine.Object.DestroyImmediate(root);
+            foreach (var mat in temporaryMaterials)
+            {
+                if (mat != null && !EditorUtility.IsPersistent(mat))
+                    UnityEngine.Object.DestroyImmediate(mat);
             }
         }
     }

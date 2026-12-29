@@ -32,15 +32,7 @@ namespace Sealingwax.Prototype
                     $"312 {AtelierScenePath} は EditorBuildSettings に登録しない方針です。");
             }
 
-            Scene previousActive = SceneManager.GetActiveScene();
-            Scene atelierScene = SceneManager.GetSceneByPath(AtelierScenePath);
-            bool openedByCheck = false;
-            if (!atelierScene.IsValid() || !atelierScene.isLoaded)
-            {
-                atelierScene = EditorSceneManager.OpenScene(AtelierScenePath, OpenSceneMode.Additive);
-                openedByCheck = true;
-            }
-
+            Scene atelierScene = EditorSceneManager.OpenPreviewScene(AtelierScenePath);
             try
             {
                 Require(atelierScene.IsValid() && atelierScene.isLoaded,
@@ -101,24 +93,17 @@ namespace Sealingwax.Prototype
                         $"312 {def.MarkerName} の Collider が有効になっています。");
                 }
 
-                // 310 の生成メニューをこのシーンで実行しても二重生成しないことを確認する。
-                Scene restoreTarget = SceneManager.GetActiveScene();
-                try
-                {
-                    SceneManager.SetActiveScene(atelierScene);
-                    WaxLayoutMarkers.EnsureMarkersInActiveScene(
-                        persistMaterialAsset: false,
-                        selectRoot: false,
-                        out int createdCount,
-                        out int existingCount);
-                    Require(createdCount == 0 && existingCount == WaxLayoutMarkers.Definitions.Length,
-                        $"312 既存配置済みシーンでのマーカー生成が冪等ではありません: created={createdCount}, existing={existingCount}");
-                }
-                finally
-                {
-                    if (restoreTarget.IsValid() && restoreTarget.isLoaded)
-                        SceneManager.SetActiveScene(restoreTarget);
-                }
+                // 310 の生成処理をこのアセットシーン（プレビュー）で実行しても二重生成しないことを確認する。
+                WaxLayoutMarkers.EnsureMarkersInScene(
+                    atelierScene,
+                    persistMaterialAsset: false,
+                    selectRoot: false,
+                    out int createdCount,
+                    out int existingCount,
+                    recordUndo: false,
+                    markSceneDirty: false);
+                Require(createdCount == 0 && existingCount == WaxLayoutMarkers.Definitions.Length,
+                    $"312 既存配置済みシーンでのマーカー生成が冪等ではありません: created={createdCount}, existing={existingCount}");
 
                 onJudgmentLine?.Invoke("PASS 312 全7種マーカーを解決器で検出・初期位置/サイズ/永続マテリアル一致・生成メニュー冪等");
                 yield return null;
@@ -240,10 +225,8 @@ namespace Sealingwax.Prototype
             }
             finally
             {
-                if (previousActive.IsValid() && previousActive.isLoaded)
-                    SceneManager.SetActiveScene(previousActive);
-                if (openedByCheck && atelierScene.IsValid() && atelierScene.isLoaded)
-                    EditorSceneManager.CloseScene(atelierScene, removeScene: true);
+                if (atelierScene.IsValid())
+                    EditorSceneManager.ClosePreviewScene(atelierScene);
             }
         }
 

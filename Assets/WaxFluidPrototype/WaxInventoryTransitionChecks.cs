@@ -350,8 +350,10 @@ namespace Sealingwax.Prototype
                 demo.fluid = simulation;
                 demo.beadMelting = new WaxBeadMelting(simulation.PortionsPerBead);
                 demo.thinSheetStock = new WaxThinSheetStock(simulation.PortionsPerBead);
-                demo.demoCamera = host.AddComponent<Camera>();
-                demo.stamp = new GameObject("stamp");
+                var cameraObject = new GameObject("Wax Camera", typeof(Camera)) { hideFlags = HideFlags.HideAndDontSave };
+                cameraObject.transform.SetParent(host.transform, false);
+                demo.demoCamera = cameraObject.GetComponent<Camera>();
+                demo.stamp = new GameObject("stamp") { hideFlags = HideFlags.HideAndDontSave };
                 demo.stamp.transform.SetParent(host.transform, false);
                 using var surface = new WaxFluidSurfaceRenderer(demo.demoCamera, simulation);
                 using var density = new WaxDensityFieldRenderer(demo.demoCamera, simulation);
@@ -365,6 +367,8 @@ namespace Sealingwax.Prototype
             finally
             {
                 // The using declarations own the test resources.
+                demo.finishedPieceWorkspace?.Dispose();
+                demo.finishedPieceWorkspace = null;
                 demo.fluid = null;
                 demo.surfaceRenderer = null;
                 demo.densityRenderer = null;
