@@ -80,9 +80,9 @@ namespace Sealingwax.Prototype
                     {
                         WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
                     }
-                    else if (hasMoveInput)
+                    else if (hasMoveInput && !playMode.IsSeatedFirstPerson)
                     {
-                        if (IsFirstPersonMode)
+                        if (playMode.IsFreeWalkFirstPerson)
                         {
                             firstPersonPosition = WaxFirstPersonInteractions.StepFirstPersonFloor(
                                 firstPersonPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime);
@@ -100,8 +100,11 @@ namespace Sealingwax.Prototype
                 {
                     if (IsFirstPersonMode)
                     {
-                        firstPersonPosition = WaxFirstPersonInteractions.StepFirstPersonFloor(
-                            firstPersonPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime);
+                        if (playMode.IsFreeWalkFirstPerson)
+                        {
+                            firstPersonPosition = WaxFirstPersonInteractions.StepFirstPersonFloor(
+                                firstPersonPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime);
+                        }
                     }
                     else
                     {
@@ -259,13 +262,21 @@ namespace Sealingwax.Prototype
                     Vector2 delta = fpMouse.delta.ReadValue();
                     if (delta != Vector2.zero)
                     {
-                        firstPersonYaw = Mathf.Repeat(
-                            firstPersonYaw + delta.x * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
-                            360f);
-                        firstPersonPitch = Mathf.Clamp(
-                            firstPersonPitch - delta.y * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
-                            WaxFirstPersonInteractions.MinPitchDegrees,
-                            WaxFirstPersonInteractions.MaxPitchDegrees);
+                        if (playMode.IsSeatedFirstPerson)
+                        {
+                            (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.StepSeatedLook(
+                                firstPersonYaw, firstPersonPitch, delta.x, delta.y);
+                        }
+                        else
+                        {
+                            firstPersonYaw = Mathf.Repeat(
+                                firstPersonYaw + delta.x * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                                360f);
+                            firstPersonPitch = Mathf.Clamp(
+                                firstPersonPitch - delta.y * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                                WaxFirstPersonInteractions.MinPitchDegrees,
+                                WaxFirstPersonInteractions.MaxPitchDegrees);
+                        }
                     }
                 }
                 else if (fpMouse.leftButton.wasPressedThisFrame && !IsPointerOverGuiPanel(fpMouse.position.ReadValue()))

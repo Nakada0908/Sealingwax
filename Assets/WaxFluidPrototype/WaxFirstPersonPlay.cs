@@ -11,17 +11,28 @@ namespace Sealingwax.Prototype
         FirstPersonPlay,
     }
 
+    internal enum WaxFirstPersonCameraMode
+    {
+        Seated,
+        FreeWalk,
+    }
+
     internal sealed class WaxPlayModeState
     {
         internal const int ModeCount = 3;
+        internal const WaxFirstPersonCameraMode DefaultFirstPersonCameraMode = WaxFirstPersonCameraMode.Seated;
 
         internal WaxPlayMode Current { get; private set; }
+        internal WaxFirstPersonCameraMode FirstPersonCameraMode { get; private set; } = DefaultFirstPersonCameraMode;
         internal bool IsFirstPerson => Current == WaxPlayMode.FirstPersonPlay;
+        internal bool IsSeatedFirstPerson => IsFirstPerson && FirstPersonCameraMode == WaxFirstPersonCameraMode.Seated;
+        internal bool IsFreeWalkFirstPerson => IsFirstPerson && FirstPersonCameraMode == WaxFirstPersonCameraMode.FreeWalk;
 
         internal WaxPlayModeState(WaxPlayMode initial = WaxPlayMode.PressTrial)
         {
             ValidateMode(initial);
             Current = initial;
+            FirstPersonCameraMode = DefaultFirstPersonCameraMode;
         }
 
         internal static string Label(WaxPlayMode mode) => mode switch
@@ -32,11 +43,28 @@ namespace Sealingwax.Prototype
             _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "未知のプレイモードです。"),
         };
 
+        internal static string CameraModeLabel(WaxFirstPersonCameraMode cameraMode) => cameraMode switch
+        {
+            WaxFirstPersonCameraMode.Seated => "座り視点",
+            WaxFirstPersonCameraMode.FreeWalk => "歩行",
+            _ => throw new ArgumentOutOfRangeException(nameof(cameraMode), cameraMode, "未知のカメラモードです。"),
+        };
+
         internal bool TryTransitionTo(WaxPlayMode next)
         {
             ValidateMode(next);
             if (Current == next) return false;
             Current = next;
+            if (next == WaxPlayMode.FirstPersonPlay)
+                FirstPersonCameraMode = DefaultFirstPersonCameraMode;
+            return true;
+        }
+
+        internal bool TrySetFirstPersonCameraMode(WaxFirstPersonCameraMode cameraMode)
+        {
+            ValidateCameraMode(cameraMode);
+            if (FirstPersonCameraMode == cameraMode) return false;
+            FirstPersonCameraMode = cameraMode;
             return true;
         }
 
@@ -47,6 +75,15 @@ namespace Sealingwax.Prototype
                 && mode != WaxPlayMode.FirstPersonPlay)
             {
                 throw new ArgumentOutOfRangeException(nameof(mode), mode, "未知のプレイモードです。");
+            }
+        }
+
+        private static void ValidateCameraMode(WaxFirstPersonCameraMode cameraMode)
+        {
+            if (cameraMode != WaxFirstPersonCameraMode.Seated
+                && cameraMode != WaxFirstPersonCameraMode.FreeWalk)
+            {
+                throw new ArgumentOutOfRangeException(nameof(cameraMode), cameraMode, "未知のカメラモードです。");
             }
         }
     }
@@ -161,6 +198,9 @@ namespace Sealingwax.Prototype
         internal const float MouseSensitivityDegreesPerPixel = 0.18f;
         internal const float MinPitchDegrees = -80f;
         internal const float MaxPitchDegrees = 80f;
+        // 項目302：座り視点のパン／チルト半角（単一定数）。マット左右端と左右ステーションまで届く範囲。
+        internal const float SeatedYawPanHalfRangeDegrees = 35f;
+        internal const float SeatedPitchTiltHalfRangeDegrees = 18f;
         internal const float WallMarginMm = 2f;
 
         internal static readonly Rect WalkableBounds = new(
@@ -398,6 +438,40 @@ namespace Sealingwax.Prototype
                 MinPitchDegrees,
                 MaxPitchDegrees);
             return (yaw, pitch);
+        }
+
+        internal static (float yaw, float pitch) SeatedDefaultLookAngles()
+            => LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, WaxEnvironmentLayout.SeatedInitialLookTarget);
+
+        internal static (float yaw, float pitch) ClampSeatedAngles(float yawDegrees, float pitchDegrees)
+        {
+            (float baseYaw, float basePitch) = SeatedDefaultLookAngles();
+            float clampedYawDelta = Mathf.Clamp(
+                Mathf.DeltaAngle(baseYaw, yawDegrees),
+                -SeatedYawPanHalfRangeDegrees,
+                SeatedYawPanHalfRangeDegrees);
+            float clampedYaw = Mathf.Repeat(baseYaw + clampedYawDelta, 360f);
+            float minPitch = Mathf.Max(MinPitchDegrees, basePitch - SeatedPitchTiltHalfRangeDegrees);
+            float maxPitch = Mathf.Min(MaxPitchDegrees, basePitch + SeatedPitchTiltHalfRangeDegrees);
+            float clampedPitch = Mathf.Clamp(pitchDegrees, minPitch, maxPitch);
+            return (clampedYaw, clampedPitch);
+        }
+
+        internal static (float yaw, float pitch) StepSeatedLook(
+            float currentYawDegrees,
+            float currentPitchDegrees,
+            float mouseDeltaX,
+            float mouseDeltaY)
+        {
+            (float baseYaw, _) = SeatedDefaultLookAngles();
+            float currentDelta = Mathf.DeltaAngle(baseYaw, currentYawDegrees);
+            float nextDelta = Mathf.Clamp(
+                currentDelta + mouseDeltaX * MouseSensitivityDegreesPerPixel,
+                -SeatedYawPanHalfRangeDegrees,
+                SeatedYawPanHalfRangeDegrees);
+            float nextYaw = Mathf.Repeat(baseYaw + nextDelta, 360f);
+            float nextPitch = currentPitchDegrees - mouseDeltaY * MouseSensitivityDegreesPerPixel;
+            return ClampSeatedAngles(nextYaw, nextPitch);
         }
 
         internal static WaxInteractTarget RaycastTarget(

@@ -460,6 +460,19 @@ namespace Sealingwax.Prototype
                 SelectPlayMode(WaxPlayMode.FirstPersonPlay);
             }
             GUILayout.EndHorizontal();
+            if (IsFirstPersonMode)
+            {
+                GUILayout.BeginHorizontal();
+                if (DrawButton(playMode.IsSeatedFirstPerson ? "座り視点（選択中）" : "座り視点"))
+                {
+                    SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.Seated);
+                }
+                if (DrawButton(playMode.IsFreeWalkFirstPerson ? "歩行（選択中）" : "歩行"))
+                {
+                    SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.FreeWalk);
+                }
+                GUILayout.EndHorizontal();
+            }
 
             // 固化試験や封蝋の再利用など、切替ボタン以外からも試験モードが変わる。
             if (showingMeltingTabs != meltingMode)
@@ -1094,9 +1107,13 @@ namespace Sealingwax.Prototype
 
             if (rightBound - leftBound < 120f) return;
 
-            string guide = firstPersonCursorLocked
-                ? "実プレイ（一人称）｜WASD移動・マウス視点・E操作・Escカーソル解除"
-                : "実プレイ（カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可";
+            string guide = playMode.IsSeatedFirstPerson
+                ? (firstPersonCursorLocked
+                    ? "実プレイ（座り視点・位置固定）｜マウス視線パン・E操作・Escカーソル解除"
+                    : "実プレイ（座り視点・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可")
+                : (firstPersonCursorLocked
+                    ? "実プレイ（歩行）｜WASD移動・マウス視点・E操作・Escカーソル解除"
+                    : "実プレイ（歩行・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可");
             workbenchLabelContent.text = guide;
             Vector2 guideSize = workbenchLabelStyle.CalcSize(workbenchLabelContent);
             float guideX = (leftBound + rightBound - guideSize.x) * 0.5f;
