@@ -217,17 +217,33 @@ namespace Sealingwax.Prototype
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
+    internal sealed class WaxDailyLineupRecord
+    {
+        internal string CategoryId = "";
+        internal long DayIndex;
+        internal List<string> ItemIds = new();
+
+        [System.Runtime.Serialization.OnDeserialized]
+        private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
+            => ItemIds ??= new();
+    }
+
+    [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
     internal sealed class WaxRandomShopState
     {
         internal List<string> AssortmentIds = new();
         internal int RemainingSets;
         internal int GameDay;
         [JsonProperty(Required = Required.Default)] internal List<WaxRandomShopSlotState> Slots = new();
+        [JsonProperty(Required = Required.Default)] internal List<WaxDailyLineupRecord> DailyLineups = new();
 
-        // 旧セーブや null 値を含む JSON の復元時に Slots が null になる場合へ備える。
+        // 旧セーブや null 値を含む JSON の復元時に Slots / DailyLineups が null になる場合へ備える。
         [System.Runtime.Serialization.OnDeserialized]
         private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
-            => Slots ??= new();
+        {
+            Slots ??= new();
+            DailyLineups ??= new();
+        }
     }
 
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
