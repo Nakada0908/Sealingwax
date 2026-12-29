@@ -13,6 +13,8 @@ namespace Sealingwax.Prototype
     internal static class WaxAtelierSceneChecks
     {
         internal const string AtelierScenePath = "Assets/_Sealingwax/Scenes/Atelier.unity";
+        internal const string TrialScenePath = "Assets/WaxFluidPrototype/WaxFluidTrial.unity";
+        internal const string SetDefaultPlaySceneMenuPath = "シーリングワックス/レイアウト/実プレイを既定にする";
         internal const string BootstrapObjectName = "Wax Fluid Trial";
         private const float Tolerance = 1e-3f;
 
@@ -25,12 +27,14 @@ namespace Sealingwax.Prototype
             SceneAsset sceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(AtelierScenePath);
             Require(sceneAsset != null, $"312 シーンアセットが見つかりません: {AtelierScenePath}");
 
+            // 項目315 仕様変更（ユーザー決定）：Atelier を EditorBuildSettings の先頭（index 0）に有効登録する方針へ更新。
             EditorBuildSettingsScene[] buildScenes = EditorBuildSettings.scenes;
-            for (int i = 0; i < buildScenes.Length; i++)
-            {
-                Require(!string.Equals(buildScenes[i].path, AtelierScenePath, StringComparison.OrdinalIgnoreCase),
-                    $"312 {AtelierScenePath} は EditorBuildSettings に登録しない方針です。");
-            }
+            Require(buildScenes != null && buildScenes.Length > 0,
+                "312 EditorBuildSettings にシーンが1件も登録されていません。");
+            Require(buildScenes[0].enabled
+                && string.Equals(buildScenes[0].path, AtelierScenePath, StringComparison.OrdinalIgnoreCase),
+                $"312 EditorBuildSettings の先頭（index 0）が有効な {AtelierScenePath} ではありません: "
+                + $"path={buildScenes[0].path}, enabled={buildScenes[0].enabled}");
 
             Scene atelierScene = EditorSceneManager.OpenPreviewScene(AtelierScenePath);
             try
@@ -53,7 +57,7 @@ namespace Sealingwax.Prototype
                 RequireShaderRef(serializedDemo, "particleShader");
                 RequireShaderRef(serializedDemo, "litShader");
 
-                onJudgmentLine?.Invoke($"PASS 312 アセット存在・BuildSettings未登録・ブートストラップ({BootstrapObjectName})とシェーダー参照");
+                onJudgmentLine?.Invoke($"PASS 312 アセット存在・BuildSettings先頭(index 0)登録済み・ブートストラップ({BootstrapObjectName})とシェーダー参照");
                 yield return null;
 
                 if (reportProgress?.Invoke("7種マーカー解決・初期値・冪等性確認", 0.35f) == true)
@@ -228,6 +232,52 @@ namespace Sealingwax.Prototype
                 if (atelierScene.IsValid())
                     EditorSceneManager.ClosePreviewScene(atelierScene);
             }
+        }
+
+        // 項目315：デフォルト実プレイ化（BuildSettings 先頭が Atelier・試作シーン WaxFluidTrial の存続）の検証。
+        internal static IEnumerable<object> RunDefaultRealPlayCore(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("BuildSettings 先頭と試作シーン存続確認", 0f) == true)
+                yield break;
+
+            SceneAsset atelierAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(AtelierScenePath);
+            Require(atelierAsset != null, $"315 シーンアセットが見つかりません: {AtelierScenePath}");
+
+            EditorBuildSettingsScene[] buildScenes = EditorBuildSettings.scenes;
+            Require(buildScenes != null && buildScenes.Length > 0,
+                "315 EditorBuildSettings にシーンが1件も登録されていません。");
+            Require(buildScenes[0].enabled
+                && string.Equals(buildScenes[0].path, AtelierScenePath, StringComparison.OrdinalIgnoreCase),
+                $"315 EditorBuildSettings の先頭（index 0）が有効な {AtelierScenePath} ではありません: "
+                + $"path={buildScenes[0].path}, enabled={buildScenes[0].enabled}");
+
+            for (int i = 1; i < buildScenes.Length; i++)
+            {
+                Require(!string.Equals(buildScenes[i].path, AtelierScenePath, StringComparison.OrdinalIgnoreCase),
+                    $"315 {AtelierScenePath} が EditorBuildSettings に重複登録されています（index {i}）。");
+            }
+
+            SceneAsset trialAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(TrialScenePath);
+            Require(trialAsset != null, $"315 試作シーンが見つかりません: {TrialScenePath}");
+
+            onJudgmentLine?.Invoke(
+                $"PASS 315 BuildSettings先頭(index 0)=Atelier(有効)・全{buildScenes.Length}シーン登録維持・試作シーン({TrialScenePath})存在確認");
+            yield break;
+        }
+
+        [MenuItem(SetDefaultPlaySceneMenuPath, true)]
+        private static bool CanSetDefaultRealPlayStartScene() =>
+            !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        [MenuItem(SetDefaultPlaySceneMenuPath)]
+        private static void SetDefaultRealPlayStartScene()
+        {
+            SceneAsset atelierAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(AtelierScenePath);
+            Require(atelierAsset != null, $"シーンアセットが見つかりません: {AtelierScenePath}");
+
+            EditorSceneManager.playModeStartScene = atelierAsset;
+            Debug.Log($"[実プレイ既定] EditorSceneManager.playModeStartScene を {AtelierScenePath} に設定しました（エディタのローカル設定であり ProjectSettings には永続化されません）。", atelierAsset);
         }
 
         private static GameObject FindActiveRoot(GameObject[] roots, string name)
