@@ -102,6 +102,12 @@ namespace Sealingwax.Prototype
                 draw3.All(id => pool.Contains(id)),
                 "294 汎用抽選（全所持）で所持済みからの補完が不正です。");
 
+            // ワックス適用シナリオは枠数5で設計されているため、抽選ロジックの検証中は
+            // 枠数を5に固定する（既定値そのものの検証は CheckConfigSlotCount が担う）。
+            int originalSlotCount = WaxBalance.Current.RandomShopWaxSlotCount;
+            WaxBalance.Current.RandomShopWaxSlotCount = 5;
+            try
+            {
             // ワックス適用: 4色所持（未所持6 >= 5）
             var fourOwned = new[] { "red", "gold", "white", "blue" };
             var state4 = new WaxProductState();
@@ -133,6 +139,11 @@ namespace Sealingwax.Prototype
                 "294 ワックス（全10色所持）で5枠の補完が不正です。");
 
             onJudgmentLine?.Invoke("PASS 294 未所持優先抽選と不足分の所持済み補完（汎用・ワックス）");
+            }
+            finally
+            {
+                WaxBalance.Current.RandomShopWaxSlotCount = originalSlotCount;
+            }
         }
 
         private static void CheckSameDayStabilityAndSave(string directory, Action<string> onJudgmentLine)
