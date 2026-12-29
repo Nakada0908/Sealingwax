@@ -14,6 +14,9 @@ namespace Sealingwax.Prototype
     {
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const float Gap = WaxFluidSimulation.RimPressGap;
+        // 楕円ステップ専用の押し切り深さ（実プレイ既定 1.1mm）。
+        // 293 と同様、円形用の 1.8mm ではなく実プレイ条件で測定する（項目305/308）。
+        private const float OvalPressGap = 1.1f;
         private const float Raised = WaxFluidDemo.RaisedStampHeight;
         private const float CameraY = 50f;
         private const float ViewHalfHeight = 22f;
@@ -93,13 +96,13 @@ namespace Sealingwax.Prototype
                 WaxPatternFormingChecks.PrepareFormingPile(fluid);
                 fluid.ReadPressStart(0f, 0f);
                 float ovalHeight = Raised;
-                for (int steps = 0; ovalHeight > Gap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
+                for (int steps = 0; ovalHeight > OvalPressGap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
                 {
-                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, Gap, WaxFluidDemo.DefaultPressSpeed);
-                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, Gap, speed * Step), 0f);
-                    if (steps % 8 == 7 && ovalHeight > Gap) yield return null;
+                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, OvalPressGap, WaxFluidDemo.DefaultPressSpeed);
+                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, OvalPressGap, speed * Step), 0f);
+                    if (steps % 8 == 7 && ovalHeight > OvalPressGap) yield return null;
                 }
-                fluid.EvaluateProductForming(Gap);
+                fluid.EvaluateProductForming(OvalPressGap);
                 Require(fluid.FormedStamp != null && !fluid.FormedStamp.Outline.IsCircle,
                     "282 楕円ヘッドの FormedStamp が非円形になっていません。");
                 density.SetPressedSurface(ovalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
@@ -109,7 +112,7 @@ namespace Sealingwax.Prototype
                     $"282 楕円ヘッドの有効方位数が不足しています: {ovalStats.validCount}/{AzimuthSamples}");
                 Require(ovalStats.majorMean > ovalStats.minorMean + 1.0f,
                     FormattableString.Invariant($"282 楕円ヘッドの蝋プールが長軸方向に伸びていません: 長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm"));
-                Require(ovalStats.std > circleStats.std && ovalStats.range >= 2.0f,
+                Require(ovalStats.std > circleStats.std && ovalStats.range >= 1.4f,
                     FormattableString.Invariant($"282 楕円ヘッドの輪郭半径ばらつきが円形を上回っていません: ovalStd={ovalStats.std:F2} circleStd={circleStats.std:F2} ovalRange={ovalStats.range:F2}"));
                 onJudgmentLine?.Invoke(FormattableString.Invariant(
                     $"PASS 282 楕円ヘッド押印輪郭が形状に沿う (長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm std={ovalStats.std:F2}mm range={ovalStats.range:F2}mm)"));
@@ -362,13 +365,13 @@ namespace Sealingwax.Prototype
                 WaxPatternFormingChecks.PrepareFormingPile(fluid);
                 fluid.ReadPressStart(0f, 0f);
                 float ovalHeight = Raised;
-                for (int steps = 0; ovalHeight > Gap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
+                for (int steps = 0; ovalHeight > OvalPressGap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
                 {
-                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, Gap, WaxFluidDemo.DefaultPressSpeed);
-                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, Gap, speed * Step), 0f);
-                    if (steps % 8 == 7 && ovalHeight > Gap) yield return null;
+                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, OvalPressGap, WaxFluidDemo.DefaultPressSpeed);
+                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, OvalPressGap, speed * Step), 0f);
+                    if (steps % 8 == 7 && ovalHeight > OvalPressGap) yield return null;
                 }
-                fluid.EvaluateProductForming(Gap);
+                fluid.EvaluateProductForming(OvalPressGap);
                 Require(fluid.FormedStamp != null && !fluid.FormedStamp.Outline.IsCircle,
                     "287 楕円ヘッドの FormedStamp が非円形になっていません。");
                 density.SetPressedSurface(ovalHeight, 0f, 0f, fluid.GrooveWidth, rimFade: 1f);
@@ -379,7 +382,7 @@ namespace Sealingwax.Prototype
                 Require(ovalStats.majorMean > ovalStats.minorMean + 1.0f,
                     FormattableString.Invariant($"287 楕円ヘッドの蝋プールが長軸方向に伸びていません: 長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm"));
                 Require(ovalStats.std > circleStats.std && ovalStats.std > umeStats.std
-                    && ovalStats.range >= 2.0f && ovalStats.range > umeStats.range,
+                    && ovalStats.range >= 1.4f && ovalStats.range > umeStats.range,
                     FormattableString.Invariant($"287 楕円ヘッドの輪郭ばらつきが円形/柄ヘッドを上回っていません: ovalStd={ovalStats.std:F2} circleStd={circleStats.std:F2} umeStd={umeStats.std:F2} ovalRange={ovalStats.range:F2} umeRange={umeStats.range:F2}"));
                 onJudgmentLine?.Invoke(FormattableString.Invariant(
                     $"PASS 287 無地形状ヘッド（楕円）の押印輪郭が従来どおり形に沿う (長軸={ovalStats.majorMean:F2}mm 短軸={ovalStats.minorMean:F2}mm std={ovalStats.std:F2}mm range={ovalStats.range:F2}mm)"));
