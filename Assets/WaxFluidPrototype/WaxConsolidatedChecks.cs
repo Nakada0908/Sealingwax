@@ -215,6 +215,7 @@ namespace Sealingwax.Prototype
             new CheckStep("282", "282 ヘッド輪郭に沿う成形と無地形状ヘッド3点", WaxOutlineFormingChecks.RunCore),
             new CheckStep("283", "283 ペン着色マスクのヘッド輪郭追随", WaxPenOutlineChecks.RunCore),
             new CheckStep("284", "284 電気炉3点（005・011・017）の登録・装備・支持高", WaxFurnaceModelCatalogChecks.RunElectricFurnaces),
+            new CheckStep("287", "287 輪郭適用範囲の修正（柄ヘッドは円・無地形状ヘッドは形に沿う）", WaxOutlineFormingChecks.RunOutlineScope),
         };
 
         private static IEnumerator<object> activeRun;
