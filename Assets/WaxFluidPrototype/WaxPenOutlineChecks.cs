@@ -114,8 +114,18 @@ namespace Sealingwax.Prototype
 
                 if (reportProgress?.Invoke("非円形柄ヘッド（五弁の梅）のマスク追随検証", 0.55f) == true) yield break;
 
-                // 3) 非円形柄ヘッド（pattern-goben-no-ume）
-                var shapedDef = WaxHeadCatalog.Find("pattern-goben-no-ume");
+                // 3) 非円形シルエット柄ヘッド（287 以降は明示輪郭付き定義で有効になるため、五弁の梅の導出輪郭を明示指定して検証）
+                var shapedBase = WaxHeadCatalog.Find("pattern-goben-no-ume");
+                byte[] shapedLum = WaxHeadPatternLoader.LoadLuminance(shapedBase.PatternResource);
+                ushort[] shapedPixels = WaxHeadPatternData.ConvertBakeLuminance(shapedLum);
+                var shapedDef = new WaxHeadDefinition
+                {
+                    HeadId = shapedBase.HeadId,
+                    DisplayName = shapedBase.DisplayName,
+                    PatternResource = shapedBase.PatternResource,
+                    Outline = WaxHeadOutline.FromHeightfield(shapedPixels, shapedBase.RadiusMm),
+                    RadiusMm = shapedBase.RadiusMm,
+                };
                 var shapedHead = WaxHeadPatternLoader.LoadPatternHead(shapedDef, out shapedGenerated);
                 Require(shapedHead != null && !shapedHead.Outline.IsCircle
                     && shapedHead.Outline.MaxRadius > shapedHead.Outline.MinRadius + 0.5f,
@@ -262,7 +272,7 @@ namespace Sealingwax.Prototype
             Require(fluid.CanReleaseHead, $"283 {label}フィクスチャが固化していません。");
         }
 
-        private static void AssertMatchesConstantRadiusReference(WaxFreehandSurfacePicker picker,
+        internal static void AssertMatchesConstantRadiusReference(WaxFreehandSurfacePicker picker,
             WaxFluidSimulation fluid, Vector2 origin, float referenceHeight, float particleRadius,
             Texture2D imprintHeightfield, float tiltRadians, string label, bool requireGrooves)
         {

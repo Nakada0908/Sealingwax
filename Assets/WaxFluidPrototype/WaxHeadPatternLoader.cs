@@ -70,7 +70,8 @@ namespace Sealingwax.Prototype
                 heightfield = WaxStampHeightfield.CreateTexture(converted, definition.PatternResource + "Heightfield");
                 heightfield.hideFlags = HideFlags.HideAndDontSave;
 
-                WaxHeadOutline outline = definition.Outline ?? WaxHeadOutline.FromHeightfield(converted, definition.RadiusMm);
+                // 287: 柄ヘッドは既定で円輪郭（r(θ)=ヘッド半径一定）。明示的な Outline を持つシルエット型定義のみ非円形になる。
+                WaxHeadOutline outline = definition.Outline ?? WaxHeadOutline.Circle(definition.RadiusMm);
                 host = new GameObject($"{label}（生成）") { hideFlags = HideFlags.HideAndDontSave };
                 generated = host.AddComponent<WaxStampHead>();
                 generated.Configure(heightfield, label, headOutline: outline);
