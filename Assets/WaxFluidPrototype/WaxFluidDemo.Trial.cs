@@ -31,6 +31,34 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private WaxWorkFlowSnapshot CaptureWorkFlowSnapshot(bool pieceFinished = false)
+        {
+            int spoonBeadCount = meltingMode ? beadMelting.LoadedBeadCount : 0;
+            bool allSpoonWaxMelted = meltingMode
+                && beadMelting.HasBatch
+                && beadMelting.RemainingPortions == 0
+                && fluid.SpoonParticleCount > 0
+                && fluid.SpoonLiquidCount >= fluid.SpoonParticleCount;
+            bool hasPouredPool = meltingMode
+                ? (productState?.CastSession == null && fluid.NormalPouredCount > 0)
+                : fluid.Count > 0;
+            bool pressExecuted = !meltingMode && fullPressAt >= 0f;
+            bool canReleaseHead = !meltingMode && fluid.CanReleaseHead;
+            return new WaxWorkFlowSnapshot(
+                spoonBeadCount: spoonBeadCount,
+                allSpoonWaxMelted: allSpoonWaxMelted,
+                hasPouredPool: hasPouredPool,
+                pressExecuted: pressExecuted,
+                canReleaseHead: canReleaseHead,
+                pieceFinished: pieceFinished);
+        }
+
+        private void UpdateWorkFlow(bool pieceFinished = false)
+        {
+            if (fluid == null || beadMelting == null) return;
+            workFlow.Observe(CaptureWorkFlowSnapshot(pieceFinished));
+        }
+
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
             && stampHeight >= RaisedStampHeight;
 
@@ -46,6 +74,7 @@ namespace Sealingwax.Prototype
             });
             if (!committed) return false;
 
+            UpdateWorkFlow(pieceFinished: true);
             // 通常の押印リセットは注いだ蝋を再現するため、空のスプーンへ戻る経路を使う。
             meltingMode = true;
             ResetTrial(keepBaseHeat: true, preserveSpoonFilm: true);
@@ -960,6 +989,7 @@ namespace Sealingwax.Prototype
             PositionCamera();
             UpdateTrialPresentation();
             ResetMeasurements();
+            workFlow.Reset();
             return true;
         }
 
