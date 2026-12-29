@@ -11,6 +11,10 @@ namespace Sealingwax.Prototype
     {
         private const float Step = WaxFluidSimulation.StepSeconds;
         private const float Gap = WaxFluidSimulation.RimPressGap;
+        // 楕円ステップ専用の押し切り深さ。長半軸 14.5mm は円形の 12.5mm より長く、
+        // 浅い 1.8mm では長軸端に物理的にリムがほぼ立たない（項目293の調査）。
+        // マスク追随の検証が目的なので、実プレイ既定の押し切り深さ 1.1mm を使う。判定条件は不変更。
+        private const float OvalPressGap = 1.1f;
         private const float Raised = WaxFluidDemo.RaisedStampHeight;
         private const int AzimuthSamples = WaxHeadOutline.SampleCount;
         private const int HeightGridSize = 128;
@@ -148,13 +152,13 @@ namespace Sealingwax.Prototype
                 WaxPatternFormingChecks.PrepareFormingPile(fluid);
                 fluid.ReadPressStart(0f, 0f);
                 float ovalHeight = Raised;
-                for (int steps = 0; ovalHeight > Gap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
+                for (int steps = 0; ovalHeight > OvalPressGap && steps < WaxPatternFormingChecks.MaxPressSteps; steps++)
                 {
-                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, Gap, WaxFluidDemo.DefaultPressSpeed);
-                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, Gap, speed * Step), 0f);
-                    if (steps % 8 == 7 && ovalHeight > Gap) yield return null;
+                    float speed = WaxFluidDemo.PressApproachSpeed(ovalHeight, OvalPressGap, WaxFluidDemo.DefaultPressSpeed);
+                    ovalHeight = fluid.Step(true, Mathf.MoveTowards(ovalHeight, OvalPressGap, speed * Step), 0f);
+                    if (steps % 8 == 7 && ovalHeight > OvalPressGap) yield return null;
                 }
-                fluid.EvaluateProductForming(Gap);
+                fluid.EvaluateProductForming(OvalPressGap);
                 Require(fluid.FormedStamp != null && !fluid.FormedStamp.Outline.IsCircle,
                     "283 楕円ヘッドの FormedStamp が非円形になっていません。");
                 picker.Build(fluid, Vector2.zero, ovalHeight, WaxFluidDemo.VisualRadius, ovalHead.Heightfield, 0f);
