@@ -9,13 +9,26 @@ namespace Sealingwax.Prototype
         internal const float PatternOutlineMarginMm = 1.0f;
         internal const float MinDerivedRadiusMm = 2.0f;
         private const float TwoPi = 2f * Mathf.PI;
+        private const float Sqrt3 = 1.7320508075688772f;
         private const float CircularMinMaxRatio = 0.92f;
         private const float CircularSpanThresholdMm = 0.25f;
+
+        private enum AnalyticKind : byte
+        {
+            None = 0,
+            Ellipse = 1,
+            RoundedSquare = 2,
+            RegularHexagon = 3,
+        }
 
         internal static readonly WaxHeadOutline DefaultCircle = Circle(WaxFluidSimulation.StampRadius);
 
         private readonly float[] radii;
         private readonly Vector4[] packed;
+        private readonly AnalyticKind analyticKind;
+        private readonly float paramA;
+        private readonly float paramB;
+        private readonly float paramC;
 
         internal bool IsCircle { get; }
         internal float MinRadius { get; }
@@ -24,6 +37,12 @@ namespace Sealingwax.Prototype
         internal float this[int index] => radii[index];
 
         internal WaxHeadOutline(float[] samples, bool isCircle)
+            : this(samples, isCircle, AnalyticKind.None, 0f, 0f, 0f, null, null)
+        {
+        }
+
+        private WaxHeadOutline(float[] samples, bool isCircle, AnalyticKind analyticKind,
+            float paramA, float paramB, float paramC, float? exactMinRadius, float? exactMaxRadius)
         {
             if (samples == null || samples.Length != SampleCount)
                 throw new System.ArgumentException($"輪郭サンプルは {SampleCount} 要素である必要があります。", nameof(samples));
@@ -38,9 +57,13 @@ namespace Sealingwax.Prototype
                 if (r < min) min = r;
                 if (r > max) max = r;
             }
-            MinRadius = min;
-            MaxRadius = max;
+            MinRadius = exactMinRadius ?? min;
+            MaxRadius = exactMaxRadius ?? max;
             IsCircle = isCircle;
+            this.analyticKind = isCircle ? AnalyticKind.None : analyticKind;
+            this.paramA = paramA;
+            this.paramB = paramB;
+            this.paramC = paramC;
 
             packed = new Vector4[PackedVectorCount];
             for (int i = 0; i < PackedVectorCount; i++)
@@ -57,19 +80,66 @@ namespace Sealingwax.Prototype
         internal float Sample(Vector2 local)
         {
             if (IsCircle) return radii[0];
-            if (local.sqrMagnitude <= 1e-12f) return radii[0];
+            float sqrMag = local.sqrMagnitude;
+            if (sqrMag <= 1e-12f) return radii[0];
+            if (analyticKind != AnalyticKind.None)
+            {
+                float invLen = 1f / Mathf.Sqrt(sqrMag);
+                return EvaluateAnalytic(local.x * invLen, local.y * invLen);
+            }
             return SampleAngle(Mathf.Atan2(local.y, local.x));
         }
 
         internal float SampleAngle(float radians)
         {
             if (IsCircle) return radii[0];
+            if (analyticKind != AnalyticKind.None)
+                return EvaluateAnalytic(Mathf.Cos(radians), Mathf.Sin(radians));
             float u = radians / TwoPi;
             u -= Mathf.Floor(u);
             float s = u * SampleCount;
             int i0 = ((int)s) & (SampleCount - 1);
             int i1 = (i0 + 1) & (SampleCount - 1);
             return Mathf.Lerp(radii[i0], radii[i1], s - Mathf.Floor(s));
+        }
+
+        private float EvaluateAnalytic(float cosTheta, float sinTheta) => analyticKind switch
+        {
+            AnalyticKind.Ellipse => EvaluateEllipse(cosTheta, sinTheta, paramA, paramB),
+            AnalyticKind.RoundedSquare => EvaluateRoundedSquare(cosTheta, sinTheta, paramA, paramB, paramC),
+            AnalyticKind.RegularHexagon => EvaluateRegularHexagon(cosTheta, sinTheta, paramA, paramB, paramC),
+            _ => radii[0],
+        };
+
+        private static float EvaluateEllipse(float cosTheta, float sinTheta, float semiAxisX, float semiAxisZ)
+        {
+            float bx = semiAxisZ * cosTheta;
+            float az = semiAxisX * sinTheta;
+            return (semiAxisX * semiAxisZ) / Mathf.Sqrt(bx * bx + az * az);
+        }
+
+        private static float EvaluateRoundedSquare(float cosTheta, float sinTheta,
+            float halfWidth, float cornerRadius, float flatHalf)
+        {
+            float u = Mathf.Abs(cosTheta);
+            float v = Mathf.Abs(sinTheta);
+            float m = Mathf.Max(u, v);
+            float n = Mathf.Min(u, v);
+            float rBox = halfWidth / m;
+            if (rBox * n <= flatHalf)
+                return rBox;
+            float diff = u - v;
+            float disc = Mathf.Max(0f, cornerRadius * cornerRadius - flatHalf * flatHalf * diff * diff);
+            return flatHalf * (u + v) + Mathf.Sqrt(disc);
+        }
+
+        private static float EvaluateRegularHexagon(float cosTheta, float sinTheta,
+            float apothem, float cosRot, float sinRot)
+        {
+            float cx = Mathf.Abs(cosTheta * cosRot + sinTheta * sinRot);
+            float sz = Mathf.Abs(sinTheta * cosRot - cosTheta * sinRot);
+            float denom = Mathf.Max(sz, 0.5f * (Sqrt3 * cx + sz));
+            return apothem / denom;
         }
 
         internal static WaxHeadOutline Circle(float radius)
@@ -85,13 +155,17 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < SampleCount; i++)
             {
                 float theta = TwoPi * i / SampleCount;
-                float c = Mathf.Cos(theta);
-                float s = Mathf.Sin(theta);
-                float bx = semiAxisZ * c;
-                float az = semiAxisX * s;
-                samples[i] = (semiAxisX * semiAxisZ) / Mathf.Sqrt(bx * bx + az * az);
+                samples[i] = EvaluateEllipse(Mathf.Cos(theta), Mathf.Sin(theta), semiAxisX, semiAxisZ);
             }
-            return new WaxHeadOutline(samples, isCircle: Mathf.Approximately(semiAxisX, semiAxisZ));
+            return new WaxHeadOutline(
+                samples,
+                isCircle: Mathf.Approximately(semiAxisX, semiAxisZ),
+                AnalyticKind.Ellipse,
+                semiAxisX,
+                semiAxisZ,
+                0f,
+                Mathf.Min(semiAxisX, semiAxisZ),
+                Mathf.Max(semiAxisX, semiAxisZ));
         }
 
         internal static WaxHeadOutline RoundedSquare(float halfWidth, float cornerRadius)
@@ -102,38 +176,38 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < SampleCount; i++)
             {
                 float theta = TwoPi * i / SampleCount;
-                float u = Mathf.Abs(Mathf.Cos(theta));
-                float v = Mathf.Abs(Mathf.Sin(theta));
-                float m = Mathf.Max(u, v);
-                float n = Mathf.Min(u, v);
-                float rBox = halfWidth / m;
-                if (rBox * n <= s)
-                {
-                    samples[i] = rBox;
-                }
-                else
-                {
-                    float diff = u - v;
-                    float disc = Mathf.Max(0f, c * c - s * s * diff * diff);
-                    samples[i] = s * (u + v) + Mathf.Sqrt(disc);
-                }
+                samples[i] = EvaluateRoundedSquare(Mathf.Cos(theta), Mathf.Sin(theta), halfWidth, c, s);
             }
-            return new WaxHeadOutline(samples, isCircle: false);
+            return new WaxHeadOutline(
+                samples,
+                isCircle: false,
+                AnalyticKind.RoundedSquare,
+                halfWidth,
+                c,
+                s,
+                halfWidth,
+                s * Mathf.Sqrt(2f) + c);
         }
 
         internal static WaxHeadOutline RegularHexagon(float apothem, float rotationRadians = 0f)
         {
-            float sqrt3 = Mathf.Sqrt(3f);
+            float cosRot = Mathf.Cos(rotationRadians);
+            float sinRot = Mathf.Sin(rotationRadians);
             var samples = new float[SampleCount];
             for (int i = 0; i < SampleCount; i++)
             {
-                float a = TwoPi * i / SampleCount - rotationRadians;
-                float cx = Mathf.Abs(Mathf.Cos(a));
-                float sz = Mathf.Abs(Mathf.Sin(a));
-                float denom = Mathf.Max(sz, 0.5f * (sqrt3 * cx + sz));
-                samples[i] = apothem / denom;
+                float theta = TwoPi * i / SampleCount;
+                samples[i] = EvaluateRegularHexagon(Mathf.Cos(theta), Mathf.Sin(theta), apothem, cosRot, sinRot);
             }
-            return new WaxHeadOutline(samples, isCircle: false);
+            return new WaxHeadOutline(
+                samples,
+                isCircle: false,
+                AnalyticKind.RegularHexagon,
+                apothem,
+                cosRot,
+                sinRot,
+                apothem,
+                apothem * (2f / Sqrt3));
         }
 
         internal static WaxHeadOutline FromHeightfield(Texture2D texture, float fallbackRadius = WaxStampHeightfield.Radius)
