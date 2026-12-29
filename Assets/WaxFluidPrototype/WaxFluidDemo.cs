@@ -111,6 +111,12 @@ namespace Sealingwax.Prototype
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
         private readonly WaxWorkFlow workFlow = new();
+        private WaxPlayModeState playMode = new();
+        private bool IsFirstPersonMode => playMode.IsFirstPerson;
+        private float firstPersonYaw;
+        private float firstPersonPitch;
+        private bool firstPersonCursorLocked;
+        private WaxTargetPrompt firstPersonTargetPrompt;
         private WaxBeadMelting beadMelting;
         private bool[] trayLooseParticles;
         private WaxThinSheetStock thinSheetStock;
@@ -245,6 +251,7 @@ namespace Sealingwax.Prototype
 #endif
                 if (productState.CastSession != null) meltingMode = true;
                 if (meltingMode) fluid.ResetMelting();
+                playMode = new WaxPlayModeState(meltingMode ? WaxPlayMode.MeltingTrial : WaxPlayMode.PressTrial);
                 ApplyProductStampHead();
                 fluid.SetFurnace(SelectedFurnace);
                 fluid.SetFluorineSpoon(FluorineSpoonSelected);
@@ -376,6 +383,7 @@ namespace Sealingwax.Prototype
 
         private void OnDestroy()
         {
+            SetFirstPersonCursorLock(false);
             Destroy(panelSkin);
             Destroy(panelBackground);
             Destroy(buttonBackground);
@@ -386,6 +394,7 @@ namespace Sealingwax.Prototype
 
         private void OnDisable()
         {
+            SetFirstPersonCursorLock(false);
             if (surfaceRenderer != null)
             {
                 surfaceRenderer.Enabled = false;

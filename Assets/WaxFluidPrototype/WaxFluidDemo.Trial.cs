@@ -190,6 +190,7 @@ namespace Sealingwax.Prototype
             if (!inventoryOpen) furnaceListOpen = false;
             if (inventoryOpen)
             {
+                SetFirstPersonCursorLock(false);
                 SyncSelectedInventoryFilm();
                 if (selectedInventoryFilm == null && !selectedInventoryWaxKind.HasValue)
                     selectedInventoryWaxKind = fluid.Kind;
@@ -725,12 +726,123 @@ namespace Sealingwax.Prototype
         }
 #endif
 
+        private void SelectPlayMode(WaxPlayMode mode)
+        {
+            if (mode == WaxPlayMode.FirstPersonPlay)
+            {
+                if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
+                closeView = false;
+                CancelActivePointerTools();
+                playerPosition = WaxFirstPersonInteractions.ClampFirstPersonPosition(playerPosition);
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
+                    WaxFirstPersonInteractions.EyeWorldPosition(playerPosition), new Vector3(0f, 4f, 0f));
+                workbenchStage?.SetPlayerAvatarVisible(false);
+                SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
+                PositionCamera();
+                UpdateTrialPresentation();
+                UpdateFirstPersonTargetPrompt();
+                ResetMeasurements();
+                return;
+            }
+
+            bool wasFirstPerson = IsFirstPersonMode;
+            bool wantMelting = mode == WaxPlayMode.MeltingTrial;
+            playMode.TryTransitionTo(mode);
+            if (wasFirstPerson)
+            {
+                SetFirstPersonCursorLock(false);
+                firstPersonTargetPrompt = default;
+                workbenchStage?.SetPlayerAvatarVisible(true);
+            }
+            if (meltingMode != wantMelting)
+            {
+                SelectTrialMode(wantMelting);
+                playMode.TryTransitionTo(meltingMode ? WaxPlayMode.MeltingTrial : WaxPlayMode.PressTrial);
+            }
+            else if (wasFirstPerson)
+            {
+                PositionCamera();
+                UpdateTrialPresentation();
+                ResetMeasurements();
+            }
+        }
+
+        private bool TryFindFirstLoadableTrayLot(out long lotId)
+        {
+            lotId = 0;
+            if (!meltingMode || fluid == null || !fluid.SpoonActive || productState == null || beadMelting == null)
+                return false;
+            if (beadMelting.LoadedBeadCount >= WaxBeadMelting.MaximumBeads) return false;
+            int capacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
+            if (capacity < fluid.PortionsPerBead) return false;
+
+            foreach (var lot in productState.Lots)
+            {
+                if (WaxWorkshopAdapter.TrayLoadCount(lot, beadMelting, bulk: false) <= 0) continue;
+                lotId = lot.LotId;
+                return true;
+            }
+            return false;
+        }
+
+        private WaxInteractContext CaptureFirstPersonInteractContext()
+        {
+            bool canLoadBead = TryFindFirstLoadableTrayLot(out _);
+            bool hasPouredWax = meltingMode
+                ? (productState?.CastSession == null && fluid.NormalPouredCount > 0 && !SheetReturnBlocked)
+                : (fluid.Count > 0 && !releasing && densityRenderer.PlacedSheetReadyToPress
+                    && (!DoublePressActive || (fluid.MountedPartCount > 0 && fluid.BackgroundCount > 0)));
+            bool isHeadPressed = !meltingMode && pressed;
+            bool canReleaseHead = !meltingMode && pressed && fluid.CanReleaseHead
+                && (!DoublePressActive || blockedBySolid || fullPressAt >= 0f);
+            bool canReset = !SheetReturnBlocked;
+            return new WaxInteractContext(
+                workFlow.CurrentStep, canLoadBead, hasPouredWax, isHeadPressed, canReleaseHead, canReset);
+        }
+
+        private bool TryExecuteFirstPersonAction(WaxInteractAction action)
+        {
+            switch (action)
+            {
+                case WaxInteractAction.LoadBead:
+                    if (!TryFindFirstLoadableTrayLot(out long lotId)) return false;
+                    LoadFromTray(lotId, bulk: false);
+                    return true;
+
+                case WaxInteractAction.StartPress:
+                    if (meltingMode)
+                    {
+                        if (productState?.CastSession != null || fluid.NormalPouredCount <= 0 || SheetReturnBlocked)
+                            return false;
+                        SelectTrialMode(false);
+                    }
+                    if (meltingMode || pressed || releasing || fluid.Count <= 0 || !densityRenderer.PlacedSheetReadyToPress)
+                        return false;
+                    TogglePress();
+                    return true;
+
+                case WaxInteractAction.ReleaseHead:
+                    if (meltingMode || !pressed || !fluid.CanReleaseHead) return false;
+                    TogglePress();
+                    return true;
+
+                case WaxInteractAction.Reset:
+                    if (SheetReturnBlocked) return false;
+                    return ResetTrial();
+
+                default:
+                    return false;
+            }
+        }
+
         private void SelectTrialMode(bool useMelting)
         {
             if (meltingMode == useMelting || SheetReturnBlocked || !CancelMouldCastIfActive()) return;
             if (CanFinishSpoonBatch)
             {
                 CompleteSpoonFilm();
+                if (!IsFirstPersonMode)
+                    playMode.TryTransitionTo(meltingMode ? WaxPlayMode.MeltingTrial : WaxPlayMode.PressTrial);
                 return;
             }
             if (meltingMode)
@@ -740,6 +852,8 @@ namespace Sealingwax.Prototype
                 fluid.CapturePouredWax();
             }
             meltingMode = useMelting;
+            if (!IsFirstPersonMode)
+                playMode.TryTransitionTo(meltingMode ? WaxPlayMode.MeltingTrial : WaxPlayMode.PressTrial);
             ResetTrial(keepBaseHeat: useMelting, preserveSpoonFilm: spoonFilm != null);
         }
 

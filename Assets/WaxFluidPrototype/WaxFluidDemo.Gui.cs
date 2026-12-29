@@ -319,7 +319,11 @@ namespace Sealingwax.Prototype
                 float leftBound = (margin + controlPanelWidth + 8f) * panelScale;
                 float rightBound = Screen.width - (margin + measurementPanelWidth + 8f) * panelScale;
                 if (showWorkbenchLabels) DrawWorkbenchLabels(leftBound, rightBound);
-                if (!inventoryOpen && !screenOverlayWasOpen) DrawPlayerZonePrompt(leftBound, rightBound);
+                if (!inventoryOpen && !screenOverlayWasOpen)
+                {
+                    if (IsFirstPersonMode) DrawFirstPersonHud(leftBound, rightBound);
+                    else DrawPlayerZonePrompt(leftBound, rightBound);
+                }
             }
             Matrix4x4 previousGuiMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
@@ -426,13 +430,17 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             DrawWorkFlowGuide();
             GUILayout.BeginHorizontal();
-            if (DrawButton(meltingMode ? "押印試験に切替" : "押印試験（選択中）"))
+            if (DrawButton(playMode.Current == WaxPlayMode.PressTrial ? "押印試験（選択中）" : "押印試験"))
             {
-                SelectTrialMode(false);
+                SelectPlayMode(WaxPlayMode.PressTrial);
             }
-            if (DrawButton(meltingMode ? "溶かす試験（選択中）" : "溶かす試験に切替"))
+            if (DrawButton(playMode.Current == WaxPlayMode.MeltingTrial ? "溶かす試験（選択中）" : "溶かす試験"))
             {
-                SelectTrialMode(true);
+                SelectPlayMode(WaxPlayMode.MeltingTrial);
+            }
+            if (DrawButton(IsFirstPersonMode ? "実プレイ（選択中）" : "実プレイ"))
+            {
+                SelectPlayMode(WaxPlayMode.FirstPersonPlay);
             }
             GUILayout.EndHorizontal();
 
@@ -881,6 +889,10 @@ namespace Sealingwax.Prototype
 
             DrawWorkbenchLabel(workbenchStage.FurnaceLabelPosition, workbenchStage.FurnaceLabelText,
                 furnaceTint, leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.TrayLabelPosition, "ワックス皿",
+                new Color(0.46f, 0.42f, 0.34f, 0.90f), leftBound, rightBound);
+            DrawWorkbenchLabel(workbenchStage.ResetStationLabelPosition, "リセット台",
+                new Color(0.44f, 0.24f, 0.22f, 0.90f), leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.MouldLabelPosition, "型", marbleTint, leftBound, rightBound);
             DrawWorkbenchLabel(workbenchStage.ActiveSurfaceLabelPosition, workbenchStage.ActiveSurfaceLabelText,
                 siliconeActive ? siliconeTint : marbleTint, leftBound, rightBound);
@@ -910,8 +922,62 @@ namespace Sealingwax.Prototype
                 };
                 DrawWorkbenchLabel(workbenchStage.ZoneLabelPosition(zone), zone.Name, zoneTint, leftBound, rightBound);
             }
-            DrawWorkbenchLabel(workbenchStage.PlayerLabelPosition, "プレイヤー",
-                new Color(0.20f, 0.44f, 0.72f, 0.90f), leftBound, rightBound);
+            if (!IsFirstPersonMode)
+            {
+                DrawWorkbenchLabel(workbenchStage.PlayerLabelPosition, "プレイヤー",
+                    new Color(0.20f, 0.44f, 0.72f, 0.90f), leftBound, rightBound);
+            }
+        }
+
+        private void DrawFirstPersonHud(float leftBound, float rightBound)
+        {
+            // 画面中央の照準（暗色アウトライン＋白色の小さな十字）。
+            float centerX = Screen.width * 0.5f;
+            float centerY = Screen.height * 0.5f;
+            const float arm = 7f;
+            const float gap = 2f;
+            const float thickness = 2f;
+            Color previousColor = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.65f);
+            GUI.DrawTexture(new Rect(centerX - arm - 1f, centerY - thickness * 0.5f - 1f, arm - gap + 2f, thickness + 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX + gap - 1f, centerY - thickness * 0.5f - 1f, arm - gap + 2f, thickness + 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX - thickness * 0.5f - 1f, centerY - arm - 1f, thickness + 2f, arm - gap + 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX - thickness * 0.5f - 1f, centerY + gap - 1f, thickness + 2f, arm - gap + 2f), Texture2D.whiteTexture);
+            GUI.color = new Color(1f, 1f, 1f, 0.92f);
+            GUI.DrawTexture(new Rect(centerX - arm, centerY - thickness * 0.5f, arm - gap, thickness), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX + gap, centerY - thickness * 0.5f, arm - gap, thickness), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX - thickness * 0.5f, centerY - arm, thickness, arm - gap), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(centerX - thickness * 0.5f, centerY + gap, thickness, arm - gap), Texture2D.whiteTexture);
+            GUI.color = previousColor;
+
+            if (rightBound - leftBound < 120f) return;
+
+            string guide = firstPersonCursorLocked
+                ? "実プレイ（一人称）｜WASD移動・マウス視点・E操作・Escカーソル解除"
+                : "実プレイ（カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可";
+            workbenchLabelContent.text = guide;
+            Vector2 guideSize = workbenchLabelStyle.CalcSize(workbenchLabelContent);
+            float guideX = (leftBound + rightBound - guideSize.x) * 0.5f;
+            Color previousBackground = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.10f, 0.14f, 0.20f, 0.86f);
+            GUI.Box(new Rect(guideX, 16f, guideSize.x, guideSize.y), workbenchLabelContent, workbenchLabelStyle);
+
+            if (firstPersonTargetPrompt.HasTarget)
+            {
+                workbenchLabelContent.text = firstPersonTargetPrompt.FormatSingleLine();
+                Vector2 size = workbenchLabelStyle.CalcSize(workbenchLabelContent);
+                float x = (leftBound + rightBound - size.x) * 0.5f;
+                float y = Mathf.Max(8f, Screen.height - size.y - 24f);
+                GUI.backgroundColor = firstPersonTargetPrompt.ExecutableAction != WaxInteractAction.None
+                    ? new Color(0.16f, 0.34f, 0.46f, 0.94f)
+                    : new Color(0.18f, 0.20f, 0.24f, 0.90f);
+                GUI.Box(new Rect(x, y, size.x, size.y), workbenchLabelContent, workbenchLabelStyle);
+                GUI.backgroundColor = previousBackground;
+                return;
+            }
+
+            GUI.backgroundColor = previousBackground;
+            DrawPlayerZonePrompt(leftBound, rightBound);
         }
 
         private void DrawPlayerZonePrompt(float leftBound, float rightBound)

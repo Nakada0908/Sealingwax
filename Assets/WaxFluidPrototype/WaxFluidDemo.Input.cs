@@ -27,6 +27,23 @@ namespace Sealingwax.Prototype
             freehandSurfacePicker.Invalidate();
         }
 
+        private void SetFirstPersonCursorLock(bool locked)
+        {
+            firstPersonCursorLocked = locked && IsFirstPersonMode;
+            Cursor.lockState = firstPersonCursorLocked ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !firstPersonCursorLocked;
+        }
+
+        private bool IsPointerOverGuiPanel(Vector2 screenPosition)
+        {
+            Vector2 guiPos = new(screenPosition.x, Screen.height - screenPosition.y);
+            for (int i = 0; i < activeGuiPanelCount; i++)
+            {
+                if (activeGuiPanelRects[i].Contains(guiPos)) return true;
+            }
+            return false;
+        }
+
         private void HandleKeyboard()
         {
             Keyboard keyboard = Keyboard.current;
@@ -42,6 +59,12 @@ namespace Sealingwax.Prototype
             }
             if (inventoryOpen)
             {
+                return;
+            }
+            if (IsFirstPersonMode && keyboard.escapeKey.wasPressedThisFrame
+                && (firstPersonCursorLocked || Cursor.lockState == CursorLockMode.Locked))
+            {
+                SetFirstPersonCursorLock(false);
                 return;
             }
 
@@ -64,7 +87,10 @@ namespace Sealingwax.Prototype
                     }
                     else if (hasMoveInput)
                     {
-                        playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                        playerPosition = IsFirstPersonMode
+                            ? WaxFirstPersonInteractions.StepFirstPerson(
+                                playerPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime)
+                            : WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
                         WaxScreenFlow.TryGoTo(productState, WaxScreenId.Workshop);
                     }
                     return;
@@ -72,13 +98,29 @@ namespace Sealingwax.Prototype
 
                 if (hasMoveInput)
                 {
-                    playerPosition = WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
+                    playerPosition = IsFirstPersonMode
+                        ? WaxFirstPersonInteractions.StepFirstPerson(
+                            playerPosition, firstPersonYaw, moveX, moveZ, Time.unscaledDeltaTime)
+                        : WaxPlayerMovement.Step(playerPosition, moveX, moveZ, Time.unscaledDeltaTime);
                 }
                 zoneScreen = WaxPlayerZones.ScreenAt(playerPosition);
-                if (interactPressed && WaxScreenFlow.TryGoTo(productState, zoneScreen))
+                if (interactPressed)
                 {
-                    CancelActivePointerTools();
-                    return;
+                    if (IsFirstPersonMode)
+                    {
+                        UpdateFirstPersonTargetPrompt();
+                        if (firstPersonTargetPrompt.ExecutableAction != WaxInteractAction.None)
+                        {
+                            TryExecuteFirstPersonAction(firstPersonTargetPrompt.ExecutableAction);
+                            return;
+                        }
+                    }
+                    if (WaxScreenFlow.TryGoTo(productState, zoneScreen))
+                    {
+                        CancelActivePointerTools();
+                        SetFirstPersonCursorLock(false);
+                        return;
+                    }
                 }
             }
 
@@ -94,11 +136,11 @@ namespace Sealingwax.Prototype
             {
                 TogglePause();
             }
-            if (keyboard.vKey.wasPressedThisFrame)
+            if (!IsFirstPersonMode && keyboard.vKey.wasPressedThisFrame)
             {
                 ToggleCamera();
             }
-            if (keyboard.xKey.wasPressedThisFrame)
+            if (!IsFirstPersonMode && keyboard.xKey.wasPressedThisFrame)
             {
                 ToggleCloseView();
             }
@@ -130,7 +172,7 @@ namespace Sealingwax.Prototype
                 SelectAmount(true);
             }
 #endif
-            bool tiltIncrease = zoneScreen == WaxScreenId.Workshop && !interactPressed && keyboard.eKey.isPressed;
+            bool tiltIncrease = !IsFirstPersonMode && zoneScreen == WaxScreenId.Workshop && !interactPressed && keyboard.eKey.isPressed;
             if (!meltingMode)
             {
                 HandleStampTilt(keyboard.qKey.isPressed, tiltIncrease);
@@ -190,6 +232,39 @@ namespace Sealingwax.Prototype
 
         private void HandlePointer()
         {
+            if (IsFirstPersonMode)
+            {
+                firstPersonCursorLocked = Cursor.lockState == CursorLockMode.Locked;
+                if (inventoryOpen || IsScreenOverlayOpen)
+                {
+                    SetFirstPersonCursorLock(false);
+                    CancelActivePointerTools();
+                    return;
+                }
+
+                Mouse fpMouse = Mouse.current;
+                if (fpMouse == null) return;
+                if (firstPersonCursorLocked)
+                {
+                    Vector2 delta = fpMouse.delta.ReadValue();
+                    if (delta != Vector2.zero)
+                    {
+                        firstPersonYaw = Mathf.Repeat(
+                            firstPersonYaw + delta.x * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                            360f);
+                        firstPersonPitch = Mathf.Clamp(
+                            firstPersonPitch - delta.y * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                            WaxFirstPersonInteractions.MinPitchDegrees,
+                            WaxFirstPersonInteractions.MaxPitchDegrees);
+                    }
+                }
+                else if (fpMouse.leftButton.wasPressedThisFrame && !IsPointerOverGuiPanel(fpMouse.position.ReadValue()))
+                {
+                    SetFirstPersonCursorLock(true);
+                }
+                CancelActivePointerTools();
+                return;
+            }
             if (inventoryOpen || IsScreenOverlayOpen)
             {
                 CancelActivePointerTools();

@@ -222,6 +222,7 @@ namespace Sealingwax.Prototype
             new CheckStep("294", "294 ショップの日替わりランダム品揃え（可変枠数・未所持優先）", WaxDailyRandomLineupChecks.RunCore),
             new CheckStep("295", "295 炉モデルの表示倍率（0.75）・実効スケール（750）・支持高スケール", WaxFurnaceModelCatalogChecks.RunDisplayScale),
             new CheckStep("296", "296 作業の流れ（6ステップ）ステートマシン", WaxWorkFlowChecks.RunCore),
+            new CheckStep("299", "299 実プレイモード切替・対象対応表・ステップ連動ヒント", WaxFirstPersonPlayChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
