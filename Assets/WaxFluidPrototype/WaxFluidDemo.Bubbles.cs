@@ -55,7 +55,7 @@ namespace Sealingwax.Prototype
             var parameters = new RenderParams(bubbleMaterial)
             {
                 camera = demoCamera,
-                worldBounds = ShowingCutBuffers ? cutDrawBounds : DefaultDrawBounds,
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : ActiveDrawBounds,
                 matProps = bubbleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false

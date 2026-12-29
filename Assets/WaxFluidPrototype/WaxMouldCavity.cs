@@ -32,9 +32,9 @@ namespace Sealingwax.Prototype
             InteriorPoint = interiorPoint;
         }
 
-        internal static WaxMouldCavity Create(string shapeId)
+        internal static WaxMouldCavity Create(string shapeId, Vector2? centerXZOverride = null)
         {
-            var centerXZ = new Vector2(WaxWorkbenchStage.MouldCenter.x, WaxWorkbenchStage.MouldCenter.z);
+            var centerXZ = centerXZOverride ?? new Vector2(WaxWorkbenchStage.MouldCenter.x, WaxWorkbenchStage.MouldCenter.z);
             var packed = new Vector4[MaxPackedVectors];
             if (shapeId == "sphere")
             {

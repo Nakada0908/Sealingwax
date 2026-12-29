@@ -13,11 +13,12 @@ namespace Sealingwax.Prototype
         internal uint HeightfieldRevision { get; }
         internal WaxHeadOutline Outline { get; }
         internal float FormingDiameter { get; }
-        // X offset, center height, slope, forming radius. Y is the surface, including no collision offset.
+        // X offset (world X), center height, slope, forming radius. Y is the surface, including no collision offset.
         internal Vector4 Plane { get; }
+        internal float CenterZ { get; }
 
         internal WaxFormedStamp(Texture2D heightfield, Texture2D localFill, float height, float slope, float offset,
-            WaxHeadOutline outline = null)
+            WaxHeadOutline outline = null, float centerZ = 0f)
         {
             Heightfield = heightfield;
             LocalFill = localFill;
@@ -29,6 +30,7 @@ namespace Sealingwax.Prototype
                 : Mathf.Max(WaxStampHeightfield.FormingRadius, Outline.MaxRadius);
             FormingDiameter = defaultCircle ? WaxStampHeightfield.Diameter : formingRadius * 2f;
             Plane = new Vector4(offset, height, slope, formingRadius);
+            CenterZ = centerZ;
         }
     }
 
@@ -101,7 +103,8 @@ namespace Sealingwax.Prototype
 
         internal void InvalidateFormedPose(float slope, float offset)
         {
-            if (formedStamp is { } stamp && (stamp.Plane.x != offset || stamp.Plane.z != slope))
+            float worldOffsetX = workMatCenterXZ.x + offset;
+            if (formedStamp is { } stamp && (stamp.Plane.x != worldOffsetX || stamp.CenterZ != workMatCenterXZ.y || stamp.Plane.z != slope))
                 InvalidateFormedStamp("姿勢変更");
         }
 
@@ -129,9 +132,10 @@ namespace Sealingwax.Prototype
                 : Mathf.Max(WaxStampHeightfield.FormingRadius, outline.MaxRadius);
             float formingDiameter = defaultCircle ? WaxStampHeightfield.Diameter : formingRadius * 2f;
             float pitch = formingDiameter / size;
-            float floor = DomainMin.y;
+            float floor = activeDomainMin.y;
             float slope = previousStampSlope;
-            float offset = previousStampOffset;
+            float offset = workMatCenterXZ.x + previousStampOffset;
+            float centerZ = workMatCenterXZ.y;
             Texture2D texture = ActiveStampHeightfield;
             var pixels = texture.GetPixelData<ushort>(0);
             double sum = 0;
@@ -170,7 +174,7 @@ namespace Sealingwax.Prototype
                 {
                     Vector4 particle = headContactPositions[i];
                     Vector4 thermal = thermalReadback[i];
-                    var local = new Vector2(particle.x - offset, particle.z);
+                    var local = new Vector2(particle.x - offset, particle.z - centerZ);
                     float rLimit = outline.Sample(local);
                     // v1 uses poured wax inside the head footprint as a proxy for pool membership.
                     // The spoon-active path is excluded above. Separated droplets can fall inside this radius.
@@ -235,7 +239,7 @@ namespace Sealingwax.Prototype
             if (hasFill)
             {
                 formedStamp = new WaxFormedStamp(texture,
-                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset, outline);
+                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset, outline, centerZ);
                 formedStampCreatedAtSeconds = simulationClockSeconds;
             }
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");

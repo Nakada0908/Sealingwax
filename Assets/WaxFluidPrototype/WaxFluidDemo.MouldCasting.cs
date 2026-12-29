@@ -280,7 +280,7 @@ namespace Sealingwax.Prototype
 
         internal void SetMouldCavity(string shapeId)
         {
-            ActiveMouldCavity = string.IsNullOrEmpty(shapeId) ? null : WaxMouldCavity.Create(shapeId);
+            ActiveMouldCavity = string.IsNullOrEmpty(shapeId) ? null : WaxMouldCavity.Create(shapeId, activeMouldCenterXZ);
             MouldParticleCount = MouldSolidCount = 0;
             UploadMouldCavity();
             if (solver != null) ReadThermalSummary();
@@ -386,10 +386,10 @@ namespace Sealingwax.Prototype
 
             if (!startCast(beads * WaxBeadMelting.GramsPerBead, composition)) return false;
 
-            var cavity = WaxMouldCavity.Create(shapeId);
+            var cavity = WaxMouldCavity.Create(shapeId, activeMouldCenterXZ);
             var slots = cavity.BuildLatticeSlots(ParticleSpacing, CollisionRadius);
             int perLayer = slots.Length;
-            float maxY = DomainMax.y - CollisionRadius;
+            float maxY = activeDomainMax.y - CollisionRadius;
             for (int n = 0; n < count; n++)
             {
                 int i = liquid[n];

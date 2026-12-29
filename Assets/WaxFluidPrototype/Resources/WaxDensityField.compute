@@ -82,6 +82,7 @@ float _FootprintThreshold;
 float _RimWidth;
 float _RimStrength;
 float4 _PressedSurface; // X offset, center height, slope, signed exclusion (groove half-width or negative pattern radius).
+float _PressedSurfaceZ; // Z offset of the pressed stamp center (mm).
 bool _PressedSurfaceActive;
 bool _ProtectPatternSurface;
 float _OutlinePatternRadius;
@@ -90,6 +91,7 @@ float _PressedSurfacePolish;
 float _PressedRimPolish;
 float _RimProfileRadius;
 float _OutlineCenterX;
+float _OutlineCenterZ;
 float _OutlineSmoothing;
 float _OutlineSmoothingStrength;
 float _RimHeightSmoothing;
@@ -268,8 +270,8 @@ void FindBounds(uint lane : SV_GroupIndex)
         {
             float formedRadius = max(_FormedPlane.w + FormingRedistributionEndOffset, FormingShoulderRadius);
             float top = _FormedPlane.y + abs(_FormedPlane.z) * formedRadius + FormedDepthRange;
-            lo = min(lo, float3(_FormedPlane.x - formedRadius, FormedFloor, -formedRadius) - _VoxelSize);
-            hi = max(hi, float3(_FormedPlane.x + formedRadius, top, formedRadius) + FormingShoulderLimit + _VoxelSize);
+            lo = min(lo, float3(_FormedPlane.x - formedRadius, FormedFloor, _FormedCenterZ - formedRadius) - _VoxelSize);
+            hi = max(hi, float3(_FormedPlane.x + formedRadius, top, _FormedCenterZ + formedRadius) + FormingShoulderLimit + _VoxelSize);
         }
         // The extra cell on each side covers fractional blur taps while keeping a zero border.
         float padding = spread > 0.0 ? 2.0 : 1.0;
@@ -859,6 +861,11 @@ float StampLocalX(float gridX, float4 grid)
     return grid.x - _PressedSurface.x + gridX * grid.w;
 }
 
+float StampLocalZ(float gridZ, float4 grid)
+{
+    return grid.z - _PressedSurfaceZ + gridZ * grid.w;
+}
+
 float StampPlaneY(float localX)
 {
     return _PressedSurface.y + _PressedSurface.z * localX;
@@ -898,7 +905,7 @@ void BlurVolumeBilateralRim(uint3 voxel : SV_DispatchThreadID)
     {
         float4 grid = _WaxGrid[0];
         float localX = StampLocalX(voxel.x + 0.5, grid);
-        float worldZ = grid.z + (voxel.z + 0.5) * grid.w;
+        float worldZ = StampLocalZ(voxel.z + 0.5, grid);
         float2 local = float2(localX, worldZ);
         float rimInterior = smoothstep(RimBlurGuard, RimBlurGuard + RimBlurFeather, distance * grid.w);
         float grooveGuard = GrooveProfileGuard + ShoulderFeather;
@@ -978,7 +985,7 @@ void ProjectPressedShoulders(uint3 id : SV_DispatchThreadID)
     _WaxShoulders[index] = 0.0;
     float4 grid = _WaxGrid[0];
     float localX = StampLocalX(column.x + 0.5, grid);
-    float worldZ = grid.z + (column.y + 0.5) * grid.w;
+    float worldZ = StampLocalZ(column.y + 0.5, grid);
     float radialInset = FormedOutlineRadius(float2(localX, worldZ)) - length(float2(localX, worldZ));
     float grooveInset = PressedSurfaceInset(float2(localX, worldZ));
     float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
@@ -1049,7 +1056,7 @@ void PolishPressedSurface(uint3 voxel : SV_DispatchThreadID)
         float weight = _PressedSurfacePolish * shoulder.z * (1.0 - smoothstep(0.45, 0.75, abs(shoulder.x - offset)));
         float4 grid = _WaxGrid[0];
         float localX = StampLocalX(voxel.x + 0.5, grid);
-        float worldZ = grid.z + (voxel.z + 0.5) * grid.w;
+        float worldZ = StampLocalZ(voxel.z + 0.5, grid);
         float grooveInset = PressedSurfaceInset(float2(localX, worldZ));
         // Keep small corrections on the shoulders that define the groove height,
         // including the neighboring column used by trilinear sampling.
@@ -1080,7 +1087,7 @@ void ProjectPressedRim(uint3 id : SV_DispatchThreadID)
     if (any(column == 0u) || any(column + 1u >= size.xz)) return;
     float4 grid = _WaxGrid[0];
     float localX = StampLocalX(column.x + 0.5, grid);
-    float worldZ = grid.z + (column.y + 0.5) * grid.w;
+    float worldZ = StampLocalZ(column.y + 0.5, grid);
     float grooveInset = StampReliefInset(float2(localX, worldZ), _PressedSurface.w);
     float edgeDistance = asfloat(_WaxEdgeDistances.Load(4u * index)) * grid.w;
     float bandEnd = RimPolishEnd();
@@ -1156,7 +1163,7 @@ void PolishPressedRim(uint3 voxel : SV_DispatchThreadID)
     if (rim.z > 0.0 && layer >= 0.0 && layer <= 1.0)
     {
         float4 grid = _WaxGrid[0];
-        float2 stampCenter = (float2(_PressedSurface.x, 0.0) - grid.xz) / grid.w - 0.5;
+        float2 stampCenter = (float2(_PressedSurface.x, _PressedSurfaceZ) - grid.xz) / grid.w - 0.5;
         float2 radial = (float2)voxel.xz - stampCenter;
         float2 tangent = normalize(float2(-radial.y, radial.x));
         // Filter along arcs at the same radius. Mixing along the slope would flatten the roll-off.
@@ -1202,7 +1209,7 @@ float MeasureOutlineRadius(float2 direction)
 {
     float4 grid = _WaxGrid[0];
     float3 size = _WaxGrid[1].xyz;
-    float2 center = (float2(_OutlineCenterX, 0.0) - grid.xz) / grid.w;
+    float2 center = (float2(_OutlineCenterX, _OutlineCenterZ) - grid.xz) / grid.w;
     float2 upper = size.xz - 0.5;
     if (any(center < 0.5) || any(center > upper)) return 0.0;
 
@@ -1299,7 +1306,7 @@ void ApplyOutlineWarp(uint3 voxel : SV_DispatchThreadID)
 
     float4 grid = _WaxGrid[0];
     float3 center = (float3)voxel + 0.5;
-    float2 rel = grid.xz + center.xz * grid.w - float2(_OutlineCenterX, 0.0);
+    float2 rel = grid.xz + center.xz * grid.w - float2(_OutlineCenterX, _OutlineCenterZ);
     float radius = length(rel);
     float4 field = _BlurInput.Load(int4(voxel, 0));
     float4 colorField = _ColorBlurInput.Load(int4(voxel, 0));
@@ -1429,7 +1436,7 @@ void MeasureRimHeights(uint lane : SV_GroupIndex)
         weight = smoothstep(guard, guard + ShoulderFeather, grooveInset);
         if (weight > 0.0)
         {
-            float2 center = (float2(_OutlineCenterX, 0.0) - grid.xz) / grid.w;
+            float2 center = (float2(_OutlineCenterX, _OutlineCenterZ) - grid.xz) / grid.w;
             heights.x = MeasureRimTop(center + direction * ((radius - 0.75) / grid.w), grid, size);
             heights.y = MeasureRimTop(center + direction * ((radius - 1.10) / grid.w), grid, size);
             heights.z = MeasureRimTop(center + direction * ((radius - RimHeightInnerTrack) / grid.w), grid, size);
@@ -1499,7 +1506,7 @@ void ApplyRimHeightWarp(uint3 voxel : SV_DispatchThreadID)
     float4 grid = _WaxGrid[0];
     float3 center = (float3)voxel + 0.5;
     float3 world = grid.xyz + center * grid.w;
-    float2 rel = world.xz - float2(_OutlineCenterX, 0.0);
+    float2 rel = world.xz - float2(_OutlineCenterX, _OutlineCenterZ);
     float radius = length(rel);
     float grooveInset = StampReliefInset(rel, _RimHeightGrooveHalfWidth);
     float grooveGuard = RimHeightGrooveGuard(grid.w);

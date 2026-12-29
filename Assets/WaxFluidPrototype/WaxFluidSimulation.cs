@@ -169,6 +169,7 @@ namespace Sealingwax.Prototype
             internal static readonly int StampHeight = Shader.PropertyToID("_StampHeight");
             internal static readonly int StampSlope = Shader.PropertyToID("_StampSlope");
             internal static readonly int StampOffset = Shader.PropertyToID("_StampOffset");
+            internal static readonly int StampOffsetZ = Shader.PropertyToID("_StampOffsetZ");
             internal static readonly int MountedPartCount = Shader.PropertyToID("_MountedPartCount");
             internal static readonly int CheckSolidStampHeight = Shader.PropertyToID("_CheckSolidStampHeight");
             internal static readonly int HeadLift = Shader.PropertyToID("_HeadLift");
@@ -236,6 +237,103 @@ namespace Sealingwax.Prototype
         // 近傍探索は炉上および型上のスプーンも支持半径の余白込みで収める。
         internal static readonly Vector3 GridMin = new(-66f, 0f, -52f);
         internal static readonly Vector3 GridMax = new(31f, 42f, 48f);
+        private const long MaxGridCellCount = 16_000_000L;
+
+        private Vector2 workMatCenterXZ;
+        private Vector2 activeMouldCenterXZ = new(WaxWorkbenchStage.MouldCenter.x, WaxWorkbenchStage.MouldCenter.z);
+        private Vector3 activeDomainMin = DomainMin;
+        private Vector3 activeDomainMax = DomainMax;
+        private Vector3 activeGridMin = GridMin;
+        private Vector3 activeGridMax = GridMax;
+
+        internal Vector2 WorkMatCenterXZ => workMatCenterXZ;
+        internal Vector2 ActiveMouldCenterXZ => activeMouldCenterXZ;
+        internal Vector3 ActiveDomainMin => activeDomainMin;
+        internal Vector3 ActiveDomainMax => activeDomainMax;
+        internal Vector3 ActiveGridMin => activeGridMin;
+        internal Vector3 ActiveGridMax => activeGridMax;
+        internal Vector2 ActiveStampWorldXZ(float stampOffsetX) => new(workMatCenterXZ.x + stampOffsetX, workMatCenterXZ.y);
+
+        internal void ApplyLayout(WaxLayoutSnapshot layout, float furnaceFitScale = 1f)
+        {
+            WaxLayoutSnapshot resolved = layout ?? WaxLayoutSnapshot.Default;
+            Vector2 nextWorkXZ = resolved.WorkMat.HasMarker ? resolved.WorkMatCenterXZ : Vector2.zero;
+            Vector3 nextMouldPos = resolved.MouldPosition;
+            Vector2 nextMouldXZ = new(nextMouldPos.x, nextMouldPos.z);
+            Vector3 nextDomainMin = DomainMin + new Vector3(nextWorkXZ.x, 0f, nextWorkXZ.y);
+            Vector3 nextDomainMax = DomainMax + new Vector3(nextWorkXZ.x, 0f, nextWorkXZ.y);
+            Vector3 nextGridMin = GridMin;
+            Vector3 nextGridMax = GridMax;
+
+            if (resolved.HasAnyFunctionalMarker)
+            {
+                float validFurnaceScale = furnaceFitScale > 0f && float.IsFinite(furnaceFitScale) ? furnaceFitScale : 1f;
+                Vector3 furnacePos = resolved.FurnacePosition;
+                float furnaceTopY = furnacePos.y
+                    + WaxFurnaceModelCatalog.EffectiveSupportHeightMm(WaxFurnaceModelCatalog.Default) * validFurnaceScale
+                    + SpoonBaseHeight + SpoonRadius + NeighborSupport;
+                float spoonPad = SpoonRadius + NeighborSupport + 2f;
+
+                Vector3 min = nextDomainMin;
+                Vector3 max = nextDomainMax;
+                void EncapsulateXZ(Vector2 xz, float padX, float padZ)
+                {
+                    min.x = Mathf.Min(min.x, xz.x - padX);
+                    max.x = Mathf.Max(max.x, xz.x + padX);
+                    min.z = Mathf.Min(min.z, xz.y - padZ);
+                    max.z = Mathf.Max(max.z, xz.y + padZ);
+                }
+                EncapsulateXZ(nextWorkXZ, spoonPad, spoonPad);
+                EncapsulateXZ(new Vector2(furnacePos.x, furnacePos.z), spoonPad, spoonPad);
+                EncapsulateXZ(nextMouldXZ, Mathf.Max(spoonPad, WaxWorkbenchStage.MouldSize.x * 0.5f + 4f), spoonPad);
+                min.y = Mathf.Min(min.y, 0f);
+                max.y = Mathf.Max(max.y, furnaceTopY);
+
+                Vector3Int candidateSize = Vector3Int.CeilToInt((max - min) / NeighborSupport);
+                long cellCount = (long)candidateSize.x * candidateSize.y * candidateSize.z;
+                if (candidateSize.x > 0 && candidateSize.y > 0 && candidateSize.z > 0 && cellCount <= MaxGridCellCount)
+                {
+                    nextGridMin = min;
+                    nextGridMax = max;
+                }
+                else
+                {
+                    Debug.LogWarning($"[レイアウトマーカー] 粒子探索グリッドが上限 ({MaxGridCellCount}) を超えるため作業マット基準の標準グリッド幅へフォールバックします (要求セル数={cellCount})。");
+                    nextGridMin = GridMin + new Vector3(nextWorkXZ.x, 0f, nextWorkXZ.y);
+                    nextGridMax = GridMax + new Vector3(nextWorkXZ.x, 0f, nextWorkXZ.y);
+                }
+            }
+
+            bool domainChanged = workMatCenterXZ != nextWorkXZ
+                || activeDomainMin != nextDomainMin
+                || activeDomainMax != nextDomainMax;
+            bool mouldChanged = activeMouldCenterXZ != nextMouldXZ;
+            bool gridChanged = activeGridMin != nextGridMin || activeGridMax != nextGridMax;
+
+            workMatCenterXZ = nextWorkXZ;
+            activeMouldCenterXZ = nextMouldXZ;
+            activeDomainMin = nextDomainMin;
+            activeDomainMax = nextDomainMax;
+            activeGridMin = nextGridMin;
+            activeGridMax = nextGridMax;
+
+            if (solver == null) return;
+            if (domainChanged)
+            {
+                solver.SetVector("_DomainMin", activeDomainMin);
+                solver.SetVector("_DomainMax", activeDomainMax);
+                solver.SetFloat(ShaderId.StampOffsetZ, workMatCenterXZ.y);
+            }
+            if (gridChanged)
+            {
+                UpdateGridAllocationAndUniforms();
+            }
+            if (mouldChanged && ActiveMouldCavity != null)
+            {
+                ActiveMouldCavity = WaxMouldCavity.Create(ActiveMouldCavity.ShapeId, activeMouldCenterXZ);
+                UploadMouldCavity();
+            }
+        }
 
         private ComputeShader solver;
         private Texture2D testStampHeightfield;
@@ -970,7 +1068,8 @@ namespace Sealingwax.Prototype
         private void SetStampFootprint(float slope, float offset)
         {
             solver.SetFloat(ShaderId.StampSlope, slope);
-            solver.SetFloat(ShaderId.StampOffset, offset);
+            solver.SetFloat(ShaderId.StampOffset, workMatCenterXZ.x + offset);
+            solver.SetFloat(ShaderId.StampOffsetZ, workMatCenterXZ.y);
             solver.SetInt(ShaderId.MountedPartCount, MountedPartCount);
         }
 
@@ -1033,8 +1132,9 @@ namespace Sealingwax.Prototype
             // The tray's XZ clamp runs after head projection. Keep the footprint inside
             // the walls so that clamp cannot move an unprojected particle under the head.
             float footprintRadius = ActiveStampOutline.MaxRadius + CollisionRadius;
-            bool footprintInsideTray = stampOffset - footprintRadius > DomainMin.x + CollisionRadius
-                && stampOffset + footprintRadius < DomainMax.x - CollisionRadius;
+            float stampWorldX = workMatCenterXZ.x + stampOffset;
+            bool footprintInsideTray = stampWorldX - footprintRadius > activeDomainMin.x + CollisionRadius
+                && stampWorldX + footprintRadius < activeDomainMax.x - CollisionRadius;
             UpdateSolidStampReadbackState(active && sameFootprint && !releasing && !wasReleasing
                 && !fixedPoolSurface.HasValue && footprintInsideTray && stampHeight <= previousStampHeight);
             // With an unchanged footprint, a stationary or rising head keeps existing solids

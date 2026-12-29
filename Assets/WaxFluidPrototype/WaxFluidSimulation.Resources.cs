@@ -18,7 +18,7 @@ namespace Sealingwax.Prototype
             thermalEmission = new Vector4[Capacity];
             particleKinds = new uint[Capacity];
 
-            Vector3 gridExtent = (GridMax - GridMin) / NeighborSupport;
+            Vector3 gridExtent = (activeGridMax - activeGridMin) / NeighborSupport;
             GridSize = Vector3Int.CeilToInt(gridExtent);
             int cellCount = GridSize.x * GridSize.y * GridSize.z;
             previousGridCount = previousGridGroups = 0;
@@ -36,11 +36,7 @@ namespace Sealingwax.Prototype
             solidSupportDispatchNext = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 3, sizeof(uint));
             groundedPoolFlag = new ComputeBuffer(1, sizeof(uint));
             // Each grid has a second list containing only solid particles in the same cell.
-            int solidFlagIndex = cellCount * 2;
-            cellHeads = new ComputeBuffer(solidFlagIndex + 1, sizeof(int));
-            var emptyHeads = new int[solidFlagIndex + 1];
-            System.Array.Fill(emptyHeads, -1, 0, solidFlagIndex);
-            cellHeads.SetData(emptyHeads);
+            AllocateCellHeads(cellCount);
             next = new ComputeBuffer(Capacity * 2, sizeof(int));
             // Reserve one GPU-only slot after the readback counters for SupportChangedIndex.
             pourCount = new ComputeBuffer(PourCountBufferLength + 1, sizeof(int));
@@ -64,9 +60,10 @@ namespace Sealingwax.Prototype
             solver.SetInt("_CellCount", cellCount);
             solver.SetInt("_ParticleCapacity", Capacity);
             solver.SetInts("_GridSize", GridSize.x, GridSize.y, GridSize.z);
-            solver.SetVector("_GridMin", GridMin);
-            solver.SetVector("_DomainMin", DomainMin);
-            solver.SetVector("_DomainMax", DomainMax);
+            solver.SetVector("_GridMin", activeGridMin);
+            solver.SetVector("_DomainMin", activeDomainMin);
+            solver.SetVector("_DomainMax", activeDomainMax);
+            solver.SetFloat(ShaderId.StampOffsetZ, workMatCenterXZ.y);
             solver.SetFloat("_DeskTopY", WaxWorkbenchStage.DeskTopY);
             solver.SetInt("_GridStartIndex", 0);
             solver.SetFloat("_Spacing", ParticleSpacing);
@@ -203,6 +200,51 @@ namespace Sealingwax.Prototype
             SetPatternStamp(false);
             UploadMouldCavity();
             Reset();
+        }
+
+        private void AllocateCellHeads(int cellCount)
+        {
+            cellHeads?.Release();
+            int solidFlagIndex = cellCount * 2;
+            cellHeads = new ComputeBuffer(solidFlagIndex + 1, sizeof(int));
+            var emptyHeads = new int[solidFlagIndex + 1];
+            System.Array.Fill(emptyHeads, -1, 0, solidFlagIndex);
+            cellHeads.SetData(emptyHeads);
+        }
+
+        private void UpdateGridAllocationAndUniforms()
+        {
+            Vector3Int nextGridSize = Vector3Int.CeilToInt((activeGridMax - activeGridMin) / NeighborSupport);
+            int nextCellCount = nextGridSize.x * nextGridSize.y * nextGridSize.z;
+            bool sizeChanged = nextGridSize != GridSize;
+            GridSize = nextGridSize;
+            solver.SetInt("_CellCount", nextCellCount);
+            solver.SetInts("_GridSize", GridSize.x, GridSize.y, GridSize.z);
+            solver.SetVector("_GridMin", activeGridMin);
+            previousGridCount = previousGridGroups = 0;
+            surfaceGridCurrent = surfaceAnisotropyCurrent = supportGridValid = gridAppendPending = false;
+            if (!sizeChanged) return;
+
+            AllocateCellHeads(nextCellCount);
+            RebindCellHeads();
+        }
+
+        private void RebindCellHeads()
+        {
+            solver.SetBuffer(propagateSolidSupport, "_PredictCellHeads", cellHeads);
+            solver.SetBuffer(predict, "_PredictCellHeads", cellHeads);
+            solver.SetBuffer(clearGrid, "_CellHeads", cellHeads);
+            solver.SetBuffer(fillGrid, "_CellHeads", cellHeads);
+            solver.SetBuffer(calculateLambda, "_CellHeads", cellHeads);
+            solver.SetBuffer(calculateCorrection, "_CellHeads", cellHeads);
+            solver.SetBuffer(applyCorrection, "_CellHeads", cellHeads);
+            solver.SetBuffer(sampleThermalNeighbors, "_CellHeads", cellHeads);
+            solver.SetBuffer(conductHeat, "_CellHeads", cellHeads);
+            solver.SetBuffer(applyViscosity, "_CellHeads", cellHeads);
+            solver.SetBuffer(exchangeColors, "_CellHeads", cellHeads);
+            solver.SetBuffer(calculateSurfaceAnisotropy, "_CellHeads", cellHeads);
+            if (updateBubbles >= 0)
+                solver.SetBuffer(updateBubbles, "_CellHeads", cellHeads);
         }
 
         public void Dispose()

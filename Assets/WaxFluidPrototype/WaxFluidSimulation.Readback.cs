@@ -334,18 +334,21 @@ namespace Sealingwax.Prototype
             float halfWidth = pose.width * 0.5f;
             bool usesPatternStamp = UsesPatternStamp;
             NativeArray<ushort> heightfieldPixels = usesPatternStamp ? ActiveStampHeightfield.GetPixelData<ushort>(0) : default;
+            float centerX = workMatCenterXZ.x + pose.offset;
+            float centerZ = workMatCenterXZ.y;
             for (int i = 0; i < count; i++)
             {
                 Vector4 position = headContactPositions[i];
-                float x = position.x - pose.offset;
-                float rSq = x * x + position.z * position.z;
+                float x = position.x - centerX;
+                float z = position.z - centerZ;
+                float rSq = x * x + z * z;
                 if (outline.IsCircle)
                 {
                     if (!(rSq < circleRadiusSquared)) continue;
                 }
                 else
                 {
-                    float rLimit = outline.Sample(new Vector2(x, position.z));
+                    float rLimit = outline.Sample(new Vector2(x, z));
                     if (!(rSq < rLimit * rLimit)) continue;
                 }
                 if (!WaxKindAggregation.IsValidKind(particleKinds[i])) continue;
@@ -356,7 +359,7 @@ namespace Sealingwax.Prototype
                     HeadFootprintSolidCount++;
 
                 float depth = usesPatternStamp
-                    ? SampleHeightfield(heightfieldPixels, x, position.z)
+                    ? SampleHeightfield(heightfieldPixels, x, z)
                     : Mathf.Abs(x) < halfWidth ? GrooveDepth : 0f;
                 float ceiling = pose.height + pose.slope * x - collisionRadius + depth;
                 if (!(Mathf.Abs(ceiling - position.y) < spacing)) continue;
@@ -662,8 +665,8 @@ namespace Sealingwax.Prototype
                 for (int i = startIndex; i < Count; i++)
                 {
                     Vector4 p = headContactPositions[i];
-                    float dx = p.x - offset;
-                    float dz = p.z;
+                    float dx = p.x - (workMatCenterXZ.x + offset);
+                    float dz = p.z - workMatCenterXZ.y;
                     float rSq = dx * dx + dz * dz;
                     if (rSq >= footprintLimitSq) continue;
 

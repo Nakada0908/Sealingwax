@@ -107,6 +107,7 @@ namespace Sealingwax.Prototype
         private WaxFluidSimulation fluid;
         private WaxFluidSurfaceRenderer surfaceRenderer;
         private WaxDensityFieldRenderer densityRenderer;
+        private WaxLayoutSnapshot activeLayout = WaxLayoutSnapshot.Default;
         private WaxWorkbenchStage workbenchStage;
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
@@ -241,12 +242,15 @@ namespace Sealingwax.Prototype
                     throw new InvalidOperationException("The prototype scene needs its shaders.");
                 }
 
+                activeLayout = WaxLayoutMarkers.ResolveFromScene(transform);
                 fluid = new WaxFluidSimulation(particleResolution);
+                fluid.ApplyLayout(activeLayout);
                 beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
                 waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
                 thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
                 LoadProductState(new WaxProductSave());
                 fluid.Initialize(fluidShader);
+                spoonStationMotion.ApplyLayout(activeLayout);
 #if !UNITY_EDITOR
                 meltingMode = true;
 #endif
@@ -382,7 +386,7 @@ namespace Sealingwax.Prototype
                 displayedStampPose = (stampHeight, stampTiltDegrees, stampOffset);
                 Quaternion stampRotation = Quaternion.Euler(0f, 0f, stampTiltDegrees);
                 // Rotate around the centre of the underside to match the shader's plane.
-                Vector3 position = new Vector3(stampOffset, stampHeight, 0f)
+                Vector3 position = new Vector3(activeLayout.WorkMatCenter.x + stampOffset, stampHeight, activeLayout.WorkMatCenter.z)
                     + stampRotation * (Vector3.up * (StampThickness * 0.5f));
                 stamp.transform.SetLocalPositionAndRotation(position, stampRotation);
             }

@@ -158,6 +158,7 @@ float _StampThickness;
 float _StampHeight;
 float _StampSlope; // Tangent of the tilt around z.
 float _StampOffset; // World x coordinate of the head centre (mm).
+float _StampOffsetZ; // World z coordinate of the head centre (mm).
 int _StampActive;
 int _NearSolidWait;
 int _CheckSolidStampHeight;
@@ -370,7 +371,7 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
     {
         if (_ThermalState[id].z <= 0.5 || _Positions[id].w >= WaxOutsideTray) continue;
         float3 position = _Positions[id].xyz;
-        float2 xz = position.xz - float2(_StampOffset, 0.0);
+        float2 xz = position.xz - float2(_StampOffset, _StampOffsetZ);
         if (dot(xz, xz) < maxLimit * maxLimit)
         {
             float limit = StampOutlineRadius(xz) + _Radius;
@@ -411,7 +412,7 @@ void FindSolidStampHeight(uint lane : SV_GroupIndex)
 
 float StampCeiling(float3 position, float height)
 {
-    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    float2 stampXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
     return height + _StampSlope * stampXZ.x - _Radius + StampRecess(stampXZ);
 }
 
@@ -422,7 +423,7 @@ float StampCeiling(float3 position)
 
 float StampThermalGap(float3 position, float height)
 {
-    float2 xz = position.xz - float2(_StampOffset, 0.0);
+    float2 xz = position.xz - float2(_StampOffset, _StampOffsetZ);
     float limit = StampOutlineRadius(xz) + _Radius;
     return _StampActive && dot(xz, xz) < limit * limit
         ? max(0.0, StampCeiling(position, height) - position.y) : _ThermalContactRange;
@@ -444,7 +445,7 @@ bool MobileSolid(uint id)
 bool IsSolidDirectlyAnchored(uint id, float4 particle)
 {
     if (id < (uint)_MountedPartCount) return true;
-    float2 xz = particle.xz - float2(_StampOffset, 0.0);
+    float2 xz = particle.xz - float2(_StampOffset, _StampOffsetZ);
     float outlineR = StampOutlineRadius(xz);
     if (_StampActive && dot(xz, xz) < outlineR * outlineR
         && abs(StampCeiling(particle.xyz) - particle.y) < _HeadAdhesionRange)
@@ -753,7 +754,7 @@ float4 ProjectToContainer(uint id, float4 particle)
         && (any(position < _DomainMin) || any(position > _DomainMax)))
         return float4(position, position.y <= _DeskTopY ? WaxDiscarded : WaxOutsideTray);
 
-    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    float2 stampXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
     float stampLimit = StampOutlineRadius(stampXZ) + _Radius;
     if (_StampActive && dot(stampXZ, stampXZ) < stampLimit * stampLimit)
     {
@@ -942,7 +943,7 @@ void Predict(uint id : SV_DispatchThreadID)
             _Predicted[id] = fixedWax;
             return;
         }
-        float2 xz = fixedWax.xz - float2(_StampOffset, 0.0);
+        float2 xz = fixedWax.xz - float2(_StampOffset, _StampOffsetZ);
         float outlineR = StampOutlineRadius(xz);
         if (_StampActive && dot(xz, xz) < outlineR * outlineR
             && abs(StampCeiling(fixedWax.xyz) - fixedWax.y) < _HeadAdhesionRange)
@@ -1001,7 +1002,7 @@ void Predict(uint id : SV_DispatchThreadID)
     if (_StampActive && _HeadAdhesionLift > 0.0)
     {
         float3 adhesionPosition = previous.xyz;
-        float2 adhesionXZ = adhesionPosition.xz - float2(_StampOffset, 0.0);
+        float2 adhesionXZ = adhesionPosition.xz - float2(_StampOffset, _StampOffsetZ);
         float adhesionOutlineR = StampOutlineRadius(adhesionXZ);
         if (dot(adhesionXZ, adhesionXZ) < adhesionOutlineR * adhesionOutlineR)
         {
@@ -1216,7 +1217,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     if (_StampActive && _MountedPartCount == 0 && _HeadLift <= 0.0
         && _StampHeight - abs(_StampSlope) * limit - _DomainMin.y < _ReferencePressGap)
     {
-        float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+        float2 stampXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
         float localLimit = StampOutlineRadius(stampXZ) + _Radius;
         if (dot(stampXZ, stampXZ) < localLimit * localLimit)
         {
@@ -1230,7 +1231,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
     // 固化球投影は後段で従来どおり全強度でかける。
     if (_NearSolidWait != 0 && _MountedPartCount == 0)
     {
-        float2 waitStampXZ = position.xz - float2(_StampOffset, 0.0);
+        float2 waitStampXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
         float waitLimit = StampOutlineRadius(waitStampXZ) + _Radius;
         if (dot(waitStampXZ, waitStampXZ) >= waitLimit * waitLimit)
         {
@@ -1299,7 +1300,7 @@ void CalculateCorrection(uint id : SV_DispatchThreadID)
 
 float TrappedAirDisplacement(float3 position)
 {
-    float2 grooveXZ = position.xz - float2(_StampOffset, 0.0);
+    float2 grooveXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
     float sideGap = _GrooveWidth * 0.5 - abs(grooveXZ.x);
     float localDepth = position.y - _StampHeight - _StampSlope * grooveXZ.x;
     if (sideGap <= 0.0 || dot(grooveXZ, grooveXZ) >= _StampRadius * _StampRadius
@@ -1470,7 +1471,7 @@ void ConductHeat(uint id : SV_DispatchThreadID)
 bool InRimHeaterZone(float2 xz)
 {
     if (_RimHeaterZone.x <= 0.5) return false;
-    float2 delta = xz - float2(_RimHeaterZone.y, 0.0);
+    float2 delta = xz - float2(_RimHeaterZone.y, _StampOffsetZ);
     float r2 = dot(delta, delta);
     return r2 >= _RimHeaterZone.z * _RimHeaterZone.z && r2 <= _RimHeaterZone.w * _RimHeaterZone.w;
 }
@@ -1512,7 +1513,7 @@ void UpdateTemperature(uint id : SV_DispatchThreadID)
     }
     else
     {
-        bool reheating = (_ReheatSide != 0 && position.x * _ReheatSide > 0.0)
+        bool reheating = (_ReheatSide != 0 && (position.x - (_DomainMin.x + _DomainMax.x) * 0.5) * _ReheatSide > 0.0)
             || _EmbossHeat.x > 0.0;
         bool rimHeating = InRimHeaterZone(position.xz);
         // Use the current solids' stop height for heat transfer. Recheck the new phase before Predict.

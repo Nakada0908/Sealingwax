@@ -66,7 +66,7 @@ namespace Sealingwax.Prototype
                 var colors = new WaxColorState[Count];
                 for (int i = 0; i < Count; i++)
                 {
-                    colors[i] = new WaxColorState(initialPositions[i].x < 0f ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits, Kind);
+                    colors[i] = new WaxColorState(initialPositions[i].x < workMatCenterXZ.x ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits, Kind);
                 }
                 SetInitialColors(colors);
                 SetInitialGlitter(null);
@@ -121,7 +121,7 @@ namespace Sealingwax.Prototype
             colorUnitsDirty = false;
             nextColorReadbackTime = 0f;
             ResetPourCount();
-            SetSpoonPose(0f, 0f);
+            SetSpoonPose(0f, 0f, 0f, new Vector3(workMatCenterXZ.x, 0f, workMatCenterXZ.y));
             SetSpoonTemperature(WaxThermalModel.AmbientTemperature);
             SummarizeThermalState(0);
             nextThermalReadbackTime = 0f;
@@ -156,7 +156,11 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < count; i++)
             {
                 Vector3 point = candidates[i % perLayer] * ParticleSpacing;
-                pouredInitialPositions[i] = new Vector4(point.x, CollisionRadius + i / perLayer * ParticleSpacing, point.z, 1f);
+                pouredInitialPositions[i] = new Vector4(
+                    workMatCenterXZ.x + point.x,
+                    CollisionRadius + i / perLayer * ParticleSpacing,
+                    workMatCenterXZ.y + point.z,
+                    1f);
                 pouredInitialColors[i] = new WaxColorState(WaxParticleColor.RedUnits, Kind);
                 pouredInitialThermalState[i] = new Vector4(WaxThermalModel.AmbientTemperature, 1f, 1f, 0f);
             }
@@ -587,7 +591,7 @@ namespace Sealingwax.Prototype
                 WaxKind kind = kinds == null ? Kind : (WaxKind)kinds[i];
                 float solid = looseSolidBead || temperature <= WaxThermalModel.SolidificationTemperature(kind) ? 1f : 0f;
                 Vector3Int color = colors != null ? colors[i]
-                    : (positions[i].x < 0f ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits);
+                    : (positions[i].x < workMatCenterXZ.x ? WaxParticleColor.RedUnits : WaxParticleColor.GoldUnits);
                 if (!WaxParticleColor.IsValidUnits(color))
                 {
                     return false;
@@ -722,7 +726,11 @@ namespace Sealingwax.Prototype
                 Vector3 position = candidates[i].position;
                 float dx = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * ParticleSpacing;
                 float dz = ((float)random.NextDouble() - 0.5f) * (0.14f / PreviousSpacing) * ParticleSpacing;
-                initialPositions[i] = new Vector4(position.x + dx, 15f + position.y, position.z + dz, 0f);
+                initialPositions[i] = new Vector4(
+                    workMatCenterXZ.x + position.x + dx,
+                    15f + position.y,
+                    workMatCenterXZ.y + position.z + dz,
+                    0f);
             }
         }
 #endif

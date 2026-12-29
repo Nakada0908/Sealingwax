@@ -10,6 +10,19 @@ namespace Sealingwax.Prototype
     {
         private static readonly Bounds DefaultDrawBounds = new(new Vector3(-21f, 26f, 12f), new Vector3(106f, 56f, 88f));
 
+        private Bounds ActiveDrawBounds
+        {
+            get
+            {
+                if (fluid == null || !activeLayout.HasAnyFunctionalMarker) return DefaultDrawBounds;
+                Bounds bounds = DefaultDrawBounds;
+                Vector3 pad = Vector3.one * 20f;
+                bounds.Encapsulate(fluid.ActiveGridMin - pad);
+                bounds.Encapsulate(fluid.ActiveGridMax + pad);
+                return bounds;
+            }
+        }
+
         private const float RimFadeStartGap = 3.5f;
         private const float RimFadeEndGap = 0.5f;
         private int rimTrialId = 1;
@@ -157,9 +170,12 @@ namespace Sealingwax.Prototype
 
             if (!densityRenderer.Enabled) return;
             // Protect the contact disk even before full press or while polishing is disabled.
+            float stampWorldX = activeLayout.WorkMatCenter.x + imprintOffset;
+            float stampWorldZ = activeLayout.WorkMatCenter.z;
             densityRenderer.MatteStamp = (pressed || fullPressAt >= 0f) && imprintHeight.HasValue
-                ? new Vector4(imprintOffset, imprintHeight.Value, Mathf.Tan(imprintTilt), WaxFluidSimulation.StampRadius)
+                ? new Vector4(stampWorldX, imprintHeight.Value, Mathf.Tan(imprintTilt), WaxFluidSimulation.StampRadius)
                 : Vector4.zero;
+            densityRenderer.MatteStampZ = stampWorldZ;
 
             float rimFade = 0f;
             if (finished) rimFade = 1f;
@@ -169,7 +185,7 @@ namespace Sealingwax.Prototype
                 float gap = stampHeight - MinimumStampHeight(imprintTilt);
                 rimFade = PressedRimFade(gap);
             }
-            densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, imprintOffset, fluid.GrooveWidth, rimFade);
+            densityRenderer.SetPressedSurface(polishedHeight, imprintTilt, stampWorldX, fluid.GrooveWidth, rimFade, stampWorldZ);
         }
 
         private void CreateStage()
@@ -193,11 +209,14 @@ namespace Sealingwax.Prototype
 
             trayMaterial = MakeLitMaterial(new Color(0.19f, 0.27f, 0.33f), 0.24f, 0.05f);
             stampMaterial = MakeLitMaterial(new Color(0.81f, 0.54f, 0.22f), 0.53f, 0.4f);
-            workbenchStage = new WaxWorkbenchStage(transform, litShader);
+            workbenchStage = new WaxWorkbenchStage(transform, litShader, activeLayout, hideMarkerRenderers: Application.isPlaying);
             workbenchStage.UpdatePlayerAvatar(playerPosition);
 
             stamp = CreateProp("Grooved Stamp (25 mm; top guide)", PrimitiveType.Cylinder, stampMaterial);
-            stamp.transform.localPosition = Vector3.up * (stampHeight + StampThickness * 0.5f);
+            stamp.transform.localPosition = new Vector3(
+                activeLayout.WorkMatCenter.x + stampOffset,
+                stampHeight + StampThickness * 0.5f,
+                activeLayout.WorkMatCenter.z);
             stamp.transform.localScale = new Vector3(2f * WaxFluidSimulation.StampRadius, StampThickness * 0.5f, 2f * WaxFluidSimulation.StampRadius);
             workbenchStage.AttachStampHandle(stamp.transform, stampMaterial);
 
@@ -268,9 +287,10 @@ namespace Sealingwax.Prototype
             demoCamera.nearClipPlane = 0.1f;
             demoCamera.farClipPlane = 200f;
             demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
+            Vector3 matCenter = activeLayout.WorkMatCenter;
             Vector3 focus = closeView
-                ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(stampOffset, 0f, 0f)
-                : meltingMode ? new Vector3(-18f, 0f, 12f) : Vector3.zero;
+                ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(matCenter.x + stampOffset, 0f, matCenter.z)
+                : meltingMode ? new Vector3(matCenter.x - 18f, 0f, matCenter.z + 12f) : new Vector3(matCenter.x, 0f, matCenter.z);
             if (ShowingCutBuffers)
                 focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);
             Transform view = demoCamera.transform;
@@ -321,7 +341,10 @@ namespace Sealingwax.Prototype
             }
             if (!meltingMode && showHead && stamp != null)
             {
-                Vector3 headCenter = transform.TransformPoint(new Vector3(stampOffset, stampHeight + 17f, 0f));
+                Vector3 headCenter = transform.TransformPoint(new Vector3(
+                    activeLayout.WorkMatCenter.x + stampOffset,
+                    stampHeight + 17f,
+                    activeLayout.WorkMatCenter.z));
                 Vector3 headSize = new(
                     WaxFluidSimulation.StampRadius * 2f + 2f, 36f, WaxFluidSimulation.StampRadius * 2f + 2f);
                 firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
@@ -412,7 +435,7 @@ namespace Sealingwax.Prototype
             var parameters = new RenderParams(waxMaterial)
             {
                 camera = demoCamera,
-                worldBounds = ShowingCutBuffers ? cutDrawBounds : DefaultDrawBounds,
+                worldBounds = ShowingCutBuffers ? cutDrawBounds : ActiveDrawBounds,
                 matProps = particleProperties,
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false
