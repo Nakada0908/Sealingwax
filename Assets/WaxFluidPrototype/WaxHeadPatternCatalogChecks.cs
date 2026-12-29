@@ -26,7 +26,7 @@ namespace Sealingwax.Prototype
                 WaxHeadCatalog.Find("pattern-tabibito-no-rashinban") != null,
                 "241b 代表柄3点のヘッドIDが不一致です。");
             CheckPattern("pattern-002", "朝凪の山");
-            CheckPattern("pattern-190", "inline_skate");
+            CheckPattern("pattern-190", "風切るスケート"); // 289 で pattern-051〜190 を日本語名化したため更新
             onJudgmentLine?.Invoke("PASS 241b 代表柄3点と量産柄の先頭・末尾の検索");
 
             CheckPurchaseAndEquip();

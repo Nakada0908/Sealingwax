@@ -46,14 +46,22 @@ namespace Sealingwax.Prototype
         private ControlTab controlTab;
         private bool showingMeltingTabs;
         private readonly WaxHeadPreviewCache headPreviews = new();
-        private List<(WaxHeadDefinition head, GUIContent content)> listedHeads;
+        private List<(WaxHeadDefinition head, GUIContent content, bool isEquipped, bool isOwned)> listedHeads;
         private Vector2 headListScroll;
+        private string headSearchInput = "";
+        private WaxHeadListSort headListSort = WaxHeadListSort.Default;
+        private string headSizeFilterId;
+        private string headShapeFilterId;
         private bool furnaceListOpen;
         private Vector2 furnaceListScroll;
         private GUIStyle headCellStyle;
-        private const float HeadCellHeight = 168f;
+        private const float HeadCellHeight = 176f;
         private static readonly GUILayoutOption[] HeadCellOptions = { GUILayout.Width(116f), GUILayout.Height(HeadCellHeight) };
+        private static readonly GUILayoutOption[] HeadSearchInputOptions = { GUILayout.Width(170f), GUILayout.Height(22f) };
+        private static readonly GUILayoutOption[] HeadFilterButtonOptions = { GUILayout.Height(22f) };
+        private static readonly GUILayoutOption[] HeadClearButtonOptions = { GUILayout.Width(26f), GUILayout.Height(22f) };
         private readonly PanelText<long> headListBalance = new();
+        private readonly PanelText<(int shown, int total)> headListCountText = new();
 
         private readonly PanelText<(int count, int offcuts, decimal particleGrams)> doublePressMassText = new();
         private readonly PanelText<(int count, string amount, decimal particleGrams)> stampMassText = new();
@@ -511,14 +519,21 @@ namespace Sealingwax.Prototype
 
         private void RefreshHeadList()
         {
-            var sorted = WaxHeadListOrder.Sort(WaxHeadCatalog.All, productState);
-            listedHeads = new List<(WaxHeadDefinition, GUIContent)>(sorted.Count);
-            foreach (var head in sorted)
+            var filter = new WaxHeadListFilter(headSearchInput, headSizeFilterId, headShapeFilterId, headListSort);
+            var items = WaxHeadListQuery.FilterAndSort(WaxHeadCatalog.All, productState, filter);
+            listedHeads = new List<(WaxHeadDefinition, GUIContent, bool, bool)>(items.Count);
+            foreach (var head in items)
             {
-                string status = head.HeadId == productState.EquippedHeadId ? "装備中"
-                    : WaxHeadListOrder.IsOwned(head, productState) ? "所持" : $"{head.PriceYen:N0}円";
-                var content = new GUIContent($"{head.DisplayName}\n直径 {head.DiameterMm:0.#}mm\n{status}");
-                listedHeads.Add((head, content));
+                bool isEquipped = head.HeadId == productState.EquippedHeadId;
+                bool isOwned = WaxHeadListOrder.IsOwned(head, productState);
+                string sizeLabel = WaxHeadListQuery.ClassifySize(head)?.DisplayName;
+                string sizeText = string.IsNullOrEmpty(sizeLabel)
+                    ? $"{head.DiameterMm:0.#}mm"
+                    : $"{sizeLabel} {head.DiameterMm:0.#}mm";
+                string status = isEquipped ? "装備中"
+                    : isOwned ? "所持" : $"未所持 {head.PriceYen:N0}円";
+                var content = new GUIContent($"{head.DisplayName}\n{sizeText}\n{status}");
+                listedHeads.Add((head, content, isEquipped, isOwned));
             }
         }
 
@@ -526,35 +541,146 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label(headListBalance.Get(productState.MoneyYen, static yen => $"所持金 {yen:N0}円"), statusStyle);
+            GUILayout.Space(8f);
+            GUILayout.Label(headListCountText.Get((listedHeads.Count, WaxHeadCatalog.All.Count),
+                static v => $"表示 {v.shown}/{v.total}件"), statusStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("ヘッド一覧", InventoryCloseButtonOptions)) ToggleInventory();
             GUILayout.EndHorizontal();
 
+            bool changed = false;
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("検索:", InventoryChipLabelOptions);
+            string nextSearch = GUILayout.TextField(headSearchInput ?? "", 40, HeadSearchInputOptions);
+            if (nextSearch != (headSearchInput ?? ""))
+            {
+                headSearchInput = nextSearch;
+                changed = true;
+            }
+            if (!string.IsNullOrEmpty(headSearchInput) && GUILayout.Button("×", HeadClearButtonOptions))
+            {
+                headSearchInput = "";
+                changed = true;
+            }
+            GUILayout.Space(8f);
+            GUILayout.Label("並び:", InventoryChipLabelOptions);
+            if (GUILayout.Button(headListSort == WaxHeadListSort.Default ? "● 既定順" : "既定順", HeadFilterButtonOptions)
+                && headListSort != WaxHeadListSort.Default)
+            {
+                headListSort = WaxHeadListSort.Default;
+                changed = true;
+            }
+            if (GUILayout.Button(headListSort == WaxHeadListSort.Name ? "● 名前順" : "名前順", HeadFilterButtonOptions)
+                && headListSort != WaxHeadListSort.Name)
+            {
+                headListSort = WaxHeadListSort.Name;
+                changed = true;
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("サイズ:", InventoryChipLabelOptions);
+            if (GUILayout.Button(string.IsNullOrEmpty(headSizeFilterId) ? "● すべて" : "すべて", HeadFilterButtonOptions)
+                && !string.IsNullOrEmpty(headSizeFilterId))
+            {
+                headSizeFilterId = null;
+                changed = true;
+            }
+            var sizeCategories = WaxHeadListQuery.SizeCategories;
+            for (int i = 0; i < sizeCategories.Count; i++)
+            {
+                var cat = sizeCategories[i];
+                bool selected = headSizeFilterId == cat.Id;
+                if (GUILayout.Button(selected ? $"● {cat.DisplayName}" : cat.DisplayName, HeadFilterButtonOptions)
+                    && !selected)
+                {
+                    headSizeFilterId = cat.Id;
+                    changed = true;
+                }
+            }
+            GUILayout.Space(8f);
+            GUILayout.Label("形:", InventoryChipLabelOptions);
+            if (GUILayout.Button(string.IsNullOrEmpty(headShapeFilterId) ? "● すべて" : "すべて", HeadFilterButtonOptions)
+                && !string.IsNullOrEmpty(headShapeFilterId))
+            {
+                headShapeFilterId = null;
+                changed = true;
+            }
+            var shapeCategories = WaxHeadListQuery.DefaultShapeCategories;
+            for (int i = 0; i < shapeCategories.Count; i++)
+            {
+                var cat = shapeCategories[i];
+                bool selected = headShapeFilterId == cat.Id;
+                if (GUILayout.Button(selected ? $"● {cat.DisplayName}" : cat.DisplayName, HeadFilterButtonOptions)
+                    && !selected)
+                {
+                    headShapeFilterId = cat.Id;
+                    changed = true;
+                }
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            if (changed)
+            {
+                headListScroll = Vector2.zero;
+                RefreshHeadList();
+            }
+
+            GUILayout.Space(4f);
             const int columns = 5;
             const float gap = 4f;
             const float rowHeight = HeadCellHeight + gap;
             headListScroll = GUILayout.BeginScrollView(headListScroll, InventoryScrollOptions);
-            int rows = (listedHeads.Count + columns - 1) / columns;
-            int firstRow = Mathf.FloorToInt(headListScroll.y / rowHeight);
-            int lastRow = Mathf.Min(rows, Mathf.CeilToInt((headListScroll.y + InventoryHeight) / rowHeight));
-            // 表示範囲外の行は高さだけ確保し、柄の読み込みをスクロール時まで遅らせる。
-            GUILayout.Space(firstRow * rowHeight);
             WaxHeadDefinition clicked = null;
-            for (int row = firstRow; row < lastRow; row++)
+            if (listedHeads.Count == 0)
             {
-                GUILayout.BeginHorizontal();
-                int end = Mathf.Min((row + 1) * columns, listedHeads.Count);
-                for (int index = row * columns; index < end; index++)
-                {
-                    if (index > row * columns) GUILayout.Space(gap);
-                    var (head, content) = listedHeads[index];
-                    if (content.image == null) content.image = headPreviews.Get(head);
-                    if (GUILayout.Button(content, headCellStyle, HeadCellOptions)) clicked = head;
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.Space(gap);
+                GUILayout.Label("条件に一致するヘッドがありません。", wrappedLabelStyle);
             }
-            GUILayout.Space((rows - lastRow) * rowHeight);
+            else
+            {
+                int rows = (listedHeads.Count + columns - 1) / columns;
+                int firstRow = Mathf.Clamp(Mathf.FloorToInt(headListScroll.y / rowHeight), 0, rows);
+                int lastRow = Mathf.Clamp(Mathf.CeilToInt((headListScroll.y + InventoryHeight) / rowHeight), firstRow, rows);
+                Color previousBackground = GUI.backgroundColor;
+                Color previousContent = GUI.contentColor;
+                // 表示範囲外の行は高さだけ確保し、柄の読み込みをスクロール時まで遅らせる。
+                GUILayout.Space(firstRow * rowHeight);
+                for (int row = firstRow; row < lastRow; row++)
+                {
+                    GUILayout.BeginHorizontal();
+                    int end = Mathf.Min((row + 1) * columns, listedHeads.Count);
+                    for (int index = row * columns; index < end; index++)
+                    {
+                        if (index > row * columns) GUILayout.Space(gap);
+                        var (head, content, isEquipped, isOwned) = listedHeads[index];
+                        if (content.image == null) content.image = headPreviews.Get(head);
+                        if (isEquipped)
+                        {
+                            GUI.backgroundColor = new Color(0.76f, 0.50f, 0.12f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        else if (isOwned)
+                        {
+                            GUI.backgroundColor = new Color(0.28f, 0.44f, 0.30f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        else
+                        {
+                            GUI.backgroundColor = new Color(0.32f, 0.32f, 0.35f, 1f);
+                            GUI.contentColor = new Color(0.84f, 0.84f, 0.88f, 1f);
+                        }
+                        if (GUILayout.Button(content, headCellStyle, HeadCellOptions)) clicked = head;
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(gap);
+                }
+                GUILayout.Space((rows - lastRow) * rowHeight);
+                GUI.backgroundColor = previousBackground;
+                GUI.contentColor = previousContent;
+            }
             GUILayout.EndScrollView();
             if (clicked != null) SelectListedHead(clicked);
         }
