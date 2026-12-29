@@ -183,6 +183,13 @@ namespace Sealingwax.Prototype
     internal static class WaxLayoutMarkers
     {
         internal const string RootObjectName = "レイアウトマーカー";
+        internal const string DeskReferenceName = "机リファレンス";
+        internal const string FloorReferenceName = "床リファレンス";
+        internal static readonly string[] EditorReferenceObjectNames =
+        {
+            DeskReferenceName,
+            FloorReferenceName,
+        };
         internal const string GenerateMenuPath = "シーリングワックス/レイアウト/マーカーを生成";
         internal const string MarkerMaterialFolder = "Assets/WaxFluidPrototype/LayoutMarkers";
 
@@ -286,6 +293,60 @@ namespace Sealingwax.Prototype
             return anyFound
                 ? new WaxLayoutSnapshot(placements, renderers.ToArray())
                 : WaxLayoutSnapshot.Default;
+        }
+
+        internal static Renderer[] CollectEditorReferenceRenderers(Transform stageParent = null)
+        {
+            Scene scene = stageParent != null && stageParent.gameObject.scene.IsValid()
+                ? stageParent.gameObject.scene
+                : SceneManager.GetActiveScene();
+            if (!scene.IsValid() || !scene.isLoaded)
+                return Array.Empty<Renderer>();
+
+            GameObject[] rootObjects = scene.GetRootGameObjects();
+            var unique = new System.Collections.Generic.HashSet<Renderer>();
+            for (int i = 0; i < rootObjects.Length; i++)
+            {
+                GameObject go = rootObjects[i];
+                if (go == null || !go.activeInHierarchy) continue;
+                CollectEditorReferenceRenderersRecursive(go.transform, unique);
+            }
+
+            if (unique.Count == 0)
+                return Array.Empty<Renderer>();
+
+            var result = new Renderer[unique.Count];
+            unique.CopyTo(result);
+            return result;
+        }
+
+        private static void CollectEditorReferenceRenderersRecursive(
+            Transform current, System.Collections.Generic.HashSet<Renderer> collected)
+        {
+            if (current == null || !current.gameObject.activeInHierarchy) return;
+            if (IsEditorReferenceObjectName(current.name))
+            {
+                Renderer[] renderers = current.GetComponentsInChildren<Renderer>(includeInactive: false);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] != null) collected.Add(renderers[i]);
+                }
+                return;
+            }
+
+            int childCount = current.childCount;
+            for (int i = 0; i < childCount; i++)
+                CollectEditorReferenceRenderersRecursive(current.GetChild(i), collected);
+        }
+
+        private static bool IsEditorReferenceObjectName(string name)
+        {
+            for (int i = 0; i < EditorReferenceObjectNames.Length; i++)
+            {
+                if (name == EditorReferenceObjectNames[i])
+                    return true;
+            }
+            return false;
         }
 
         private static Transform FindActiveRootByName(GameObject[] rootObjects, string name)

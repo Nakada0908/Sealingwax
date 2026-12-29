@@ -231,6 +231,7 @@ namespace Sealingwax.Prototype
             new CheckStep("290", "290 全柄ヘッドの無地ヘッド統一・無地形状3点維持・サイズ拡縮・フォールバック", WaxHeadModelCatalogChecks.RunCore),
             new CheckStep("306", "306 色相環ピッカー（HSV⇔RGB往復・調合目標色・在庫ロット色検索）", WaxHueRingPickerChecks.RunCore),
             new CheckStep("310", "310 レイアウトマーカー（不在フォールバック・箱フィットと底面接地・機能位置追従）", WaxLayoutMarkerChecks.RunCore),
+            new CheckStep("312", "312 本番アトリエシーン（ブートストラップ・7マーカー配置・机リファレンス上面とPlay時非表示）", WaxAtelierSceneChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
