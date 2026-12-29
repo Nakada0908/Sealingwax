@@ -148,6 +148,22 @@ namespace Sealingwax.Prototype
 
         private static void CheckSameDayStabilityAndSave(string directory, Action<string> onJudgmentLine)
         {
+            // 本シナリオは 5 枠前提で組まれているため、検証中は枠数を 5 に固定する
+            // （既定値そのものの検証は CheckConfigSlotCount が担う。項目303 と同じ扱い）。
+            int originalSlotCount = WaxBalance.Current.RandomShopWaxSlotCount;
+            WaxBalance.Current.RandomShopWaxSlotCount = 5;
+            try
+            {
+                CheckSameDayStabilityAndSaveCore(directory, onJudgmentLine);
+            }
+            finally
+            {
+                WaxBalance.Current.RandomShopWaxSlotCount = originalSlotCount;
+            }
+        }
+
+        private static void CheckSameDayStabilityAndSaveCore(string directory, Action<string> onJudgmentLine)
+        {
             string path = Path.Combine(directory, WaxProductSave.FileName);
             var save = new WaxProductSave(path);
             var state = new WaxProductState { MoneyYen = 5_000 };
