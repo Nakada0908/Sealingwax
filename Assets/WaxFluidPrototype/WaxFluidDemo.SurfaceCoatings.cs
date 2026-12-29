@@ -63,7 +63,7 @@ namespace Sealingwax.Prototype
             {
                 if (ConfirmSurfaceCoatingReady())
                 {
-                    var center = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+                    var center = new Vector2(activeLayout.WorkMatCenter.x + (cutImprintOffset ?? stampOffset), activeLayout.WorkMatCenter.z);
                     densityRenderer.Powder = new WaxPowderCoating(powderColor, center, powderRadius);
                     ShowSurfaceCoatings();
                 }
@@ -144,7 +144,7 @@ namespace Sealingwax.Prototype
                     return;
                 }
 
-                var originXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+                var originXZ = new Vector2(activeLayout.WorkMatCenter.x + (cutImprintOffset ?? stampOffset), activeLayout.WorkMatCenter.z);
                 if (!freehandSurfacePicker.IsValid)
                 {
                     freehandSurfacePicker.Build(fluid, originXZ,
@@ -189,7 +189,7 @@ namespace Sealingwax.Prototype
         private void PaintPenStroke(Vector2 startXZ, Vector2 endXZ)
         {
             if (!CanApplySurfaceCoating || !freehandSurfacePicker.IsValid) return;
-            var originXZ = new Vector2(cutImprintOffset ?? stampOffset, 0f);
+            var originXZ = new Vector2(activeLayout.WorkMatCenter.x + (cutImprintOffset ?? stampOffset), activeLayout.WorkMatCenter.z);
             densityRenderer.PaintFreehandPen(originXZ, startXZ, endXZ, freehandPenRadius, penColor, freehandSurfacePicker);
         }
 

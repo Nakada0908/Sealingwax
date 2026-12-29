@@ -54,8 +54,10 @@ namespace Sealingwax.Prototype
                 internal static readonly int InverseRestDensity = Shader.PropertyToID("_InverseRestDensity");
                 internal static readonly int MatteRim = Shader.PropertyToID("_MatteRim");
                 internal static readonly int MatteStamp = Shader.PropertyToID("_MatteStamp");
+                internal static readonly int MatteStampZ = Shader.PropertyToID("_MatteStampZ");
                 internal static readonly int OutlinePatternRadius = Shader.PropertyToID("_OutlinePatternRadius");
                 internal static readonly int OutlineCenterX = Shader.PropertyToID("_OutlineCenterX");
+                internal static readonly int OutlineCenterZ = Shader.PropertyToID("_OutlineCenterZ");
                 internal static readonly int OutlineSmoothing = Shader.PropertyToID("_OutlineSmoothing");
                 internal static readonly int OutlineSmoothingStrength = Shader.PropertyToID("_OutlineSmoothingStrength");
                 internal static readonly int WaxThermalState = Shader.PropertyToID("_WaxThermalState");
@@ -73,6 +75,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int PressedSurfaceActive = Shader.PropertyToID("_PressedSurfaceActive");
                 internal static readonly int ProtectPatternSurface = Shader.PropertyToID("_ProtectPatternSurface");
                 internal static readonly int PressedSurface = Shader.PropertyToID("_PressedSurface");
+                internal static readonly int PressedSurfaceZ = Shader.PropertyToID("_PressedSurfaceZ");
                 internal static readonly int PressedSurfacePolish = Shader.PropertyToID("_PressedSurfacePolish");
                 internal static readonly int RedWeightInput = Shader.PropertyToID("_RedWeightInput");
                 internal static readonly int RedWeightSum = Shader.PropertyToID("_RedWeightSum");
@@ -194,6 +197,7 @@ namespace Sealingwax.Prototype
             internal Vector4 SpoonFloor { get; set; }
             internal float SpoonBlurStrength { get; set; }
             internal Vector4 PressedSurface { get; set; }
+            internal float PressedSurfaceZ { get; set; }
             internal float PressedSurfacePolish { get; set; }
             internal float PressedRimPolish { get; set; }
             internal float PressedRimBlurRadius { get; set; }
@@ -347,13 +351,14 @@ namespace Sealingwax.Prototype
 
             internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(properties);
 
-            internal void SetMatte(WaxFluidSimulation fluid, float width, Vector4 stamp)
+            internal void SetMatte(WaxFluidSimulation fluid, float width, Vector4 stamp, float stampZ = 0f)
             {
                 matteFluid = fluid;
                 matteRim = new Vector4(width, fluid.SolidificationTemperature, fluid.SpoonActive ? 1f : 0f,
                     fluid.CollisionRadius);
                 properties.SetVector(Id.MatteRim, matteRim);
                 properties.SetVector(Id.MatteStamp, width > 0f ? stamp : Vector4.zero);
+                properties.SetFloat(Id.MatteStampZ, width > 0f ? stampZ : 0f);
             }
 
             internal void SetThinSheet(WaxThinSheetShaderData data)
@@ -450,6 +455,7 @@ namespace Sealingwax.Prototype
             private sealed class FieldData
             {
                 internal Vector4 FormedPlane;
+                internal float FormedCenterZ;
                 internal ComputeShader Compute;
                 internal int Kernel;
                 internal int ClearKernel;
@@ -508,6 +514,7 @@ namespace Sealingwax.Prototype
                 internal bool PressedSurfaceActive;
                 internal bool ProtectPatternSurface;
                 internal Vector4 PressedSurface;
+                internal float PressedSurfaceZ;
                 internal WaxHeadOutline Outline;
                 internal float TexDiameter;
                 internal float ColorCutoff;
@@ -534,6 +541,7 @@ namespace Sealingwax.Prototype
                 internal int DistanceKernel;
                 internal Vector4 MatteRim;
                 internal Vector4 CellGrid;
+                internal Vector3 CellOrigin;
                 internal ComputeBuffer Positions;
                 internal ComputeBuffer ThermalState;
                 internal ComputeBuffer CellHeads;
@@ -565,6 +573,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
                 internal Vector4 PressedSurface;
+                internal float PressedSurfaceZ;
                 internal WaxHeadOutline Outline;
                 internal float TexDiameter;
                 internal float Strength;
@@ -607,6 +616,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle ColorSource;
                 internal TextureHandle ColorDestination;
                 internal float CenterX;
+                internal float CenterZ;
                 internal float Strength;
                 internal float SmoothingStrength;
                 internal float DensityThreshold;
@@ -627,6 +637,7 @@ namespace Sealingwax.Prototype
                 internal TextureHandle ColorSource;
                 internal TextureHandle ColorDestination;
                 internal float CenterX;
+                internal float CenterZ;
                 internal float GrooveHalfWidth;
                 internal float Smoothing;
                 internal float DensityThreshold;
@@ -668,6 +679,7 @@ namespace Sealingwax.Prototype
                     data.Compute = compute;
                     data.Kernel = boundsKernel;
                     data.FormedPlane = FormedStamp?.Plane ?? Vector4.zero;
+                    data.FormedCenterZ = FormedStamp?.CenterZ ?? 0f;
                     data.Count = ParticleCount;
                     data.BlurRadius = blurRadius;
                     data.BaseVoxelSize = BaseVoxelSize;
@@ -691,6 +703,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeIntParam(field.Compute, Id.BubbleCapacity, field.BubbleCapacity);
                         cmd.SetComputeIntParam(field.Compute, Id.BubbleActiveScan, field.BubbleActiveScan ? 1 : 0);
                         cmd.SetComputeVectorParam(field.Compute, FormedPlaneId, field.FormedPlane);
+                        cmd.SetComputeFloatParam(field.Compute, FormedCenterZId, field.FormedCenterZ);
                         cmd.SetComputeVectorParam(field.Compute, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                         cmd.SetComputeFloatParam(field.Compute, Id.VoxelSize, field.BaseVoxelSize);
                         cmd.SetComputeFloatParam(field.Compute, Id.SplatRadius, field.SplatRadius);
@@ -1008,6 +1021,7 @@ namespace Sealingwax.Prototype
             private static void DrawRaymarch(DrawData draw, RasterGraphContext context)
             {
                 draw.Properties.SetVector(FormedPlaneId, draw.FormedStamp?.Plane ?? Vector4.zero);
+                draw.Properties.SetFloat(FormedCenterZId, draw.FormedStamp?.CenterZ ?? 0f);
                 draw.Properties.SetVectorArray(FormedOutlineId, draw.Outline.Packed);
                 draw.Properties.SetFloat(FormedTexDiameterId, draw.TexDiameter);
                 draw.Properties.SetFloat(FormedBlendId, draw.FormedBlend);
@@ -1071,6 +1085,7 @@ namespace Sealingwax.Prototype
                     data.MatteRim = matteRim;
                     Vector3Int cells = matteFluid.GridSize;
                     data.CellGrid = new Vector4(cells.x, cells.y, cells.z, matteFluid.NeighborSupport);
+                    data.CellOrigin = matteFluid.ActiveGridMin;
                     // Like the volume splat, these are external solver SRVs on the same GPU queue.
                     // Always bind the live set together. Cut copies disable all reads via width zero.
                     data.Positions = matteFluid.Positions;
@@ -1113,7 +1128,7 @@ namespace Sealingwax.Prototype
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxGrid, (GraphicsBuffer)rim.Grid);
                             cmd.SetComputeTextureParam(rim.Compute, rim.DistanceKernel, Id.BlurInput, rim.Volume);
                             cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellGrid, rim.CellGrid);
-                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellOrigin, WaxFluidSimulation.GridMin);
+                            cmd.SetComputeVectorParam(rim.Compute, Id.WaxCellOrigin, rim.CellOrigin);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxPositions, rim.Positions);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxThermalState, rim.ThermalState);
                             cmd.SetComputeBufferParam(rim.Compute, rim.DistanceKernel, Id.WaxCellHeads, rim.CellHeads);
@@ -1149,6 +1164,7 @@ namespace Sealingwax.Prototype
                 data.Source = source;
                 data.Destination = destination;
                 data.PressedSurface = PressedSurface;
+                data.PressedSurfaceZ = PressedSurfaceZ;
                 data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
                 data.TexDiameter = ActiveTexDiameter;
                 data.ProtectPatternSurface = ProtectPatternSurface;
@@ -1166,6 +1182,7 @@ namespace Sealingwax.Prototype
                     var shader = polish.Compute;
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeVectorParam(shader, Id.PressedSurface, polish.PressedSurface);
+                    cmd.SetComputeFloatParam(shader, Id.PressedSurfaceZ, polish.PressedSurfaceZ);
                     cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, polish.Outline.Packed);
                     cmd.SetComputeFloatParam(shader, FormedTexDiameterId, polish.TexDiameter);
                     cmd.SetComputeIntParam(shader, Id.ProtectPatternSurface, polish.ProtectPatternSurface ? 1 : 0);
@@ -1231,6 +1248,7 @@ namespace Sealingwax.Prototype
                 data.ColorSource = colorSource;
                 data.ColorDestination = colorDestination;
                 data.CenterX = PressedSurface.x; // Zero when there is no pressed surface.
+                data.CenterZ = PressedSurfaceZ;
                 data.PatternRadius = Mathf.Max(0f, -PressedSurface.w);
                 data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
                 data.TexDiameter = ActiveTexDiameter;
@@ -1250,6 +1268,7 @@ namespace Sealingwax.Prototype
                     var shader = outline.Compute;
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, outline.CenterX);
+                    cmd.SetComputeFloatParam(shader, Id.OutlineCenterZ, outline.CenterZ);
                     cmd.SetComputeFloatParam(shader, Id.OutlinePatternRadius, outline.PatternRadius);
                     cmd.SetComputeFloatParam(shader, Id.StampRadius, outline.Outline.MaxRadius);
                     cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, outline.Outline.Packed);
@@ -1294,6 +1313,7 @@ namespace Sealingwax.Prototype
                 data.ColorSource = colorSource;
                 data.ColorDestination = colorDestination;
                 data.CenterX = PressedSurface.x;
+                data.CenterZ = PressedSurfaceZ;
                 data.GrooveHalfWidth = RimHeightGrooveHalfWidth;
                 data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
                 data.TexDiameter = ActiveTexDiameter;
@@ -1312,6 +1332,7 @@ namespace Sealingwax.Prototype
                     var shader = rim.Compute;
                     cmd.SetComputeVectorParam(shader, Id.VolumeSize, new Vector4(VolumeWidth, VolumeHeight, VolumeDepth, 0f));
                     cmd.SetComputeFloatParam(shader, Id.OutlineCenterX, rim.CenterX);
+                    cmd.SetComputeFloatParam(shader, Id.OutlineCenterZ, rim.CenterZ);
                     cmd.SetComputeFloatParam(shader, Id.RimHeightGrooveHalfWidth, rim.GrooveHalfWidth);
                     cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, rim.Outline.Packed);
                     cmd.SetComputeFloatParam(shader, FormedTexDiameterId, rim.TexDiameter);
@@ -1385,6 +1406,7 @@ namespace Sealingwax.Prototype
                 data.RimProfileRadius = PressedRimBlurRadius;
                 data.PressedSurfaceActive = PressedSurfaceActive;
                 data.PressedSurface = PressedSurface;
+                data.PressedSurfaceZ = PressedSurfaceZ;
                 data.Outline = ActiveOutline ?? WaxHeadOutline.DefaultCircle;
                 data.TexDiameter = ActiveTexDiameter;
                 data.ProtectPatternSurface = ProtectPatternSurface;
@@ -1414,6 +1436,7 @@ namespace Sealingwax.Prototype
                         cmd.SetComputeFloatParam(blur.Compute, Id.RimStrength, blur.RimStrength);
                         cmd.SetComputeFloatParam(blur.Compute, Id.RimProfileRadius, blur.RimProfileRadius);
                         cmd.SetComputeVectorParam(blur.Compute, Id.PressedSurface, blur.PressedSurface);
+                        cmd.SetComputeFloatParam(blur.Compute, Id.PressedSurfaceZ, blur.PressedSurfaceZ);
                         cmd.SetComputeIntParam(blur.Compute, Id.PressedSurfaceActive, blur.PressedSurfaceActive ? 1 : 0);
                         cmd.SetComputeIntParam(blur.Compute, Id.ProtectPatternSurface, blur.ProtectPatternSurface ? 1 : 0);
                         cmd.SetComputeFloatParam(blur.Compute, Id.StampRadius, blur.Outline.MaxRadius);

@@ -24,6 +24,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
         ByteAddressBuffer _WaxEdgeDistances;
         float4 _MatteRim; // Width in mm (zero disables), Ts, spoon active, particle radius.
         float4 _MatteStamp; // X offset, plane height, slope, protected radius.
+        float _MatteStampZ; // Z offset (world Z of stamp center).
         TEXTURE3D(_WaxDensityVolume);
         TEXTURE3D(_WaxColorVolume);
         TEXTURE3D(_WaxGlitterVolume);
@@ -202,7 +203,7 @@ Shader "Sealingwax/Prototype Density Raymarch"
 
         float MatteWeight(float2 position, float2 size, float3 world, float voxel)
         {
-            float2 local = world.xz - float2(_MatteStamp.x, 0.0);
+            float2 local = world.xz - float2(_MatteStamp.x, _MatteStampZ);
             float matteR = _FormedPlane.w > 0.0 ? FormedOutlineRadius(local) : _MatteStamp.w;
             if (_MatteStamp.w > 0.0 && dot(local, local) <= matteR * matteR
                 && world.y >= _MatteStamp.y + _MatteStamp.z * local.x - 0.70) return 0.0;

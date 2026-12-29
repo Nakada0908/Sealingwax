@@ -123,7 +123,7 @@ bool IsSurfaceBubbleCovered(float3 position, float radius, bool poured)
 bool ConstrainBubbleToStamp(inout float3 position, float radius)
 {
     if (!_StampActive) return false;
-    float2 stampXZ = position.xz - float2(_StampOffset, 0.0);
+    float2 stampXZ = position.xz - float2(_StampOffset, _StampOffsetZ);
     float footprint = StampOutlineRadius(stampXZ) + radius;
     if (dot(stampXZ, stampXZ) >= footprint * footprint) return false;
 
@@ -147,7 +147,7 @@ bool ConstrainBubbleToStamp(inout float3 position, float radius)
             // the rim. Slide it into that clearance so it stays with the wax in the groove.
             stampXZ.x = clamp(stampXZ.x, -grooveInset, grooveInset);
             stampXZ *= min(1.0, (_StampRadius - radius) / max(length(stampXZ), 0.0001));
-            position.xz = stampXZ + float2(_StampOffset, 0.0);
+            position.xz = stampXZ + float2(_StampOffset, _StampOffsetZ);
             ceiling = StampCeiling(position) + _Radius - clearance;
         }
         else

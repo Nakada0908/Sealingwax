@@ -574,13 +574,16 @@ namespace Sealingwax.Prototype
             var definition = WaxFurnaceCatalog.EquippedDefinition(productState);
             var model = WaxFurnaceModelCatalog.ForFurnace(definition);
             workbenchStage?.ApplyFurnaceModel(model);
+            float fitScale = workbenchStage?.FurnaceFitScale ?? 1f;
             if (appliedEquippedFurnaceId != definition.FurnaceId)
             {
                 appliedEquippedFurnaceId = definition.FurnaceId;
                 furnace = model.FurnaceKind;
                 if (fluid != null) ApplyFurnaceSelection();
             }
-            if (spoonStationMotion.SetFurnaceSupportHeight(model) && fluid != null)
+            bool layoutChanged = spoonStationMotion.ApplyLayout(activeLayout, fitScale);
+            fluid?.ApplyLayout(activeLayout, fitScale);
+            if ((spoonStationMotion.SetFurnaceSupportHeight(model) || layoutChanged) && fluid != null)
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
                     spoonStationMotion.Offset);
@@ -742,7 +745,9 @@ namespace Sealingwax.Prototype
                 closeView = false;
                 CancelActivePointerTools();
                 firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
-                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+                (firstPersonYaw, firstPersonPitch) = activeLayout.WorkMat.HasMarker
+                    ? WaxFirstPersonInteractions.LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, activeLayout.WorkMatCenter)
+                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles();
                 workbenchStage?.SetPlayerAvatarVisible(false);
                 workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
                 SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
@@ -781,14 +786,16 @@ namespace Sealingwax.Prototype
             if (!IsFirstPersonMode || !playMode.TrySetFirstPersonCameraMode(cameraMode)) return;
             if (cameraMode == WaxFirstPersonCameraMode.Seated)
             {
-                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+                (firstPersonYaw, firstPersonPitch) = activeLayout.WorkMat.HasMarker
+                    ? WaxFirstPersonInteractions.LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, activeLayout.WorkMatCenter)
+                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles();
             }
             else
             {
                 firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
                 (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
                     WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
-                    WaxEnvironmentLayout.FirstPersonInitialLookTarget);
+                    activeLayout.WorkMat.HasMarker ? activeLayout.WorkMatCenter : WaxEnvironmentLayout.FirstPersonInitialLookTarget);
             }
             PositionCamera();
             UpdateTrialPresentation();
@@ -1107,6 +1114,8 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 fluid.ResetMelting(keepBaseHeat);
+                if (spoonStationMotion.Offset != Vector3.zero)
+                    fluid.SetSpoonPose(0f, 0f, 0f, spoonStationMotion.Offset);
             }
             else
             {

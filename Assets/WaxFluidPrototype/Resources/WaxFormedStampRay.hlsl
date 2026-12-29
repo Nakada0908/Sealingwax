@@ -12,7 +12,7 @@ float FormedCarvedTop(float2 local, float voxelSize, BubbleCarveList bubbles)
 {
     float baseTop = FormedTop(local);
     if (bubbles.count == 0u) return baseTop;
-    float2 worldXZ = local + float2(_FormedPlane.x, 0.0);
+    float2 worldXZ = local + float2(_FormedPlane.x, _FormedCenterZ);
     float carvedTop = BubbleCarveColumnTop(worldXZ, baseTop, FormedFloor, voxelSize, bubbles);
     return lerp(baseTop, carvedTop, _FormedBlend);
 }

@@ -6,6 +6,7 @@ SamplerState sampler_FormedHeightfield;
 Texture2D<float> _FormedLocalFill;
 SamplerState sampler_FormedLocalFill;
 float4 _FormedPlane; // offset X, base height, slope X, radius (zero when disabled).
+float _FormedCenterZ; // world Z center of the formed stamp (mm).
 float4 _FormedOutline[16]; // 64-sample r(theta) contour in mm.
 float _FormedTexDiameter; // Active local fill texture diameter in mm (defaults to FormedDiameter).
 float _FormedBlend; // 0..1 smooth fade-in of the forming correction.
@@ -39,7 +40,7 @@ float FormedOutlineRadius(float2 local)
 
 float2 FormedLocal(float2 worldXZ)
 {
-    return worldXZ - float2(_FormedPlane.x, 0.0);
+    return worldXZ - float2(_FormedPlane.x, _FormedCenterZ);
 }
 
 float FormedRawFill(float2 local)

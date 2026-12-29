@@ -343,7 +343,7 @@ namespace Sealingwax.Prototype
             }
             RimEmbossHeaterActive = active;
             if (solver == null) return;
-            solver.SetVector("_RimHeaterZone", new Vector4(active ? 1f : 0f, RimHeaterCenterX, RimHeaterInnerRadius, RimHeaterOuterRadius));
+            solver.SetVector("_RimHeaterZone", new Vector4(active ? 1f : 0f, workMatCenterXZ.x + RimHeaterCenterX, RimHeaterInnerRadius, RimHeaterOuterRadius));
             UploadRimHeaterParams();
         }
 

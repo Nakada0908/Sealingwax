@@ -67,6 +67,7 @@ namespace Sealingwax.Prototype
         private bool cutHasGlue;
         private Vector4 spoonFloor;
         private Vector4 pressedSurface;
+        private float pressedSurfaceZ;
         private bool pressedSurfaceActive;
         // Preserve the unformed branches until the diagnostic can measure how much smoothing they tolerate.
         internal bool ProtectPatternSurface { get; set; } = true;
@@ -81,6 +82,7 @@ namespace Sealingwax.Prototype
         internal bool UseMatteRim { get; set; } = true;
         internal const float MatteWidth = 1f; // mm inward from the tray-side footprint
         internal Vector4 MatteStamp { get; set; }
+        internal float MatteStampZ { get; set; }
         // Half the density of a regular interior lattice puts the iso-surface near the outer particle layer.
         internal float DensityThreshold { get; set; } = 0.5f;
         // 64 steps cover 12 mm at half-voxel spacing, including typical oblique views of the thin imprint.
@@ -236,13 +238,15 @@ namespace Sealingwax.Prototype
             ReadFormingVolumeBalance(bool includeComponents = false) =>
                 pass?.ReadFormingVolumeBalance(fluid.FormedStamp, includeComponents);
 
-        internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade)
+        internal void SetPressedSurface(float? height, float tilt, float offset, float grooveWidth, float rimFade,
+            float centerZ = 0f)
         {
             pressedSurfaceActive = height.HasValue;
             float protection = fluid.UsesPatternStamp ? -PatternProtectionRadius : 0.5f * grooveWidth;
             pressedSurface = height.HasValue
                 ? new Vector4(offset, height.Value, Mathf.Tan(tilt), protection)
                 : Vector4.zero;
+            pressedSurfaceZ = height.HasValue ? centerZ : 0f;
             pressedRimFade = Mathf.Clamp01(rimFade);
         }
 
@@ -323,9 +327,13 @@ namespace Sealingwax.Prototype
             bool matte = UseMatteRim && !showingCutParticles;
             if (matte) fluid.EnsureSurfaceGrid();
             Vector4 guard = MatteStamp;
+            float guardZ = MatteStampZ;
             if (guard.w == 0f && pressedSurfaceActive)
+            {
                 guard = new Vector4(pressedSurface.x, pressedSurface.y, pressedSurface.z, WaxFluidSimulation.StampRadius);
-            pass.SetMatte(fluid, matte ? MatteWidth : 0f, guard);
+                guardZ = pressedSurfaceZ;
+            }
+            pass.SetMatte(fluid, matte ? MatteWidth : 0f, guard, guardZ);
             pass.ColorSmoothing = Mathf.Clamp01(ColorSmoothing);
             pass.ColorCutoff = Mathf.Clamp01(ColorCutoff);
             pass.ColorEmphasisStrength = Mathf.Max(0f, ColorEmphasisStrength);
@@ -350,6 +358,7 @@ namespace Sealingwax.Prototype
             pass.SetSpoonContact(spoonActive, fluid.SpoonToWorld);
             pass.SpoonBlurStrength = spoonActive ? SpoonBlurWeight() : 0f;
             pass.PressedSurface = showingCutParticles ? Vector4.zero : pressedSurface;
+            pass.PressedSurfaceZ = showingCutParticles ? 0f : pressedSurfaceZ;
             pass.PressedSurfaceActive = !showingCutParticles && pressedSurfaceActive;
             pass.ProtectPatternSurface = ProtectPatternSurface;
             pass.PressedSurfacePolish = PressedSurfacePolishActive ? Mathf.Clamp01(PressedSurfacePolish) : 0f;
