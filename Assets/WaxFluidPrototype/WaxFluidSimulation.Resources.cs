@@ -201,6 +201,7 @@ namespace Sealingwax.Prototype
                 ("_CellHeads", cellHeads), ("_Next", next), ("_SurfaceAnisotropy", SurfaceAnisotropy));
             InitializeBubbles();
             SetPatternStamp(false);
+            UploadMouldCavity();
             Reset();
         }
 
@@ -228,9 +229,10 @@ namespace Sealingwax.Prototype
             {
                 if (!baseReadbackRequest.done) baseReadbackRequest.WaitForCompletion();
                 if (thermalReadbackCount > 0 && !thermalReadbackRequest.done) thermalReadbackRequest.WaitForCompletion();
-                if (headContactReadbackPose.HasValue && !headContactReadbackRequest.done)
+                if ((headContactReadbackPose.HasValue || positionsReadbackRequested) && !headContactReadbackRequest.done)
                     headContactReadbackRequest.WaitForCompletion();
                 thermalReadbackPending = false;
+                positionsReadbackRequested = false;
             }
             if (colorReadbackPending)
             {

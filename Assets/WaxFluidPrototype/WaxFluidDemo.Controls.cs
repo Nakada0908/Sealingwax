@@ -302,10 +302,13 @@ namespace Sealingwax.Prototype
             bool previousEnabled = GUI.enabled;
             GUILayout.BeginHorizontal();
             GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
-                && spoonStationMotion.Station == WaxSpoonStation.Work && spoonTiltDegrees == 0f;
+                && spoonStationMotion.Station != WaxSpoonStation.Furnace && spoonTiltDegrees == 0f;
             if (DrawButton("炉へ移動")) MoveSpoonTo(WaxSpoonStation.Furnace);
             GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
-                && spoonStationMotion.Station == WaxSpoonStation.Furnace && spoonTiltDegrees == 0f;
+                && spoonStationMotion.Station != WaxSpoonStation.Mould && spoonTiltDegrees == 0f;
+            if (DrawButton("型へ移動")) MoveSpoonTo(WaxSpoonStation.Mould);
+            GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
+                && spoonStationMotion.Station != WaxSpoonStation.Work && spoonTiltDegrees == 0f;
             if (DrawButton("作業場所へ移動")) MoveSpoonTo(WaxSpoonStation.Work);
             GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
@@ -402,7 +405,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F2} rad/s"));
             SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
-            GUI.enabled = operationsEnabled && spoonStationMotion.Station == WaxSpoonStation.Work;
+            GUI.enabled = operationsEnabled && spoonStationMotion.Station != WaxSpoonStation.Furnace;
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
             bool decrease = GUILayout.RepeatButton("Q 傾き－（長押し）");

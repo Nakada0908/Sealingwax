@@ -44,7 +44,7 @@ namespace Sealingwax.Prototype
         internal const float SpoonSpoutDepth = 2.0f;
         internal const float SpoonSpoutStartRadius = 11.0f;
         internal const float SpoonSpoutHalfAngleDegrees = 10.0f;
-        private const float PourRimTargetX = 3f;
+        internal const float PourRimTargetX = 3f;
         // 項目149（A1 暫定値）／項目160（トグル化・既定 OFF）: 注ぎ中の小円走査。落下点の中心集中を抑えるため注ぎ口を水平に周回させる（Unity 実測で調整可）。
         internal const bool DefaultPourScanEnabled = false;
         internal const float PourScanRadiusMm = 5.0f;
@@ -161,6 +161,11 @@ namespace Sealingwax.Prototype
             internal static readonly int StampActive = Shader.PropertyToID("_StampActive");
             internal static readonly int StampRadius = Shader.PropertyToID("_StampRadius");
             internal static readonly int StampOutline = Shader.PropertyToID("_StampOutline");
+            internal static readonly int MouldActive = Shader.PropertyToID("_MouldActive");
+            internal static readonly int MouldVertexCount = Shader.PropertyToID("_MouldVertexCount");
+            internal static readonly int MouldParams = Shader.PropertyToID("_MouldParams");
+            internal static readonly int MouldInterior = Shader.PropertyToID("_MouldInterior");
+            internal static readonly int MouldOutline = Shader.PropertyToID("_MouldOutline");
             internal static readonly int StampHeight = Shader.PropertyToID("_StampHeight");
             internal static readonly int StampSlope = Shader.PropertyToID("_StampSlope");
             internal static readonly int StampOffset = Shader.PropertyToID("_StampOffset");
@@ -228,8 +233,8 @@ namespace Sealingwax.Prototype
 
         internal static readonly Vector3 DomainMin = new(-31f, 0f, -31f);
         private static readonly Vector3 DomainMax = new(31f, 42f, 31f);
-        // 近傍探索は炉上のスプーンも支持半径の余白込みで収める。
-        internal static readonly Vector3 GridMin = new(-66f, 0f, -31f);
+        // 近傍探索は炉上および型上のスプーンも支持半径の余白込みで収める。
+        internal static readonly Vector3 GridMin = new(-66f, 0f, -52f);
         internal static readonly Vector3 GridMax = new(31f, 42f, 48f);
 
         private ComputeShader solver;

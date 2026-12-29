@@ -253,6 +253,7 @@ namespace Sealingwax.Prototype
                 fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
                 fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
                 CreateStage();
+                SyncMouldCavityFromState();
                 ApplyEquippedFurnace();
                 ApplyEquippedStampVisuals();
                 ApplyEquippedMatVisual();
@@ -346,6 +347,7 @@ namespace Sealingwax.Prototype
             if (rimLiftAt >= 0f && simulatedTime - rimLiftAt >= 2f)
                 QueueRimObservation("冷却後", 16);
             fluid.UpdateThermalSummary(pressed && !meltingMode);
+            if (meltingMode) UpdateMouldCastSync();
             fluid.UpdateGroundedPoolGate(HasUnpressedPouredPoolState && (spoonFilmStock.Count > 0
                 || (thinSheetKitUnlocked && thinSheetStock.Count > 0)));
             fluid.UpdateBubbleSummary();

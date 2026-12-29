@@ -536,8 +536,7 @@ namespace Sealingwax.Prototype
 
         private void ResetPourCount()
         {
-            mouldParticles = null;
-            MouldParticleCount = 0;
+            ClearMouldCavityState();
             fixedPoolSurface = null;
             LastStepUsedFixedPoolSurface = false;
             LastStepCheckedSolidStampHeight = false;
