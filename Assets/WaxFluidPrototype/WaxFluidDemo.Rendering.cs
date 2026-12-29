@@ -256,8 +256,11 @@ namespace Sealingwax.Prototype
                 demoCamera.fieldOfView = WaxFirstPersonInteractions.FirstPersonFovDegrees;
                 demoCamera.nearClipPlane = WaxFirstPersonInteractions.FirstPersonNearClipMm;
                 demoCamera.farClipPlane = WaxFirstPersonInteractions.FirstPersonFarClipMm;
+                Vector3 eyePosition = playMode.IsSeatedFirstPerson
+                    ? WaxEnvironmentLayout.SeatedEyeWorldPosition
+                    : WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition);
                 demoCamera.transform.SetPositionAndRotation(
-                    WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
+                    eyePosition,
                     Quaternion.Euler(firstPersonPitch, firstPersonYaw, 0f));
                 return;
             }

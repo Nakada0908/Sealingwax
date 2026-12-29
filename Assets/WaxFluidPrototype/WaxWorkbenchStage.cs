@@ -132,7 +132,7 @@ namespace Sealingwax.Prototype
             // Plain room shell (floor, 4 walls, ceiling) providing real-world scale reference.
             floorTransform = BuildPlainRoom(root.transform, litShader);
 
-            // Real-size workbench desk (1500 x 700 x 750 mm); top face aligns exactly with DeskTopY (-2 mm).
+            // Real-size workbench desk (1050 x 580 x 750 mm); top face aligns exactly with DeskTopY (-2 mm).
             (deskTopTransform, deskLegTransform) = BuildRealSizeDesk(root.transform, deskMaterial, furnaceWoodMaterial);
 
             // Work surfaces: active surface top is always maintained at exact y = 0 mm.

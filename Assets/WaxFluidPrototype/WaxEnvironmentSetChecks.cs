@@ -58,10 +58,10 @@ namespace Sealingwax.Prototype
 
         private static void CheckDeskRoomAndPropLayout(Action<string> onJudgmentLine)
         {
-            Require(Mathf.Abs(WaxEnvironmentLayout.DeskWidthMm - 1500f) <= Tolerance,
-                $"300 机の幅が定義値 1500mm と不一致です: {WaxEnvironmentLayout.DeskWidthMm}");
-            Require(Mathf.Abs(WaxEnvironmentLayout.DeskDepthMm - 700f) <= Tolerance,
-                $"300 机の奥行が定義値 700mm と不一致です: {WaxEnvironmentLayout.DeskDepthMm}");
+            Require(Mathf.Abs(WaxEnvironmentLayout.DeskWidthMm - 1050f) <= Tolerance,
+                $"300 机の幅が定義値 1050mm と不一致です: {WaxEnvironmentLayout.DeskWidthMm}");
+            Require(Mathf.Abs(WaxEnvironmentLayout.DeskDepthMm - 580f) <= Tolerance,
+                $"300 机の奥行が定義値 580mm と不一致です: {WaxEnvironmentLayout.DeskDepthMm}");
             Require(Mathf.Abs(WaxEnvironmentLayout.DeskHeightMm - 750f) <= Tolerance,
                 $"300 机の高さが定義値 750mm と不一致です: {WaxEnvironmentLayout.DeskHeightMm}");
             Require(Mathf.Abs(WaxEnvironmentLayout.DeskTopY - WaxWorkbenchStage.DeskTopY) <= Tolerance
@@ -150,7 +150,7 @@ namespace Sealingwax.Prototype
                 UnityEngine.Object.DestroyImmediate(parent);
             }
 
-            onJudgmentLine?.Invoke("PASS 300 机の寸法(1500x700x750mm)・天板高さ(-2mm)・作業面(0mm)・床接地・左右中配置");
+            onJudgmentLine?.Invoke("PASS 300 机の寸法(1050x580x750mm)・天板高さ(-2mm)・作業面(0mm)・床接地・左右中配置");
         }
 
         private static void CheckFirstPersonFloorSpawnAndBounds(Action<string> onJudgmentLine)

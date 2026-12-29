@@ -738,9 +738,7 @@ namespace Sealingwax.Prototype
                 closeView = false;
                 CancelActivePointerTools();
                 firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
-                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
-                    WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
-                    WaxEnvironmentLayout.FirstPersonInitialLookTarget);
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
                 workbenchStage?.SetPlayerAvatarVisible(false);
                 workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
                 SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
@@ -772,6 +770,26 @@ namespace Sealingwax.Prototype
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
+        }
+
+        private void SelectFirstPersonCameraMode(WaxFirstPersonCameraMode cameraMode)
+        {
+            if (!IsFirstPersonMode || !playMode.TrySetFirstPersonCameraMode(cameraMode)) return;
+            if (cameraMode == WaxFirstPersonCameraMode.Seated)
+            {
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+            }
+            else
+            {
+                firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
+                    WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
+                    WaxEnvironmentLayout.FirstPersonInitialLookTarget);
+            }
+            PositionCamera();
+            UpdateTrialPresentation();
+            UpdateFirstPersonTargetPrompt();
+            ResetMeasurements();
         }
 
         private bool TryFindFirstLoadableTrayLot(out long lotId)
