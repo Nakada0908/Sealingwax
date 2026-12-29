@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
         public double ReuseRetentionRatio = 0.8;
         public double ReuseStockCapGrams = 100;
 
-        public int RandomShopWaxSlotCount = 5;
+        public int RandomShopWaxSlotCount = 6;
         public double RandomShopMinFactor = 0.8;
         public double RandomShopMaxFactor = 1.3;
     }
