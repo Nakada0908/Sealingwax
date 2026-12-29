@@ -64,6 +64,7 @@ namespace Sealingwax.Prototype
             Field("ReuseStockCapGrams", "再利用在庫の上限（g）");
 
             Section("ショップのランダム枠");
+            Field("RandomShopWaxSlotCount", "ワックスのランダム枠数");
             Field("RandomShopMinFactor", "価格係数の下限");
             Field("RandomShopMaxFactor", "価格係数の上限");
 

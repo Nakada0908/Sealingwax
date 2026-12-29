@@ -21,19 +21,24 @@ namespace Sealingwax.Prototype
             {
                 string path = Path.Combine(directory, WaxProductSave.FileName);
                 var save = new WaxProductSave(path);
-                // 旧形式のセーブからも、売約記録のない3枠を生成できることを確認する。
+                // 旧形式のセーブからも、売約記録や日替わり品揃えのない枠を生成できることを確認する。
                 save.Save(new WaxProductState { MoneyYen = 1_000 });
                 var legacy = JObject.Parse(File.ReadAllText(path));
-                ((JObject)legacy["State"]["RandomShopState"]).Remove("Slots");
+                var legacyShop = (JObject)legacy["State"]["RandomShopState"];
+                legacyShop.Remove("Slots");
+                legacyShop.Remove("DailyLineups");
                 File.WriteAllText(path, legacy.ToString());
                 var state = save.Load();
-                Require(state.MoneyYen == 1_000 && state.RandomShopState.Slots.Count == 0,
+                Require(state.MoneyYen == 1_000 &&
+                    state.RandomShopState.Slots.Count == 0 &&
+                    state.RandomShopState.DailyLineups.Count == 0,
                     "242 旧形式のセーブを復元できませんでした。");
                 var transactions = new WaxProductTransactions(state, save);
-                string before = WaxProductSave.Snapshot(state);
+                int expectedCount = WaxRandomShop.SlotCount;
                 var offers = WaxRandomShop.OffersFor(state);
-                Require(offers.Count == 3 && SameOffers(offers, WaxRandomShop.OffersFor(state)) &&
-                    WaxProductSave.Snapshot(state) == before, "242 同じ日の3枠の再現または参照の純粋性に失敗しました。");
+                string before = WaxProductSave.Snapshot(state);
+                Require(offers.Count == expectedCount && SameOffers(offers, WaxRandomShop.OffersFor(state)) &&
+                    WaxProductSave.Snapshot(state) == before, "242 同じ日のランダム枠の再現または参照の安定性に失敗しました。");
                 for (int i = 0; i < offers.Count; i++)
                 {
                     var offer = offers[i];
@@ -45,14 +50,14 @@ namespace Sealingwax.Prototype
                             Math.Round(sku.YenPerPiece * offer.Pieces * step / 20m, MidpointRounding.AwayFromZero)),
                         "242 オファーの属性または価格が範囲外です。");
                 }
-                onJudgmentLine?.Invoke("PASS 242 同じ日の3枠の再現とオファーの範囲");
+                onJudgmentLine?.Invoke($"PASS 242 同じ日の{expectedCount}枠の再現とオファーの範囲");
 
                 var first = offers[0];
                 state.MoneyYen = first.PriceYen - 1;
                 before = WaxProductSave.Snapshot(state);
                 Require(!WaxRandomShop.TryBuySlot(state, transactions, 1, 0, out _) &&
                     !WaxRandomShop.TryBuySlot(state, transactions, 1, -1, out _) &&
-                    !WaxRandomShop.TryBuySlot(state, transactions, 1, 3, out _) &&
+                    !WaxRandomShop.TryBuySlot(state, transactions, 1, expectedCount, out _) &&
                     WaxProductSave.Snapshot(state) == before, "242 残高不足または範囲外の購入を拒否できませんでした。");
 
                 state.MoneyYen = 1_000;
@@ -67,7 +72,7 @@ namespace Sealingwax.Prototype
                     lot.GlitterKind == WaxGlitterKind.None && lot.GlitterUnits == 0 && !lot.IsReuse,
                     "242 購入ロットがオファーと一致しません。");
                 var sold = WaxRandomShop.OffersFor(state);
-                Require(sold[0].Sold && !sold[1].Sold && !sold[2].Sold &&
+                Require(sold[0].Sold && sold.Skip(1).All(offer => !offer.Sold) &&
                     offers.Zip(sold, SameContents).All(same => same), "242 購入後の枠内容または売約状態が不一致です。");
                 before = WaxProductSave.Snapshot(state);
                 Require(!WaxRandomShop.TryBuySlot(state, transactions, 2, 0, out _) &&
@@ -84,7 +89,8 @@ namespace Sealingwax.Prototype
 
                 Require(WaxGameClock.Advance(loaded, WaxGameClock.SecondsPerGameDay), "242 日を進められませんでした。");
                 var next = WaxRandomShop.OffersFor(loaded);
-                Require(next.Count == 3 && next.All(offer => !offer.Sold) &&
+                if (loaded.MoneyYen < next[0].PriceYen) loaded.MoneyYen = next[0].PriceYen;
+                Require(next.Count == expectedCount && next.All(offer => !offer.Sold) &&
                     offers.Zip(next, SameContents).Any(same => !same) &&
                     WaxRandomShop.TryBuySlot(loaded, replay, 2, 0, out var renewed) && SameContents(next[0], renewed),
                     "242 日替わりの内容更新、売約解除または購入に失敗しました。");
