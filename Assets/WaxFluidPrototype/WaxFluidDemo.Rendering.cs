@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -17,6 +18,7 @@ namespace Sealingwax.Prototype
         private int rimObservationMask;
         private (string name, int bit)? rimPendingPoint;
         private float rimLiftAt = -1f;
+        private readonly List<WaxInteractTargetVolume> firstPersonTargetVolumes = new(6);
 
         internal static float PressedRimFade(float gap)
             => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
@@ -32,10 +34,14 @@ namespace Sealingwax.Prototype
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
                 meltingMode && beadMelting.Heating);
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
+            workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode);
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
-            if (closeView && meltingMode) PositionCamera();
-            surfaceRenderer.Enabled = surfaceMode && !useDensityRaymarch && isActiveAndEnabled;
-            densityRenderer.Enabled = surfaceMode && useDensityRaymarch && isActiveAndEnabled;
+            if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
+            else if (closeView && meltingMode) PositionCamera();
+            // 密度レイマーチは平行投影専用のため、一人称（透視投影）時は透視対応のスプラッティング表面表示を使う。
+            bool canUseDensityRaymarch = useDensityRaymarch && demoCamera != null && demoCamera.orthographic;
+            surfaceRenderer.Enabled = surfaceMode && !canUseDensityRaymarch && isActiveAndEnabled;
+            densityRenderer.Enabled = surfaceMode && canUseDensityRaymarch && isActiveAndEnabled;
             densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
                 && (rimObservationMask & 16) == 0;
             UpdateImprintPresentation();
@@ -222,6 +228,19 @@ namespace Sealingwax.Prototype
 
         private void PositionCamera()
         {
+            if (IsFirstPersonMode)
+            {
+                demoCamera.orthographic = false;
+                demoCamera.fieldOfView = WaxFirstPersonInteractions.FirstPersonFovDegrees;
+                demoCamera.nearClipPlane = 0.1f;
+                demoCamera.farClipPlane = 400f;
+                demoCamera.transform.SetPositionAndRotation(
+                    WaxFirstPersonInteractions.EyeWorldPosition(playerPosition),
+                    Quaternion.Euler(firstPersonPitch, firstPersonYaw, 0f));
+                return;
+            }
+            demoCamera.orthographic = true;
+            demoCamera.farClipPlane = 200f;
             demoCamera.orthographicSize = closeView ? CloseViewSize : meltingMode ? 49f : 32f;
             Vector3 focus = closeView
                 ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(stampOffset, 0f, 0f)
@@ -246,6 +265,52 @@ namespace Sealingwax.Prototype
                     + Mathf.Abs(right.z) * halfSize.z;
                 demoCamera.orthographicSize = Mathf.Max(demoCamera.orthographicSize, halfWidth / demoCamera.aspect);
             }
+        }
+
+        private void UpdateFirstPersonCameraAndTarget()
+        {
+            PositionCamera();
+            UpdateFirstPersonTargetPrompt();
+        }
+
+        private void UpdateFirstPersonTargetPrompt()
+        {
+            if (!IsFirstPersonMode || demoCamera == null || workbenchStage == null || fluid == null)
+            {
+                firstPersonTargetPrompt = default;
+                return;
+            }
+
+            firstPersonTargetVolumes.Clear();
+            firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                WaxInteractTarget.TrayOrSpoon, workbenchStage.TrayWorldBounds));
+            if (meltingMode && meltingStage != null)
+            {
+                Vector3 spoonCenter = fluid.SpoonToWorld.MultiplyPoint3x4(
+                    new Vector3(0f, WaxFluidSimulation.SpoonBaseHeight + 4f, 0f));
+                Vector3 spoonSize = new(
+                    WaxFluidSimulation.SpoonRadius * 2f + 4f, 12f, WaxFluidSimulation.SpoonRadius * 2f + 4f);
+                firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                    WaxInteractTarget.TrayOrSpoon, new Bounds(spoonCenter, spoonSize)));
+            }
+            if (!meltingMode && showHead && stamp != null)
+            {
+                Vector3 headCenter = transform.TransformPoint(new Vector3(stampOffset, stampHeight + 17f, 0f));
+                Vector3 headSize = new(
+                    WaxFluidSimulation.StampRadius * 2f + 2f, 36f, WaxFluidSimulation.StampRadius * 2f + 2f);
+                firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                    WaxInteractTarget.StampHead, new Bounds(headCenter, headSize)));
+            }
+            firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                WaxInteractTarget.WorkMat, workbenchStage.ActiveWorkMatWorldBounds));
+            firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                WaxInteractTarget.ResetStation, workbenchStage.ResetStationWorldBounds));
+            firstPersonTargetVolumes.Add(new WaxInteractTargetVolume(
+                WaxInteractTarget.Furnace, workbenchStage.FurnaceWorldBounds));
+
+            Ray aimRay = demoCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            WaxInteractTarget hit = WaxFirstPersonInteractions.RaycastTarget(aimRay, firstPersonTargetVolumes);
+            firstPersonTargetPrompt = WaxFirstPersonInteractions.ResolvePrompt(hit, CaptureFirstPersonInteractContext());
         }
 
         private void CreateParticleGeometry()

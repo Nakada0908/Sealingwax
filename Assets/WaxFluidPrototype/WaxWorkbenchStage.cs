@@ -12,6 +12,8 @@ namespace Sealingwax.Prototype
         internal const float DeskTopY = -2f;
         private const float PlayerAvatarHalfHeight = 6f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
+        internal static readonly Vector3 TrayPosition = new(-46f, DeskTopY, 2f);
+        internal static readonly Vector3 ResetStationPosition = new(-46f, DeskTopY, -18f);
         internal static readonly Vector3 MouldCenter = new(0f, 0f, -25.5f);
         internal static readonly Vector2 MouldSize = new(58f, 9f);
         internal static readonly Vector3 MouldSpoonOffset = new(MouldCenter.x - WaxFluidSimulation.PourRimTargetX, 0f, MouldCenter.z);
@@ -121,6 +123,16 @@ namespace Sealingwax.Prototype
             GameObject mould = CreateProp("型", PrimitiveType.Cube, electricPlateMaterial, root.transform);
             mould.transform.localPosition = MouldCenter + Vector3.up * 0.1f;
             mould.transform.localScale = new Vector3(MouldSize.x, 0.2f, MouldSize.y);
+
+            Material trayPropMaterial = CreateLitMaterial(litShader, new Color(0.66f, 0.62f, 0.54f), 0.42f, 0.20f);
+            GameObject trayProp = CreateProp("ワックス皿", PrimitiveType.Cylinder, trayPropMaterial, root.transform);
+            trayProp.transform.localPosition = TrayPosition + Vector3.up * 0.6f;
+            trayProp.transform.localScale = new Vector3(16f, 0.6f, 16f);
+
+            Material resetPropMaterial = CreateLitMaterial(litShader, new Color(0.42f, 0.24f, 0.22f), 0.28f, 0.10f);
+            GameObject resetProp = CreateProp("リセット台", PrimitiveType.Cube, resetPropMaterial, root.transform);
+            resetProp.transform.localPosition = ResetStationPosition + Vector3.up * 0.7f;
+            resetProp.transform.localScale = new Vector3(14f, 1.4f, 10f);
 
             // Furnace & candle assembly.
             furnaceRoot = new GameObject("炉").transform;
@@ -449,6 +461,12 @@ namespace Sealingwax.Prototype
             playerAvatar.localPosition = new Vector3(positionXZ.x, DeskTopY + PlayerAvatarHalfHeight, positionXZ.y);
         }
 
+        internal void SetPlayerAvatarVisible(bool visible)
+        {
+            if (playerAvatar != null && playerAvatar.gameObject.activeSelf != visible)
+                playerAvatar.gameObject.SetActive(visible);
+        }
+
         internal Vector3 PlayerLabelPosition => root.transform.TransformPoint(
             new Vector3(playerAvatar.localPosition.x, DeskTopY + PlayerAvatarHalfHeight * 2f + 2f, playerAvatar.localPosition.z));
 
@@ -456,7 +474,19 @@ namespace Sealingwax.Prototype
             new Vector3(zone.Bounds.center.x, DeskTopY + 1.5f, zone.Bounds.center.y));
 
         internal Vector3 FurnaceLabelPosition => root.transform.TransformPoint(new Vector3(-42f, 8.5f, 24f));
+        internal Vector3 TrayLabelPosition => root.transform.TransformPoint(TrayPosition + Vector3.up * 2.5f);
+        internal Vector3 ResetStationLabelPosition => root.transform.TransformPoint(ResetStationPosition + Vector3.up * 2.5f);
         internal Vector3 MouldLabelPosition => root.transform.TransformPoint(MouldCenter + Vector3.up * 1.5f);
+
+        private Bounds MakeWorldBounds(Vector3 localCenter, Vector3 localSize)
+            => new(root.transform.TransformPoint(localCenter), Vector3.Scale(localSize, root.transform.lossyScale));
+
+        internal Bounds TrayWorldBounds => MakeWorldBounds(TrayPosition + Vector3.up * 1.2f, new Vector3(18f, 3f, 18f));
+        internal Bounds ResetStationWorldBounds => MakeWorldBounds(ResetStationPosition + Vector3.up * 1.2f, new Vector3(16f, 3.5f, 12f));
+        internal Bounds ActiveWorkMatWorldBounds => displayedBaseKind == WaxBaseKind.SiliconeMat
+            ? MakeWorldBounds(new Vector3(0f, -0.5f, 0f), new Vector3(72f, 2.5f, 70f))
+            : MakeWorldBounds(new Vector3(0f, -0.5f, 0f), new Vector3(62f, 2f, 62f));
+        internal Bounds FurnaceWorldBounds => MakeWorldBounds(FurnaceSidePosition + Vector3.up * 9f, new Vector3(26f, 20f, 26f));
 
         internal Vector3 FurnaceLocalPosition => furnaceRoot.localPosition;
 
