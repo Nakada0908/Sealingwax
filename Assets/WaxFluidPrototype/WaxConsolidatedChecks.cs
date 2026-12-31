@@ -237,6 +237,7 @@ namespace Sealingwax.Prototype
             new CheckStep("315", "315 デフォルト実プレイ化（BuildSettings先頭Atelier・試作シーンWaxFluidTrial存続）", WaxAtelierSceneChecks.RunDefaultRealPlayCore),
             new CheckStep("317", "317 視点マーカー（既定位置・追従・不在フォールバック・冪等生成・ドメイン非影響）", WaxLayoutMarkerChecks.RunViewpointMarkerCore),
             new CheckStep("318", "318 起動時実プレイ初期化（FirstPersonPlay・座り視点カメラ・ゾーン非表示・切替一致）", WaxFluidDemo.RunBootRealPlayChecks),
+            new CheckStep("319", "319 モデルカタログの読み込み・番号・シリーズ検索・カテゴリ別件数", WaxModelCatalogChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
