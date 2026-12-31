@@ -5,6 +5,28 @@ namespace Sealingwax.Prototype
     [CreateAssetMenu(menuName = "Sealingwax/Balance Config", fileName = "WaxBalanceConfig")]
     internal sealed class WaxBalanceConfig : ScriptableObject
     {
+        // ショップの道具と鍛冶依頼の暫定価格（円）。
+        internal const long ShopFurnacePriceYen = 1_500;
+        internal const long ShopSpoonPriceYen = 300;
+        internal const long ShopHandlePriceYen = 500;
+        internal const long ShopMatPriceYen = 400;
+        internal const long ShopSpatulaPriceYen = 200;
+        internal const long ShopMouldPriceYen = 600;
+        internal const long ShopOtherPriceYen = 500;
+        internal const long ForgeHeadPriceYen = 900;
+
+        internal static long ToolPriceYen(WaxModelCategory category) => category switch
+        {
+            WaxModelCategory.Furnace => ShopFurnacePriceYen,
+            WaxModelCategory.Spoon => ShopSpoonPriceYen,
+            WaxModelCategory.Handle => ShopHandlePriceYen,
+            WaxModelCategory.Mat => ShopMatPriceYen,
+            WaxModelCategory.Spatula => ShopSpatulaPriceYen,
+            WaxModelCategory.Mould => ShopMouldPriceYen,
+            WaxModelCategory.Other => ShopOtherPriceYen,
+            _ => throw new System.ArgumentOutOfRangeException(nameof(category)),
+        };
+
         public long ColourPriceRed = 20;
         public long ColourPriceGold = 40;
         public long ColourPriceWhite = 20;

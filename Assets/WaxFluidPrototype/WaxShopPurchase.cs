@@ -41,14 +41,17 @@ namespace Sealingwax.Prototype
             return transactions.TryCommit(transactionId, () =>
             {
                 state.MoneyYen -= price;
-                var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * pieces);
-                var purchase = new WaxLot(state.NextLotId, WaxShopCatalog.ShapeId,
-                    WaxBeadMelting.GramsPerBead * pieces, totals, kind,
-                    WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
-
-                state.AddOrMergeNewLot(purchase);
+                AddLot(state, units, WaxShopCatalog.ShapeId, kind, pieces);
                 return true;
             });
+        }
+
+        internal static void AddLot(WaxProductState state, Vector3Int units, string shapeId, WaxKind kind, int pieces)
+        {
+            var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * pieces);
+            var purchase = new WaxLot(state.NextLotId, shapeId, WaxBeadMelting.GramsPerBead * pieces, totals, kind,
+                WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
+            state.AddOrMergeNewLot(purchase);
         }
     }
 }

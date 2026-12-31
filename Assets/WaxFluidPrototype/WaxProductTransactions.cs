@@ -13,6 +13,20 @@ namespace Sealingwax.Prototype
             this.save = save;
         }
 
+        // 取引番号も保存対象に含め、失敗時は次の番号を消費しない。
+        internal bool TryCommitNext(Func<bool> apply)
+        {
+            lock (state)
+            {
+                return TryCommit(state.NextTransactionId, () =>
+                {
+                    if (!apply()) return false;
+                    state.NextTransactionId++;
+                    return true;
+                });
+            }
+        }
+
         internal bool TryCommit(long transactionId, Func<bool> apply)
         {
             lock (state)
