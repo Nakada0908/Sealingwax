@@ -741,22 +741,33 @@ namespace Sealingwax.Prototype
         }
 #endif
 
+        private void InitializeStartupPlayMode()
+        {
+            playMode = new WaxPlayModeState(WaxPlayMode.FirstPersonPlay);
+            ApplyFirstPersonPlayEntry();
+        }
+
+        private void ApplyFirstPersonPlayEntry()
+        {
+            closeView = false;
+            CancelActivePointerTools();
+            firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
+            (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
+            workbenchStage?.SetPlayerAvatarVisible(false);
+            workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
+            SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
+            PositionCamera();
+            UpdateTrialPresentation();
+            UpdateFirstPersonTargetPrompt();
+            ResetMeasurements();
+        }
+
         private void SelectPlayMode(WaxPlayMode mode)
         {
             if (mode == WaxPlayMode.FirstPersonPlay)
             {
                 if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
-                closeView = false;
-                CancelActivePointerTools();
-                firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
-                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
-                workbenchStage?.SetPlayerAvatarVisible(false);
-                workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
-                SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
-                PositionCamera();
-                UpdateTrialPresentation();
-                UpdateFirstPersonTargetPrompt();
-                ResetMeasurements();
+                ApplyFirstPersonPlayEntry();
                 return;
             }
 

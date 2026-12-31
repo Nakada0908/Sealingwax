@@ -117,6 +117,7 @@ namespace Sealingwax.Prototype
         internal Vector3 LoadedFurnaceLossyScale => loadedFurnaceModel != null ? loadedFurnaceModel.transform.lossyScale : Vector3.zero;
         internal Vector3 LoadedCandleLossyScale => loadedCandleModel != null ? loadedCandleModel.transform.lossyScale : Vector3.zero;
         internal bool ZonesVisible => zonePadsRoot != null && zonePadsRoot.activeSelf;
+        internal bool PlayerAvatarVisible => playerAvatar != null && playerAvatar.gameObject.activeSelf;
         internal Vector3 DeskScaleMm => deskTopTransform.localScale;
         internal float DeskTopWorldY => root.transform.TransformPoint(
             deskTopTransform.localPosition + Vector3.up * (deskTopTransform.localScale.y * 0.5f)).y;
