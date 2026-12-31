@@ -184,6 +184,12 @@ namespace Sealingwax.Prototype
             }
 
             wrappedLabelStyle = new GUIStyle(panelSkin.label) { wordWrap = true };
+            encyclopediaRowStyle = new GUIStyle(panelSkin.button)
+            {
+                wordWrap = true,
+                alignment = TextAnchor.MiddleLeft,
+                padding = new RectOffset(8, 8, 6, 6)
+            };
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
             headCellStyle = new GUIStyle(panelSkin.button)
             {
@@ -300,6 +306,7 @@ namespace Sealingwax.Prototype
             if (panelSkin == null) PreparePanelStyles();
             GUI.skin = panelSkin;
             bool overlayWasOpen = inventoryOpen;
+            bool encyclopediaWasOpen = encyclopediaOpen;
             bool screenOverlayWasOpen = IsScreenOverlayOpen;
             if (!overlayWasOpen) listedHeads = null;
             UpdateFpsReadout();
@@ -342,6 +349,7 @@ namespace Sealingwax.Prototype
             GUI.matrix = Matrix4x4.Scale(new Vector3(panelScale, panelScale, 1f)) * previousGuiMatrix;
             bool previousGuiEnabled = GUI.enabled;
             if (inventoryOpen || screenOverlayWasOpen) GUI.enabled = false;
+            bool panelEnabled = GUI.enabled;
 
             activeGuiPanelRects[0] = new Rect(margin * panelScale, margin * panelScale,
                 controlPanelWidth * panelScale, controlPanelHeight * panelScale);
@@ -355,13 +363,14 @@ namespace Sealingwax.Prototype
             }
             else if (fluid != null)
             {
-                DrawControlHeader();
+                DrawControlHeader(encyclopediaWasOpen);
                 controlsScroll = BeginPanelScroll(controlsScroll, controlPanelHeight);
                 DrawControlTab();
                 GUILayout.EndScrollView();
                 DrawPlaybackControls();
             }
             GUILayout.EndArea();
+            GUI.enabled = panelEnabled;
 
             if (startupError == null && fluid != null)
             {
@@ -370,44 +379,8 @@ namespace Sealingwax.Prototype
                     measurementPanelWidth * panelScale, measurementPanelHeight * panelScale);
                 activeGuiPanelCount = 2;
                 GUILayout.BeginArea(new Rect(measurementPanelX, margin, measurementPanelWidth, measurementPanelHeight), GUI.skin.box);
-                DrawLabel(FpsText, statusStyle);
-                DrawMeasurementSummary();
-                GUILayout.Label(SheetPlacementStatusText, statusStyle);
-                if (SpoonFilmResidueDebugText is string residueDebug)
-                    DrawLabel(residueDebug, wrappedLabelStyle);
-                measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
-                DrawThermalStatus(wrappedLabelStyle);
-                GUILayout.Space(8f);
-                if (meltingMode) DrawMeltingMass(wrappedLabelStyle);
-                else DrawHeadReleaseStatus(wrappedLabelStyle);
-                GUILayout.Space(8f);
-                DrawColorTotals(wrappedLabelStyle);
-                GUILayout.Space(8f);
-                DrawBubbleStatus(wrappedLabelStyle);
-                if (!meltingMode)
-                {
-                    GUILayout.Space(8f);
-                    DrawTrappedAirStatus(wrappedLabelStyle);
-                    GUILayout.Space(8f);
-                    DrawLabel("フレーム時間と画面設定（02-3）", statusStyle);
-                    DrawFrameTimingStatus();
-                }
-                GUILayout.Space(8f);
-                DrawFrameMeasurementButton();
-                DrawLabel(meltingMode
-                    ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
-                    : DoublePressActive
-                        ? "二度押しは固化までヘッドを下げたまま冷却します。R：最初の押印に戻す。"
-                        : "押し切った後はヘッドを下げたまま冷却が進みます。上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
-                if (!meltingMode)
-                {
-                    DrawLabel("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
-                }
-                if (SurfaceDisplayError != null)
-                {
-                    DrawLabel(SurfaceDisplayError, wrappedLabelStyle);
-                }
-                GUILayout.EndScrollView();
+                if (encyclopediaWasOpen) DrawEncyclopediaPanel();
+                else DrawMeasurementPanel(measurementPanelHeight);
                 GUILayout.EndArea();
             }
 
@@ -424,10 +397,56 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private void DrawControlHeader()
+        private void DrawMeasurementPanel(float measurementPanelHeight)
+        {
+            DrawLabel(FpsText, statusStyle);
+            DrawMeasurementSummary();
+            GUILayout.Label(SheetPlacementStatusText, statusStyle);
+            if (SpoonFilmResidueDebugText is string residueDebug)
+                DrawLabel(residueDebug, wrappedLabelStyle);
+            measurementsScroll = BeginPanelScroll(measurementsScroll, measurementPanelHeight);
+            DrawThermalStatus(wrappedLabelStyle);
+            GUILayout.Space(8f);
+            if (meltingMode) DrawMeltingMass(wrappedLabelStyle);
+            else DrawHeadReleaseStatus(wrappedLabelStyle);
+            GUILayout.Space(8f);
+            DrawColorTotals(wrappedLabelStyle);
+            GUILayout.Space(8f);
+            DrawBubbleStatus(wrappedLabelStyle);
+            if (!meltingMode)
+            {
+                GUILayout.Space(8f);
+                DrawTrappedAirStatus(wrappedLabelStyle);
+                GUILayout.Space(8f);
+                DrawLabel("フレーム時間と画面設定（02-3）", statusStyle);
+                DrawFrameTimingStatus();
+            }
+            GUILayout.Space(8f);
+            DrawFrameMeasurementButton();
+            DrawLabel(meltingMode
+                ? "押印試験へは注いだ蝋の位置・量を引き継ぎます。R／溶かす試験への切替：空のスプーンに戻す。"
+                : DoublePressActive
+                    ? "二度押しは固化までヘッドを下げたまま冷却します。R：最初の押印に戻す。"
+                    : "押し切った後はヘッドを下げたまま冷却が進みます。上げるボタンで離型。R：同じ設定で再実行。", wrappedLabelStyle);
+            if (!meltingMode)
+            {
+                DrawLabel("試験・表示設定の変更で300フレーム分の計測をクリアします。", wrappedLabelStyle);
+            }
+            if (SurfaceDisplayError != null)
+            {
+                DrawLabel(SurfaceDisplayError, wrappedLabelStyle);
+            }
+            GUILayout.EndScrollView();
+        }
+
+        private void DrawControlHeader(bool encyclopediaWasOpen)
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("操作", statusStyle);
+            if (GUILayout.Toggle(encyclopediaWasOpen, "図鑑", panelSkin.button,
+                GUILayout.Width(64f), GUILayout.Height(24f)) != encyclopediaWasOpen)
+                ToggleEncyclopedia();
+            if (encyclopediaWasOpen) GUI.enabled = false;
             if (GUILayout.Button("炉一覧", InventoryCloseButtonOptions))
             {
                 furnaceListOpen = true;

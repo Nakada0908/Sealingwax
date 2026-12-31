@@ -78,6 +78,9 @@ namespace Sealingwax.Prototype
         internal static WaxModelEntry Find(int number) =>
             All.FirstOrDefault(entry => entry.Number == number);
 
+        internal static Texture2D LoadThumbnail(int number) =>
+            Resources.Load<Texture2D>($"ModelCatalog/Thumbs/{number}");
+
         internal static IReadOnlyList<WaxModelEntry> ByCategory(WaxModelCategory category) =>
             All.Where(entry => entry.Category == category).ToArray();
 
