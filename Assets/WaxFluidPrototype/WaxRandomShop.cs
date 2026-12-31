@@ -5,6 +5,7 @@ namespace Sealingwax.Prototype
 {
     internal sealed class WaxRandomShopOffer
     {
+        internal long DayIndex;
         internal int SlotIndex;
         internal string ColourId;
         internal string ShapeId;
@@ -89,6 +90,7 @@ namespace Sealingwax.Prototype
             long price = (long)Math.Round(sku.YenPerPiece * pieces * multiplier, MidpointRounding.AwayFromZero);
             return new WaxRandomShopOffer
             {
+                DayIndex = day,
                 SlotIndex = slot,
                 ColourId = sku.ColourId,
                 ShapeId = mould.MouldId,
@@ -129,11 +131,7 @@ namespace Sealingwax.Prototype
                 {
                     WaxDailyRandomLineup.EnsureRecordedForDay(state, CategoryId, day, colourIds);
                     state.MoneyYen -= selected.PriceYen;
-                    AddLot(state, selected);
-                    var slots = state.RandomShopState.Slots;
-                    slots.RemoveAll(entry => entry.DayIndex != day);
-                    slots.Add(new WaxRandomShopSlotState { DayIndex = day, SlotIndex = slotIndex, Sold = true });
-                    return true;
+                    return TryApplySale(state, selected);
                 })) return false;
 
                 selected.Sold = true;
@@ -142,16 +140,19 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void AddLot(WaxProductState state, WaxRandomShopOffer offer)
+        // 平台の売約とロットの追加は、呼び出し元の取引内でまとめて行う。
+        internal static bool TryApplySale(WaxProductState state, WaxRandomShopOffer offer)
         {
+            var slots = state.RandomShopState.Slots;
+            if (offer.DayIndex != WaxGameClock.DayIndex(state) || IsSlotSold(slots, offer.DayIndex, offer.SlotIndex))
+                return false;
+
             var sku = WaxShopCatalog.Find(offer.ColourId);
             var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
-            var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * offer.Pieces);
-            var purchase = new WaxLot(state.NextLotId, offer.ShapeId,
-                WaxBeadMelting.GramsPerBead * offer.Pieces, totals, offer.Kind,
-                WaxShopCatalog.GlitterKind, WaxShopCatalog.GlitterUnits, WaxShopCatalog.IsReuse);
-
-            state.AddOrMergeNewLot(purchase);
+            WaxShopPurchase.AddLot(state, units, offer.ShapeId, offer.Kind, offer.Pieces);
+            slots.RemoveAll(entry => entry.DayIndex != offer.DayIndex);
+            slots.Add(new WaxRandomShopSlotState { DayIndex = offer.DayIndex, SlotIndex = offer.SlotIndex, Sold = true });
+            return true;
         }
     }
 }

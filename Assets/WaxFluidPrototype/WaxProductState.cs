@@ -289,6 +289,7 @@ namespace Sealingwax.Prototype
         internal List<WaxFinishedPiece> FinishedPieces = new();
         internal HashSet<string> UnlockedColourIds = new();
         internal HashSet<string> OwnedHeadIds = new();
+        [JsonProperty(Required = Required.Default)] internal HashSet<int> OwnedToolNumbers = new();
         internal string EquippedHeadId = "";
         internal HashSet<string> OwnedMouldIds = new();
         [JsonProperty(Required = Required.Default)] internal WaxMouldCastSession CastSession;
@@ -372,11 +373,12 @@ namespace Sealingwax.Prototype
         internal decimal GetGlitterStockGrams(WaxGlitterKind kind)
             => GlitterStockGrams != null && GlitterStockGrams.TryGetValue(kind, out decimal grams) ? grams : 0m;
 
-        // 旧セーブや null／空コレクションを含む JSON の復元時に、ラメ在庫・炉フィールドを補完する。
+        // 旧セーブや null／空コレクションを含む JSON の復元時に、在庫・所持フィールドを補完する。
         [System.Runtime.Serialization.OnDeserialized]
         private void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
         {
             GlitterStockGrams ??= new();
+            OwnedToolNumbers ??= new();
             OwnedFurnaceIds ??= new();
             if (OwnedFurnaceIds.Count == 0)
             {

@@ -14,6 +14,7 @@ namespace Sealingwax.Prototype
         internal const float CounterWidth = 2200f;
         internal const float CounterDepth = 900f;
         internal const float CounterHeight = 1000f;
+        internal const float CounterReachMm = 1500f;
         internal const float ShelfHeight = 2000f;
         internal const float BoardThickness = 30f;
         internal const float ToolShelfDepth = 550f;
@@ -55,6 +56,13 @@ namespace Sealingwax.Prototype
         {
             float x = RoomWidth / 2 - WallInset - CounterWidth / 2;
             return new(index == 0 ? -x : x, CounterHeight / 2, RoomDepth / 2 - WallInset - CounterDepth / 2);
+        }
+
+        internal static bool IsNearCounter(Vector3 position, int index)
+        {
+            Vector3 offset = position - CounterCenter(index);
+            offset.y = 0f;
+            return offset.sqrMagnitude <= CounterReachMm * CounterReachMm;
         }
 
         internal static Vector3 ShelfOrigin(bool tools, int index)

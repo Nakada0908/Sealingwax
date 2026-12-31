@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
         internal string HeadId;
         internal string DisplayName;
         internal string PatternResource;
+        internal bool HasPattern => !string.IsNullOrEmpty(PatternResource);
         internal string ModelKey;
         internal WaxHeadOutline Outline;
         internal float RadiusMm;
@@ -57,7 +58,7 @@ namespace Sealingwax.Prototype
             PatternResource = id,
             ModelKey = id,
             RadiusMm = 12.5f,
-            PriceYen = 900, // 試験導入の暫定価格
+            PriceYen = WaxBalanceConfig.ForgeHeadPriceYen,
             IsDefaultOwned = false,
         };
 
@@ -69,7 +70,7 @@ namespace Sealingwax.Prototype
             ModelKey = id,
             Outline = outline,
             RadiusMm = radiusMm,
-            PriceYen = 900, // 278 と同額の暫定価格
+            PriceYen = WaxBalanceConfig.ForgeHeadPriceYen,
             IsDefaultOwned = false,
         };
 

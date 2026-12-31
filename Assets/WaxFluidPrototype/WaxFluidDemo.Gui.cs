@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Sealingwax.Prototype
 {
@@ -464,6 +465,12 @@ namespace Sealingwax.Prototype
                 TryEnterBlendingScreen();
             }
             GUILayout.EndHorizontal();
+            if (gameObject.scene.name == "Atelier" && GUILayout.Button("ショップへ行く"))
+            {
+                productSave.Save(productState);
+                SetFirstPersonCursorLock(false);
+                SceneManager.LoadScene("Shop");
+            }
             DrawWorkFlowGuide();
             GUILayout.BeginHorizontal();
             if (DrawButton(playMode.Current == WaxPlayMode.PressTrial ? "押印試験（選択中）" : "押印試験"))
@@ -563,7 +570,9 @@ namespace Sealingwax.Prototype
                     ? $"{head.DiameterMm:0.#}mm"
                     : $"{sizeLabel} {head.DiameterMm:0.#}mm";
                 string status = isEquipped ? "装備中"
-                    : isOwned ? "所持" : $"未所持 {head.PriceYen:N0}円";
+                    : isOwned ? "所持"
+                    : head.HasPattern ? $"鍛冶屋で依頼 {WaxBalanceConfig.ForgeHeadPriceYen:N0}円"
+                    : $"未所持 {head.PriceYen:N0}円";
                 var content = new GUIContent($"{head.DisplayName}\n{sizeText}\n{status}");
                 listedHeads.Add((head, content, isEquipped, isOwned));
             }
@@ -720,7 +729,7 @@ namespace Sealingwax.Prototype
         private void SelectListedHead(WaxHeadDefinition head)
         {
             bool owned = WaxHeadListOrder.IsOwned(head, productState);
-            if (!owned && head.PriceYen > productState.MoneyYen) return;
+            if (!owned && (head.HasPattern || head.PriceYen > productState.MoneyYen)) return;
 
             long transactionId = productState.NextTransactionId++;
             bool committed = owned

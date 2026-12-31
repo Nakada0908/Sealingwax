@@ -2,6 +2,20 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxHeadPurchase
     {
+        internal static bool TryForge(WaxProductState state, WaxProductTransactions transactions, string headId)
+        {
+            var head = WaxHeadCatalog.Find(headId);
+            if (head == null || !head.HasPattern) return false;
+            return transactions.TryCommitNext(() => Acquire(state, head, WaxBalanceConfig.ForgeHeadPriceYen));
+        }
+
+        private static bool Acquire(WaxProductState state, WaxHeadDefinition head, long price)
+        {
+            if (price > state.MoneyYen || WaxHeadListOrder.IsOwned(head, state)) return false;
+            state.MoneyYen -= price;
+            return state.OwnedHeadIds.Add(head.HeadId);
+        }
+
         internal static bool TryBuyHead(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, string headId)
         {
@@ -12,11 +26,7 @@ namespace Sealingwax.Prototype
             {
                 if (state.OwnedHeadIds.Contains(headId) || head.PriceYen > state.MoneyYen) return false;
 
-                return transactions.TryCommit(transactionId, () =>
-                {
-                    state.MoneyYen -= head.PriceYen;
-                    return state.OwnedHeadIds.Add(headId);
-                });
+                return transactions.TryCommit(transactionId, () => Acquire(state, head, head.PriceYen));
             }
         }
 
