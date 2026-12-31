@@ -44,6 +44,8 @@ namespace Sealingwax.Prototype
         internal const string TableName = "平台";
         internal const string CameraName = "Shop Camera";
 
+        internal const int CheckoutCounterIndex = 0;
+        internal const int ForgeCounterIndex = 1;
         internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル・マット" };
         internal static readonly string[] WaxShelves = { "ワックス棚1", "ワックス棚2" };
         internal static readonly string[] Counters = { "会計", "鍛冶" };
@@ -51,11 +53,16 @@ namespace Sealingwax.Prototype
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
         internal static readonly Vector3 ToolShelfSize = new(ToolShelfDepth, ShelfHeight, ToolShelfLength);
         internal static readonly Vector3 WaxShelfSize = new(WaxShelfDepth, ShelfHeight, WaxShelfLength);
+        internal const float ShelfRowRise = (ShelfHeight - BoardThickness) / ShelfRows;
+
+        internal static Vector3 ShelfSize(bool tools) => tools ? ToolShelfSize : WaxShelfSize;
+        internal static int ShelfColumns(bool tools) => tools ? ToolColumns : WaxColumns;
+        internal static float ShelfColumnPitch(bool tools) => (ShelfSize(tools).z - BoardThickness) / ShelfColumns(tools);
 
         internal static Vector3 CounterCenter(int index)
         {
             float x = RoomWidth / 2 - WallInset - CounterWidth / 2;
-            return new(index == 0 ? -x : x, CounterHeight / 2, RoomDepth / 2 - WallInset - CounterDepth / 2);
+            return new(index == CheckoutCounterIndex ? -x : x, CounterHeight / 2, RoomDepth / 2 - WallInset - CounterDepth / 2);
         }
 
         internal static bool IsNearCounter(Vector3 position, int index)
@@ -67,7 +74,7 @@ namespace Sealingwax.Prototype
 
         internal static Vector3 ShelfOrigin(bool tools, int index)
         {
-            Vector3 size = tools ? ToolShelfSize : WaxShelfSize;
+            Vector3 size = ShelfSize(tools);
             float x = RoomWidth / 2 - WallInset - size.x / 2;
             float z = RoomDepth / 2 - ShelfBackInset - size.z / 2 - index * (size.z + WallInset);
             return new(tools ? -x : x, 0f, z);
@@ -75,10 +82,10 @@ namespace Sealingwax.Prototype
 
         internal static WaxLayoutMarkerBox ShelfSlot(bool tools, int row, int column)
         {
-            Vector3 size = tools ? ToolShelfSize : WaxShelfSize;
-            int columns = tools ? ToolColumns : WaxColumns;
-            float pitch = (size.z - BoardThickness) / columns;
-            float rise = (ShelfHeight - BoardThickness) / ShelfRows;
+            Vector3 size = ShelfSize(tools);
+            int columns = ShelfColumns(tools);
+            float pitch = ShelfColumnPitch(tools);
+            float rise = ShelfRowRise;
             float x = tools ? BoardThickness / 2 : -BoardThickness / 2;
             Vector3 center = new(x, row * rise + BoardThickness + (rise - BoardThickness) / 2,
                 (column + 0.5f - columns / 2f) * pitch);

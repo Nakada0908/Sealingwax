@@ -46,6 +46,13 @@ namespace Sealingwax.Prototype
             });
         }
 
+        internal static void AddColourLot(WaxProductState state, string colourId, string shapeId, WaxKind kind, int pieces)
+        {
+            var sku = WaxShopCatalog.Find(colourId);
+            var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
+            AddLot(state, units, shapeId, kind, pieces);
+        }
+
         internal static void AddLot(WaxProductState state, Vector3Int units, string shapeId, WaxKind kind, int pieces)
         {
             var totals = WaxColorTotals.FromUnits(units, (long)WaxBeadMelting.ParticlesPerBead * pieces);

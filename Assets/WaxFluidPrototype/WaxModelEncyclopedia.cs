@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -20,20 +19,35 @@ namespace Sealingwax.Prototype
             if (string.IsNullOrEmpty(query))
             {
                 Results = candidates;
-            }
-            else
-            {
-                var matches = new HashSet<WaxModelEntry>(WaxModelCatalog.SearchSeries(query));
-                matches.UnionWith(WaxModelCatalog.SearchName(query));
-                Results = candidates.Where(matches.Contains).ToArray();
+                if (Selected != null && category.HasValue && Selected.Category != category.Value) Selected = null;
+                return;
             }
 
-            if (!Results.Contains(Selected)) Selected = null;
+            var filtered = new List<WaxModelEntry>();
+            bool selectedKept = false;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                var entry = candidates[i];
+                if (!WaxModelCatalog.MatchesQuery(entry, query)) continue;
+                filtered.Add(entry);
+                if (entry == Selected) selectedKept = true;
+            }
+
+            Results = filtered.AsReadOnly();
+            if (!selectedKept) Selected = null;
         }
 
         internal void Select(int number)
         {
-            Selected = Results.FirstOrDefault(entry => entry.Number == number);
+            for (int i = 0; i < Results.Count; i++)
+            {
+                if (Results[i].Number == number)
+                {
+                    Selected = Results[i];
+                    return;
+                }
+            }
+            Selected = null;
         }
     }
 }
