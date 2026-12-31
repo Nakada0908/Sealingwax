@@ -46,6 +46,7 @@ namespace Sealingwax.Prototype
                 if (keyboard.escapeKey.wasPressedThisFrame) TryExitBlendingScreen();
                 return;
             }
+            if (encyclopediaOpen) return;
             if (!IsScreenOverlayOpen && keyboard.tabKey.wasPressedThisFrame)
             {
                 ToggleInventory();
@@ -247,7 +248,7 @@ namespace Sealingwax.Prototype
             if (IsFirstPersonMode)
             {
                 firstPersonCursorLocked = Cursor.lockState == CursorLockMode.Locked;
-                if (inventoryOpen || IsScreenOverlayOpen)
+                if (inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen)
                 {
                     SetFirstPersonCursorLock(false);
                     CancelActivePointerTools();
@@ -286,7 +287,7 @@ namespace Sealingwax.Prototype
                 CancelActivePointerTools();
                 return;
             }
-            if (inventoryOpen || IsScreenOverlayOpen)
+            if (inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen)
             {
                 CancelActivePointerTools();
                 return;

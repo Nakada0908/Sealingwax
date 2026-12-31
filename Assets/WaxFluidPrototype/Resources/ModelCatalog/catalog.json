@@ -5,7 +5,7 @@
       "series": "基本",
       "name": "橋脚式メタルウォーマー",
       "category": "炉",
-      "glb": "pkg60-001 Twin bridge metal wax warmer",
+      "glb": "bridge_warmer.glb",
       "size_mm": null
     },
     {
@@ -13,7 +13,7 @@
       "series": "平底",
       "name": "二口の溶かしスプーン",
       "category": "スプーン",
-      "glb": "pkg60-002 / flat-sole two-channel steel-tone melting spoon",
+      "glb": "flat_twin_spout.glb",
       "size_mm": null
     },
     {
@@ -21,7 +21,7 @@
       "series": "基本",
       "name": "六面ショートハンドル",
       "category": "ハンドル",
-      "glb": "pkg60-003 | low six-face palm handle",
+      "glb": "six_facet_handle.glb",
       "size_mm": null
     },
     {
@@ -29,7 +29,7 @@
       "series": "基本",
       "name": "無地の楕円スタンプヘッド",
       "category": "ヘッド",
-      "glb": "pkg60-004 | plain oval stamp head",
+      "glb": "blank_oval_head.glb",
       "size_mm": null
     },
     {
@@ -37,7 +37,7 @@
       "series": "卓上電気式",
       "name": "直接溶解ポット",
       "category": "炉",
-      "glb": "pkg60-005 | Bench direct-melt pot. Game prop; not a functioning electric appliance.",
+      "glb": "direct_melt_pot.glb",
       "size_mm": null
     },
     {
@@ -45,7 +45,7 @@
       "series": "基本",
       "name": "無地のシリコン離型マット",
       "category": "マット",
-      "glb": "pkg60-006 / unmarked silicone release mat",
+      "glb": "silicone_release_mat.glb",
       "size_mm": null
     },
     {
@@ -53,7 +53,7 @@
       "series": "基本",
       "name": "pkg60-007　可変スリーブ炉｜Telescoping Warmer",
       "category": "炉",
-      "glb": "pkg60-007 / telescoping sleeve warmer",
+      "glb": "telescoping_warmer.glb",
       "size_mm": null
     },
     {
@@ -61,7 +61,7 @@
       "series": "両耳支持",
       "name": "横一口の銅色ワックス匙",
       "category": "スプーン",
-      "glb": "pkg60-008 | transverse pour ladle, twin load-bearing ears, one side lip",
+      "glb": "twin_ear_ladle.glb",
       "size_mm": null
     },
     {
@@ -69,7 +69,7 @@
       "series": "基本",
       "name": "pkg60-009　淡い暖白の掌ノブ｜Ceramic Palm Knob",
       "category": "ハンドル",
-      "glb": "pkg60-009 | unpatterned glazed palm knob",
+      "glb": "ceramic_palm_knob.glb",
       "size_mm": null
     },
     {
@@ -77,7 +77,7 @@
       "series": "基本",
       "name": "pkg60-010　無地の小型角印ヘッド｜Blank Square Die",
       "category": "ヘッド",
-      "glb": "pkg60-010 blank square die",
+      "glb": "blank_square_head.glb",
       "size_mm": null
     },
     {
@@ -85,7 +85,7 @@
       "series": "基本",
       "name": "pkg60-011　着脱匙式の一口電熱台｜Spoon Heater Dock",
       "category": "炉",
-      "glb": "pkg60-011 / electric removable-spoon dock",
+      "glb": "spoon_heater_dock.glb",
       "size_mm": null
     },
     {
@@ -93,7 +93,7 @@
       "series": "基本",
       "name": "pkg60-012　匙の残蝋を寄せる丸先シリコーンヘラ",
       "category": "ヘラ",
-      "glb": "pkg60-012 / single-ended rounded silicone wax scraper",
+      "glb": "rounded_wax_scraper.glb",
       "size_mm": null
     },
     {
@@ -101,7 +101,7 @@
       "series": "基本",
       "name": "pkg60-013　一体二口キャンドル炉｜Divided Dual Warmer",
       "category": "炉",
-      "glb": "pkg60-013 / one dual-station fixed candle warmer",
+      "glb": "divided_dual_warmer.glb",
       "size_mm": null
     },
     {
@@ -109,7 +109,7 @@
       "series": "基本",
       "name": "pkg60-014　小分け用の細幅ミニレードル",
       "category": "スプーン",
-      "glb": "pkg60-014 / single-spout portion ladle; stainless appearance",
+      "glb": "mini_portion_ladle.glb",
       "size_mm": null
     },
     {
@@ -117,7 +117,7 @@
       "series": "基本",
       "name": "pkg60-015　吊り穴付き携帯金属柄｜Portable Pierced Handle",
       "category": "ハンドル",
-      "glb": "pkg60-015 plain portable metal seal handle",
+      "glb": "portable_pierced_handle.glb",
       "size_mm": null
     },
     {
@@ -125,7 +125,7 @@
       "series": "pkg60-016　対辺23 mm",
       "name": "無地の正六角ヘッド",
       "category": "ヘッド",
-      "glb": "pkg60-016 / blank regular hexagonal die",
+      "glb": "blank_hex_head.glb",
       "size_mm": null
     },
     {
@@ -133,7 +133,7 @@
       "series": "基本",
       "name": "pkg60-017　平底匙用の一枚平板ヒーター",
       "category": "スプーン",
-      "glb": "pkg60-017 / flat-bottom spoon electric plate",
+      "glb": "flat_spoon_hotplate.glb",
       "size_mm": null
     },
     {
@@ -321,7 +321,7 @@
       "series": "歯車",
       "name": "マット",
       "category": "マット",
-      "glb": "040 Gear Mat",
+      "glb": "gear_mat_040.glb",
       "size_mm": null
     },
     {
@@ -329,7 +329,7 @@
       "series": "— 歯車",
       "name": "天象儀ヘッド（Orrery die）",
       "category": "ヘッド",
-      "glb": "gear_head_041",
+      "glb": "gear_head_041.glb",
       "size_mm": null
     },
     {
@@ -561,7 +561,7 @@
       "series": "羽根",
       "name": "ハンドル",
       "category": "ハンドル",
-      "glb": "068 Feather handle",
+      "glb": "feather_handle_068.glb",
       "size_mm": null
     },
     {
@@ -605,7 +605,7 @@
       "series": "073｜機関車",
       "name": "電気炉",
       "category": "その他",
-      "glb": "loco_electric_073",
+      "glb": "loco_electric_073.glb",
       "size_mm": null
     },
     {
@@ -613,7 +613,7 @@
       "series": "機関車",
       "name": "ハンドル",
       "category": "ハンドル",
-      "glb": "074 Locomotive Handle",
+      "glb": "loco_handle_074.glb",
       "size_mm": null
     },
     {
@@ -629,7 +629,7 @@
       "series": "機関車",
       "name": "マット",
       "category": "マット",
-      "glb": "076 Locomotive mat",
+      "glb": "loco_mat_076.glb",
       "size_mm": null
     },
     {
