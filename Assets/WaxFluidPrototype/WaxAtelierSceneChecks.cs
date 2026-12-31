@@ -9,7 +9,8 @@ using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
-    // 項目312：本番アトリエシーン（ブートストラップ・7マーカー配置済み・机リファレンス上面とPlay時非表示）の検証。
+    // 項目312：本番アトリエシーン（ブートストラップ・机リファレンス上面とPlay時非表示）の検証。
+    // マーカーの配置そのものはユーザーが調整する前提のため検証しない（316で撤廃。マーカー機構の検証は項目310が担う）。
     internal static class WaxAtelierSceneChecks
     {
         internal const string AtelierScenePath = "Assets/_Sealingwax/Scenes/Atelier.unity";
@@ -60,57 +61,8 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke($"PASS 312 アセット存在・BuildSettings先頭(index 0)登録済み・ブートストラップ({BootstrapObjectName})とシェーダー参照");
                 yield return null;
 
-                if (reportProgress?.Invoke("7種マーカー解決・初期値・冪等性確認", 0.35f) == true)
-                    yield break;
-
-                GameObject markerRoot = FindActiveRoot(roots, WaxLayoutMarkers.RootObjectName);
-                Require(markerRoot != null, $"312 ルート「{WaxLayoutMarkers.RootObjectName}」が見つからないか非アクティブです。");
-
+                // マーカー配置の検証は行わない（316）。スナップショットは後段のステージ生成にのみ使う。
                 WaxLayoutSnapshot resolved = WaxLayoutMarkers.ResolveFromScene(bootstrap.transform);
-                Require(resolved.HasAnyMarker && resolved.HasAnyFunctionalMarker,
-                    "312 WaxLayoutMarkers.ResolveFromScene がマーカーを検出できませんでした。");
-                Require(resolved.MarkerRenderers.Length == WaxLayoutMarkers.Definitions.Length,
-                    $"312 検出レンダラー数が {WaxLayoutMarkers.Definitions.Length} 件ではありません: {resolved.MarkerRenderers.Length}");
-
-                for (int i = 0; i < WaxLayoutMarkers.Definitions.Length; i++)
-                {
-                    WaxLayoutMarkerDefinition def = WaxLayoutMarkers.Definitions[i];
-                    WaxLayoutStationPlacement placement = resolved.Get(def.Station);
-                    Require(placement.HasMarker, $"312 マーカー「{def.MarkerName}」が解決器で検出されませんでした。");
-                    Require(Vector3.Distance(placement.Box.Center, def.DefaultCenter) <= Tolerance,
-                        $"312 {def.MarkerName} 中心座標が初期値と不一致です: {placement.Box.Center} vs {def.DefaultCenter}");
-                    Require(Vector3.Distance(placement.Box.Size, def.DefaultSize) <= Tolerance,
-                        $"312 {def.MarkerName} サイズが初期値と不一致です: {placement.Box.Size} vs {def.DefaultSize}");
-                    Require(Vector3.Distance(placement.BasePosition, def.DefaultBasePosition) <= Tolerance,
-                        $"312 {def.MarkerName} 底面基準位置が初期値と不一致です: {placement.BasePosition} vs {def.DefaultBasePosition}");
-
-                    Transform markerTransform = markerRoot.transform.Find(def.MarkerName);
-                    Require(markerTransform != null, $"312 「{WaxLayoutMarkers.RootObjectName}」直下に「{def.MarkerName}」がありません。");
-                    MeshRenderer markerRenderer = markerTransform.GetComponent<MeshRenderer>();
-                    string expectedMatPath = $"{WaxLayoutMarkers.MarkerMaterialFolder}/LayoutMarker_{def.AssetKey}.mat";
-                    Material expectedMat = AssetDatabase.LoadAssetAtPath<Material>(expectedMatPath);
-                    Require(expectedMat != null, $"312 永続マテリアルが見つかりません: {expectedMatPath}");
-                    Require(markerRenderer != null && markerRenderer.sharedMaterial == expectedMat,
-                        $"312 {def.MarkerName} の sharedMaterial が {expectedMatPath} と一致しません。");
-                    Collider markerCollider = markerTransform.GetComponent<Collider>();
-                    Require(markerCollider == null || !markerCollider.enabled,
-                        $"312 {def.MarkerName} の Collider が有効になっています。");
-                }
-
-                // 310 の生成処理をこのアセットシーン（プレビュー）で実行しても二重生成しないことを確認する。
-                WaxLayoutMarkers.EnsureMarkersInScene(
-                    atelierScene,
-                    persistMaterialAsset: false,
-                    selectRoot: false,
-                    out int createdCount,
-                    out int existingCount,
-                    recordUndo: false,
-                    markSceneDirty: false);
-                Require(createdCount == 0 && existingCount == WaxLayoutMarkers.Definitions.Length,
-                    $"312 既存配置済みシーンでのマーカー生成が冪等ではありません: created={createdCount}, existing={existingCount}");
-
-                onJudgmentLine?.Invoke("PASS 312 全7種マーカーを解決器で検出・初期位置/サイズ/永続マテリアル一致・生成メニュー冪等");
-                yield return null;
 
                 if (reportProgress?.Invoke("机・床リファレンス寸法・上面一致・Play時非表示確認", 0.7f) == true)
                     yield break;
@@ -143,9 +95,6 @@ namespace Sealingwax.Prototype
                     $"312 机リファレンスの前後端Zが不一致です: [{deskFrontZ}, {deskBackZ}] vs [{WaxEnvironmentLayout.DeskFrontEdgeZ}, {WaxEnvironmentLayout.DeskBackEdgeZ}]");
                 Require(Mathf.Abs(deskTopY - WaxEnvironmentLayout.DeskTopY) <= Tolerance,
                     $"312 机リファレンス上面Yが基準底面 (-2mm) と不一致です: {deskTopY} vs {WaxEnvironmentLayout.DeskTopY}");
-                Require(Mathf.Abs(deskTopY - resolved.WorkMat.Box.BottomY) <= Tolerance
-                    && Mathf.Abs(deskTopY - resolved.Furnace.Box.BottomY) <= Tolerance,
-                    $"312 机リファレンス上面Yが作業マット/炉マーカー底面と一致しません: desk={deskTopY}, workMat={resolved.WorkMat.Box.BottomY}, furnace={resolved.Furnace.Box.BottomY}");
 
                 GameObject floorRef = FindActiveRoot(roots, WaxLayoutMarkers.FloorReferenceName);
                 MeshRenderer floorRenderer = null;
@@ -175,7 +124,7 @@ namespace Sealingwax.Prototype
                         $"312 床リファレンス上面Yが FloorY (-752mm) と不一致です: {floorTopY} vs {WaxEnvironmentLayout.FloorY}");
                 }
 
-                // Play 時非表示（マーカーとリファレンスが非表示化され、Dispose 後に復元される）および実行時生成の机・床との一致を確認する。
+                // Play 時非表示（リファレンスが非表示化され、Dispose 後に復元される）および実行時生成の机・床との一致を確認する。
                 Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
                 Require(lit != null, "312 検証用シェーダーが見つかりません。");
                 var tempParent = new GameObject("312 atelier hide check");
@@ -190,11 +139,6 @@ namespace Sealingwax.Prototype
                         {
                             Require(!floorRenderer.enabled,
                                 $"312 Play相当(hideMarkerRenderers=true)で「{WaxLayoutMarkers.FloorReferenceName}」が非表示になっていません。");
-                        }
-                        for (int i = 0; i < resolved.MarkerRenderers.Length; i++)
-                        {
-                            Require(!resolved.MarkerRenderers[i].enabled,
-                                $"312 Play相当(hideMarkerRenderers=true)でマーカー {resolved.MarkerRenderers[i].name} が非表示になっていません。");
                         }
                         Require(Mathf.Abs(stage.DeskTopWorldY - deskTopY) <= Tolerance,
                             $"312 実行時生成の机天板上面Yと机リファレンス上面Yが不一致です: {stage.DeskTopWorldY} vs {deskTopY}");
@@ -211,11 +155,6 @@ namespace Sealingwax.Prototype
                     {
                         Require(floorRenderer.enabled,
                             $"312 Dispose 後に「{WaxLayoutMarkers.FloorReferenceName}」の表示状態が復元されていません。");
-                    }
-                    for (int i = 0; i < resolved.MarkerRenderers.Length; i++)
-                    {
-                        Require(resolved.MarkerRenderers[i].enabled,
-                            $"312 Dispose 後にマーカー {resolved.MarkerRenderers[i].name} の表示状態が復元されていません。");
                     }
                 }
                 finally
