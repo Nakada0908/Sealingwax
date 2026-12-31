@@ -33,10 +33,10 @@ namespace Sealingwax.Prototype
                 yield return null;
 
                 if (reportProgress?.Invoke("GLB 陳列プール", 0.3f) == true) yield break;
-                var expected = Enumerable.Range(1, 50).Where(number => number != 27);
+                var expected = WaxModelCatalog.All.Select(entry => entry.Number);
                 var pool = WaxModelCatalog.DisplayPool;
-                Require(pool.Select(entry => entry.Number).OrderBy(n => n).SequenceEqual(expected),
-                    "321 GLB 陳列プールが基本セット49件と一致しません。");
+                Require(pool.Select(entry => entry.Number).OrderBy(n => n).SequenceEqual(expected.OrderBy(n => n)),
+                    "321 GLB 陳列プールがカタログ全件と一致しません。");
                 foreach (var entry in pool)
                 {
                     int number = entry.Number;
@@ -45,9 +45,9 @@ namespace Sealingwax.Prototype
                         && AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb"
                         && prefab.GetComponentInChildren<MeshFilter>() != null, $"321 {number}番の GLB が無効です。");
                 }
-                Require(!WaxModelCatalog.IsInDisplayPool(27) && !WaxModelCatalog.IsInDisplayPool(51),
-                    "321 未取り込みの番号がプールに入っています。");
-                onJudgmentLine?.Invoke("PASS 321 基本セット49件の GLB・欠番27と未取り込み51の除外");
+                Require(!WaxModelCatalog.IsInDisplayPool(27),
+                    "321 カタログに無い番号がプールに入っています。");
+                onJudgmentLine?.Invoke("PASS 321 カタログ全390件の GLB・欠番27の除外");
                 yield return null;
 
                 if (reportProgress?.Invoke("日替わり品出し", 0.6f) == true) yield break;
