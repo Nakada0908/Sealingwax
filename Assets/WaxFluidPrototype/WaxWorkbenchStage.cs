@@ -149,7 +149,7 @@ namespace Sealingwax.Prototype
             if (resolved.FinishedTray.HasMarker && resolved.FinishedTray.Box.IsValid)
             {
                 WaxLayoutMarkerBox box = resolved.FinishedTray.Box;
-                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(DefaultFinishedTrayBounds, box);
+                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(DefaultFinishedTrayBounds, box, WaxLayoutStation.FinishedTray);
                 return new Vector3(box.Center.x, box.BottomY + FinishedTrayFloorThickness * fit.Scale, box.Center.z);
             }
             return resolved.FinishedTrayPosition + Vector3.up * FinishedTrayFloorThickness;
@@ -248,7 +248,7 @@ namespace Sealingwax.Prototype
             // Work surfaces: active surface top is maintained at exact y = 0 mm when no marker overrides WorkMat.
             workSurfaceRoot = new GameObject("作業面ルート").transform;
             workSurfaceRoot.SetParent(root.transform, false);
-            ApplyStationFit(workSurfaceRoot, activeLayout.WorkMat, DefaultWorkSurfaceBounds, Vector3.zero);
+            ApplyStationFit(workSurfaceRoot, WaxLayoutStation.WorkMat, activeLayout.WorkMat, DefaultWorkSurfaceBounds, Vector3.zero);
             siliconeMat = CreateProp("シリコンマット", PrimitiveType.Cube, siliconeMaterial, workSurfaceRoot).transform;
             marbleSlab = CreateProp("大理石", PrimitiveType.Cube, marbleMaterial, workSurfaceRoot).transform;
 
@@ -260,7 +260,7 @@ namespace Sealingwax.Prototype
 
             mouldRoot = new GameObject("型ルート").transform;
             mouldRoot.SetParent(root.transform, false);
-            ApplyStationFit(mouldRoot, activeLayout.MouldPlate, DefaultMouldBounds, MouldCenter);
+            ApplyStationFit(mouldRoot, WaxLayoutStation.MouldPlate, activeLayout.MouldPlate, DefaultMouldBounds, MouldCenter);
             GameObject mould = CreateProp("型", PrimitiveType.Cube, electricPlateMaterial, mouldRoot);
             mould.transform.localPosition = Vector3.up * 0.1f;
             mould.transform.localScale = new Vector3(MouldSize.x, 0.2f, MouldSize.y);
@@ -268,7 +268,7 @@ namespace Sealingwax.Prototype
             Material trayPropMaterial = CreateLitMaterial(litShader, new Color(0.66f, 0.62f, 0.54f), 0.42f, 0.20f);
             trayRoot = new GameObject("ワックス皿ルート").transform;
             trayRoot.SetParent(root.transform, false);
-            ApplyStationFit(trayRoot, activeLayout.WaxTray, DefaultTrayBounds, TrayPosition);
+            ApplyStationFit(trayRoot, WaxLayoutStation.WaxTray, activeLayout.WaxTray, DefaultTrayBounds, TrayPosition);
             GameObject trayProp = CreateProp("ワックス皿", PrimitiveType.Cylinder, trayPropMaterial, trayRoot);
             trayProp.transform.localPosition = Vector3.up * 0.6f;
             trayProp.transform.localScale = new Vector3(16f, 0.6f, 16f);
@@ -276,15 +276,15 @@ namespace Sealingwax.Prototype
             Material resetPropMaterial = CreateLitMaterial(litShader, new Color(0.42f, 0.24f, 0.22f), 0.28f, 0.10f);
             resetStationRoot = new GameObject("リセット台ルート").transform;
             resetStationRoot.SetParent(root.transform, false);
-            ApplyStationFit(resetStationRoot, activeLayout.ResetStation, DefaultResetBounds, ResetStationPosition);
+            ApplyStationFit(resetStationRoot, WaxLayoutStation.ResetStation, activeLayout.ResetStation, DefaultResetBounds, ResetStationPosition);
             GameObject resetProp = CreateProp("リセット台", PrimitiveType.Cube, resetPropMaterial, resetStationRoot);
             resetProp.transform.localPosition = Vector3.up * 0.7f;
             resetProp.transform.localScale = new Vector3(14f, 1.4f, 10f);
 
             headStandRoot = BuildHeadStand(root.transform, furnaceWoodMaterial, furnaceBrassMaterial);
-            ApplyStationFit(headStandRoot, activeLayout.HeadStand, DefaultHeadStandBounds, HeadStandPosition);
+            ApplyStationFit(headStandRoot, WaxLayoutStation.HeadStand, activeLayout.HeadStand, DefaultHeadStandBounds, HeadStandPosition);
             finishedTrayRoot = BuildFinishedTray(root.transform, trayPropMaterial);
-            ApplyStationFit(finishedTrayRoot, activeLayout.FinishedTray, DefaultFinishedTrayBounds, FinishedTrayPosition);
+            ApplyStationFit(finishedTrayRoot, WaxLayoutStation.FinishedTray, activeLayout.FinishedTray, DefaultFinishedTrayBounds, FinishedTrayPosition);
 
             // Furnace & candle assembly.
             furnaceRoot = new GameObject("炉").transform;
@@ -475,7 +475,7 @@ namespace Sealingwax.Prototype
                 if (loadedMatModel != null && activeLayout.WorkMat.HasMarker)
                 {
                     Bounds rawBounds = WaxLayoutMarkers.MeasureLocalBounds(loadedMatModel.transform, matModelRoot);
-                    WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(rawBounds, activeLayout.WorkMat.Box);
+                    WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(rawBounds, activeLayout.WorkMat.Box, WaxLayoutStation.WorkMat);
                     matModelRoot.localPosition = fit.Position;
                     matModelRoot.localScale = Vector3.one * fit.Scale;
                 }
@@ -754,7 +754,7 @@ namespace Sealingwax.Prototype
                 if (activeLayout.Furnace.HasMarker)
                 {
                     Bounds rawBoundsMm = MeasureFurnaceRawBoundsMm(loadedFurnaceModel.transform, model);
-                    WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(rawBoundsMm, activeLayout.Furnace.Box);
+                    WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(rawBoundsMm, activeLayout.Furnace.Box, WaxLayoutStation.Furnace);
                     furnaceFitScale = fit.Scale;
                     furnaceRoot.localPosition = activeLayout.Furnace.Box.BottomCenter;
                     furnaceRoot.localScale = Vector3.one * furnaceFitScale;
@@ -789,7 +789,7 @@ namespace Sealingwax.Prototype
         {
             if (activeLayout.Furnace.HasMarker)
             {
-                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(DefaultPlaceholderFurnaceBounds, activeLayout.Furnace.Box);
+                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(DefaultPlaceholderFurnaceBounds, activeLayout.Furnace.Box, WaxLayoutStation.Furnace);
                 furnaceFitScale = fit.Scale;
                 furnaceRoot.localPosition = activeLayout.Furnace.Box.BottomCenter;
                 furnaceRoot.localScale = Vector3.one * furnaceFitScale;
@@ -838,13 +838,14 @@ namespace Sealingwax.Prototype
 
         private static void ApplyStationFit(
             Transform stationRoot,
+            WaxLayoutStation station,
             WaxLayoutStationPlacement placement,
             Bounds defaultBounds,
             Vector3 fallbackPosition)
         {
             if (placement.HasMarker)
             {
-                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(defaultBounds, placement.Box);
+                WaxLayoutBoxFit fit = WaxLayoutBoxFit.Compute(defaultBounds, placement.Box, station);
                 stationRoot.localPosition = fit.Position;
                 stationRoot.localScale = Vector3.one * fit.Scale;
             }

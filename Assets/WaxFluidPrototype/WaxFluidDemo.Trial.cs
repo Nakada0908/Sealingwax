@@ -749,9 +749,7 @@ namespace Sealingwax.Prototype
                 closeView = false;
                 CancelActivePointerTools();
                 firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
-                (firstPersonYaw, firstPersonPitch) = activeLayout.WorkMat.HasMarker
-                    ? WaxFirstPersonInteractions.LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, activeLayout.WorkMatCenter)
-                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
                 workbenchStage?.SetPlayerAvatarVisible(false);
                 workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
                 SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
@@ -790,9 +788,7 @@ namespace Sealingwax.Prototype
             if (!IsFirstPersonMode || !playMode.TrySetFirstPersonCameraMode(cameraMode)) return;
             if (cameraMode == WaxFirstPersonCameraMode.Seated)
             {
-                (firstPersonYaw, firstPersonPitch) = activeLayout.WorkMat.HasMarker
-                    ? WaxFirstPersonInteractions.LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, activeLayout.WorkMatCenter)
-                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles();
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
             }
             else
             {

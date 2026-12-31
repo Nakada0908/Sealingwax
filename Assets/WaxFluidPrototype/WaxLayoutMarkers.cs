@@ -18,6 +18,7 @@ namespace Sealingwax.Prototype
         HeadStand,
         FinishedTray,
         ResetStation,
+        Viewpoint,
     }
 
     internal readonly struct WaxLayoutMarkerDefinition
@@ -100,14 +101,59 @@ namespace Sealingwax.Prototype
             if (!box.IsValid)
                 return new WaxLayoutBoxFit(1f, Vector3.zero);
 
-            Vector3 size = modelLocalBounds.size;
-            float scale = float.PositiveInfinity;
-            if (size.x > 1e-5f) scale = Mathf.Min(scale, box.Size.x / size.x);
-            if (size.y > 1e-5f) scale = Mathf.Min(scale, box.Size.y / size.y);
-            if (size.z > 1e-5f) scale = Mathf.Min(scale, box.Size.z / size.z);
+            float scale = ComputeContainScale(modelLocalBounds.size, box.Size);
+            return BuildGroundedFit(modelLocalBounds, box, scale);
+        }
+
+        // Proportional XZ scaling relative to referenceBoxSize: matches legacy contain-fit exactly at default box size,
+        // and scales uniformly by min(box.Size.x / ref.x, box.Size.z / ref.z) when XZ size changes.
+        internal static WaxLayoutBoxFit Compute(
+            Bounds modelLocalBounds,
+            WaxLayoutMarkerBox box,
+            Vector3 referenceBoxSize)
+        {
+            if (!box.IsValid)
+                return new WaxLayoutBoxFit(1f, Vector3.zero);
+
+            bool validReference = float.IsFinite(referenceBoxSize.x)
+                && float.IsFinite(referenceBoxSize.y)
+                && float.IsFinite(referenceBoxSize.z)
+                && referenceBoxSize.x > 1e-4f
+                && referenceBoxSize.y > 1e-4f
+                && referenceBoxSize.z > 1e-4f;
+            if (!validReference)
+                return Compute(modelLocalBounds, box);
+
+            float baseScale = ComputeContainScale(modelLocalBounds.size, referenceBoxSize);
+            float xzScaleFactor = Mathf.Min(
+                box.Size.x / referenceBoxSize.x,
+                box.Size.z / referenceBoxSize.z);
+            float scale = baseScale * xzScaleFactor;
             if (!float.IsFinite(scale) || scale <= 0f)
                 scale = 1f;
 
+            return BuildGroundedFit(modelLocalBounds, box, scale);
+        }
+
+        internal static WaxLayoutBoxFit Compute(
+            Bounds modelLocalBounds,
+            WaxLayoutMarkerBox box,
+            WaxLayoutStation station)
+            => Compute(modelLocalBounds, box, WaxLayoutMarkers.DefinitionFor(station).DefaultSize);
+
+        private static float ComputeContainScale(Vector3 size, Vector3 boxSize)
+        {
+            float scale = float.PositiveInfinity;
+            if (size.x > 1e-5f) scale = Mathf.Min(scale, boxSize.x / size.x);
+            if (size.y > 1e-5f) scale = Mathf.Min(scale, boxSize.y / size.y);
+            if (size.z > 1e-5f) scale = Mathf.Min(scale, boxSize.z / size.z);
+            if (!float.IsFinite(scale) || scale <= 0f)
+                scale = 1f;
+            return scale;
+        }
+
+        private static WaxLayoutBoxFit BuildGroundedFit(Bounds modelLocalBounds, WaxLayoutMarkerBox box, float scale)
+        {
             Vector3 position = new(
                 box.Center.x - modelLocalBounds.center.x * scale,
                 box.BottomY - modelLocalBounds.min.y * scale,
@@ -130,9 +176,14 @@ namespace Sealingwax.Prototype
         internal WaxLayoutStationPlacement HeadStand => placements[(int)WaxLayoutStation.HeadStand];
         internal WaxLayoutStationPlacement FinishedTray => placements[(int)WaxLayoutStation.FinishedTray];
         internal WaxLayoutStationPlacement ResetStation => placements[(int)WaxLayoutStation.ResetStation];
+        internal WaxLayoutStationPlacement Viewpoint => placements[(int)WaxLayoutStation.Viewpoint];
 
         internal bool HasAnyMarker { get; }
         internal bool HasAnyFunctionalMarker => Furnace.HasMarker || WorkMat.HasMarker || MouldPlate.HasMarker;
+        internal bool HasViewpointMarker => Viewpoint.HasMarker;
+        internal Vector3 SeatedEyePosition => Viewpoint.HasMarker
+            ? Viewpoint.Box.Center
+            : WaxEnvironmentLayout.SeatedEyeWorldPosition;
 
         internal Vector3 FurnacePosition => Furnace.HasMarker ? Furnace.Box.BottomCenter : WaxWorkbenchStage.FurnaceSidePosition;
         internal Vector3 MouldPosition => MouldPlate.HasMarker ? MouldPlate.Box.BottomCenter : WaxWorkbenchStage.MouldCenter;
@@ -200,6 +251,8 @@ namespace Sealingwax.Prototype
         internal const string HeadStandMarkerName = "ヘッド置き場マーカー";
         internal const string FinishedTrayMarkerName = "完成品トレイマーカー";
         internal const string ResetStationMarkerName = "リセット台マーカー";
+        internal const string ViewpointMarkerName = "視点マーカー";
+        internal static readonly Vector3 ViewpointMarkerDefaultSize = new(40f, 40f, 40f);
 
         internal static readonly WaxLayoutMarkerDefinition[] Definitions =
         {
@@ -252,6 +305,13 @@ namespace Sealingwax.Prototype
                 WaxEnvironmentLayout.ResetStationPosition,
                 new Vector3(14f, 1.4f, 10f),
                 new Color(0.85f, 0.35f, 0.35f, 0.28f)),
+            new(
+                WaxLayoutStation.Viewpoint,
+                ViewpointMarkerName,
+                "Viewpoint",
+                WaxEnvironmentLayout.SeatedEyeWorldPosition - Vector3.up * (ViewpointMarkerDefaultSize.y * 0.5f),
+                ViewpointMarkerDefaultSize,
+                new Color(0.25f, 0.60f, 1.00f, 0.28f)),
         };
 
         internal static WaxLayoutMarkerDefinition DefinitionFor(WaxLayoutStation station)
