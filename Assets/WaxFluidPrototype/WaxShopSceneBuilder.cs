@@ -73,15 +73,15 @@ namespace Sealingwax.Prototype
         private static void Shelf(Transform room, string name, bool tools, int index, Material wood)
         {
             var shelf = Child(room, name, ShelfOrigin(tools, index));
-            Vector3 size = tools ? ToolShelfSize : WaxShelfSize;
-            int columns = tools ? ToolColumns : WaxColumns;
+            Vector3 size = ShelfSize(tools);
+            int columns = ShelfColumns(tools);
             float back = (size.x - BoardThickness) / 2 * (tools ? -1f : 1f);
             Box(shelf, "背板", new(back, ShelfHeight / 2, 0f), new(BoardThickness, ShelfHeight, size.z), wood);
-            float pitch = (size.z - BoardThickness) / columns;
+            float pitch = ShelfColumnPitch(tools);
             for (int col = 0; col <= columns; col++)
                 Box(shelf, $"仕切り{col}", new(0f, ShelfHeight / 2, (col - columns / 2f) * pitch),
                     new(size.x, ShelfHeight, BoardThickness), wood);
-            float rise = (ShelfHeight - BoardThickness) / ShelfRows;
+            float rise = ShelfRowRise;
             for (int row = 0; row <= ShelfRows; row++)
                 Box(shelf, $"棚板{row}", new(0f, row * rise + BoardThickness / 2, 0f),
                     new(size.x, BoardThickness, size.z), wood);

@@ -147,9 +147,7 @@ namespace Sealingwax.Prototype
             if (offer.DayIndex != WaxGameClock.DayIndex(state) || IsSlotSold(slots, offer.DayIndex, offer.SlotIndex))
                 return false;
 
-            var sku = WaxShopCatalog.Find(offer.ColourId);
-            var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
-            WaxShopPurchase.AddLot(state, units, offer.ShapeId, offer.Kind, offer.Pieces);
+            WaxShopPurchase.AddColourLot(state, offer.ColourId, offer.ShapeId, offer.Kind, offer.Pieces);
             slots.RemoveAll(entry => entry.DayIndex != offer.DayIndex);
             slots.Add(new WaxRandomShopSlotState { DayIndex = offer.DayIndex, SlotIndex = offer.SlotIndex, Sold = true });
             return true;

@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -9,12 +9,100 @@ namespace Sealingwax.Prototype
 {
     internal sealed class WaxShopController : MonoBehaviour
     {
+        private readonly struct DisplayedToolRow
+        {
+            internal readonly WaxModelEntry Tool;
+            internal readonly string StockLabel;
+            internal readonly string CartLabel;
+
+            internal DisplayedToolRow(WaxModelEntry tool, string stockLabel, string cartLabel)
+            {
+                Tool = tool;
+                StockLabel = stockLabel;
+                CartLabel = cartLabel;
+            }
+        }
+
+        private readonly struct DisplayedOfferRow
+        {
+            internal readonly WaxRandomShopOffer Offer;
+            internal readonly string StockLabel;
+            internal readonly string CartLabel;
+
+            internal DisplayedOfferRow(WaxRandomShopOffer offer, string stockLabel, string cartLabel)
+            {
+                Offer = offer;
+                StockLabel = stockLabel;
+                CartLabel = cartLabel;
+            }
+        }
+
+        private readonly struct CartToolRow
+        {
+            internal readonly int Number;
+            internal readonly string Label;
+
+            internal CartToolRow(int number, string label)
+            {
+                Number = number;
+                Label = label;
+            }
+        }
+
+        private readonly struct CartColourRow
+        {
+            internal readonly string ColourId;
+            internal readonly string Label;
+
+            internal CartColourRow(string colourId, string label)
+            {
+                ColourId = colourId;
+                Label = label;
+            }
+        }
+
+        private readonly struct CartOfferRow
+        {
+            internal readonly int SlotIndex;
+            internal readonly string Label;
+
+            internal CartOfferRow(int slotIndex, string label)
+            {
+                SlotIndex = slotIndex;
+                Label = label;
+            }
+        }
+
+        private readonly struct ForgeHeadRow
+        {
+            internal readonly WaxHeadDefinition Head;
+            internal readonly string Label;
+            internal readonly string SelectedLabel;
+
+            internal ForgeHeadRow(WaxHeadDefinition head, string label, string selectedLabel)
+            {
+                Head = head;
+                Label = label;
+                SelectedLabel = selectedLabel;
+            }
+        }
+
+        private static readonly GUILayoutOption[] StockButtonOptions = { GUILayout.Width(110f) };
+        private static readonly GUILayoutOption[] CartRemoveButtonOptions = { GUILayout.Width(48f) };
+        private static readonly string[] ColourStockLabels = BuildColourStockLabels();
+
         private Transform view;
         private float yaw;
         private float pitch;
         private readonly WaxShopCart cart = new();
-        private readonly List<WaxModelEntry> displayedTools = new();
-        private readonly List<WaxRandomShopOffer> displayedOffers = new();
+        private readonly List<DisplayedToolRow> displayedTools = new();
+        private readonly List<DisplayedOfferRow> displayedOffers = new();
+        private readonly Dictionary<int, string> displayedToolCartLabels = new();
+        private readonly Dictionary<int, string> displayedOfferCartLabels = new();
+        private readonly List<CartToolRow> cartToolRows = new();
+        private readonly List<CartColourRow> cartColourRows = new();
+        private readonly List<CartOfferRow> cartOfferRows = new();
+        private readonly List<ForgeHeadRow> forgeHeadRows = new();
         private WaxProductSave save;
         private WaxProductState state;
         private WaxProductTransactions transactions;
@@ -24,6 +112,30 @@ namespace Sealingwax.Prototype
         private Vector2 stockScroll;
         private Vector2 cartScroll;
         private Vector2 forgeScroll;
+        private float cachedStockColumnWidth = -1f;
+        private GUILayoutOption[] stockColumnOptions;
+        private long cachedMoneyYen;
+        private string cachedMoneyLabel;
+        private long cachedHeaderCartTotalYen;
+        private string cachedHeaderCartLabel;
+        private int cachedCartVersion = -1;
+        private long cachedCartTotalYen;
+        private string cachedCartTotalLabel;
+        private bool cachedCartIsEmpty = true;
+        private bool forgeHeadsDirty = true;
+        private int cachedOwnedHeadCount = -1;
+
+        private static string[] BuildColourStockLabels()
+        {
+            var colours = WaxShopCatalog.Colours;
+            var labels = new string[colours.Count];
+            for (int i = 0; i < colours.Count; i++)
+            {
+                var sku = colours[i];
+                labels[i] = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name}　{sku.YenPerPiece:N0}円／粒";
+            }
+            return labels;
+        }
 
         private void Start()
         {
@@ -37,18 +149,27 @@ namespace Sealingwax.Prototype
 
         private void Update()
         {
-            var mouse = Mouse.current;
-            if (mouse != null && !cartOpen && !forgeOpen)
-            {
-                Vector2 delta = mouse.delta.ReadValue() * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel;
-                yaw += delta.x;
-                pitch = Mathf.Clamp(pitch - delta.y, WaxFirstPersonInteractions.MinPitchDegrees,
-                    WaxFirstPersonInteractions.MaxPitchDegrees);
-                view.localRotation = Quaternion.Euler(pitch, yaw, 0f);
-            }
+            UpdateLook();
+            UpdateMovement();
+        }
 
+        private void UpdateLook()
+        {
+            var mouse = Mouse.current;
+            if (mouse == null || cartOpen || forgeOpen) return;
+
+            Vector2 delta = mouse.delta.ReadValue() * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel;
+            yaw += delta.x;
+            pitch = Mathf.Clamp(pitch - delta.y, WaxFirstPersonInteractions.MinPitchDegrees,
+                WaxFirstPersonInteractions.MaxPitchDegrees);
+            view.localRotation = Quaternion.Euler(pitch, yaw, 0f);
+        }
+
+        private void UpdateMovement()
+        {
             var keys = Keyboard.current;
             if (keys == null) return;
+
             Vector3 input = new(keys.dKey.ReadValue() - keys.aKey.ReadValue(), 0f,
                 keys.wKey.ReadValue() - keys.sKey.ReadValue());
             Vector3 step = Quaternion.Euler(0f, yaw, 0f) * input.normalized
@@ -58,68 +179,142 @@ namespace Sealingwax.Prototype
             next.x = Mathf.Clamp(next.x, -RoomWidth / 2 + margin, RoomWidth / 2 - margin);
             next.z = Mathf.Clamp(next.z, -RoomDepth / 2 + margin, RoomDepth / 2 - margin);
             view.localPosition = next;
-            if (!IsNearCounter(next, 1)) forgeOpen = false;
+            if (!IsNearCounter(next, ForgeCounterIndex)) forgeOpen = false;
         }
 
         internal static IEnumerable<WaxModelEntry> ToolsForShelf(WaxProductState state, int index,
             IReadOnlyList<WaxModelEntry> pool)
+            => ToolsForShelf(state, index, pool, CollectOwnedToolIds(state));
+
+        private static List<string> CollectOwnedToolIds(WaxProductState state)
         {
             const string modelPrefix = "pkg60-";
-            var owned = WaxFurnaceCatalog.All.Where(f => WaxFurnaceCatalog.IsOwned(state, f.FurnaceId))
-                .Select(f => f.ModelKey).Where(key => key.StartsWith(modelPrefix, System.StringComparison.Ordinal))
-                .Select(key => key.Substring(modelPrefix.Length))
-                .Concat(new[] { state.EquippedSpoonId, state.EquippedHandleId, state.EquippedMatId })
-                .Concat(state.OwnedToolNumbers.Select(number => number.ToString("D3")));
-            var candidates = pool.Where(entry => BelongsOnShelf(index, entry.Category))
-                .Select(entry => entry.Number.ToString("D3")).ToArray();
+            var owned = new List<string>();
+            var furnaces = WaxFurnaceCatalog.All;
+            for (int i = 0; i < furnaces.Count; i++)
+            {
+                var furnace = furnaces[i];
+                if (!WaxFurnaceCatalog.IsOwned(state, furnace.FurnaceId)) continue;
+                string key = furnace.ModelKey;
+                if (key.StartsWith(modelPrefix, StringComparison.Ordinal))
+                    owned.Add(key.Substring(modelPrefix.Length));
+            }
+            owned.Add(state.EquippedSpoonId);
+            owned.Add(state.EquippedHandleId);
+            owned.Add(state.EquippedMatId);
+            foreach (int number in state.OwnedToolNumbers)
+                owned.Add(number.ToString("D3"));
+            return owned;
+        }
+
+        private static IEnumerable<WaxModelEntry> ToolsForShelf(WaxProductState state, int index,
+            IReadOnlyList<WaxModelEntry> pool, List<string> owned)
+        {
+            var candidates = new List<string>();
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var entry = pool[i];
+                if (BelongsOnShelf(index, entry.Category)) candidates.Add(entry.Number.ToString("D3"));
+            }
             var selected = WaxDailyRandomLineup.GetOrCreate(state, "shop-tool-" + index, candidates, owned, ToolsPerShelf);
-            return selected.Select(id => WaxModelCatalog.Find(int.Parse(id)));
+            var result = new WaxModelEntry[selected.Count];
+            for (int i = 0; i < selected.Count; i++)
+                result[i] = WaxModelCatalog.Find(int.Parse(selected[i]));
+            return result;
         }
 
         internal void Populate(WaxProductState state)
         {
+            displayedTools.Clear();
+            displayedOffers.Clear();
+            displayedToolCartLabels.Clear();
+            displayedOfferCartLabels.Clear();
+
             var pool = WaxModelCatalog.DisplayPool;
+            var owned = CollectOwnedToolIds(state);
             for (int i = 0; i < ToolShelves.Length; i++)
             {
                 var shelf = transform.Find(ToolShelves[i]);
                 int slot = 0;
-                foreach (var tool in ToolsForShelf(state, i, pool))
+                foreach (var tool in ToolsForShelf(state, i, pool, owned))
                 {
-                    displayedTools.Add(tool);
+                    string stockLabel = $"{tool.Number:D3} {tool.Name}　{WaxBalanceConfig.ToolPriceYen(tool.Category):N0}円";
+                    string cartLabel = $"{tool.Number:D3} {tool.Name} × 1";
+                    displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
+                    displayedToolCartLabels[tool.Number] = cartLabel;
                     PlaceTool(shelf, tool.Number, ToolSlot(slot++));
                 }
             }
 
+            var waxShelfTransforms = new Transform[WaxShelves.Length];
+            var waxShelfMaterials = new Material[WaxShelves.Length];
+            for (int i = 0; i < WaxShelves.Length; i++)
+            {
+                var shelf = transform.Find(WaxShelves[i]);
+                waxShelfTransforms[i] = shelf;
+                waxShelfMaterials[i] = shelf.GetComponentInChildren<Renderer>().sharedMaterial;
+            }
+            var properties = new MaterialPropertyBlock();
+            var labelFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
-                var shelf = transform.Find(WaxShelves[i % WaxShelves.Length]);
+                int shelfIndex = i % WaxShelves.Length;
                 int slot = i / WaxShelves.Length;
                 var box = ShelfSlot(false, FirstWaxRow + slot / WaxColumns, slot % WaxColumns);
-                PlaceWax(shelf, colours[i], box.BottomCenter, true);
+                PlaceWax(waxShelfTransforms[shelfIndex], waxShelfMaterials[shelfIndex], properties,
+                    colours[i], box.BottomCenter, labelFont);
             }
 
             var table = transform.Find(TableName);
-            foreach (var offer in WaxRandomShop.OffersFor(state))
+            var tableMaterial = table.GetComponentInChildren<Renderer>().sharedMaterial;
+            var offers = WaxRandomShop.OffersFor(state);
+            for (int i = 0; i < offers.Count; i++)
             {
+                var offer = offers[i];
                 if (offer.SlotIndex >= TableSlots) break;
-                displayedOffers.Add(offer);
-                PlaceWax(table, WaxShopCatalog.Find(offer.ColourId), TableSlot(offer.SlotIndex), false);
+                var sku = WaxShopCatalog.Find(offer.ColourId);
+                string cartLabel = FormatOfferLabel(sku, offer);
+                string stockLabel = $"{cartLabel}　{offer.PriceYen:N0}円";
+                displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
+                displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
+                PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex), null);
             }
         }
 
         private void OnGUI()
         {
             if (state == null) return;
-            bool nearCheckout = IsNearCounter(view.localPosition, 0);
-            bool nearForge = IsNearCounter(view.localPosition, 1);
+            bool nearCheckout = IsNearCounter(view.localPosition, CheckoutCounterIndex);
+            bool nearForge = IsNearCounter(view.localPosition, ForgeCounterIndex);
             bool showCart = cartOpen;
             bool showForge = forgeOpen && nearForge;
             float width = Mathf.Min(760f, Screen.width - 24f);
             GUILayout.BeginArea(new Rect(12f, 12f, width, Screen.height - 24f));
+            DrawHeader(nearForge, showCart, showForge);
+            if (showCart) DrawCart(nearCheckout);
+            else if (showForge) DrawForge();
+            GUILayout.EndArea();
+        }
+
+        private void DrawHeader(bool nearForge, bool showCart, bool showForge)
+        {
             GUILayout.BeginHorizontal(GUI.skin.box);
-            GUILayout.Label($"所持金 {state.MoneyYen:N0}円");
-            if (GUILayout.Button(showCart ? "カートを閉じる" : $"カート {cart.TotalYen:N0}円"))
+            if (cachedMoneyLabel == null || cachedMoneyYen != state.MoneyYen)
+            {
+                cachedMoneyYen = state.MoneyYen;
+                cachedMoneyLabel = $"所持金 {cachedMoneyYen:N0}円";
+            }
+            GUILayout.Label(cachedMoneyLabel);
+
+            long cartTotal = cart.TotalYen;
+            if (cachedHeaderCartLabel == null || cachedHeaderCartTotalYen != cartTotal)
+            {
+                cachedHeaderCartTotalYen = cartTotal;
+                cachedHeaderCartLabel = $"カート {cachedHeaderCartTotalYen:N0}円";
+            }
+            if (GUILayout.Button(showCart ? "カートを閉じる" : cachedHeaderCartLabel))
             {
                 cartOpen = !showCart;
                 forgeOpen = false;
@@ -137,76 +332,130 @@ namespace Sealingwax.Prototype
                 SceneManager.LoadScene("Atelier");
             }
             GUILayout.EndHorizontal();
-            if (showCart) DrawCart(nearCheckout);
-            else if (showForge) DrawForge();
-            GUILayout.EndArea();
         }
 
         private void DrawCart(bool nearCheckout)
         {
+            RefreshCartCacheIfNeeded();
             GUILayout.BeginHorizontal();
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(Mathf.Min(400f, (Screen.width - 24f) * 0.55f)));
-            GUILayout.Label("今日の陳列");
-            stockScroll = GUILayout.BeginScrollView(stockScroll);
-            foreach (var tool in displayedTools)
-            {
-                string label = $"{tool.Number:D3} {tool.Name}　{WaxBalanceConfig.ToolPriceYen(tool.Category):N0}円";
-                bool owned = state.OwnedToolNumbers.Contains(tool.Number);
-                if (DrawStockRow(label, owned ? "所持済み" : cart.Tools.ContainsKey(tool.Number) ? "追加済み" : null))
-                    cart.AddTool(tool);
-            }
-            foreach (var sku in WaxShopCatalog.Colours)
-            {
-                string label = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name}　{sku.YenPerPiece:N0}円／粒";
-                if (DrawStockRow(label, state.UnlockedColourIds.Contains(sku.ColourId) ? null : "未解放"))
-                    cart.AddColour(sku.ColourId);
-            }
-            foreach (var offer in displayedOffers)
-            {
-                string label = $"{OfferLabel(offer)}　{offer.PriceYen:N0}円";
-                if (DrawStockRow(label, offer.Sold ? "売約済み" : cart.Offers.ContainsKey(offer.SlotIndex) ? "追加済み" : null))
-                    cart.AddOffer(offer);
-            }
-            GUILayout.EndScrollView();
-            GUILayout.EndVertical();
-
-            GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label("カート");
-            cartScroll = GUILayout.BeginScrollView(cartScroll);
-            foreach (var tool in cart.Tools.Values.ToArray())
-                if (DrawCartRow($"{tool.Number:D3} {tool.Name} × 1")) cart.RemoveTool(tool.Number);
-            foreach (var pair in cart.Colours.ToArray())
-            {
-                var sku = WaxShopCatalog.Find(pair.Key);
-                if (DrawCartRow($"{WaxParticleColor.Palette[sku.PaletteIndex].Name} × {pair.Value}粒"))
-                    cart.RemoveColour(pair.Key);
-            }
-            foreach (var offer in cart.Offers.Values.ToArray())
-                if (DrawCartRow(OfferLabel(offer))) cart.RemoveOffer(offer.SlotIndex);
-            GUILayout.EndScrollView();
-            long total = cart.TotalYen;
-            GUILayout.Label($"合計 {total:N0}円");
-            if (!nearCheckout) GUILayout.Label("会計カウンターに近づいてください");
-            else if (total > state.MoneyYen) GUILayout.Label("所持金が不足しています");
-            GUI.enabled = nearCheckout && !cart.IsEmpty && total <= state.MoneyYen;
-            if (GUILayout.Button("会計する")) cart.TryCheckout(state, transactions);
-            GUI.enabled = true;
-            GUILayout.EndVertical();
+            DrawStockColumn();
+            DrawCartColumn(nearCheckout);
             GUILayout.EndHorizontal();
         }
 
-        private static string OfferLabel(WaxRandomShopOffer offer)
+        private GUILayoutOption[] GetStockColumnOptions()
         {
-            var sku = WaxShopCatalog.Find(offer.ColourId);
-            return $"平台 {WaxParticleColor.Palette[sku.PaletteIndex].Name} {offer.Kind} {offer.ShapeId} × {offer.Pieces}粒";
+            float width = Mathf.Min(400f, (Screen.width - 24f) * 0.55f);
+            if (stockColumnOptions == null || !Mathf.Approximately(cachedStockColumnWidth, width))
+            {
+                cachedStockColumnWidth = width;
+                stockColumnOptions = new[] { GUILayout.Width(width) };
+            }
+            return stockColumnOptions;
         }
+
+        private void DrawStockColumn()
+        {
+            GUILayout.BeginVertical(GUI.skin.box, GetStockColumnOptions());
+            GUILayout.Label("今日の陳列");
+            stockScroll = GUILayout.BeginScrollView(stockScroll);
+            for (int i = 0; i < displayedTools.Count; i++)
+            {
+                var row = displayedTools[i];
+                bool owned = state.OwnedToolNumbers.Contains(row.Tool.Number);
+                if (DrawStockRow(row.StockLabel, owned ? "所持済み" : cart.Tools.ContainsKey(row.Tool.Number) ? "追加済み" : null))
+                    cart.AddTool(row.Tool);
+            }
+            var colours = WaxShopCatalog.Colours;
+            for (int i = 0; i < colours.Count; i++)
+            {
+                var sku = colours[i];
+                if (DrawStockRow(ColourStockLabels[i], state.UnlockedColourIds.Contains(sku.ColourId) ? null : "未解放"))
+                    cart.AddColour(sku.ColourId);
+            }
+            for (int i = 0; i < displayedOffers.Count; i++)
+            {
+                var row = displayedOffers[i];
+                if (DrawStockRow(row.StockLabel, row.Offer.Sold ? "売約済み" : cart.Offers.ContainsKey(row.Offer.SlotIndex) ? "追加済み" : null))
+                    cart.AddOffer(row.Offer);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+        }
+
+        private void DrawCartColumn(bool nearCheckout)
+        {
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.Label("カート");
+            cartScroll = GUILayout.BeginScrollView(cartScroll);
+            for (int i = 0; i < cartToolRows.Count; i++)
+            {
+                var row = cartToolRows[i];
+                if (DrawCartRow(row.Label)) cart.RemoveTool(row.Number);
+            }
+            for (int i = 0; i < cartColourRows.Count; i++)
+            {
+                var row = cartColourRows[i];
+                if (DrawCartRow(row.Label)) cart.RemoveColour(row.ColourId);
+            }
+            for (int i = 0; i < cartOfferRows.Count; i++)
+            {
+                var row = cartOfferRows[i];
+                if (DrawCartRow(row.Label)) cart.RemoveOffer(row.SlotIndex);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.Label(cachedCartTotalLabel);
+            if (!nearCheckout) GUILayout.Label("会計カウンターに近づいてください");
+            else if (cachedCartTotalYen > state.MoneyYen) GUILayout.Label("所持金が不足しています");
+            GUI.enabled = nearCheckout && !cachedCartIsEmpty && cachedCartTotalYen <= state.MoneyYen;
+            if (GUILayout.Button("会計する")) cart.TryCheckout(state, transactions);
+            GUI.enabled = true;
+            GUILayout.EndVertical();
+        }
+
+        private void RefreshCartCacheIfNeeded()
+        {
+            if (cachedCartVersion == cart.Version) return;
+            cachedCartVersion = cart.Version;
+
+            cartToolRows.Clear();
+            foreach (var tool in cart.Tools.Values)
+            {
+                if (!displayedToolCartLabels.TryGetValue(tool.Number, out string label))
+                    label = $"{tool.Number:D3} {tool.Name} × 1";
+                cartToolRows.Add(new CartToolRow(tool.Number, label));
+            }
+
+            cartColourRows.Clear();
+            foreach (var pair in cart.Colours)
+            {
+                var sku = WaxShopCatalog.Find(pair.Key);
+                string label = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name} × {pair.Value}粒";
+                cartColourRows.Add(new CartColourRow(pair.Key, label));
+            }
+
+            cartOfferRows.Clear();
+            foreach (var offer in cart.Offers.Values)
+            {
+                if (!displayedOfferCartLabels.TryGetValue(offer.SlotIndex, out string label))
+                    label = FormatOfferLabel(WaxShopCatalog.Find(offer.ColourId), offer);
+                cartOfferRows.Add(new CartOfferRow(offer.SlotIndex, label));
+            }
+
+            cachedCartTotalYen = cart.TotalYen;
+            cachedCartTotalLabel = $"合計 {cachedCartTotalYen:N0}円";
+            cachedCartIsEmpty = cart.IsEmpty;
+        }
+
+        private static string FormatOfferLabel(WaxShopCatalog.Sku sku, WaxRandomShopOffer offer)
+            => $"平台 {WaxParticleColor.Palette[sku.PaletteIndex].Name} {offer.Kind} {offer.ShapeId} × {offer.Pieces}粒";
 
         private static bool DrawStockRow(string label, string unavailable)
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label(label);
             GUI.enabled = unavailable == null;
-            bool clicked = GUILayout.Button(unavailable ?? "カートに入れる", GUILayout.Width(110f));
+            bool clicked = GUILayout.Button(unavailable ?? "カートに入れる", StockButtonOptions);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             return clicked;
@@ -216,30 +465,49 @@ namespace Sealingwax.Prototype
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label(label);
-            bool clicked = GUILayout.Button("削除", GUILayout.Width(48f));
+            bool clicked = GUILayout.Button("削除", CartRemoveButtonOptions);
             GUILayout.EndHorizontal();
             return clicked;
         }
 
         private void DrawForge()
         {
+            RefreshForgeCacheIfNeeded();
             GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label("鍛冶屋　未所持の柄ヘッド");
             forgeScroll = GUILayout.BeginScrollView(forgeScroll);
-            foreach (var head in WaxHeadCatalog.All)
+            for (int i = 0; i < forgeHeadRows.Count; i++)
             {
-                if (!head.HasPattern || WaxHeadListOrder.IsOwned(head, state)) continue;
-                string marker = head == selectedHead ? "● " : "";
-                if (GUILayout.Button($"{marker}{head.DisplayName}　{WaxBalanceConfig.ForgeHeadPriceYen:N0}円"))
-                    selectedHead = head;
+                var row = forgeHeadRows[i];
+                if (GUILayout.Button(row.Head == selectedHead ? row.SelectedLabel : row.Label))
+                    selectedHead = row.Head;
             }
             GUILayout.EndScrollView();
             if (state.MoneyYen < WaxBalanceConfig.ForgeHeadPriceYen) GUILayout.Label("所持金が不足しています");
             GUI.enabled = selectedHead != null && state.MoneyYen >= WaxBalanceConfig.ForgeHeadPriceYen;
             if (GUILayout.Button("依頼して即日納品") && WaxHeadPurchase.TryForge(state, transactions, selectedHead.HeadId))
+            {
                 selectedHead = null;
+                forgeHeadsDirty = true;
+            }
             GUI.enabled = true;
             GUILayout.EndVertical();
+        }
+
+        private void RefreshForgeCacheIfNeeded()
+        {
+            if (!forgeHeadsDirty && cachedOwnedHeadCount == state.OwnedHeadIds.Count) return;
+            forgeHeadsDirty = false;
+            cachedOwnedHeadCount = state.OwnedHeadIds.Count;
+            forgeHeadRows.Clear();
+            var heads = WaxHeadCatalog.All;
+            for (int i = 0; i < heads.Count; i++)
+            {
+                var head = heads[i];
+                if (!head.HasPattern || WaxHeadListOrder.IsOwned(head, state)) continue;
+                string label = $"{head.DisplayName}　{WaxBalanceConfig.ForgeHeadPriceYen:N0}円";
+                forgeHeadRows.Add(new ForgeHeadRow(head, label, "● " + label));
+            }
         }
 
         internal static bool BelongsOnShelf(int index, WaxModelCategory category) => index switch
@@ -262,9 +530,9 @@ namespace Sealingwax.Prototype
             item.localPosition = item.localPosition * fit.Scale + fit.Position;
         }
 
-        private static void PlaceWax(Transform parent, WaxShopCatalog.Sku sku, Vector3 bottom, bool label)
+        private static void PlaceWax(Transform parent, Material material, MaterialPropertyBlock properties,
+            WaxShopCatalog.Sku sku, Vector3 bottom, Font labelFont)
         {
-            var material = parent.GetComponentInChildren<Renderer>().sharedMaterial;
             var wax = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             wax.name = sku.ColourId;
             wax.GetComponent<Collider>().enabled = false;
@@ -273,18 +541,18 @@ namespace Sealingwax.Prototype
             wax.transform.localScale = new(WaxDiameter, WaxHeight / 2, WaxDiameter);
             var renderer = wax.GetComponent<Renderer>();
             renderer.sharedMaterial = material;
-            var properties = new MaterialPropertyBlock();
+            properties.Clear();
             properties.SetVector("_BaseColor", WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb);
             renderer.SetPropertyBlock(properties);
 
-            if (!label) return;
+            if (labelFont == null) return;
             var text = new GameObject("色名").AddComponent<TextMesh>();
             text.transform.SetParent(wax.transform, false);
             text.transform.position = parent.TransformPoint(bottom + new Vector3(-WaxShelfDepth / 2, WaxHeight / 2, 0f));
             text.transform.localScale = new(1f / WaxDiameter, 2f / WaxHeight, 1f / WaxDiameter);
             text.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.GetComponent<Renderer>().sharedMaterial = text.font.material;
+            text.font = labelFont;
+            text.GetComponent<Renderer>().sharedMaterial = labelFont.material;
             text.anchor = TextAnchor.MiddleCenter;
             text.characterSize = 10f;
             text.fontSize = 32;
