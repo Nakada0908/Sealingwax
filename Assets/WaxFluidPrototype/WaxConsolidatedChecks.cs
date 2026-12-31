@@ -239,6 +239,7 @@ namespace Sealingwax.Prototype
             new CheckStep("318", "318 起動時実プレイ初期化（FirstPersonPlay・座り視点カメラ・ゾーン非表示・切替一致）", WaxFluidDemo.RunBootRealPlayChecks),
             new CheckStep("319", "319 モデルカタログの読み込み・番号・シリーズ検索・カテゴリ別件数", WaxModelCatalogChecks.RunCore),
             new CheckStep("320", "320 図鑑の検索・カテゴリ絞り込み・詳細選択・全サムネイル", WaxModelEncyclopediaChecks.RunCore),
+            new CheckStep("321", "321 ショップの配置・GLB陳列プール・日替わり品出し", WaxShopSceneChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

@@ -1,0 +1,171 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using static Sealingwax.Prototype.WaxCheckHelpers;
+using static Sealingwax.Prototype.WaxShopLayout;
+
+namespace Sealingwax.Prototype
+{
+    internal static class WaxShopSceneChecks
+    {
+        private const float Tolerance = 0.05f;
+
+        internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("Shop シーンと配置", 0f) == true) yield break;
+            string path = WaxShopSceneBuilder.ScenePath;
+            Require(AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null, "321 Shop シーンがありません。");
+            var scenes = EditorBuildSettings.scenes;
+            Require(scenes.Length >= 2 && scenes[0].enabled && scenes[0].path == WaxAtelierSceneChecks.AtelierScenePath
+                && scenes[^1].enabled && scenes[^1].path == path && scenes.Count(s => s.path == path) == 1,
+                "321 BuildSettings の先頭が Atelier、末尾が Shop になっていません。");
+            var scene = EditorSceneManager.OpenPreviewScene(path);
+            try
+            {
+                var room = scene.GetRootGameObjects().Single().transform;
+                CheckLayout(room);
+                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・棚5台・平台");
+                yield return null;
+
+                if (reportProgress?.Invoke("GLB 陳列プール", 0.3f) == true) yield break;
+                var expected = Enumerable.Range(1, 50).Where(number => number != 27);
+                var pool = WaxModelCatalog.DisplayPool;
+                Require(pool.Select(entry => entry.Number).OrderBy(n => n).SequenceEqual(expected),
+                    "321 GLB 陳列プールが基本セット49件と一致しません。");
+                foreach (var entry in pool)
+                {
+                    int number = entry.Number;
+                    var prefab = WaxModelCatalog.LoadModel(number);
+                    Require(WaxModelCatalog.IsInDisplayPool(number)
+                        && AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb"
+                        && prefab.GetComponentInChildren<MeshFilter>() != null, $"321 {number}番の GLB が無効です。");
+                }
+                Require(!WaxModelCatalog.IsInDisplayPool(27) && !WaxModelCatalog.IsInDisplayPool(51),
+                    "321 未取り込みの番号がプールに入っています。");
+                onJudgmentLine?.Invoke("PASS 321 基本セット49件の GLB・欠番27と未取り込み51の除外");
+                yield return null;
+
+                if (reportProgress?.Invoke("日替わり品出し", 0.6f) == true) yield break;
+                var first = CheckStock(room);
+                var repeated = EditorSceneManager.NewPreviewScene();
+                try
+                {
+                    WaxShopSceneBuilder.Build(repeated);
+                    var rebuilt = repeated.GetRootGameObjects().Single().transform;
+                    CheckLayout(rebuilt);
+                    var second = CheckStock(rebuilt);
+                    Require(first.SequenceEqual(second), "321 同日の陳列が一致しません。");
+                }
+                finally
+                {
+                    EditorSceneManager.ClosePreviewScene(repeated);
+                }
+                onJudgmentLine?.Invoke("PASS 321 同日再現・カテゴリ別の道具とスロット内収まり・全色・平台にワックスのみ3×2");
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        private static void CheckLayout(Transform room)
+        {
+            Require(room.GetComponent<WaxShopController>() != null && room.GetComponentInChildren<Camera>() != null
+                && room.GetComponentInChildren<WaxFluidDemo>() == null, "321 ショップの制御またはカメラが不正です。");
+            Require(room.childCount == 5 + Counters.Length + ToolShelves.Length + WaxShelves.Length + 1 + 2, "321 部屋の構成数が不正です。");
+            CheckBounds(room, "床", new(0f, -WallThickness / 2, 0f), new(RoomWidth, WallThickness, RoomDepth));
+            var left = BoundsOf(room, "左壁");
+            var right = BoundsOf(room, "右壁");
+            var back = BoundsOf(room, "奥壁");
+            var front = BoundsOf(room, "入口側壁");
+            Require(Mathf.Abs(right.min.x - left.max.x - RoomWidth) < Tolerance
+                && Mathf.Abs(back.min.z - front.max.z - RoomDepth) < Tolerance
+                && new[] { left, right, back, front }.All(wall => Mathf.Abs(wall.size.y - RoomHeight) < Tolerance),
+                "321 壁の内法が不正です。");
+            for (int i = 0; i < Counters.Length; i++)
+                CheckBounds(room, Counters[i], CounterCenter(i), CounterSize);
+            for (int i = 0; i < ToolShelves.Length; i++)
+                CheckBounds(room, ToolShelves[i], ShelfOrigin(true, i) + Vector3.up * (ShelfHeight / 2), ToolShelfSize);
+            for (int i = 0; i < WaxShelves.Length; i++)
+                CheckBounds(room, WaxShelves[i], ShelfOrigin(false, i) + Vector3.up * (ShelfHeight / 2), WaxShelfSize);
+            CheckBounds(room, TableName, new(0f, TableHeight / 2, TableZ), TableSize);
+        }
+
+        private static Bounds BoundsOf(Transform room, string name)
+        {
+            var item = room.Find(name);
+            Require(item != null, $"321 {name} がありません。");
+            return WaxLayoutMarkers.MeasureLocalBounds(item, room);
+        }
+
+        private static void CheckBounds(Transform room, string name, Vector3 center, Vector3 size)
+        {
+            var bounds = BoundsOf(room, name);
+            Require(Vector3.Distance(bounds.center, center) < Tolerance && Vector3.Distance(bounds.size, size) < Tolerance,
+                $"321 {name} の位置または寸法が不正です。{bounds}");
+        }
+
+        private static List<string> CheckStock(Transform room)
+        {
+            var state = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
+            room.GetComponent<WaxShopController>().Populate(state);
+            var lineup = new List<string>();
+            for (int i = 0; i < ToolShelves.Length; i++)
+            {
+                var shelf = room.Find(ToolShelves[i]);
+                int slot = 0;
+                foreach (Transform item in shelf)
+                {
+                    if (!int.TryParse(item.name, out int number)) continue;
+                    var entry = WaxModelCatalog.Find(number);
+                    Require(entry != null && WaxModelCatalog.IsInDisplayPool(number)
+                        && WaxShopController.BelongsOnShelf(i, entry.Category) && !lineup.Contains(item.name),
+                        $"321 {shelf.name} の道具が不正です。{number}");
+                    var box = ToolSlot(slot++);
+                    var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, shelf);
+                    var limit = new Bounds(box.Center, box.Size + Vector3.one * (2 * Tolerance));
+                    Require(limit.Contains(bounds.min) && limit.Contains(bounds.max)
+                        && Mathf.Abs(bounds.min.y - box.BottomY) < Tolerance,
+                        $"321 {number}番が棚のスロットに収まっていません。");
+                    lineup.Add(item.name);
+                }
+                Require(shelf.childCount == 1 + ToolColumns + 1 + ShelfRows + 1 + ToolsPerShelf,
+                    $"321 {shelf.name} の構成数が不正です。");
+                Require(slot == ToolsPerShelf, $"321 {shelf.name} の点数が不正です。");
+            }
+
+            var colours = WaxShelves.SelectMany(name => room.Find(name).Cast<Transform>())
+                .Where(item => WaxShopCatalog.Find(item.name) != null).ToArray();
+            Require(colours.Select(item => item.name).OrderBy(id => id)
+                .SequenceEqual(WaxShopCatalog.Colours.Select(sku => sku.ColourId).OrderBy(id => id))
+                && colours.All(item => item.GetComponentInChildren<TextMesh>() != null),
+                "321 ワックス棚の色またはラベルが不正です。");
+            var table = room.Find(TableName);
+            var top = BoundsOf(table, "台").max.y;
+            var offers = WaxRandomShop.OffersFor(state);
+            Require(offers.Count == 6 && table.childCount == 1 + TableSlots && TableRows == 3 && TableColumns == 2,
+                "321 平台の陳列数または行列が不正です。");
+            for (int i = 0; i < offers.Count; i++)
+            {
+                var wax = table.GetChild(i + 1);
+                var sku = WaxShopCatalog.Find(wax.name);
+                Require(sku != null && wax.name == offers[i].ColourId && wax.childCount == 0
+                    && Mathf.Abs(wax.localPosition.y - WaxHeight / 2 - top) < Tolerance
+                    && Vector3.Distance(wax.localPosition, TableSlot(i) + Vector3.up * (WaxHeight / 2)) < Tolerance,
+                    $"321 平台のスロット {i} が不正です。");
+                var properties = new MaterialPropertyBlock();
+                wax.GetComponent<Renderer>().GetPropertyBlock(properties);
+                Require(Vector4.Distance(properties.GetVector("_BaseColor"),
+                    WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb) < 0.001f, $"321 {wax.name} の色が不正です。");
+                lineup.Add(wax.name);
+            }
+            return lineup;
+        }
+    }
+}
+#endif

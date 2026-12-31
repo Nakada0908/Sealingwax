@@ -81,6 +81,17 @@ namespace Sealingwax.Prototype
         internal static Texture2D LoadThumbnail(int number) =>
             Resources.Load<Texture2D>($"ModelCatalog/Thumbs/{number}");
 
+        internal static string ModelResourcePath(int number) => $"ModelCatalog/Models/{number}";
+
+        internal static GameObject LoadModel(int number) =>
+            Resources.Load<GameObject>(ModelResourcePath(number));
+
+        internal static bool IsInDisplayPool(int number) => Find(number) != null && LoadModel(number) != null;
+
+        // 図鑑を開くだけのときは GLB を読み込まない。
+        internal static IReadOnlyList<WaxModelEntry> DisplayPool =>
+            All.Where(entry => LoadModel(entry.Number) != null).ToArray();
+
         internal static IReadOnlyList<WaxModelEntry> ByCategory(WaxModelCategory category) =>
             All.Where(entry => entry.Category == category).ToArray();
 
