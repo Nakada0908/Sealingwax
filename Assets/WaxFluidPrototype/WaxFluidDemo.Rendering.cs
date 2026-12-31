@@ -474,10 +474,14 @@ namespace Sealingwax.Prototype
             sphereVertices = null;
             sphereIndices?.Dispose();
             sphereIndices = null;
-            Destroy(waxMaterial);
-            Destroy(trayMaterial);
-            Destroy(stampMaterial);
-            Destroy(bubbleMaterial);
+            CoreUtils.Destroy(waxMaterial);
+            waxMaterial = null;
+            CoreUtils.Destroy(trayMaterial);
+            trayMaterial = null;
+            CoreUtils.Destroy(stampMaterial);
+            stampMaterial = null;
+            CoreUtils.Destroy(bubbleMaterial);
+            bubbleMaterial = null;
             ReleaseInventoryResources();
         }
     }

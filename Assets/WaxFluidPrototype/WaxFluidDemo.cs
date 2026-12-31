@@ -234,61 +234,7 @@ namespace Sealingwax.Prototype
         {
             try
             {
-                if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsInstancing)
-                {
-                    throw new InvalidOperationException("This prototype requires compute shaders and GPU instancing.");
-                }
-                if (fluidShader == null || particleShader == null || litShader == null || !particleShader.isSupported)
-                {
-                    throw new InvalidOperationException("The prototype scene needs its shaders.");
-                }
-
-                activeLayout = WaxLayoutMarkers.ResolveFromScene(transform);
-                fluid = new WaxFluidSimulation(particleResolution);
-                fluid.ApplyLayout(activeLayout);
-                beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
-                waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
-                thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
-                LoadProductState(new WaxProductSave());
-                fluid.Initialize(fluidShader);
-                spoonStationMotion.ApplyLayout(activeLayout);
-#if !UNITY_EDITOR
-                meltingMode = true;
-#endif
-                if (productState.CastSession != null) meltingMode = true;
-                if (meltingMode) fluid.ResetMelting();
-                playMode = new WaxPlayModeState(meltingMode ? WaxPlayMode.MeltingTrial : WaxPlayMode.PressTrial);
-                ApplyProductStampHead();
-                fluid.SetFurnace(SelectedFurnace);
-                fluid.SetFluorineSpoon(FluorineSpoonSelected);
-                fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
-                fluid.SetContainerWallEnabled(containerWallEnabled);
-                fluid.SetPourScanEnabled(pourScanEnabled);
-                fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
-                fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
-                CreateStage();
-                SyncMouldCavityFromState();
-                ApplyEquippedFurnace();
-                ApplyEquippedStampVisuals();
-                ApplyEquippedMatVisual();
-                meltingStage = new WaxMeltingStage(transform, litShader, fluid);
-                meltingStage.ApplySpoonModel(WaxSpoonModelCatalog.EquippedModel(productState));
-                emitMeltedParticles = (bead, first, count) =>
-                    meltingStage.Emit(bead, first, count, beadMelting.Temperature, beadMelting);
-                CreateParticleGeometry();
-                CreateBubbleDisplay();
-                surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
-                densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid)
-                {
-                    GlitterBrightness = glitterBrightness,
-                    GlitterTransmissionDepth = glitterTransmissionDepth,
-                    GlitterAuroraShift = glitterAuroraShift
-                };
-                ResetMeasurements();
-                EnsureFinishedPieceWorkspace();
-                SyncFinishedPieceWorkspace();
-                workFlow.Reset();
-                UpdateWorkFlow();
+                InitializeRuntime(new WaxProductSave());
             }
             catch (Exception error)
             {
@@ -296,6 +242,64 @@ namespace Sealingwax.Prototype
                 Debug.LogException(error, this);
                 ReleaseResources();
             }
+        }
+
+        private void InitializeRuntime(WaxProductSave save)
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsInstancing)
+            {
+                throw new InvalidOperationException("This prototype requires compute shaders and GPU instancing.");
+            }
+            if (fluidShader == null || particleShader == null || litShader == null || !particleShader.isSupported)
+            {
+                throw new InvalidOperationException("The prototype scene needs its shaders.");
+            }
+
+            activeLayout = WaxLayoutMarkers.ResolveFromScene(transform);
+            fluid = new WaxFluidSimulation(particleResolution);
+            fluid.ApplyLayout(activeLayout);
+            beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);
+            waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
+            thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
+            LoadProductState(save);
+            fluid.Initialize(fluidShader);
+            spoonStationMotion.ApplyLayout(activeLayout);
+#if !UNITY_EDITOR
+            meltingMode = true;
+#endif
+            if (productState.CastSession != null) meltingMode = true;
+            if (meltingMode) fluid.ResetMelting();
+            ApplyProductStampHead();
+            fluid.SetFurnace(SelectedFurnace);
+            fluid.SetFluorineSpoon(FluorineSpoonSelected);
+            fluid.SetSpoonWallAdhesionEnabled(spoonWallAdhesionEnabled);
+            fluid.SetContainerWallEnabled(containerWallEnabled);
+            fluid.SetPourScanEnabled(pourScanEnabled);
+            fluid.SetColorExchange(0f, fluid.ColorStirringExchange);
+            fluid.SetGlitterExchange(glitterDiffusion, glitterStirringExchange);
+            CreateStage();
+            SyncMouldCavityFromState();
+            ApplyEquippedFurnace();
+            ApplyEquippedStampVisuals();
+            ApplyEquippedMatVisual();
+            meltingStage = new WaxMeltingStage(transform, litShader, fluid);
+            meltingStage.ApplySpoonModel(WaxSpoonModelCatalog.EquippedModel(productState));
+            emitMeltedParticles = (bead, first, count) =>
+                meltingStage.Emit(bead, first, count, beadMelting.Temperature, beadMelting);
+            CreateParticleGeometry();
+            CreateBubbleDisplay();
+            surfaceRenderer = new WaxFluidSurfaceRenderer(demoCamera, fluid);
+            densityRenderer = new WaxDensityFieldRenderer(demoCamera, fluid)
+            {
+                GlitterBrightness = glitterBrightness,
+                GlitterTransmissionDepth = glitterTransmissionDepth,
+                GlitterAuroraShift = glitterAuroraShift
+            };
+            EnsureFinishedPieceWorkspace();
+            SyncFinishedPieceWorkspace();
+            workFlow.Reset();
+            UpdateWorkFlow();
+            InitializeStartupPlayMode();
         }
 
         private void Update()

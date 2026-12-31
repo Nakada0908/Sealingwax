@@ -236,6 +236,7 @@ namespace Sealingwax.Prototype
             new CheckStep("311", "311 塗りの分離（完成品所有・ローカル座標・完成台位置非依存・保存・展示保持）", WaxPaintSeparationChecks.RunCore),
             new CheckStep("315", "315 デフォルト実プレイ化（BuildSettings先頭Atelier・試作シーンWaxFluidTrial存続）", WaxAtelierSceneChecks.RunDefaultRealPlayCore),
             new CheckStep("317", "317 視点マーカー（既定位置・追従・不在フォールバック・冪等生成・ドメイン非影響）", WaxLayoutMarkerChecks.RunViewpointMarkerCore),
+            new CheckStep("318", "318 起動時実プレイ初期化（FirstPersonPlay・座り視点カメラ・ゾーン非表示・切替一致）", WaxFluidDemo.RunBootRealPlayChecks),
         };
 
         private static IEnumerator<object> activeRun;

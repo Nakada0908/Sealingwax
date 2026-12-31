@@ -1,7 +1,11 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
@@ -250,6 +254,242 @@ namespace Sealingwax.Prototype
                 $"299 初期位置が一人称の移動可能範囲外です: {WaxPlayerMovement.DefaultPosition} -> {defaultClamped}");
 
             onJudgmentLine?.Invoke("PASS 299 一人称視点定数・移動範囲・障害物押し出しの整合");
+        }
+    }
+
+    public sealed partial class WaxFluidDemo
+    {
+        private const float BootCheckTolerance = 1e-3f;
+
+        private readonly struct FirstPersonBootSnapshot
+        {
+            internal readonly WaxPlayMode Mode;
+            internal readonly WaxFirstPersonCameraMode CameraMode;
+            internal readonly bool Orthographic;
+            internal readonly float FieldOfView;
+            internal readonly float NearClipPlane;
+            internal readonly float FarClipPlane;
+            internal readonly Vector3 CameraPosition;
+            internal readonly Quaternion CameraRotation;
+            internal readonly float Yaw;
+            internal readonly float Pitch;
+            internal readonly Vector2 PositionXZ;
+            internal readonly bool ZonesVisible;
+            internal readonly bool PlayerAvatarVisible;
+            internal readonly bool CursorLocked;
+            internal readonly WaxTargetPrompt Prompt;
+
+            internal FirstPersonBootSnapshot(WaxFluidDemo demo)
+            {
+                Mode = demo.playMode.Current;
+                CameraMode = demo.playMode.FirstPersonCameraMode;
+                Orthographic = demo.demoCamera.orthographic;
+                FieldOfView = demo.demoCamera.fieldOfView;
+                NearClipPlane = demo.demoCamera.nearClipPlane;
+                FarClipPlane = demo.demoCamera.farClipPlane;
+                CameraPosition = demo.demoCamera.transform.position;
+                CameraRotation = demo.demoCamera.transform.rotation;
+                Yaw = demo.firstPersonYaw;
+                Pitch = demo.firstPersonPitch;
+                PositionXZ = demo.firstPersonPosition;
+                ZonesVisible = demo.workbenchStage.ZonesVisible;
+                PlayerAvatarVisible = demo.workbenchStage.PlayerAvatarVisible;
+                CursorLocked = demo.firstPersonCursorLocked;
+                Prompt = demo.firstPersonTargetPrompt;
+            }
+        }
+
+        // 項目318：起動初期化で FirstPersonPlay・座り視点カメラ・ゾーン非表示が適用され、切替時状態と一致することを検証する。
+        internal static IEnumerable<object> RunBootRealPlayChecks(Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("起動時実プレイ初期化（FirstPersonPlay・座り視点・ゾーン非表示・切替一致）", 0f) == true)
+                yield break;
+
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsInstancing,
+                "318 Compute Shader と GPU インスタンシングが必要です。");
+            var computeShader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            var particle = AssetDatabase.LoadAssetAtPath<Shader>("Assets/WaxFluidPrototype/WaxParticles.shader");
+            var lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Require(computeShader != null && particle != null && lit != null && particle.isSupported,
+                "318 起動検証に必要なシェーダーが見つからないか非対応です。");
+
+            CursorLockMode savedLockState = Cursor.lockState;
+            bool savedCursorVisible = Cursor.visible;
+            Scene previewScene = EditorSceneManager.NewPreviewScene();
+            string tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                Require(previewScene.IsValid() && previewScene.isLoaded,
+                    "318 検証用の一時プレビューシーンを作成できませんでした。");
+                var save = new WaxProductSave(Path.Combine(tempDir, WaxProductSave.FileName));
+
+                // 検証1：既定起動（meltingMode=false）が FirstPersonPlay・座り視点・ゾーン非表示で始まり、切替直後と一致する。
+                var host1 = new GameObject("318 boot real play check") { hideFlags = HideFlags.HideAndDontSave };
+                SceneManager.MoveGameObjectToScene(host1, previewScene);
+                host1.SetActive(false);
+                var demo1 = host1.AddComponent<WaxFluidDemo>();
+                try
+                {
+                    demo1.fluidShader = computeShader;
+                    demo1.particleShader = particle;
+                    demo1.litShader = lit;
+                    demo1.particleResolution = WaxParticleResolution.Standard;
+                    demo1.InitializeRuntime(save);
+
+                    VerifySeatedFirstPersonBootState(demo1, "318 既定起動");
+                    Require(demo1.firstPersonTargetPrompt.HasTarget,
+                        "318 既定起動直後にステップ連動ヒント（対象プロンプト）が更新されていません。");
+                    var bootSnapshot = new FirstPersonBootSnapshot(demo1);
+
+                    // 押印試験へ切替 → 試験モード側状態を確認。
+                    demo1.SelectPlayMode(WaxPlayMode.PressTrial);
+                    Require(demo1.playMode.Current == WaxPlayMode.PressTrial && !demo1.IsFirstPersonMode,
+                        $"318 押印試験への切替に失敗しました: {demo1.playMode.Current}");
+                    Require(demo1.demoCamera.orthographic,
+                        "318 押印試験へ切替後にカメラが平行投影に戻っていません。");
+                    Require(demo1.workbenchStage.ZonesVisible && demo1.workbenchStage.PlayerAvatarVisible,
+                        "318 押印試験へ切替後にゾーンまたはプレイヤーアバターが再表示されていません。");
+                    Require(!demo1.firstPersonCursorLocked && !demo1.firstPersonTargetPrompt.HasTarget,
+                        "318 押印試験へ切替後にカーソルロックまたはプロンプトが解除されていません。");
+
+                    // 実プレイへ復帰 → 起動直後と完全一致。
+                    demo1.SelectPlayMode(WaxPlayMode.FirstPersonPlay);
+                    var switchedSnapshot = new FirstPersonBootSnapshot(demo1);
+                    RequireBootMatchesSwitched(bootSnapshot, switchedSnapshot);
+
+                    // 溶かす試験への切替と実プレイへの再復帰も確認。
+                    demo1.SelectPlayMode(WaxPlayMode.MeltingTrial);
+                    Require(demo1.playMode.Current == WaxPlayMode.MeltingTrial && demo1.meltingMode,
+                        $"318 溶かす試験への切替に失敗しました: mode={demo1.playMode.Current}, meltingMode={demo1.meltingMode}");
+                    Require(demo1.demoCamera.orthographic && demo1.workbenchStage.ZonesVisible,
+                        "318 溶かす試験へ切替後の平行投影またはゾーン表示が不正です。");
+
+                    demo1.SelectPlayMode(WaxPlayMode.FirstPersonPlay);
+                    Require(demo1.playMode.IsSeatedFirstPerson
+                        && !demo1.workbenchStage.ZonesVisible
+                        && !demo1.workbenchStage.PlayerAvatarVisible,
+                        "318 溶かす試験からの実プレイ再復帰状態が不正です。");
+                }
+                finally
+                {
+                    demo1.SetFirstPersonCursorLock(false);
+                    demo1.ReleaseResources();
+                    UnityEngine.Object.DestroyImmediate(host1);
+                }
+
+                onJudgmentLine?.Invoke(
+                    "PASS 318 既定起動で FirstPersonPlay・座り視点カメラ・ゾーン非表示・カーソル/ヒントが切替直後と一致（押印/溶かす試験の往復確認済み）");
+                yield return null;
+
+                if (reportProgress?.Invoke("meltingMode=true 起動経路での FirstPersonPlay 初期化確認", 0.6f) == true)
+                    yield break;
+
+                // 検証2：meltingMode=true の起動経路でも試験モードへ逸れず FirstPersonPlay になる。
+                var host2 = new GameObject("318 boot melting flag check") { hideFlags = HideFlags.HideAndDontSave };
+                SceneManager.MoveGameObjectToScene(host2, previewScene);
+                host2.SetActive(false);
+                var demo2 = host2.AddComponent<WaxFluidDemo>();
+                try
+                {
+                    demo2.fluidShader = computeShader;
+                    demo2.particleShader = particle;
+                    demo2.litShader = lit;
+                    demo2.particleResolution = WaxParticleResolution.Standard;
+                    demo2.meltingMode = true;
+                    demo2.InitializeRuntime(save);
+
+                    Require(demo2.meltingMode,
+                        "318 meltingMode フラグ自体が起動時に失われています。");
+                    VerifySeatedFirstPersonBootState(demo2, "318 meltingMode=true 起動");
+                }
+                finally
+                {
+                    demo2.SetFirstPersonCursorLock(false);
+                    demo2.ReleaseResources();
+                    UnityEngine.Object.DestroyImmediate(host2);
+                }
+
+                onJudgmentLine?.Invoke(
+                    "PASS 318 meltingMode=true 起動経路でもフラグを保持したまま FirstPersonPlay・座り視点・ゾーン非表示で初期化");
+            }
+            finally
+            {
+                Cursor.lockState = savedLockState;
+                Cursor.visible = savedCursorVisible;
+                if (previewScene.IsValid())
+                    EditorSceneManager.ClosePreviewScene(previewScene);
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void VerifySeatedFirstPersonBootState(WaxFluidDemo demo, string label)
+        {
+            Require(demo.playMode.Current == WaxPlayMode.FirstPersonPlay && demo.IsFirstPersonMode,
+                $"{label} の初期モードが FirstPersonPlay ではありません: {demo.playMode.Current}");
+            Require(demo.playMode.FirstPersonCameraMode == WaxFirstPersonCameraMode.Seated
+                && demo.playMode.IsSeatedFirstPerson
+                && !demo.playMode.IsFreeWalkFirstPerson,
+                $"{label} の初期カメラモードが Seated ではありません: {demo.playMode.FirstPersonCameraMode}");
+
+            Require(demo.demoCamera != null && !demo.demoCamera.orthographic,
+                $"{label} でカメラが透視投影（一人称）になっていません。");
+            Require(Mathf.Abs(demo.demoCamera.fieldOfView - WaxFirstPersonInteractions.FirstPersonFovDegrees) <= BootCheckTolerance
+                && Mathf.Abs(demo.demoCamera.nearClipPlane - WaxFirstPersonInteractions.FirstPersonNearClipMm) <= BootCheckTolerance
+                && Mathf.Abs(demo.demoCamera.farClipPlane - WaxFirstPersonInteractions.FirstPersonFarClipMm) <= BootCheckTolerance,
+                $"{label} のカメラ投影パラメータが定数と不一致です: fov={demo.demoCamera.fieldOfView}, near={demo.demoCamera.nearClipPlane}, far={demo.demoCamera.farClipPlane}");
+
+            Vector3 expectedEye = demo.transform.TransformPoint(WaxFirstPersonInteractions.SeatedEyeWorldPosition(demo.activeLayout));
+            Require(Vector3.Distance(demo.demoCamera.transform.position, expectedEye) <= BootCheckTolerance,
+                $"{label} のカメラ位置が座り視点目線位置と不一致です: {demo.demoCamera.transform.position} vs {expectedEye}");
+
+            var (expectedYaw, expectedPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(demo.activeLayout);
+            Require(Mathf.Abs(Mathf.DeltaAngle(demo.firstPersonYaw, expectedYaw)) <= BootCheckTolerance
+                && Mathf.Abs(demo.firstPersonPitch - expectedPitch) <= BootCheckTolerance,
+                $"{label} の視線角が座り視点基準角と不一致です: yaw={demo.firstPersonYaw}, pitch={demo.firstPersonPitch} vs ({expectedYaw}, {expectedPitch})");
+            Quaternion expectedRotation = Quaternion.Euler(expectedPitch, expectedYaw, 0f);
+            Require(Quaternion.Angle(demo.demoCamera.transform.rotation, expectedRotation) <= BootCheckTolerance,
+                $"{label} のカメラ回転が座り視点基準角と不一致です: {demo.demoCamera.transform.rotation.eulerAngles} vs {expectedRotation.eulerAngles}");
+
+            Require(demo.workbenchStage != null
+                && !demo.workbenchStage.ZonesVisible
+                && !demo.workbenchStage.PlayerAvatarVisible,
+                $"{label} でゾーンまたはプレイヤーアバターが非表示になっていません。");
+            Require(demo.firstPersonCursorLocked,
+                $"{label} で一人称カーソルロック初期状態が有効になっていません。");
+
+            Vector2 expectedSpawn = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
+            Require(Vector2.Distance(demo.firstPersonPosition, expectedSpawn) <= BootCheckTolerance,
+                $"{label} の一人称初期位置が不一致です: {demo.firstPersonPosition} vs {expectedSpawn}");
+        }
+
+        private static void RequireBootMatchesSwitched(FirstPersonBootSnapshot boot, FirstPersonBootSnapshot switched)
+        {
+            Require(boot.Mode == switched.Mode && boot.CameraMode == switched.CameraMode,
+                $"318 モードが一致しません: boot=({boot.Mode},{boot.CameraMode}) vs switched=({switched.Mode},{switched.CameraMode})");
+            Require(boot.Orthographic == switched.Orthographic
+                && Mathf.Abs(boot.FieldOfView - switched.FieldOfView) <= BootCheckTolerance
+                && Mathf.Abs(boot.NearClipPlane - switched.NearClipPlane) <= BootCheckTolerance
+                && Mathf.Abs(boot.FarClipPlane - switched.FarClipPlane) <= BootCheckTolerance,
+                "318 起動直後と切替直後でカメラ投影設定が一致しません。");
+            Require(Vector3.Distance(boot.CameraPosition, switched.CameraPosition) <= BootCheckTolerance
+                && Quaternion.Angle(boot.CameraRotation, switched.CameraRotation) <= BootCheckTolerance,
+                $"318 起動直後と切替直後でカメラ姿勢が一致しません: pos {boot.CameraPosition} vs {switched.CameraPosition}");
+            Require(Mathf.Abs(Mathf.DeltaAngle(boot.Yaw, switched.Yaw)) <= BootCheckTolerance
+                && Mathf.Abs(boot.Pitch - switched.Pitch) <= BootCheckTolerance
+                && Vector2.Distance(boot.PositionXZ, switched.PositionXZ) <= BootCheckTolerance,
+                "318 起動直後と切替直後で視線角または初期位置が一致しません。");
+            Require(boot.ZonesVisible == switched.ZonesVisible
+                && boot.PlayerAvatarVisible == switched.PlayerAvatarVisible
+                && boot.CursorLocked == switched.CursorLocked,
+                "318 起動直後と切替直後でゾーン表示・アバター表示・カーソルロック状態が一致しません。");
+            Require(boot.Prompt.Target == switched.Prompt.Target
+                && boot.Prompt.TargetName == switched.Prompt.TargetName
+                && boot.Prompt.ActionText == switched.Prompt.ActionText
+                && boot.Prompt.ExecutableAction == switched.Prompt.ExecutableAction,
+                $"318 起動直後と切替直後でプロンプトが一致しません: '{boot.Prompt.FormatSingleLine()}' vs '{switched.Prompt.FormatSingleLine()}'");
         }
     }
 }
