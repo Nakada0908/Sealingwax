@@ -441,17 +441,32 @@ namespace Sealingwax.Prototype
             return (yaw, pitch);
         }
 
+        internal static Vector3 SeatedEyeWorldPosition(WaxLayoutSnapshot layout)
+            => (layout ?? WaxLayoutSnapshot.Default).SeatedEyePosition;
+
+        internal static Vector3 SeatedLookTarget(WaxLayoutSnapshot layout)
+            => (layout ?? WaxLayoutSnapshot.Default).WorkMatCenter;
+
         internal static (float yaw, float pitch) SeatedDefaultLookAngles()
             => LookAtAngles(WaxEnvironmentLayout.SeatedEyeWorldPosition, WaxEnvironmentLayout.SeatedInitialLookTarget);
+
+        internal static (float yaw, float pitch) SeatedDefaultLookAngles(WaxLayoutSnapshot layout)
+            => LookAtAngles(SeatedEyeWorldPosition(layout), SeatedLookTarget(layout));
 
         internal static (float yaw, float pitch) ClampSeatedAngles(float yawDegrees, float pitchDegrees)
         {
             (float baseYaw, _) = SeatedDefaultLookAngles();
+            return ClampSeatedAngles(yawDegrees, pitchDegrees, baseYaw);
+        }
+
+        internal static (float yaw, float pitch) ClampSeatedAngles(
+            float yawDegrees, float pitchDegrees, float baseYawDegrees)
+        {
             float clampedYawDelta = Mathf.Clamp(
-                Mathf.DeltaAngle(baseYaw, yawDegrees),
+                Mathf.DeltaAngle(baseYawDegrees, yawDegrees),
                 -SeatedYawPanHalfRangeDegrees,
                 SeatedYawPanHalfRangeDegrees);
-            float clampedYaw = Mathf.Repeat(baseYaw + clampedYawDelta, 360f);
+            float clampedYaw = Mathf.Repeat(baseYawDegrees + clampedYawDelta, 360f);
             float clampedPitch = Mathf.Clamp(pitchDegrees, SeatedMinPitchDegrees, SeatedMaxPitchDegrees);
             return (clampedYaw, clampedPitch);
         }
@@ -463,14 +478,24 @@ namespace Sealingwax.Prototype
             float mouseDeltaY)
         {
             (float baseYaw, _) = SeatedDefaultLookAngles();
-            float currentDelta = Mathf.DeltaAngle(baseYaw, currentYawDegrees);
+            return StepSeatedLook(currentYawDegrees, currentPitchDegrees, mouseDeltaX, mouseDeltaY, baseYaw);
+        }
+
+        internal static (float yaw, float pitch) StepSeatedLook(
+            float currentYawDegrees,
+            float currentPitchDegrees,
+            float mouseDeltaX,
+            float mouseDeltaY,
+            float baseYawDegrees)
+        {
+            float currentDelta = Mathf.DeltaAngle(baseYawDegrees, currentYawDegrees);
             float nextDelta = Mathf.Clamp(
                 currentDelta + mouseDeltaX * MouseSensitivityDegreesPerPixel,
                 -SeatedYawPanHalfRangeDegrees,
                 SeatedYawPanHalfRangeDegrees);
-            float nextYaw = Mathf.Repeat(baseYaw + nextDelta, 360f);
+            float nextYaw = Mathf.Repeat(baseYawDegrees + nextDelta, 360f);
             float nextPitch = currentPitchDegrees - mouseDeltaY * MouseSensitivityDegreesPerPixel;
-            return ClampSeatedAngles(nextYaw, nextPitch);
+            return ClampSeatedAngles(nextYaw, nextPitch, baseYawDegrees);
         }
 
         internal static WaxInteractTarget RaycastTarget(

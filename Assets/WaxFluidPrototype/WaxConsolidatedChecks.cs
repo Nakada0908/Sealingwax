@@ -230,11 +230,12 @@ namespace Sealingwax.Prototype
             new CheckStep("307", "307 塗りつぶし柄の半数ドーム化とフラット維持", WaxHeadPatternCatalogChecks.RunDomeHalfSplit),
             new CheckStep("290", "290 全柄ヘッドの無地ヘッド統一・無地形状3点維持・サイズ拡縮・フォールバック", WaxHeadModelCatalogChecks.RunCore),
             new CheckStep("306", "306 色相環ピッカー（HSV⇔RGB往復・調合目標色・在庫ロット色検索）", WaxHueRingPickerChecks.RunCore),
-            new CheckStep("310", "310 レイアウトマーカー（不在フォールバック・箱フィットと底面接地・機能位置追従）", WaxLayoutMarkerChecks.RunCore),
+            new CheckStep("310", "310 レイアウトマーカー（不在フォールバック・XZ比例スケールと底面接地・機能位置追従）", WaxLayoutMarkerChecks.RunCore),
             new CheckStep("312", "312 本番アトリエシーン（ブートストラップ・机リファレンス上面とPlay時非表示）", WaxAtelierSceneChecks.RunCore),
             new CheckStep("313", "313 座り視点の半球180°回転範囲（ヨー±90°・ピッチ全体制限±80°・基準角復帰）", WaxSeatedCameraChecks.RunHemisphereLook),
             new CheckStep("311", "311 塗りの分離（完成品所有・ローカル座標・完成台位置非依存・保存・展示保持）", WaxPaintSeparationChecks.RunCore),
             new CheckStep("315", "315 デフォルト実プレイ化（BuildSettings先頭Atelier・試作シーンWaxFluidTrial存続）", WaxAtelierSceneChecks.RunDefaultRealPlayCore),
+            new CheckStep("317", "317 視点マーカー（既定位置・追従・不在フォールバック・冪等生成・ドメイン非影響）", WaxLayoutMarkerChecks.RunViewpointMarkerCore),
         };
 
         private static IEnumerator<object> activeRun;

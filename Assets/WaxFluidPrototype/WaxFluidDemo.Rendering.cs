@@ -277,7 +277,7 @@ namespace Sealingwax.Prototype
                 demoCamera.nearClipPlane = WaxFirstPersonInteractions.FirstPersonNearClipMm;
                 demoCamera.farClipPlane = WaxFirstPersonInteractions.FirstPersonFarClipMm;
                 Vector3 eyePosition = playMode.IsSeatedFirstPerson
-                    ? WaxEnvironmentLayout.SeatedEyeWorldPosition
+                    ? transform.TransformPoint(WaxFirstPersonInteractions.SeatedEyeWorldPosition(activeLayout))
                     : WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition);
                 demoCamera.transform.SetPositionAndRotation(
                     eyePosition,
