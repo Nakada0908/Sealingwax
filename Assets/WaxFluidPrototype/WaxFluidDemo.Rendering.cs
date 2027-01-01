@@ -36,6 +36,18 @@ namespace Sealingwax.Prototype
         internal static float PressedRimFade(float gap)
             => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RimFadeStartGap, RimFadeEndGap, gap));
 
+        internal static bool ShouldUseDensityRaymarch(bool useDensityRaymarch, Camera camera)
+            => useDensityRaymarch && camera != null;
+
+        internal static (bool surfaceEnabled, bool densityEnabled) ResolveSurfaceRenderers(
+            bool surfaceMode, bool useDensityRaymarch, Camera camera, bool isActiveAndEnabled)
+        {
+            bool canUseDensityRaymarch = ShouldUseDensityRaymarch(useDensityRaymarch, camera);
+            bool surfaceEnabled = surfaceMode && !canUseDensityRaymarch && isActiveAndEnabled;
+            bool densityEnabled = surfaceMode && canUseDensityRaymarch && isActiveAndEnabled;
+            return (surfaceEnabled, densityEnabled);
+        }
+
         private bool CanShowImprint => !meltingMode && !DoublePressActive && fluid.ReheatSide == 0;
         private bool HasFinishedImprint => fullPressAt >= 0f && CanShowImprint;
         private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
@@ -72,10 +84,11 @@ namespace Sealingwax.Prototype
                 if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
                 else if (closeView && meltingMode) PositionCamera();
             }
-            // 密度レイマーチは平行投影専用のため、一人称（透視投影）時は透視対応のスプラッティング表面表示を使う。
-            bool canUseDensityRaymarch = useDensityRaymarch && demoCamera != null && demoCamera.orthographic;
-            surfaceRenderer.Enabled = surfaceMode && !canUseDensityRaymarch && isActiveAndEnabled;
-            densityRenderer.Enabled = surfaceMode && canUseDensityRaymarch && isActiveAndEnabled;
+            // 密度レイマーチは平行投影・透視投影の双方に対応する。無効時のみ表面描画へフォールバックする。
+            var (surfaceEnabled, densityEnabled) = ResolveSurfaceRenderers(
+                surfaceMode, useDensityRaymarch, demoCamera, isActiveAndEnabled);
+            surfaceRenderer.Enabled = surfaceEnabled;
+            densityRenderer.Enabled = densityEnabled;
             densityRenderer.CaptureRimDiagnostics = logRimDiagnostics && rimCurrentPressId > 0
                 && (rimObservationMask & 16) == 0;
             UpdateImprintPresentation();

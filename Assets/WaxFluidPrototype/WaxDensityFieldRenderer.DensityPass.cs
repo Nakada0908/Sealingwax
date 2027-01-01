@@ -124,6 +124,7 @@ namespace Sealingwax.Prototype
                 internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
                 internal static readonly int DebugDisplayMode = Shader.PropertyToID("_DebugDisplayMode");
                 internal static readonly int DebugLightDir = Shader.PropertyToID("_DebugLightDir");
+                internal static readonly int UsePerspectiveRay = Shader.PropertyToID("_UsePerspectiveRay");
             }
 
             private readonly ComputeShader compute;
@@ -206,6 +207,7 @@ namespace Sealingwax.Prototype
             internal float RimHeightSmoothing { get; set; }
             internal bool PressedSurfaceActive { get; set; }
             internal bool ProtectPatternSurface { get; set; }
+            internal bool UsePerspectiveRay { get; set; }
             internal float RimHeightGrooveHalfWidth { get; set; }
             internal bool CaptureRimDiagnostics { get; set; }
             internal (Vector2[] outline, Vector4[] heights)? ReadRimDiagnostics()
@@ -479,6 +481,7 @@ namespace Sealingwax.Prototype
                 internal ComputeBuffer GlitterUnits;
                 internal ComputeBuffer Bubbles;
                 internal int BubbleCapacity;
+                internal bool UsePerspectiveRay;
                 internal bool BubbleActiveScan;
                 internal BufferHandle Grid;
                 internal BufferHandle DispatchArgs;
@@ -597,6 +600,7 @@ namespace Sealingwax.Prototype
                 internal float FormedBlend;
                 internal ComputeBuffer Bubbles;
                 internal int BubbleCapacity;
+                internal bool UsePerspectiveRay;
             }
 
             private sealed class OutlineData
@@ -648,6 +652,7 @@ namespace Sealingwax.Prototype
                 internal int Kernel;
                 internal ComputeBuffer Bubbles;
                 internal int BubbleCapacity;
+                internal bool UsePerspectiveRay;
                 internal BufferHandle Grid;
                 internal TextureHandle Source;
                 internal TextureHandle Destination;
@@ -998,6 +1003,7 @@ namespace Sealingwax.Prototype
                     data.FormedBlend = FormedStamp != null ? FormedStampBlend : 0f;
                     data.Bubbles = bubbles;
                     data.BubbleCapacity = bubbleCapacity;
+                    data.UsePerspectiveRay = UsePerspectiveRay;
                     builder.UseBuffer(grid, AccessFlags.Read);
                     builder.UseBuffer(data.EdgeDistances, AccessFlags.Read);
                     if (hasExtendedMarble) builder.UseBuffer(marbleColors, AccessFlags.Read);
@@ -1043,6 +1049,7 @@ namespace Sealingwax.Prototype
                 draw.Properties.SetTexture(Id.WaxDensityVolume, (Texture)draw.Volume);
                 draw.Properties.SetTexture(Id.WaxColorVolume, (Texture)draw.ColorVolume);
                 draw.Properties.SetTexture(Id.WaxGlitterVolume, (Texture)draw.GlitterVolume);
+                draw.Properties.SetFloat(Id.UsePerspectiveRay, draw.UsePerspectiveRay ? 1f : 0f);
                 context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, draw.ShaderPass,
                     MeshTopology.Triangles, 6, 1, draw.Properties);
             }
