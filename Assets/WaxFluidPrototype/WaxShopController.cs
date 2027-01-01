@@ -362,10 +362,10 @@ namespace Sealingwax.Prototype
             draggingInspectionModel = false;
 
             DestroyInspectionPreview();
-            var waxWall = transform.Find(WaxWallName);
+            var waxShelf = transform.Find(WaxShelfName);
             inspectionPreviewPivot = WaxShopInspection.SpawnPreviewClone(
                 inspectionStageRoot,
-                waxWall,
+                waxShelf,
                 target,
                 inspectModelSizeMm);
 
@@ -553,14 +553,14 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            var waxWall = transform.Find(WaxWallName);
+            var waxShelf = transform.Find(WaxShelfName);
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
-                var display = waxWall != null ? waxWall.Find(sku.ColourId) : null;
+                var display = waxShelf != null ? waxShelf.Find(sku.ColourId) : null;
                 if (display == null) continue;
-                EnsureWaxPacketCollider(display.gameObject);
+                EnsureWaxBagCollider(display.gameObject);
                 displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[i], display));
                 displayedColourSkus.Add(sku);
                 displayedColourIds.Add(sku.ColourId);
@@ -1000,20 +1000,22 @@ namespace Sealingwax.Prototype
             if (!added) model.AddComponent<BoxCollider>();
         }
 
-        private static void EnsureWaxPacketCollider(GameObject packet)
+        private static void EnsureWaxBagCollider(GameObject bag)
         {
-            var existing = packet.GetComponent<Collider>();
-            if (existing != null)
+            var existing = bag.GetComponentsInChildren<Collider>(true);
+            if (existing.Length > 0)
             {
-                existing.enabled = true;
+                for (int i = 0; i < existing.Length; i++)
+                    existing[i].enabled = true;
                 return;
             }
-            // PrimitiveType.Cylinder の標準メッシュは直径1・高さ2。AddComponent の既定 height=1 を上書きする。
-            var capsule = packet.AddComponent<CapsuleCollider>();
-            capsule.center = Vector3.zero;
-            capsule.radius = 0.5f;
-            capsule.height = 2f;
-            capsule.direction = 1;
+            var box = bag.AddComponent<BoxCollider>();
+            var bounds = WaxLayoutMarkers.MeasureLocalBounds(bag.transform, bag.transform);
+            if (bounds.size.sqrMagnitude > 1e-6f)
+            {
+                box.center = bounds.center;
+                box.size = bounds.size;
+            }
         }
 
         private static void PlaceWax(Transform parent, Material material, MaterialPropertyBlock properties,

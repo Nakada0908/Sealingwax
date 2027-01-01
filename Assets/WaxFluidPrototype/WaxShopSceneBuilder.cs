@@ -14,6 +14,7 @@ namespace Sealingwax.Prototype
         internal const string ScenePath = "Assets/_Sealingwax/Scenes/Shop.unity";
         internal const string WaxMaterialsFolder = "Assets/WaxFluidPrototype/ShopMaterials";
         internal const string InspectionBackdropMaterialPath = WaxMaterialsFolder + "/ShopInspection_Backdrop.mat";
+        internal const string WaxBagMaterialPath = WaxMaterialsFolder + "/ShopWax_Bag.mat";
         private const string Materials = "Assets/WaxFluidPrototype/LayoutMarkers/";
 
         internal static string WaxMaterialPath(string colourId) => $"{WaxMaterialsFolder}/ShopWax_{colourId}.mat";
@@ -56,7 +57,7 @@ namespace Sealingwax.Prototype
                 Box(room, Counters[i], CounterCenter(i), CounterSize, wood);
             for (int i = 0; i < ToolShelves.Length; i++)
                 ToolStand(room, ToolShelves[i], i, wood);
-            WaxWall(room, wood);
+            WaxShelf(room, wood);
 
             var table = Child(room, TableName, new(0f, 0f, TableZ));
             Box(table, "台", Vector3.up * (TableHeight / 2), TableSize, wood);
@@ -145,29 +146,103 @@ namespace Sealingwax.Prototype
                 Box(stand, $"段{tier}", ToolTierBoxCenter(tier), ToolTierBoxSize(tier), wood);
         }
 
-        private static void WaxWall(Transform room, Material wood)
+        private static void WaxShelf(Transform room, Material wood)
         {
-            var wall = Child(room, WaxWallName, WaxWallOrigin);
-            Box(wall, WaxWallBackboardName, WaxWallBackboardCenter, WaxWallBackboardSize, wood);
+            var shelf = Child(room, WaxShelfName, WaxShelfOrigin);
+            for (int tier = 0; tier < WaxTierCount; tier++)
+                Box(shelf, $"段{tier}", WaxTierBoxCenter(tier), WaxTierBoxSize(tier), wood);
+
+            var bagMaterial = GetOrCreateBagMaterial(wood);
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
-                var material = GetOrCreateWaxMaterial(sku, wood);
-                WaxPacket(wall, sku.ColourId, WaxWallSlot(i, colours.Count), material);
+                var waxMaterial = GetOrCreateWaxMaterial(sku, wood);
+                var slot = WaxShelfSlot(i);
+                BuildWaxBagPlaceholder(shelf, sku.ColourId, slot.BottomCenter, WaxShelfBagRotation, bagMaterial, waxMaterial);
             }
         }
 
-        private static void WaxPacket(Transform parent, string colourId, Vector3 center, Material material)
+        // 単一の仮袋ビルダー（実モデル GLB 到着時はこのメソッド内を差し替える）。
+        // ルート名に SKU の ColourId を保持し、検査ビュー（339）の対象解決を維持する。
+        internal static Transform BuildWaxBagPlaceholder(
+            Transform parent,
+            string colourId,
+            Vector3 bottomCenter,
+            Quaternion rotation,
+            Material bagMaterial,
+            Material waxMaterial)
         {
-            var packet = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            packet.name = colourId;
-            packet.transform.SetParent(parent, false);
-            packet.transform.localPosition = center;
-            packet.transform.localRotation = WaxWallPacketRotation;
-            packet.transform.localScale = new(WaxDiameter, WaxHeight / 2f, WaxDiameter);
-            packet.GetComponent<Renderer>().sharedMaterial = material;
-            UnityEngine.Object.DestroyImmediate(packet.GetComponent<Collider>());
+            var bag = Child(parent, colourId, bottomCenter);
+            bag.localRotation = rotation;
+
+            // 袋本体（角の丸い袋状、無彩色クラフト／クリーム系マテリアル）。
+            Box(bag, WaxBagBodyCenterName, new(0f, 80f, 0f), new(90f, 160f, 80f), bagMaterial);
+            Cylinder(bag, WaxBagBodyLeftName, new(-45f, 80f, 0f), new(80f, 80f, 80f), bagMaterial);
+            Cylinder(bag, WaxBagBodyRightName, new(45f, 80f, 0f), new(80f, 80f, 80f), bagMaterial);
+            Box(bag, WaxBagMouthBackName, new(0f, 185f, 26f), new(146f, 50f, 14f), bagMaterial);
+
+            // 前面の色ラベル板（SKU 色マテリアル）。
+            Box(bag, WaxBagLabelName, new(0f, 48f, -42f), new(96f, 38f, 6f), waxMaterial);
+
+            // 中身の八角形ワックス粒（4直方体を45°刻みで重ねた八角柱、SKU 色マテリアル）。
+            float slabWidth = WaxBagBeadDiameter * (Mathf.Sqrt(2f) - 1f);
+            for (int k = 0; k < WaxBagBeadPlacements.Length; k++)
+            {
+                var placement = WaxBagBeadPlacements[k];
+                var bead = Child(bag, $"{WaxBagBeadPrefix}{k}", placement.Position);
+                bead.localRotation = Quaternion.Euler(placement.EulerDegrees);
+                for (int s = 0; s < WaxBagOctagonSlabCount; s++)
+                {
+                    var slab = Box(
+                        bead,
+                        $"{WaxBagOctagonSlabPrefix}{s}",
+                        Vector3.zero,
+                        new(slabWidth, WaxBagBeadThickness * (1f - WaxBagOctagonSlabHeightStep * s), WaxBagBeadDiameter),
+                        waxMaterial);
+                    slab.localRotation = Quaternion.Euler(0f, 45f * s, 0f);
+                }
+            }
+
+            return bag;
+        }
+
+        private static Material GetOrCreateBagMaterial(Material template)
+        {
+            EnsureFolder(WaxMaterialsFolder);
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(WaxBagMaterialPath);
+            if (existing != null)
+            {
+                bool dirty = false;
+                if (existing.HasProperty("_BaseColor") && existing.GetColor("_BaseColor") != WaxBagColor)
+                {
+                    existing.SetColor("_BaseColor", WaxBagColor);
+                    dirty = true;
+                }
+                if (existing.HasProperty("_Color") && existing.GetColor("_Color") != WaxBagColor)
+                {
+                    existing.SetColor("_Color", WaxBagColor);
+                    dirty = true;
+                }
+                if (existing.HasProperty("_Smoothness")
+                    && !Mathf.Approximately(existing.GetFloat("_Smoothness"), WaxBagSmoothness))
+                {
+                    existing.SetFloat("_Smoothness", WaxBagSmoothness);
+                    dirty = true;
+                }
+                if (dirty) EditorUtility.SetDirty(existing);
+                return existing;
+            }
+
+            var created = template != null
+                ? new Material(template)
+                : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            created.name = "ShopWax_Bag";
+            if (created.HasProperty("_BaseColor")) created.SetColor("_BaseColor", WaxBagColor);
+            if (created.HasProperty("_Color")) created.SetColor("_Color", WaxBagColor);
+            if (created.HasProperty("_Smoothness")) created.SetFloat("_Smoothness", WaxBagSmoothness);
+            AssetDatabase.CreateAsset(created, WaxBagMaterialPath);
+            return created;
         }
 
         private static Material GetOrCreateWaxMaterial(WaxShopCatalog.Sku sku, Material template)
@@ -219,7 +294,7 @@ namespace Sealingwax.Prototype
             return child;
         }
 
-        private static void Box(Transform parent, string name, Vector3 center, Vector3 size, Material material)
+        private static Transform Box(Transform parent, string name, Vector3 center, Vector3 size, Material material)
         {
             var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
             box.name = name;
@@ -228,6 +303,19 @@ namespace Sealingwax.Prototype
             box.transform.localScale = size;
             box.GetComponent<Renderer>().sharedMaterial = material;
             UnityEngine.Object.DestroyImmediate(box.GetComponent<Collider>());
+            return box.transform;
+        }
+
+        private static Transform Cylinder(Transform parent, string name, Vector3 center, Vector3 size, Material material)
+        {
+            var cylinder = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cylinder.name = name;
+            cylinder.transform.SetParent(parent, false);
+            cylinder.transform.localPosition = center;
+            cylinder.transform.localScale = size;
+            cylinder.GetComponent<Renderer>().sharedMaterial = material;
+            UnityEngine.Object.DestroyImmediate(cylinder.GetComponent<Collider>());
+            return cylinder.transform;
         }
     }
 }

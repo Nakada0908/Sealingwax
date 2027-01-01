@@ -33,7 +33,7 @@ namespace Sealingwax.Prototype
                 var state = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
                 controller.Populate(state);
                 CheckTargetResolution(room, controller, state);
-                onJudgmentLine?.Invoke("PASS 339 レイ対象解決（道具モデル・子孫・ワックス壁全色・平台オファー6件・非対象拒否）");
+                onJudgmentLine?.Invoke("PASS 339 レイ対象解決（道具モデル・子孫・ワックス棚全色袋と子孫・平台オファー6件・非対象拒否）");
                 yield return null;
 
                 if (reportProgress?.Invoke("状態遷移とカメラ復元・複製破棄", 0.4f) == true) yield break;
@@ -131,21 +131,35 @@ namespace Sealingwax.Prototype
                 Require(checkedTools == ToolsPerShelf, $"339 ひな壇 {ToolShelves[i]} の道具件数が不正です: {checkedTools}");
             }
 
-            // ワックス壁の全色パケット。
-            var waxWall = room.Find(WaxWallName);
+            // ワックス棚の全色袋（ルート・子ラベル・孫ワックス粒面）。
+            var waxShelf = room.Find(WaxShelfName);
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
-                var packet = waxWall.Find(sku.ColourId);
-                Require(packet != null
-                    && controller.TryResolveHit(packet, out var colourTarget)
+                var bag = waxShelf.Find(sku.ColourId);
+                Require(bag != null
+                    && controller.TryResolveHit(bag, out var colourTarget)
                     && colourTarget.IsValid
                     && colourTarget.Kind == WaxShopInspectKind.Colour
                     && colourTarget.ColourSku.ColourId == sku.ColourId
                     && colourTarget.PriceYen == sku.YenPerPiece
                     && !string.IsNullOrEmpty(colourTarget.Description),
-                    $"339 ワックス壁 {sku.ColourId} の解決結果が不正です。");
+                    $"339 ワックス棚 {sku.ColourId} の解決結果が不正です。");
+                var label = bag.Find(WaxBagLabelName);
+                Require(label != null
+                    && controller.TryResolveHit(label, out var labelTarget)
+                    && labelTarget.IsValid
+                    && labelTarget.Kind == WaxShopInspectKind.Colour
+                    && labelTarget.ColourSku.ColourId == sku.ColourId,
+                    $"339 ワックス棚 {sku.ColourId} の色ラベル経由の解決結果が不正です。");
+                var beadSlab = bag.Find($"{WaxBagBeadPrefix}0")?.Find($"{WaxBagOctagonSlabPrefix}0");
+                Require(beadSlab != null
+                    && controller.TryResolveHit(beadSlab, out var beadTarget)
+                    && beadTarget.IsValid
+                    && beadTarget.Kind == WaxShopInspectKind.Colour
+                    && beadTarget.ColourSku.ColourId == sku.ColourId,
+                    $"339 ワックス棚 {sku.ColourId} のワックス粒経由の解決結果が不正です。");
             }
 
             // 平台のランダムオファー全件。
@@ -174,7 +188,8 @@ namespace Sealingwax.Prototype
                 room.Find("左壁"),
                 room.Find(Counters[0]),
                 room.Find(ToolShelves[0]).Find("段0"),
-                waxWall.Find(WaxWallBackboardName),
+                waxShelf.Find("段0"),
+                waxShelf.Find("段1"),
                 table.Find("台"),
                 room.Find(InspectionStageName).Find(InspectionPedestalName),
             };
@@ -207,8 +222,8 @@ namespace Sealingwax.Prototype
                     out _),
                 "339 TryResolveNameChain が段0を誤って解決しました。");
             Require(WaxShopInspection.TryResolveNameChain(
-                    new[] { colours[0].ColourId, WaxWallName },
-                    1,
+                    new[] { colours[0].ColourId, WaxShelfName },
+                    WaxTierCount,
                     new[] { sampleTool },
                     colours,
                     offers,
@@ -217,6 +232,26 @@ namespace Sealingwax.Prototype
                 && chainColourTarget.Kind == WaxShopInspectKind.Colour
                 && chainColourTarget.ColourSku.ColourId == colours[0].ColourId,
                 "339 TryResolveNameChain のワックス解決が不正です。");
+            Require(!WaxShopInspection.TryResolveNameChain(
+                    new[] { "段0", WaxShelfName },
+                    0,
+                    new[] { sampleTool },
+                    colours,
+                    offers,
+                    null,
+                    out _),
+                "339 TryResolveNameChain がワックス棚の段0を誤って解決しました。");
+            Require(WaxShopInspection.TryResolveNameChain(
+                    new[] { $"{WaxBagOctagonSlabPrefix}0", $"{WaxBagBeadPrefix}0", colours[0].ColourId, WaxShelfName },
+                    WaxTierCount,
+                    new[] { sampleTool },
+                    colours,
+                    offers,
+                    null,
+                    out var chainBeadTarget)
+                && chainBeadTarget.Kind == WaxShopInspectKind.Colour
+                && chainBeadTarget.ColourSku.ColourId == colours[0].ColourId,
+                "339 TryResolveNameChain のワックス粒孫オブジェクト解決が不正です。");
             Require(WaxShopInspection.TryResolveNameChain(
                     new[] { offers[2].ColourId, TableName },
                     offers[2].SlotIndex + 1,
@@ -240,7 +275,7 @@ namespace Sealingwax.Prototype
         {
             var stage = room.Find(InspectionStageName);
             var toolItem = FindFirstToolItem(room.Find(ToolShelves[0]));
-            var colourItem = room.Find(WaxWallName).Find(WaxShopCatalog.Colours[0].ColourId);
+            var colourItem = room.Find(WaxShelfName).Find(WaxShopCatalog.Colours[0].ColourId);
             var offerItem = room.Find(TableName).GetChild(1);
 
             Require(controller.TryResolveHit(toolItem, out var toolTarget), "339 検査遷移テスト用の道具が解決できません。");
@@ -321,12 +356,19 @@ namespace Sealingwax.Prototype
                 && stage.childCount == 3,
                 "339 退出後にプレビュー複製が破棄されず残っています。");
 
-            // ワックス色パケットと平台オファーの複製生成・破棄も確認。
+            // ワックス色袋と平台オファーの複製生成・破棄も確認。
             foreach (var target in new[] { colourTarget, offerTarget })
             {
                 controller.EnterInspection(target);
                 Require(controller.InspectionPreviewPivot != null && stage.childCount == 4,
                     $"339 {target.Kind} のプレビュー複製が生成されていません。");
+                if (target.Kind == WaxShopInspectKind.Colour)
+                {
+                    var colourBounds = WaxLayoutMarkers.MeasureLocalBounds(controller.InspectionPreviewPivot, stage);
+                    float colourMaxDim = Mathf.Max(colourBounds.size.x, colourBounds.size.y, colourBounds.size.z);
+                    Require(colourMaxDim > 1f && colourMaxDim <= WaxShopController.DefaultInspectModelSizeMm + 1f,
+                        $"339 ワックス袋プレビュー複製のサイズが不正です: {colourBounds.size}");
+                }
                 controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
                 controller.ExitInspection();
                 controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
@@ -343,7 +385,7 @@ namespace Sealingwax.Prototype
             var stage = room.Find(InspectionStageName);
             var toolItem = FindFirstToolItem(room.Find(ToolShelves[0]));
             var colourSku = WaxShopCatalog.Colours[0];
-            var colourItem = room.Find(WaxWallName).Find(colourSku.ColourId);
+            var colourItem = room.Find(WaxShelfName).Find(colourSku.ColourId);
             var offerItem = room.Find(TableName).GetChild(1);
 
             Require(controller.TryResolveHit(toolItem, out var toolTarget), "339 カート比較用の道具が解決できません。");
