@@ -7,7 +7,7 @@ ScriptedImporter:
   userData:
   assetBundleName:
   assetBundleVariant:
-  script: {fileID: 11500000, guid: 3f8d90a314784d05b4732bbda7dcb000, type: 3}
+  script: {fileID: 11500000, guid: 715df9372183c47e389bb6e19fbc3b52, type: 3}
   editorImportSettings:
     generateSecondaryUVSet: 0
   importSettings:
