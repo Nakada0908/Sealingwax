@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
         {
             private static readonly int FormedPlaneId = Shader.PropertyToID("_FormedPlane");
             private static readonly int FormedCenterZId = Shader.PropertyToID("_FormedCenterZ");
+            private static readonly int FormedFrameWallId = Shader.PropertyToID("_FormedFrameWall");
             private static readonly int FormedOutlineId = Shader.PropertyToID("_FormedOutline");
             private static readonly int FormedTexDiameterId = Shader.PropertyToID("_FormedTexDiameter");
             private static readonly int FormedBlendId = Shader.PropertyToID("_FormedBlend");
@@ -89,6 +90,7 @@ namespace Sealingwax.Prototype
                     var balance = (GraphicsBuffer)forming.Balance;
                     cmd.SetComputeVectorParam(shader, FormedPlaneId, forming.Stamp.Plane);
                     cmd.SetComputeFloatParam(shader, FormedCenterZId, forming.Stamp.CenterZ);
+                    cmd.SetComputeVectorParam(shader, FormedFrameWallId, forming.Stamp.FrameWall);
                     cmd.SetComputeVectorArrayParam(shader, FormedOutlineId, forming.Stamp.Outline.Packed);
                     cmd.SetComputeFloatParam(shader, FormedTexDiameterId, forming.Stamp.FormingDiameter);
                     cmd.SetComputeFloatParam(shader, Id.DensityThreshold, forming.Threshold);

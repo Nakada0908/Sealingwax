@@ -199,6 +199,7 @@ namespace Sealingwax.Prototype
             InitializeBubbles();
             SetPatternStamp(false);
             UploadMouldCavity();
+            UploadPressFrame();
             Reset();
         }
 

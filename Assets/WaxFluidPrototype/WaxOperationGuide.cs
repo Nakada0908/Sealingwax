@@ -48,6 +48,8 @@ namespace Sealingwax.Prototype
         internal const string StartHeatingButtonLabel = "加熱する";
         internal const string MoveToWorkButtonLabel = "作業場所へ移動";
         internal const string TiltIncreaseButtonLabel = "E 傾き＋（長押し）";
+        internal const string PlaceFrameButtonLabel = "フレームを置く";
+        internal const string RemoveFrameButtonLabel = "フレームを外す";
         internal const string PressTrialButtonLabel = "押印試験";
         internal const string HeadPressButtonLabel = "Space ヘッドを押す";
         internal const string CoolKeepPressedButtonLabel = "下げたまま冷やす";
@@ -136,6 +138,16 @@ namespace Sealingwax.Prototype
 
         internal static string FormatAtelierNextAction(WaxWorkStep step)
             => GetAtelierGuide(step).NextActionLine;
+
+        internal static string FormatAtelierNextAction(WaxWorkStep step, bool framePlaced)
+        {
+            string line = FormatAtelierNextAction(step);
+            if (step == WaxWorkStep.Pour && !framePlaced)
+                return $"{line}\n枠を使う場合は注ぐ前に［{PlaceFrameButtonLabel}］を押す";
+            if (step == WaxWorkStep.Release && framePlaced)
+                return $"次の操作：ヘッドを上げて枠を外す（［{HeadRaiseButtonLabel}］→［{RemoveFrameButtonLabel}］→［{FinishPieceButtonLabel}］を押す）";
+            return line;
+        }
 
         // ショップ操作ヒント。
         internal const string ShopReticleInspectActionText = "左クリックで詳しく見る";

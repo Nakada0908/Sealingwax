@@ -16,9 +16,11 @@ namespace Sealingwax.Prototype
         // X offset (world X), center height, slope, forming radius. Y is the surface, including no collision offset.
         internal Vector4 Plane { get; }
         internal float CenterZ { get; }
+        // 押印後に枠を外しても、その時点の壁を越えて肩の体積を移さない。
+        internal Vector4 FrameWall { get; }
 
         internal WaxFormedStamp(Texture2D heightfield, Texture2D localFill, float height, float slope, float offset,
-            WaxHeadOutline outline = null, float centerZ = 0f)
+            WaxHeadOutline outline = null, float centerZ = 0f, FrameDescriptor? frame = null)
         {
             Heightfield = heightfield;
             LocalFill = localFill;
@@ -31,6 +33,7 @@ namespace Sealingwax.Prototype
             FormingDiameter = defaultCircle ? WaxStampHeightfield.Diameter : formingRadius * 2f;
             Plane = new Vector4(offset, height, slope, formingRadius);
             CenterZ = centerZ;
+            FrameWall = frame?.Wall ?? Vector4.zero;
         }
     }
 
@@ -239,7 +242,8 @@ namespace Sealingwax.Prototype
             if (hasFill)
             {
                 formedStamp = new WaxFormedStamp(texture,
-                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset, outline, centerZ);
+                    WaxStampHeightfield.CreateTexture(fillPixels, "Formed stamp local fill"), targetHeight, slope, offset,
+                    outline, centerZ, PressFrame);
                 formedStampCreatedAtSeconds = simulationClockSeconds;
             }
             Debug.Log($"[製品柄の押し切り] {result}{(result.Formed ? "" : " 理由=蝋量不足")}");

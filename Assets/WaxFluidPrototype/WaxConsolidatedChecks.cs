@@ -248,6 +248,7 @@ namespace Sealingwax.Prototype
             new CheckStep("344", "344 図鑑3Dプレビュー（実行時ステージ生成・モデル配置・ドラッグ回転・カメラ復帰・読み込み失敗案内）", WaxEncyclopediaPreviewChecks.RunCore),
             new CheckStep("338", "338 炉一覧と図鑑のアイコン化（グリッド項目数・サムネイル解決と名前セルフォールバック・絞り込み一致）", WaxIconGridChecks.RunCore),
             new CheckStep("349", "349 形つき粒の拡充（全7形の型鋳造・肉球見た目・形混ぜ溶かし・保存復元）", WaxBeadShapeExpansionChecks.RunCore),
+            new CheckStep("351", "351 円形押印フレーム（不足・適量・越流・無枠回帰）", WaxPressFrameChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

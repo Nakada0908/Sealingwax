@@ -85,6 +85,7 @@ namespace Sealingwax.Prototype
         private readonly Material electricIndicatorMaterial;
         private readonly Material stampWoodMaterial;
         private readonly Material mouldCavityRimMaterial;
+        private GameObject pressFrame;
         private GameObject mouldCavityRim;
         private string displayedMouldCavityId;
 
@@ -934,6 +935,36 @@ namespace Sealingwax.Prototype
             mouldCavityRim.GetComponent<MeshRenderer>().sharedMaterial = mouldCavityRimMaterial;
         }
 
+        internal void UpdatePressFrame(FrameDescriptor? frame)
+        {
+            if (!frame.HasValue)
+            {
+                if (pressFrame != null) pressFrame.SetActive(false);
+                return;
+            }
+            if (pressFrame == null) pressFrame = CreatePressFrame();
+            Vector2 center = frame.Value.CenterXZ;
+            pressFrame.transform.localPosition = new Vector3(center.x, WaxEnvironmentLayout.WorkSurfaceY, center.y);
+            pressFrame.SetActive(true);
+        }
+
+        private GameObject CreatePressFrame()
+        {
+            var ring = new GameObject("押印フレーム", typeof(MeshFilter), typeof(MeshRenderer));
+            ring.transform.SetParent(root.transform, false);
+            var inner = new Vector2[96];
+            for (int i = 0; i < inner.Length; i++)
+            {
+                float angle = 2f * Mathf.PI * i / inner.Length;
+                inner[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * FrameDescriptor.InnerRadiusMm;
+            }
+            var mesh = BuildHollowWallMesh(inner, FrameDescriptor.WallThicknessMm, 0f, FrameDescriptor.HeightMm);
+            mesh.name = "press_frame";
+            ring.GetComponent<MeshFilter>().sharedMesh = mesh;
+            ring.GetComponent<MeshRenderer>().sharedMaterial = mouldCavityRimMaterial;
+            return ring;
+        }
+
         private static Mesh BuildHollowWallMesh(Vector2[] inner, float thickness, float bottomY, float topY)
         {
             int n = inner.Length;
@@ -1002,6 +1033,7 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            if (pressFrame != null) CoreUtils.Destroy(pressFrame.GetComponent<MeshFilter>().sharedMesh);
             if (mouldCavityRim != null)
             {
                 var filter = mouldCavityRim.GetComponent<MeshFilter>();

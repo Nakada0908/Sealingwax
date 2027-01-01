@@ -241,6 +241,7 @@ namespace Sealingwax.Prototype
             trayMaterial = MakeLitMaterial(new Color(0.19f, 0.27f, 0.33f), 0.24f, 0.05f);
             stampMaterial = MakeLitMaterial(new Color(0.81f, 0.54f, 0.22f), 0.53f, 0.4f);
             workbenchStage = new WaxWorkbenchStage(transform, litShader, activeLayout, hideMarkerRenderers: Application.isPlaying);
+            workbenchStage.UpdatePressFrame(fluid.PressFrame);
             workbenchStage.UpdatePlayerAvatar(playerPosition);
 
             stamp = CreateProp("Grooved Stamp (25 mm; top guide)", PrimitiveType.Cylinder, stampMaterial);
