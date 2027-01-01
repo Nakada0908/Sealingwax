@@ -159,7 +159,7 @@ namespace Sealingwax.Prototype
 
         internal void CancelPicker()
         {
-            PickerState.EndRingDrag();
+            PickerState.EndDrag();
             PickerOpen = false;
         }
 
@@ -168,7 +168,7 @@ namespace Sealingwax.Prototype
             SearchColour = PickerState.CurrentColor;
             HexInput = WaxColorHsv.FormatHex(PickerState.CurrentColor);
             HexInvalid = false;
-            PickerState.EndRingDrag();
+            PickerState.EndDrag();
             PickerOpen = false;
         }
 
@@ -176,7 +176,7 @@ namespace Sealingwax.Prototype
         {
             SearchColour = null;
             HexInvalid = false;
-            PickerState.EndRingDrag();
+            PickerState.EndDrag();
             PickerOpen = false;
         }
 

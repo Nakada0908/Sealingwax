@@ -18,6 +18,7 @@ namespace Sealingwax.Prototype
             CheckHsvRoundTrip(onJudgmentLine);
             CheckPickerAndBlendingGuideWiring(onJudgmentLine);
             CheckInventoryLotSearchWiring(onJudgmentLine);
+            CheckSvSquareGeometryStateAndBlendingTarget(onJudgmentLine);
             yield return null;
         }
 
@@ -267,6 +268,206 @@ namespace Sealingwax.Prototype
                 "306 検索解除後の色相順ソートが不一致です。");
 
             onJudgmentLine?.Invoke("PASS 306 在庫ロット色検索へのピッカー結線（確定・キャンセル・Hex併存・解除）");
+        }
+
+        private static void CheckSvSquareGeometryStateAndBlendingTarget(Action<string> onJudgmentLine)
+        {
+            var pickerRect = new Rect(10f, 20f, 100f, 100f);
+            Vector2 center = new(60f, 70f);
+            float midR = 50f * WaxHueRingPickerState.RingMidRadiusFraction;
+            Rect sq = WaxHueRingPickerState.SvSquareRect(pickerRect);
+
+            Require(sq.width > 0f && sq.height > 0f && Mathf.Abs(sq.width - sq.height) <= 1e-4f,
+                $"306 SV四角の矩形が正の正方形ではありません: {sq}");
+
+            // 四角とリングのヒット領域が重ならないこと
+            var corners = new[]
+            {
+                (point: new Vector2(sq.xMin, sq.yMin), expectedS: 0f, expectedV: 1f),
+                (point: new Vector2(sq.xMax, sq.yMin), expectedS: 1f, expectedV: 1f),
+                (point: new Vector2(sq.xMin, sq.yMax), expectedS: 0f, expectedV: 0f),
+                (point: new Vector2(sq.xMax, sq.yMax), expectedS: 1f, expectedV: 0f),
+            };
+            for (int i = 0; i < corners.Length; i++)
+            {
+                var (point, expectedS, expectedV) = corners[i];
+                Require(!WaxHueRingPickerState.TryHueAtPoint(pickerRect, point, requireOnRing: true, out _),
+                    $"306 SV四角の頂点[{i}]がリングのヒット領域と重複しています: {point}");
+                Require(WaxHueRingPickerState.TrySvAtPoint(pickerRect, point, requireInsideSquare: true, out float s, out float v)
+                    && Mathf.Abs(s - expectedS) <= 1e-4f
+                    && Mathf.Abs(v - expectedV) <= 1e-4f,
+                    $"306 SV四角の頂点[{i}]のSV変換が不一致です: expected=({expectedS},{expectedV}), actual=({s},{v})");
+                Vector2 indicator = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, expectedS, expectedV);
+                Require(Vector2.Distance(indicator, point) <= 0.01f,
+                    $"306 SV四角の頂点[{i}]のインジケータ座標が不一致です: expected={point}, actual={indicator}");
+            }
+
+            // リング上4方位・矩形外がSV四角内として受理されないこと
+            var outsidePoints = new[]
+            {
+                new Vector2(center.x + midR, center.y),
+                new Vector2(center.x, center.y - midR),
+                new Vector2(center.x - midR, center.y),
+                new Vector2(center.x, center.y + midR),
+                new Vector2(pickerRect.xMin - 10f, center.y),
+            };
+            for (int i = 0; i < outsidePoints.Length; i++)
+            {
+                Require(!WaxHueRingPickerState.TrySvAtPoint(pickerRect, outsidePoints[i], requireInsideSquare: true, out _, out _),
+                    $"306 SV四角外の座標[{i}]が四角内として受理されました: {outsidePoints[i]}");
+            }
+
+            // 中央 (0.5, 0.5)
+            Require(WaxHueRingPickerState.TrySvAtPoint(pickerRect, center, requireInsideSquare: true, out float cs, out float cv)
+                && Mathf.Abs(cs - 0.5f) <= 1e-4f
+                && Mathf.Abs(cv - 0.5f) <= 1e-4f
+                && Vector2.Distance(WaxHueRingPickerState.SvIndicatorCenter(pickerRect, 0.5f, 0.5f), center) <= 0.01f,
+                "306 SV四角の中央座標⇔(0.5,0.5)往復が不一致です。");
+
+            // 5×5 格子で SV → 座標 → SV → 座標 の往復検証
+            for (int iy = 0; iy < 5; iy++)
+            for (int ix = 0; ix < 5; ix++)
+            {
+                float s0 = ix / 4f;
+                float v0 = iy / 4f;
+                Vector2 p0 = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, s0, v0);
+                Require(WaxHueRingPickerState.TrySvAtPoint(pickerRect, p0, requireInsideSquare: true, out float s1, out float v1)
+                    && Mathf.Abs(s1 - s0) <= 1e-4f
+                    && Mathf.Abs(v1 - v0) <= 1e-4f,
+                    $"306 SV格子({ix},{iy})の座標→SV往復が不一致です: ({s0},{v0}) → ({s1},{v1})");
+                Vector2 p1 = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, s1, v1);
+                Require(Vector2.Distance(p0, p1) <= 0.01f,
+                    $"306 SV格子({ix},{iy})のSV→座標往復が不一致です: {p0} → {p1}");
+            }
+
+            // 四角内の任意座標で 座標 → SV → 座標 の往復検証
+            var arbitraryPoints = new[]
+            {
+                new Vector2(sq.xMin + sq.width * 0.13f, sq.yMin + sq.height * 0.27f),
+                new Vector2(sq.xMin + sq.width * 0.71f, sq.yMin + sq.height * 0.44f),
+                new Vector2(sq.xMin + sq.width * 0.89f, sq.yMin + sq.height * 0.91f),
+            };
+            for (int i = 0; i < arbitraryPoints.Length; i++)
+            {
+                Vector2 p0 = arbitraryPoints[i];
+                Require(WaxHueRingPickerState.TrySvAtPoint(pickerRect, p0, requireInsideSquare: true, out float s, out float v),
+                    $"306 SV四角内の任意座標[{i}]が受理されませんでした: {p0}");
+                Vector2 p1 = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, s, v);
+                Require(Vector2.Distance(p0, p1) <= 0.01f,
+                    $"306 SV四角内の任意座標[{i}]の往復が不一致です: {p0} → {p1}");
+            }
+
+            // requireInsideSquare: false で四角外が [0,1] にクランプされること
+            Require(WaxHueRingPickerState.TrySvAtPoint(pickerRect, new Vector2(sq.xMin - 40f, sq.yMin - 30f),
+                requireInsideSquare: false, out float clampS0, out float clampV1)
+                && Mathf.Approximately(clampS0, 0f) && Mathf.Approximately(clampV1, 1f)
+                && WaxHueRingPickerState.TrySvAtPoint(pickerRect, new Vector2(sq.xMax + 40f, sq.yMax + 30f),
+                requireInsideSquare: false, out float clampS1, out float clampV0)
+                && Mathf.Approximately(clampS1, 1f) && Mathf.Approximately(clampV0, 0f),
+                "306 SV四角外ドラッグ時のクランプが不一致です。");
+
+            // 初期色からの S/V 保持
+            Color initial = WaxColorHsv.HsvToRgb(0.35f, 0.42f, 0.68f);
+            var picker = new WaxHueRingPickerState(initial);
+            Require(HueDistance(picker.Hue, 0.35f) <= 1e-4f
+                && Mathf.Abs(picker.Saturation - 0.42f) <= 1e-4f
+                && Mathf.Abs(picker.Value - 0.68f) <= 1e-4f,
+                $"306 初期色からのHSV初期化が不一致です: ({picker.Hue},{picker.Saturation},{picker.Value})");
+
+            // 四角ドラッグで S/V 更新（Hue 不変）＋四角外追従クランプ＋終了フラグ
+            Vector2 svPoint1 = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, 0.35f, 0.60f);
+            Require(picker.BeginSquareDrag(pickerRect, svPoint1, out bool sqChanged)
+                && sqChanged
+                && picker.IsDraggingSquare
+                && !picker.IsDraggingRing
+                && picker.IsDragging
+                && HueDistance(picker.Hue, 0.35f) <= 1e-4f
+                && Mathf.Abs(picker.Saturation - 0.35f) <= 1e-4f
+                && Mathf.Abs(picker.Value - 0.60f) <= 1e-4f
+                && ColorNear(picker.CurrentColor, WaxColorHsv.HsvToRgb(0.35f, 0.35f, 0.60f), 1e-5f),
+                "306 四角ドラッグ開始でS/Vが更新されませんでした。");
+
+            Require(picker.UpdateSquareDrag(pickerRect, new Vector2(sq.xMax + 30f, sq.yMin - 30f))
+                && HueDistance(picker.Hue, 0.35f) <= 1e-4f
+                && Mathf.Approximately(picker.Saturation, 1f)
+                && Mathf.Approximately(picker.Value, 1f),
+                "306 四角外へのドラッグ追従クランプが失敗しました。");
+
+            picker.EndSquareDrag();
+            Require(!picker.IsDraggingSquare && !picker.IsDragging,
+                "306 EndSquareDrag 後も IsDraggingSquare が true のままです。");
+
+            // リングドラッグで Hue を動かしても S/V が保持されること
+            Require(picker.BeginSquareDrag(pickerRect, svPoint1, out _),
+                "306 四角ドラッグの再開始に失敗しました。");
+            picker.EndSquareDrag();
+            Vector2 topRingPoint = new(center.x, center.y - midR);
+            Require(picker.BeginRingDrag(pickerRect, topRingPoint, out bool ringChanged)
+                && ringChanged
+                && picker.IsDraggingRing
+                && !picker.IsDraggingSquare
+                && HueDistance(picker.Hue, 0.25f) <= 1e-4f
+                && Mathf.Abs(picker.Saturation - 0.35f) <= 1e-4f
+                && Mathf.Abs(picker.Value - 0.60f) <= 1e-4f,
+                "306 リングドラッグ時にS/Vが保持されませんでした。");
+            picker.EndDrag();
+            Require(!picker.IsDragging, "306 EndDrag 後もドラッグ状態が残っています。");
+
+            // 調合の目標色に SV が反映されること
+            var productState = new WaxProductState
+            {
+                MoneyYen = 2000,
+                UnlockedColourIds = { "red", "gold", "blue" },
+                Lots =
+                {
+                    new WaxLot(1, WaxShopCatalog.ShapeId, 1.5m,
+                        WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, WaxBeadMelting.ParticlesPerBead * 5),
+                        WaxKind.Tenacious, WaxGlitterKind.None, 0, false),
+                    new WaxLot(2, WaxShopCatalog.ShapeId, 1.5m,
+                        WaxColorTotals.FromUnits(WaxParticleColor.GoldUnits, WaxBeadMelting.ParticlesPerBead * 5),
+                        WaxKind.Tenacious, WaxGlitterKind.None, 0, false),
+                },
+                NextLotId = 3,
+                NextTransactionId = 1,
+            };
+            var session = new WaxBlendingSession();
+            session.SetGuidePieces(2);
+
+            Color expectedTarget1 = WaxColorHsv.HsvToRgb(0.25f, 0.35f, 0.60f);
+            Require(session.TrySetTargetColor(picker.CurrentColor)
+                && ColorNear(session.TargetColor, expectedTarget1, 1e-5f),
+                "306 ピッカーのH/S/Vが調合の目標色に反映されませんでした。");
+            WaxColorHsv.RgbToHsv(session.TargetColor, out float th, out float ts, out float tv);
+            Require(HueDistance(th, 0.25f) <= 1e-4f
+                && Mathf.Abs(ts - 0.35f) <= 1e-4f
+                && Mathf.Abs(tv - 0.60f) <= 1e-4f,
+                $"306 調合目標色のHSV復元が不一致です: ({th},{ts},{tv})");
+
+            // 四角ドラッグで別 SV へ動かして目標色変化とガイド計算成功を確認
+            Vector2 svPoint2 = WaxHueRingPickerState.SvIndicatorCenter(pickerRect, 0.80f, 0.25f);
+            Require(picker.BeginSquareDrag(pickerRect, svPoint2, out bool sqChanged2) && sqChanged2,
+                "306 2回目の四角ドラッグで色が変化しませんでした。");
+            picker.EndDrag();
+            Color expectedTarget2 = WaxColorHsv.HsvToRgb(0.25f, 0.80f, 0.25f);
+            Require(session.TrySetTargetColor(picker.CurrentColor)
+                && ColorNear(session.TargetColor, expectedTarget2, 1e-5f)
+                && !ColorNear(session.TargetColor, expectedTarget1, 0.05f)
+                && session.TryRefreshGuide(productState)
+                && session.LastGuide != null,
+                "306 SV変更後の調合目標色反映またはガイド計算に失敗しました。");
+
+            // V=0 の黒で SyncFromRgb しても Hue/Saturation が保持されること
+            float keepHue = picker.Hue;
+            float keepSat = picker.Saturation;
+            Require(picker.SetValue(0f) && ColorNear(picker.CurrentColor, Color.black, 1e-5f),
+                "306 明度0で黒になりませんでした。");
+            picker.SyncFromRgb(picker.CurrentColor);
+            Require(HueDistance(picker.Hue, keepHue) <= 1e-4f
+                && Mathf.Abs(picker.Saturation - keepSat) <= 1e-4f
+                && Mathf.Approximately(picker.Value, 0f),
+                "306 明度0の同期時に直前の色相・彩度が保持されませんでした。");
+
+            onJudgmentLine?.Invoke("PASS 306 SV四角の幾何往復・状態保持・調合目標色へのSV反映");
         }
 
         private static void RequireRgbRoundTrip(Color input, string label)

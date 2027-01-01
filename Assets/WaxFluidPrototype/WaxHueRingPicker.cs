@@ -80,15 +80,16 @@ namespace Sealingwax.Prototype
         }
     }
 
-    // IMGUI 非依存の色相環ピッカー状態と座標・ドラッグ判定。
+    // IMGUI 非依存の色相環＋内側 SV 四角ピッカー状態と座標・ドラッグ判定。
     internal sealed class WaxHueRingPickerState
     {
-        internal const float OuterRadiusFraction = 0.94f;
-        internal const float InnerRadiusFraction = 0.62f;
+        internal const float OuterRadiusFraction = 0.96f;
+        internal const float InnerRadiusFraction = 0.76f;
         internal const float RingMidRadiusFraction = (OuterRadiusFraction + InnerRadiusFraction) * 0.5f;
-        internal const float PreviewDiskRadiusFraction = 0.50f;
         internal const float HitOuterRadiusFraction = 1.00f;
-        internal const float HitInnerRadiusFraction = 0.54f;
+        internal const float HitInnerRadiusFraction = 0.72f;
+        // 四隅の半径 = 0.48 * sqrt(2) ≒ 0.6788 < HitInnerRadiusFraction (0.72) < InnerRadiusFraction (0.76)
+        internal const float SvSquareHalfExtentFraction = 0.48f;
 
         private bool initialized;
 
@@ -97,6 +98,8 @@ namespace Sealingwax.Prototype
         internal float Value { get; private set; }
         internal Color CurrentColor { get; private set; }
         internal bool IsDraggingRing { get; private set; }
+        internal bool IsDraggingSquare { get; private set; }
+        internal bool IsDragging => IsDraggingRing || IsDraggingSquare;
 
         internal WaxHueRingPickerState() : this(WaxParticleColor.Red) { }
 
@@ -161,6 +164,7 @@ namespace Sealingwax.Prototype
         internal bool SetHue(float hue) => SetHsv(hue, Saturation, Value);
         internal bool SetSaturation(float saturation) => SetHsv(Hue, saturation, Value);
         internal bool SetValue(float value) => SetHsv(Hue, Saturation, value);
+        internal bool SetSaturationValue(float saturation, float value) => SetHsv(Hue, saturation, value);
 
         internal static float HueFromOffset(float nx, float nyUp)
             => WaxColorHsv.NormalizeHue(Mathf.Atan2(nyUp, nx) / (2f * Mathf.PI));
@@ -199,12 +203,58 @@ namespace Sealingwax.Prototype
             return new Vector2(cx + Mathf.Cos(angle) * r, cy - Mathf.Sin(angle) * r);
         }
 
+        internal static Rect SvSquareRect(Rect pickerRect)
+        {
+            if (pickerRect.width <= 0f || pickerRect.height <= 0f)
+                return new Rect(pickerRect.x, pickerRect.y, 0f, 0f);
+
+            float half = Mathf.Min(pickerRect.width, pickerRect.height) * 0.5f;
+            if (half <= 0f)
+                return new Rect(pickerRect.x, pickerRect.y, 0f, 0f);
+
+            float halfExtent = half * SvSquareHalfExtentFraction;
+            float side = halfExtent * 2f;
+            float cx = pickerRect.x + pickerRect.width * 0.5f;
+            float cy = pickerRect.y + pickerRect.height * 0.5f;
+            return new Rect(cx - halfExtent, cy - halfExtent, side, side);
+        }
+
+        internal static bool TrySvAtPoint(Rect pickerRect, Vector2 guiPoint, bool requireInsideSquare,
+            out float saturation, out float value)
+        {
+            saturation = 0f;
+            value = 0f;
+            Rect sq = SvSquareRect(pickerRect);
+            if (sq.width <= 0f || sq.height <= 0f) return false;
+
+            if (requireInsideSquare
+                && (guiPoint.x < sq.xMin || guiPoint.x > sq.xMax
+                    || guiPoint.y < sq.yMin || guiPoint.y > sq.yMax))
+            {
+                return false;
+            }
+
+            saturation = Mathf.Clamp01((guiPoint.x - sq.xMin) / sq.width);
+            // IMGUI の Y 座標は下向きのため、上=1・下=0 へ反転する。
+            value = Mathf.Clamp01(1f - (guiPoint.y - sq.yMin) / sq.height);
+            return true;
+        }
+
+        internal static Vector2 SvIndicatorCenter(Rect pickerRect, float saturation, float value)
+        {
+            Rect sq = SvSquareRect(pickerRect);
+            float s = Mathf.Clamp01(saturation);
+            float v = Mathf.Clamp01(value);
+            return new Vector2(sq.xMin + s * sq.width, sq.yMin + (1f - v) * sq.height);
+        }
+
         internal bool BeginRingDrag(Rect ringRect, Vector2 guiPoint, out bool colorChanged)
         {
             colorChanged = false;
             if (!TryHueAtPoint(ringRect, guiPoint, requireOnRing: true, out float hue))
                 return false;
 
+            IsDraggingSquare = false;
             IsDraggingRing = true;
             colorChanged = SetHue(hue);
             return true;
@@ -222,19 +272,61 @@ namespace Sealingwax.Prototype
         {
             IsDraggingRing = false;
         }
+
+        internal bool BeginSquareDrag(Rect pickerRect, Vector2 guiPoint, out bool colorChanged)
+        {
+            colorChanged = false;
+            if (!TrySvAtPoint(pickerRect, guiPoint, requireInsideSquare: true, out float s, out float v))
+                return false;
+
+            IsDraggingRing = false;
+            IsDraggingSquare = true;
+            colorChanged = SetSaturationValue(s, v);
+            return true;
+        }
+
+        internal bool UpdateSquareDrag(Rect pickerRect, Vector2 guiPoint)
+        {
+            if (!IsDraggingSquare || !TrySvAtPoint(pickerRect, guiPoint, requireInsideSquare: false, out float s, out float v))
+                return false;
+
+            return SetSaturationValue(s, v);
+        }
+
+        internal void EndSquareDrag()
+        {
+            IsDraggingSquare = false;
+        }
+
+        internal void EndDrag()
+        {
+            IsDraggingRing = false;
+            IsDraggingSquare = false;
+        }
     }
 
-    // 再利用可能な IMGUI 色相環ピッカー（色相リング＋彩度・明度スライダー＋現在色プレビュー）。
+    // 再利用可能な IMGUI 色相環＋SV 四角ピッカー（色相リング＋内側 SV 平面＋彩度・明度スライダー＋現在色プレビュー）。
     internal sealed class WaxHueRingPicker
     {
+        internal const float DefaultPickerSize = 132f;
+
         private const int RingTextureSize = 128;
+        private const int SvTextureSize = 64;
         private const int DiskTextureSize = 32;
+        private const float SvHueRebuildEpsilon = 0.0005f;
         private static readonly GUILayoutOption[] SliderLabelOptions = { GUILayout.Width(68f) };
+        private static readonly GUILayoutOption[] PreviewSwatchOptions = { GUILayout.Width(28f), GUILayout.Height(18f) };
 
         private Texture2D ringTexture;
+        private Texture2D svSquareTexture;
         private Texture2D diskTexture;
+        private Texture2D whiteTexture;
+        private Color32[] svSquarePixels;
+        private float cachedSvTextureHue = float.NaN;
+        private float cachedRingSize = -1f;
+        private GUILayoutOption[] cachedRingLayoutOptions;
 
-        internal bool Draw(WaxHueRingPickerState state, float ringSize = 108f, GUIStyle labelStyle = null)
+        internal bool Draw(WaxHueRingPickerState state, float ringSize = DefaultPickerSize, GUIStyle labelStyle = null)
         {
             if (state == null) return false;
             GUIStyle resolvedStyle = labelStyle ?? GUI.skin.label;
@@ -242,16 +334,35 @@ namespace Sealingwax.Prototype
 
             GUILayout.BeginHorizontal();
             Rect ringRect = GUILayoutUtility.GetRect(
-                ringSize, ringSize, GUILayout.Width(ringSize), GUILayout.Height(ringSize));
-            bool changed = HandleRingInput(state, ringRect, controlId);
+                ringSize, ringSize, GetRingLayoutOptions(ringSize));
+            bool changed = HandlePickerInput(state, ringRect, controlId);
 
             if (Event.current.type == EventType.Repaint)
-                DrawRingVisuals(state, ringRect);
+                DrawPickerVisuals(state, ringRect);
 
             GUILayout.Space(8f);
             GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+
+            GUILayout.BeginHorizontal();
+            Rect swatchRect = GUILayoutUtility.GetRect(28f, 18f, PreviewSwatchOptions);
+            if (Event.current.type == EventType.Repaint)
+            {
+                EnsureTextures();
+                Color previousColor = GUI.color;
+                GUI.color = new Color(0.85f, 0.85f, 0.88f, 0.95f);
+                GUI.DrawTexture(swatchRect, whiteTexture, ScaleMode.StretchToFill, alphaBlend: false);
+                Color previewSrgb = state.CurrentColor.gamma;
+                previewSrgb.a = 1f;
+                GUI.color = previewSrgb;
+                GUI.DrawTexture(
+                    new Rect(swatchRect.x + 1f, swatchRect.y + 1f, swatchRect.width - 2f, swatchRect.height - 2f),
+                    whiteTexture, ScaleMode.StretchToFill, alphaBlend: false);
+                GUI.color = previousColor;
+            }
+            GUILayout.Space(6f);
             GUILayout.Label($"色相 {Mathf.RoundToInt(state.Hue * 360f)}°  {WaxColorHsv.FormatHex(state.CurrentColor)}",
                 resolvedStyle);
+            GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
             GUILayout.Label($"彩度 {state.Saturation:F2}", resolvedStyle, SliderLabelOptions);
@@ -279,19 +390,41 @@ namespace Sealingwax.Prototype
                 CoreUtils.Destroy(ringTexture);
                 ringTexture = null;
             }
+            if (svSquareTexture != null)
+            {
+                CoreUtils.Destroy(svSquareTexture);
+                svSquareTexture = null;
+            }
             if (diskTexture != null)
             {
                 CoreUtils.Destroy(diskTexture);
                 diskTexture = null;
             }
+            if (whiteTexture != null)
+            {
+                CoreUtils.Destroy(whiteTexture);
+                whiteTexture = null;
+            }
+            svSquarePixels = null;
+            cachedSvTextureHue = float.NaN;
         }
 
-        private static bool HandleRingInput(WaxHueRingPickerState state, Rect ringRect, int controlId)
+        private GUILayoutOption[] GetRingLayoutOptions(float ringSize)
+        {
+            if (cachedRingLayoutOptions == null || !Mathf.Approximately(cachedRingSize, ringSize))
+            {
+                cachedRingSize = ringSize;
+                cachedRingLayoutOptions = new[] { GUILayout.Width(ringSize), GUILayout.Height(ringSize) };
+            }
+            return cachedRingLayoutOptions;
+        }
+
+        private static bool HandlePickerInput(WaxHueRingPickerState state, Rect ringRect, int controlId)
         {
             Event e = Event.current;
             if (!GUI.enabled)
             {
-                if (state.IsDraggingRing) state.EndRingDrag();
+                if (state.IsDragging) state.EndDrag();
                 if (GUIUtility.hotControl == controlId) GUIUtility.hotControl = 0;
                 return false;
             }
@@ -299,69 +432,82 @@ namespace Sealingwax.Prototype
             switch (e.type)
             {
                 case EventType.MouseDown when e.button == 0:
-                    if (state.BeginRingDrag(ringRect, e.mousePosition, out bool downChanged))
+                    if (state.BeginSquareDrag(ringRect, e.mousePosition, out bool squareDownChanged))
                     {
                         GUIUtility.hotControl = controlId;
                         GUIUtility.keyboardControl = 0;
                         e.Use();
-                        return downChanged;
+                        return squareDownChanged;
+                    }
+                    if (state.BeginRingDrag(ringRect, e.mousePosition, out bool ringDownChanged))
+                    {
+                        GUIUtility.hotControl = controlId;
+                        GUIUtility.keyboardControl = 0;
+                        e.Use();
+                        return ringDownChanged;
                     }
                     return false;
 
-                case EventType.MouseDrag when GUIUtility.hotControl == controlId && state.IsDraggingRing:
-                    bool dragChanged = state.UpdateRingDrag(ringRect, e.mousePosition);
+                case EventType.MouseDrag when GUIUtility.hotControl == controlId && state.IsDragging:
+                    bool dragChanged = state.IsDraggingSquare
+                        ? state.UpdateSquareDrag(ringRect, e.mousePosition)
+                        : state.UpdateRingDrag(ringRect, e.mousePosition);
                     e.Use();
                     return dragChanged;
 
                 case EventType.MouseUp when GUIUtility.hotControl == controlId:
-                    bool upChanged = state.UpdateRingDrag(ringRect, e.mousePosition);
-                    state.EndRingDrag();
+                    bool upChanged = state.IsDraggingSquare
+                        ? state.UpdateSquareDrag(ringRect, e.mousePosition)
+                        : state.UpdateRingDrag(ringRect, e.mousePosition);
+                    state.EndDrag();
                     GUIUtility.hotControl = 0;
                     e.Use();
                     return upChanged;
 
                 default:
-                    if (state.IsDraggingRing && GUIUtility.hotControl != controlId
+                    if (state.IsDragging && GUIUtility.hotControl != controlId
                         && e.type != EventType.Layout && e.type != EventType.Repaint)
                     {
-                        state.EndRingDrag();
+                        state.EndDrag();
                     }
                     return false;
             }
         }
 
-        private void DrawRingVisuals(WaxHueRingPickerState state, Rect ringRect)
+        private void DrawPickerVisuals(WaxHueRingPickerState state, Rect ringRect)
         {
             EnsureTextures();
+            UpdateSvSquareTextureIfNeeded(state.Hue);
 
             Color previousColor = GUI.color;
             GUI.color = Color.white;
             GUI.DrawTexture(ringRect, ringTexture, ScaleMode.ScaleToFit, alphaBlend: true);
 
-            float size = Mathf.Min(ringRect.width, ringRect.height);
-            float cx = ringRect.x + ringRect.width * 0.5f;
-            float cy = ringRect.y + ringRect.height * 0.5f;
-            float previewDiameter = size * WaxHueRingPickerState.PreviewDiskRadiusFraction;
-            float borderDiameter = previewDiameter + 4f;
-
+            Rect svRect = WaxHueRingPickerState.SvSquareRect(ringRect);
+            GUI.color = new Color(0.08f, 0.08f, 0.10f, 0.95f);
+            GUI.DrawTexture(
+                new Rect(svRect.x - 2f, svRect.y - 2f, svRect.width + 4f, svRect.height + 4f),
+                whiteTexture, ScaleMode.StretchToFill, alphaBlend: false);
             GUI.color = new Color(0.85f, 0.85f, 0.88f, 0.95f);
             GUI.DrawTexture(
-                new Rect(cx - borderDiameter * 0.5f, cy - borderDiameter * 0.5f, borderDiameter, borderDiameter),
-                diskTexture, ScaleMode.ScaleToFit, alphaBlend: true);
+                new Rect(svRect.x - 1f, svRect.y - 1f, svRect.width + 2f, svRect.height + 2f),
+                whiteTexture, ScaleMode.StretchToFill, alphaBlend: false);
+            GUI.color = Color.white;
+            GUI.DrawTexture(svRect, svSquareTexture, ScaleMode.StretchToFill, alphaBlend: false);
 
-            Color previewSrgb = state.CurrentColor.gamma;
-            previewSrgb.a = 1f;
-            GUI.color = previewSrgb;
-            GUI.DrawTexture(
-                new Rect(cx - previewDiameter * 0.5f, cy - previewDiameter * 0.5f, previewDiameter, previewDiameter),
-                diskTexture, ScaleMode.ScaleToFit, alphaBlend: true);
-
-            Vector2 knob = WaxHueRingPickerState.IndicatorCenter(ringRect, state.Hue);
-            DrawKnob(knob, 14f, new Color(0.08f, 0.08f, 0.10f, 0.95f));
-            DrawKnob(knob, 11f, Color.white);
+            Vector2 hueKnob = WaxHueRingPickerState.IndicatorCenter(ringRect, state.Hue);
+            DrawKnob(hueKnob, 12f, new Color(0.08f, 0.08f, 0.10f, 0.95f));
+            DrawKnob(hueKnob, 9.5f, Color.white);
             Color pureHueSrgb = WaxColorHsv.HsvToRgb(state.Hue, 1f, 1f).gamma;
             pureHueSrgb.a = 1f;
-            DrawKnob(knob, 7f, pureHueSrgb);
+            DrawKnob(hueKnob, 6f, pureHueSrgb);
+
+            Vector2 svKnob = WaxHueRingPickerState.SvIndicatorCenter(ringRect, state.Saturation, state.Value);
+            DrawKnob(svKnob, 12f, new Color(0.08f, 0.08f, 0.10f, 0.95f));
+            DrawKnob(svKnob, 9.5f, Color.white);
+            Color currentSrgb = state.CurrentColor.gamma;
+            currentSrgb.a = 1f;
+            DrawKnob(svKnob, 6f, currentSrgb);
 
             GUI.color = previousColor;
         }
@@ -378,6 +524,54 @@ namespace Sealingwax.Prototype
         {
             if (ringTexture == null) ringTexture = CreateRingTexture();
             if (diskTexture == null) diskTexture = CreateDiskTexture();
+            if (whiteTexture == null) whiteTexture = CreateWhiteTexture();
+            if (svSquareTexture == null)
+            {
+                svSquareTexture = new Texture2D(
+                    SvTextureSize, SvTextureSize, TextureFormat.RGBA32, mipChain: false, linear: false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+                svSquarePixels = new Color32[SvTextureSize * SvTextureSize];
+                cachedSvTextureHue = float.NaN;
+            }
+            else if (svSquarePixels == null || svSquarePixels.Length != SvTextureSize * SvTextureSize)
+            {
+                svSquarePixels = new Color32[SvTextureSize * SvTextureSize];
+                cachedSvTextureHue = float.NaN;
+            }
+        }
+
+        private void UpdateSvSquareTextureIfNeeded(float hue)
+        {
+            float normalizedHue = WaxColorHsv.NormalizeHue(hue);
+            if (!float.IsNaN(cachedSvTextureHue))
+            {
+                float delta = Mathf.Abs(normalizedHue - cachedSvTextureHue);
+                float circularDelta = delta > 0.5f ? 1f - delta : delta;
+                if (circularDelta <= SvHueRebuildEpsilon) return;
+            }
+
+            const float invMax = 1f / (SvTextureSize - 1);
+            for (int y = 0; y < SvTextureSize; y++)
+            {
+                // Texture2D は y=0 が下のため、下が明度0・上が明度1。
+                float v = y * invMax;
+                int rowOffset = y * SvTextureSize;
+                for (int x = 0; x < SvTextureSize; x++)
+                {
+                    float s = x * invMax;
+                    Color srgb = WaxColorHsv.HsvToRgb(normalizedHue, s, v).gamma;
+                    srgb.a = 1f;
+                    svSquarePixels[rowOffset + x] = srgb;
+                }
+            }
+
+            svSquareTexture.SetPixels32(svSquarePixels);
+            svSquareTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            cachedSvTextureHue = normalizedHue;
         }
 
         private static Texture2D CreateRingTexture()
@@ -450,6 +644,19 @@ namespace Sealingwax.Prototype
             }
 
             texture.SetPixels(pixels);
+            texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            return texture;
+        }
+
+        private static Texture2D CreateWhiteTexture()
+        {
+            var texture = new Texture2D(1, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point,
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            texture.SetPixel(0, 0, Color.white);
             texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             return texture;
         }
