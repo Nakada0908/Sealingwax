@@ -127,3 +127,31 @@ InitTestScene*.unity*
 #外部素材
 /[Aa]ssets/Sozai/
 /[Aa]ssets/Sozai.meta
+
+# --- Security / private data hardening (added 2027-01-01, item 347) ---
+# Secrets and credentials must never be committed (this repo is public)
+*.env
+*.env.*
+.env*
+*secret*
+*Secret*
+*credential*
+*Credential*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Muse working documents must never be committed to this repo
+brief-*.md
+*_REPORT.md
+
+# Unity scene recovery backups (local only)
+/[Aa]ssets/_Recovery/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
