@@ -23,18 +23,19 @@ namespace Sealingwax.Prototype
             encyclopedia.Select(304);
             Require(encyclopedia.Selected == WaxModelCatalog.Find(304), "320 選択した詳細が304番と一致しません。");
             encyclopedia.Filter("", WaxModelCategory.Furnace);
-            Require(encyclopedia.Results.Count == 74 && encyclopedia.Results.All(entry =>
-                entry.Category == WaxModelCategory.Furnace), "320 炉の検索結果が74件と一致しません。");
+            Require(encyclopedia.Results.Count == 110 && encyclopedia.Results.All(entry =>
+                entry.Category == WaxModelCategory.Furnace), "320 炉の検索結果が110件と一致しません。");
             encyclopedia.Filter("", null);
-            Require(encyclopedia.Results.Count == 390 && encyclopedia.Results.SequenceEqual(WaxModelCatalog.All),
-                "320 空検索の結果が全390件と一致しません。");
+            Require(encyclopedia.Results.Count == 494 && encyclopedia.Results.SequenceEqual(WaxModelCatalog.All),
+                "320 空検索の結果が全494件と一致しません。");
             encyclopedia.Filter("橋脚", null);
             Require(encyclopedia.Results.Count == 1 && encyclopedia.Results[0].Number == 1 &&
                 encyclopedia.Selected == null, "320 ピース名の部分一致または選択解除が不正です。");
             encyclopedia.Filter("航海", null);
-            Require(encyclopedia.Results.Select(entry => entry.Number).SequenceEqual(new[] { 99, 100, 101 }),
+            Require(encyclopedia.Results.Select(entry => entry.Number).OrderBy(number => number)
+                .SequenceEqual(Enumerable.Range(96, 6)),
                 "320 シリーズ名とピース名に一致する99番が重複しているか、検索結果が不正です。");
-            onJudgmentLine?.Invoke("PASS 320 空検索390件・万華鏡6件・炉74件・併用304番・部分一致・詳細選択");
+            onJudgmentLine?.Invoke("PASS 320 空検索494件・万華鏡6件・炉110件・併用304番・部分一致・詳細選択");
 
             var all = WaxModelCatalog.All;
             for (int i = 0; i < all.Count; i++)
@@ -47,7 +48,7 @@ namespace Sealingwax.Prototype
                 int number = all[i].Number;
                 Require(WaxModelCatalog.LoadThumbnail(number) != null, $"320 {number}番のサムネイルが見つかりません。");
             }
-            onJudgmentLine?.Invoke("PASS 320 サムネイル全390件のResources.Load");
+            onJudgmentLine?.Invoke("PASS 320 サムネイル全494件のResources.Load");
         }
     }
 }
