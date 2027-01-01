@@ -47,7 +47,7 @@ namespace Sealingwax.Prototype
                 }
                 Require(!WaxModelCatalog.IsInDisplayPool(27),
                     "321 カタログに無い番号がプールに入っています。");
-                onJudgmentLine?.Invoke("PASS 321 カタログ全390件の GLB・欠番27の除外");
+                onJudgmentLine?.Invoke($"PASS 321 カタログ全{pool.Count}件の GLB・欠番27の除外");
                 yield return null;
 
                 if (reportProgress?.Invoke("日替わり品出し", 0.6f) == true) yield break;

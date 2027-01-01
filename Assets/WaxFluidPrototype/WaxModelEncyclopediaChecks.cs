@@ -23,8 +23,8 @@ namespace Sealingwax.Prototype
             encyclopedia.Select(304);
             Require(encyclopedia.Selected == WaxModelCatalog.Find(304), "320 選択した詳細が304番と一致しません。");
             encyclopedia.Filter("", WaxModelCategory.Furnace);
-            Require(encyclopedia.Results.Count == 110 && encyclopedia.Results.All(entry =>
-                entry.Category == WaxModelCategory.Furnace), "320 炉の検索結果が110件と一致しません。");
+            Require(encyclopedia.Results.Count == 136 && encyclopedia.Results.All(entry =>
+                entry.Category == WaxModelCategory.Furnace), "320 炉の検索結果が136件と一致しません。");
             encyclopedia.Filter("", null);
             Require(encyclopedia.Results.Count == 494 && encyclopedia.Results.SequenceEqual(WaxModelCatalog.All),
                 "320 空検索の結果が全494件と一致しません。");
@@ -35,7 +35,7 @@ namespace Sealingwax.Prototype
             Require(encyclopedia.Results.Select(entry => entry.Number).OrderBy(number => number)
                 .SequenceEqual(Enumerable.Range(96, 6)),
                 "320 シリーズ名とピース名に一致する99番が重複しているか、検索結果が不正です。");
-            onJudgmentLine?.Invoke("PASS 320 空検索494件・万華鏡6件・炉110件・併用304番・部分一致・詳細選択");
+            onJudgmentLine?.Invoke("PASS 320 空検索494件・万華鏡6件・炉136件・併用304番・部分一致・詳細選択");
 
             var all = WaxModelCatalog.All;
             for (int i = 0; i < all.Count; i++)
