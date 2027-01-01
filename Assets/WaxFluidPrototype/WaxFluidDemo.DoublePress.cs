@@ -19,7 +19,7 @@ namespace Sealingwax.Prototype
                 DrawHeadReleaseControls();
                 bool enabled = GUI.enabled;
                 GUI.enabled = enabled && CanFinishPiece;
-                if (DrawButton("完成品として確定")) TryFinishPiece();
+                if (DrawButton(WaxOperationGuide.FinishPieceButtonLabel)) TryFinishPiece();
                 GUI.enabled = enabled;
                 if (!fluid.UsesPatternStamp) DrawCutPatternControls();
             }

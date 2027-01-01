@@ -122,9 +122,9 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && densityRenderer.PlacedSheetReadyToPress;
-            if (DrawButton(pressed ? "Space ヘッドを上げる" : "Space ヘッドを押す")) TogglePress();
+            if (DrawButton(pressed ? WaxOperationGuide.HeadRaiseButtonLabel : WaxOperationGuide.HeadPressButtonLabel)) TogglePress();
             GUI.enabled = enabled && pressed && fullPressAt >= 0f;
-            if (DrawButton("下げたまま冷やす"))
+            if (DrawButton(WaxOperationGuide.CoolKeepPressedButtonLabel))
             {
                 paused = false;
                 accumulator = 0f;
@@ -309,7 +309,7 @@ namespace Sealingwax.Prototype
             if (DrawButton("型へ移動")) MoveSpoonTo(WaxSpoonStation.Mould);
             GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
                 && spoonStationMotion.Station != WaxSpoonStation.Work && spoonTiltDegrees == 0f;
-            if (DrawButton("作業場所へ移動")) MoveSpoonTo(WaxSpoonStation.Work);
+            if (DrawButton(WaxOperationGuide.MoveToWorkButtonLabel)) MoveSpoonTo(WaxSpoonStation.Work);
             GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
             if (spoonStationMotion.IsMoving) DrawLabel("スプーン移動中");
@@ -368,7 +368,7 @@ namespace Sealingwax.Prototype
                 ResetMeasurements();
             }
             GUI.enabled = operationsEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
-            if (DrawButton(beadMelting.Heating ? "加熱を止める" : "加熱する"))
+            if (DrawButton(beadMelting.Heating ? "加熱を止める" : WaxOperationGuide.StartHeatingButtonLabel))
             {
                 if (beadMelting.Heating)
                     StopSpoonHeating();
@@ -409,7 +409,7 @@ namespace Sealingwax.Prototype
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();
             bool decrease = GUILayout.RepeatButton("Q 傾き－（長押し）");
-            bool increase = GUILayout.RepeatButton("E 傾き＋（長押し）");
+            bool increase = GUILayout.RepeatButton(WaxOperationGuide.TiltIncreaseButtonLabel);
             bool level = DrawButton("Z 水平に戻す");
             // RepeatButton はボタンを離したイベントでも true を返すため、長押しは再描画時だけ扱う。
             if (level || Event.current.type == EventType.Repaint)
@@ -489,7 +489,7 @@ namespace Sealingwax.Prototype
                 DrawBeadSummary(label, chip, i + WaxBeadMelting.MaximumBeads);
                 GUILayout.BeginHorizontal();
                 GUI.enabled = enabled && fluid.SpoonActive && !full && bulk > 0 && capacity >= fluid.PortionsPerBead;
-                if (DrawButton("1粒入れる")) LoadFromTray(id, bulk: false);
+                if (DrawButton(WaxOperationGuide.LoadSingleBeadButtonLabel)) LoadFromTray(id, bulk: false);
                 GUI.enabled = GUI.enabled && capacity >= bulk * fluid.PortionsPerBead;
                 if (DrawButton(bulk > 0 ? $"まとめて（{bulk}粒）" : "まとめて")) LoadFromTray(id, bulk: true);
                 GUILayout.EndHorizontal();

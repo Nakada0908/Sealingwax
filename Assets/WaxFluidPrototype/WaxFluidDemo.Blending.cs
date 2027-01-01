@@ -17,6 +17,7 @@ namespace Sealingwax.Prototype
         private string blendingRecipeNameInput = "";
         private Vector2 blendingLotsScroll;
         private Vector2 blendingRightScroll;
+        private GUIContent blendingGuideContent;
 
         private bool IsBlendingScreenOpen => WaxBlendingMode.IsActive(productState);
 
@@ -95,6 +96,8 @@ namespace Sealingwax.Prototype
                 requestExit = true;
             GUILayout.EndHorizontal();
 
+            blendingGuideContent ??= new GUIContent(WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending));
+            GUILayout.Label(blendingGuideContent, wrappedLabelStyle);
             if (!string.IsNullOrEmpty(blendingSession.StatusMessage))
             {
                 GUILayout.Label(blendingSession.StatusMessage, wrappedLabelStyle);
@@ -152,7 +155,7 @@ namespace Sealingwax.Prototype
             decimal pendingApplyGrams = 0m;
             bool pendingInvalidGram = false;
 
-            blendingLotsScroll = GUILayout.BeginScrollView(blendingLotsScroll, GUILayout.Height(400f));
+            blendingLotsScroll = GUILayout.BeginScrollView(blendingLotsScroll, GUILayout.Height(380f));
             if (blendingOrderedLots.Count == 0)
             {
                 GUILayout.Label("在庫ロットがありません。", wrappedLabelStyle);
@@ -273,7 +276,7 @@ namespace Sealingwax.Prototype
             GUILayout.Space(4f);
             bool previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && blendingSession.CanExecuteManualBlend(productState);
-            if (GUILayout.Button("選択した材料で調合を実行", GUILayout.Height(30f)))
+            if (GUILayout.Button(WaxOperationGuide.ExecuteBlendButtonLabel, GUILayout.Height(30f)))
             {
                 long startId = productState.NextTransactionId;
                 if (blendingSession.TryExecuteManualBlend(productState, productTransactions, out long resultLotId))
@@ -301,7 +304,7 @@ namespace Sealingwax.Prototype
 
         private void DrawBlendingRightColumn()
         {
-            blendingRightScroll = GUILayout.BeginScrollView(blendingRightScroll, GUILayout.Height(580f));
+            blendingRightScroll = GUILayout.BeginScrollView(blendingRightScroll, GUILayout.Height(552f));
 
             DrawBlendingGuideSection();
             GUILayout.Space(10f);

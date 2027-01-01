@@ -228,7 +228,7 @@ namespace Sealingwax.Prototype
                 workFlowDoneContents[i] = new GUIContent($"✓{label}");
                 workFlowCurrentContents[i] = new GUIContent($"▶{label}");
                 workFlowPendingContents[i] = new GUIContent(label);
-                workFlowHintContents[i] = new GUIContent($"次：{WaxWorkFlow.Hint(step)}");
+                workFlowHintContents[i] = new GUIContent(WaxOperationGuide.FormatAtelierNextAction(step));
             }
         }
 
@@ -473,7 +473,7 @@ namespace Sealingwax.Prototype
             }
             DrawWorkFlowGuide();
             GUILayout.BeginHorizontal();
-            if (DrawButton(playMode.Current == WaxPlayMode.PressTrial ? "押印試験（選択中）" : "押印試験"))
+            if (DrawButton(playMode.Current == WaxPlayMode.PressTrial ? "押印試験（選択中）" : WaxOperationGuide.PressTrialButtonLabel))
             {
                 SelectPlayMode(WaxPlayMode.PressTrial);
             }
