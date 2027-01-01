@@ -26,8 +26,12 @@ namespace Sealingwax.Prototype
             }
         }
 
+        // 価格は WaxBalance（Resources.Load を伴う）から読むため、静的初期化子では構築せず初回アクセス時に遅延させる。
+        private static IReadOnlyList<Sku> colours;
+        private static IReadOnlyList<WaxMouldDefinition> allMoulds;
+
         // 基礎色の暫定価格（円／粒）。パレットの順に並べる。
-        internal static readonly IReadOnlyList<Sku> Colours = Array.AsReadOnly(new Sku[]
+        internal static IReadOnlyList<Sku> Colours => colours ??= Array.AsReadOnly(new Sku[]
         {
             new("red", WaxParticleColor.RedIndex, WaxBalance.Current.ColourPriceRed),
             new("gold", WaxParticleColor.GoldIndex, WaxBalance.Current.ColourPriceGold),
@@ -42,7 +46,7 @@ namespace Sealingwax.Prototype
         });
 
         // モールドの暫定価格（円）。
-        internal static readonly IReadOnlyList<WaxMouldDefinition> AllMoulds = Array.AsReadOnly(new WaxMouldDefinition[]
+        internal static IReadOnlyList<WaxMouldDefinition> AllMoulds => allMoulds ??= Array.AsReadOnly(new WaxMouldDefinition[]
         {
             new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
             new() { MouldId = "heart", PriceYen = WaxBalance.Current.MouldPriceHeartYen },

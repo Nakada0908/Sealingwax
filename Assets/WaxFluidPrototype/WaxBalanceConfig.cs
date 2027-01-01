@@ -76,12 +76,21 @@ namespace Sealingwax.Prototype
 
     internal static class WaxBalance
     {
-        internal static WaxBalanceConfig Current { get; }
+        // Resources.Load は MonoBehaviour のコンストラクタや静的初期化子からは呼べないため、
+        // 設定の読み込みは静的コンストラクタでは行わず、初回アクセス時に遅延させる。
+        private static WaxBalanceConfig current;
 
-        static WaxBalance()
+        internal static WaxBalanceConfig Current
         {
-            var config = Resources.Load<WaxBalanceConfig>("WaxBalanceConfig");
-            Current = config != null ? config : ScriptableObject.CreateInstance<WaxBalanceConfig>();
+            get
+            {
+                if (current == null)
+                {
+                    var config = Resources.Load<WaxBalanceConfig>("WaxBalanceConfig");
+                    current = config != null ? config : ScriptableObject.CreateInstance<WaxBalanceConfig>();
+                }
+                return current;
+            }
         }
     }
 }
