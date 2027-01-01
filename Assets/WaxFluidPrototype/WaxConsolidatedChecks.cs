@@ -242,6 +242,7 @@ namespace Sealingwax.Prototype
             new CheckStep("321", "321 ショップの配置・GLB陳列プール・日替わり品出し", WaxShopSceneChecks.RunCore),
             new CheckStep("322", "322 カート・会計・鍛冶依頼・所持の保存と翌日の品出し", WaxShopFlowChecks.RunCore),
             new CheckStep("337", "337 アトリエ作業ステップ連動カメラ（ストップ計算・イージング補間・対応表・ホーム一致）", WaxStepCameraChecks.RunCore),
+            new CheckStep("339", "339 ショップ検査ビュー（対象解決・状態遷移とカメラ復元・複製破棄・カート追加・Inspector設定）", WaxShopInspectionChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;

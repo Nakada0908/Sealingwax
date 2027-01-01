@@ -13,6 +13,7 @@ namespace Sealingwax.Prototype
     {
         internal const string ScenePath = "Assets/_Sealingwax/Scenes/Shop.unity";
         internal const string WaxMaterialsFolder = "Assets/WaxFluidPrototype/ShopMaterials";
+        internal const string InspectionBackdropMaterialPath = WaxMaterialsFolder + "/ShopInspection_Backdrop.mat";
         private const string Materials = "Assets/WaxFluidPrototype/LayoutMarkers/";
 
         internal static string WaxMaterialPath(string colourId) => $"{WaxMaterialsFolder}/ShopWax_{colourId}.mat";
@@ -71,6 +72,70 @@ namespace Sealingwax.Prototype
             var source = light.gameObject.AddComponent<Light>();
             source.type = LightType.Directional;
             source.intensity = 1.2f;
+            InspectionStage(room, floor, wood);
+        }
+
+        private static void InspectionStage(Transform room, Material floor, Material wood)
+        {
+            var stage = Child(room, InspectionStageName, InspectionStageOrigin);
+            var backdrop = GetOrCreateBackdropMaterial(floor);
+            Box(stage, InspectionBackboardName, InspectionBackboardCenter, InspectionBackboardSize, backdrop);
+
+            var pedestal = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pedestal.name = InspectionPedestalName;
+            pedestal.transform.SetParent(stage, false);
+            pedestal.transform.localPosition = InspectionPedestalCenter;
+            pedestal.transform.localScale = InspectionPedestalScale;
+            pedestal.GetComponent<Renderer>().sharedMaterial = wood;
+            UnityEngine.Object.DestroyImmediate(pedestal.GetComponent<Collider>());
+
+            var spot = Child(stage, InspectionSpotlightName, InspectionSpotlightLocalPosition);
+            spot.localRotation = InspectionSpotlightLocalRotation;
+            var light = spot.gameObject.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.color = InspectionSpotlightColor;
+            light.intensity = InspectionSpotlightIntensity;
+            light.range = InspectionSpotlightRangeMm;
+            light.spotAngle = InspectionSpotlightAngle;
+            light.innerSpotAngle = InspectionSpotlightInnerAngle;
+        }
+
+        private static Material GetOrCreateBackdropMaterial(Material template)
+        {
+            EnsureFolder(WaxMaterialsFolder);
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(InspectionBackdropMaterialPath);
+            if (existing != null)
+            {
+                bool dirty = false;
+                if (existing.HasProperty("_BaseColor") && existing.GetColor("_BaseColor") != InspectionBackdropColor)
+                {
+                    existing.SetColor("_BaseColor", InspectionBackdropColor);
+                    dirty = true;
+                }
+                if (existing.HasProperty("_Color") && existing.GetColor("_Color") != InspectionBackdropColor)
+                {
+                    existing.SetColor("_Color", InspectionBackdropColor);
+                    dirty = true;
+                }
+                if (existing.HasProperty("_Smoothness")
+                    && !Mathf.Approximately(existing.GetFloat("_Smoothness"), InspectionBackdropSmoothness))
+                {
+                    existing.SetFloat("_Smoothness", InspectionBackdropSmoothness);
+                    dirty = true;
+                }
+                if (dirty) EditorUtility.SetDirty(existing);
+                return existing;
+            }
+
+            var created = template != null
+                ? new Material(template)
+                : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            created.name = "ShopInspection_Backdrop";
+            if (created.HasProperty("_BaseColor")) created.SetColor("_BaseColor", InspectionBackdropColor);
+            if (created.HasProperty("_Color")) created.SetColor("_Color", InspectionBackdropColor);
+            if (created.HasProperty("_Smoothness")) created.SetFloat("_Smoothness", InspectionBackdropSmoothness);
+            AssetDatabase.CreateAsset(created, InspectionBackdropMaterialPath);
+            return created;
         }
 
         private static void ToolStand(Transform room, string name, int index, Material wood)

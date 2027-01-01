@@ -30,7 +30,7 @@ namespace Sealingwax.Prototype
             {
                 var room = scene.GetRootGameObjects().Single().transform;
                 CheckLayout(room);
-                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇3台・ワックス壁（事前生成）・平台");
+                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇3台・ワックス壁（事前生成）・平台・検査ステージ");
                 CheckMovementSpeedSettings(room.GetComponent<WaxShopController>());
                 onJudgmentLine?.Invoke("PASS 321 ショップ移動速度の既定値（ダッシュ > 歩行 > 共用1200）・SerializeField宣言・初期値一致");
                 yield return null;
@@ -81,7 +81,7 @@ namespace Sealingwax.Prototype
         {
             Require(room.GetComponent<WaxShopController>() != null && room.GetComponentInChildren<Camera>() != null
                 && room.GetComponentInChildren<WaxFluidDemo>() == null, "321 ショップの制御またはカメラが不正です。");
-            Require(room.childCount == 5 + Counters.Length + ToolShelves.Length + 1 + 1 + 2, "321 部屋の構成数が不正です。");
+            Require(room.childCount == 5 + Counters.Length + ToolShelves.Length + 1 + 1 + 2 + 1, "321 部屋の構成数が不正です。");
             CheckBounds(room, "床", new(0f, -WallThickness / 2, 0f), new(RoomWidth, WallThickness, RoomDepth));
             var left = BoundsOf(room, "左壁");
             var right = BoundsOf(room, "右壁");
@@ -141,6 +141,31 @@ namespace Sealingwax.Prototype
             }
 
             CheckBounds(room, TableName, new(0f, TableHeight / 2, TableZ), TableSize);
+            CheckInspectionStage(room);
+        }
+
+        private static void CheckInspectionStage(Transform room)
+        {
+            var stage = room.Find(InspectionStageName);
+            Require(stage != null
+                && Vector3.Distance(stage.localPosition, InspectionStageOrigin) < Tolerance
+                && stage.childCount == 3,
+                "321 検査ステージが存在しないか位置・構成数が不正です。");
+            CheckBounds(stage, InspectionBackboardName, InspectionBackboardCenter, InspectionBackboardSize);
+            var backboard = stage.Find(InspectionBackboardName);
+            var backboardRenderer = backboard != null ? backboard.GetComponent<Renderer>() : null;
+            Require(backboardRenderer != null && backboardRenderer.sharedMaterial != null
+                && AssetDatabase.GetAssetPath(backboardRenderer.sharedMaterial) == WaxShopSceneBuilder.InspectionBackdropMaterialPath
+                && backboardRenderer.sharedMaterial.HasProperty("_BaseColor")
+                && Vector4.Distance(backboardRenderer.sharedMaterial.GetColor("_BaseColor"), InspectionBackdropColor) < 0.001f,
+                "321 検査ステージ背板のマテリアルが不正です。");
+            CheckBounds(stage, InspectionPedestalName, InspectionPedestalCenter,
+                new(InspectionPedestalDiameter, InspectionPedestalHeight, InspectionPedestalDiameter));
+            var spotlight = stage.Find(InspectionSpotlightName);
+            var light = spotlight != null ? spotlight.GetComponent<Light>() : null;
+            Require(light != null && light.type == LightType.Spot
+                && light.range > 0f && light.spotAngle > 0f,
+                "321 検査ステージのスポットライトが不正です。");
         }
 
         private static Bounds BoundsOf(Transform room, string name)
