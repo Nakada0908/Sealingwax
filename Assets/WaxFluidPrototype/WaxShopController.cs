@@ -189,6 +189,9 @@ namespace Sealingwax.Prototype
         private Texture2D reticleTexture;
         private GUIStyle centeredLabelStyle;
         private GUIStyle hintBoxStyle;
+        private readonly GUIContent reticleHintContent = new();
+        private readonly GUIContent counterHintContent = new();
+        private GUIContent persistentHintContent;
         private WaxHeadDefinition selectedHead;
         private Vector2 stockScroll;
         private Vector2 cartScroll;
@@ -609,7 +612,11 @@ namespace Sealingwax.Prototype
             else if (showForge) DrawForge();
             GUILayout.EndArea();
 
-            if (!showCart && !showForge) DrawReticleAndHint();
+            if (!showCart && !showForge)
+            {
+                DrawReticleAndHint();
+                DrawShopBottomHints(nearCheckout, nearForge);
+            }
         }
 
         private void DrawReticleAndHint()
@@ -624,12 +631,36 @@ namespace Sealingwax.Prototype
 
             if (!hoveredTarget.IsValid) return;
             EnsureHintStyles();
-            string hint = $"{hoveredTarget.DisplayName}　{hoveredTarget.PriceLabel}";
-            GUIContent content = new(hint);
-            Vector2 size = hintBoxStyle.CalcSize(content);
+            reticleHintContent.text = WaxOperationGuide.FormatShopReticleHint(
+                hoveredTarget.DisplayName, hoveredTarget.PriceLabel);
+            Vector2 size = hintBoxStyle.CalcSize(reticleHintContent);
             float x = centerX - size.x * 0.5f;
             float y = centerY + reticleSize * 0.5f + 8f;
-            GUI.Box(new Rect(x, y, size.x, size.y), content, hintBoxStyle);
+            GUI.Box(new Rect(x, y, size.x, size.y), reticleHintContent, hintBoxStyle);
+        }
+
+        private void DrawShopBottomHints(bool nearCheckout, bool nearForge)
+        {
+            EnsureHintStyles();
+            persistentHintContent ??= new GUIContent(WaxOperationGuide.ShopPersistentHint);
+            Vector2 persistentSize = hintBoxStyle.CalcSize(persistentHintContent);
+            float persistentX = (Screen.width - persistentSize.x) * 0.5f;
+            float persistentY = Screen.height - persistentSize.y - 12f;
+            GUI.Box(new Rect(persistentX, persistentY, persistentSize.x, persistentSize.y),
+                persistentHintContent, hintBoxStyle);
+
+            string counterHint = WaxOperationGuide.ResolveShopCounterHint(nearCheckout, nearForge);
+            if (string.IsNullOrEmpty(counterHint)) return;
+
+            counterHintContent.text = counterHint;
+            Vector2 counterSize = hintBoxStyle.CalcSize(counterHintContent);
+            float counterX = (Screen.width - counterSize.x) * 0.5f;
+            float counterY = persistentY - counterSize.y - 6f;
+            Color previousBackground = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.22f, 0.42f, 0.58f, 0.95f);
+            GUI.Box(new Rect(counterX, counterY, counterSize.x, counterSize.y),
+                counterHintContent, hintBoxStyle);
+            GUI.backgroundColor = previousBackground;
         }
 
         private void DrawInspectionPanel()
@@ -743,7 +774,7 @@ namespace Sealingwax.Prototype
                 forgeOpen = false;
             }
             GUI.enabled = nearForge;
-            if (GUILayout.Button(showForge ? "鍛冶を閉じる" : "鍛冶屋"))
+            if (GUILayout.Button(showForge ? "鍛冶を閉じる" : WaxOperationGuide.ShopForgeButtonLabel))
             {
                 forgeOpen = !showForge;
                 cartOpen = false;
@@ -830,7 +861,7 @@ namespace Sealingwax.Prototype
             if (!nearCheckout) GUILayout.Label("会計カウンターに近づいてください");
             else if (cachedCartTotalYen > state.MoneyYen) GUILayout.Label("所持金が不足しています");
             GUI.enabled = nearCheckout && !cachedCartIsEmpty && cachedCartTotalYen <= state.MoneyYen;
-            if (GUILayout.Button("会計する")) cart.TryCheckout(state, transactions);
+            if (GUILayout.Button(WaxOperationGuide.ShopCheckoutButtonLabel)) cart.TryCheckout(state, transactions);
             GUI.enabled = true;
             GUILayout.EndVertical();
         }
