@@ -156,6 +156,7 @@ namespace Sealingwax.Prototype
             "sphere" => "丸",
             "sunflower" => "ひまわり",
             "duck" => "アヒル",
+            "paw" => "肉球",
             _ => string.IsNullOrEmpty(shapeId) ? "-" : shapeId,
         };
 

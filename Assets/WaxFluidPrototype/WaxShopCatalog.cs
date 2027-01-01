@@ -54,6 +54,7 @@ namespace Sealingwax.Prototype
             new() { MouldId = "sphere", PriceYen = WaxBalance.Current.MouldPriceSphereYen },
             new() { MouldId = "sunflower", PriceYen = WaxBalance.Current.MouldPriceSunflowerYen },
             new() { MouldId = "duck", PriceYen = WaxBalance.Current.MouldPriceDuckYen },
+            new() { MouldId = "paw", PriceYen = WaxBalance.Current.MouldPricePawYen },
         });
 
         internal const WaxKind Kind = WaxKind.Tenacious;

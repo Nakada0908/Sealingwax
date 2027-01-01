@@ -33,6 +33,7 @@ namespace Sealingwax.Prototype
             Field("MouldPriceSphereYen", "球体モールド価格");
             Field("MouldPriceSunflowerYen", "ヒマワリ");
             Field("MouldPriceDuckYen", "アヒル");
+            Field("MouldPricePawYen", "肉球");
 
             Section("ヘッドの価格（円）");
             Field("HeadPriceSmallYen", "小サイズ");

@@ -25,8 +25,10 @@ MonoBehaviour:
   CustomColourPricePerPieceYen: 100
   MouldPriceHeartYen: 600
   MouldPriceStarYen: 600
+  MouldPriceSphereYen: 600
   MouldPriceSunflowerYen: 800
   MouldPriceDuckYen: 800
+  MouldPricePawYen: 600
   HeadPriceSmallYen: 800
   HeadPriceLargeYen: 1200
   PatternHeadPriceYen: 1500

@@ -72,6 +72,8 @@ namespace Sealingwax.Prototype
         private bool stirrerMovedManually;
 
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
+        internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;
+        internal bool BeadActive(int bead) => beads[bead].gameObject.activeSelf;
 
         internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
         {
