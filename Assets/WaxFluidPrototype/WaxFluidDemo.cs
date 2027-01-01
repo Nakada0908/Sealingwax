@@ -344,6 +344,11 @@ namespace Sealingwax.Prototype
             {
                 WaxGameClock.TryAdvanceRealTime(productState, ref gameClockRemainderSeconds, Time.unscaledDeltaTime);
             }
+            if (IsEncyclopediaPreviewActive)
+            {
+                UpdateEncyclopediaPreview();
+                return;
+            }
             if (IsBlendingScreenOpen)
             {
                 HandleKeyboard();
