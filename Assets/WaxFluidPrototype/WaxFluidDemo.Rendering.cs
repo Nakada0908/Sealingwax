@@ -53,10 +53,21 @@ namespace Sealingwax.Prototype
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
             if (blendingOpen != cameraConfiguredForBlending)
             {
+                if (playMode.IsSeatedFirstPerson)
+                {
+                    if (blendingOpen) EnterSeatedBlendingCamera();
+                    else ExitSeatedBlendingCamera();
+                }
                 cameraConfiguredForBlending = blendingOpen;
                 PositionCamera();
             }
-            if (!blendingOpen)
+            if (playMode.IsSeatedFirstPerson)
+            {
+                AdvanceSeatedStepCamera(Time.unscaledDeltaTime);
+                if (blendingOpen) PositionCamera();
+                else UpdateFirstPersonCameraAndTarget();
+            }
+            else if (!blendingOpen)
             {
                 if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
                 else if (closeView && meltingMode) PositionCamera();
@@ -258,7 +269,7 @@ namespace Sealingwax.Prototype
 
         private void PositionCamera()
         {
-            if (IsBlendingScreenOpen)
+            if (IsBlendingScreenOpen && !playMode.IsSeatedFirstPerson)
             {
                 // 背景として作業場（調合台ゾーン周辺）を見やすい固定の平行投影視点で表示する。
                 demoCamera.orthographic = true;
@@ -277,7 +288,9 @@ namespace Sealingwax.Prototype
                 demoCamera.nearClipPlane = WaxFirstPersonInteractions.FirstPersonNearClipMm;
                 demoCamera.farClipPlane = WaxFirstPersonInteractions.FirstPersonFarClipMm;
                 Vector3 eyePosition = playMode.IsSeatedFirstPerson
-                    ? transform.TransformPoint(WaxFirstPersonInteractions.SeatedEyeWorldPosition(activeLayout))
+                    ? transform.TransformPoint(stepCameraInitialized
+                        ? stepCamera.CurrentPose.Position
+                        : WaxFirstPersonInteractions.SeatedEyeWorldPosition(activeLayout))
                     : WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition);
                 demoCamera.transform.SetPositionAndRotation(
                     eyePosition,
