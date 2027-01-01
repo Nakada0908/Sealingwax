@@ -209,6 +209,14 @@
       "size_mm": null
     },
     {
+      "number": 27,
+      "series": "基本",
+      "name": "ワックス粒モールド",
+      "category": "型",
+      "glb": "wax_mold_027.glb",
+      "size_mm": [95.0, 70.0, 5.0]
+    },
+    {
       "number": 28,
       "series": "基本",
       "name": "月星ヘッド",
