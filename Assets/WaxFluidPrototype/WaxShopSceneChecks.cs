@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 using static Sealingwax.Prototype.WaxShopLayout;
 
@@ -62,6 +63,7 @@ namespace Sealingwax.Prototype
                     "321 27番（ワックス粒モールド）がプールに入っていません。");
 
                 var holder = new GameObject("321 glb load check");
+                SceneManager.MoveGameObjectToScene(holder, scene);
                 try
                 {
                     // 全件ファイル実在確認に加え、全8カテゴリの代表点＋27番・304番を実ロード＆キャッシュ検証。
