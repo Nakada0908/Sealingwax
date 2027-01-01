@@ -70,15 +70,30 @@ namespace Sealingwax.Prototype
 
         internal static string CategoryLabel(WaxModelCategory category) => Labels[category];
 
-        internal static IReadOnlyList<WaxModelEntry> All { get; }
-        internal static IReadOnlyList<string> Series { get; }
-        private static readonly Dictionary<int, WaxModelEntry> ByNumber;
-        private static readonly Dictionary<WaxModelCategory, IReadOnlyList<WaxModelEntry>> EntriesByCategory;
+        // Resources.Load は MonoBehaviour のコンストラクタや静的初期化子からは呼べないため、
+        // カタログの読み込みは静的コンストラクタでは行わず、初回アクセス時に遅延させる。
+        private static bool loaded;
+        private static IReadOnlyList<WaxModelEntry> all;
+        private static IReadOnlyList<string> series;
+        private static Dictionary<int, WaxModelEntry> byNumber;
+        private static Dictionary<WaxModelCategory, IReadOnlyList<WaxModelEntry>> entriesByCategory;
 
-        static WaxModelCatalog()
+        internal static IReadOnlyList<WaxModelEntry> All
         {
+            get { EnsureLoaded(); return all; }
+        }
+
+        internal static IReadOnlyList<string> Series
+        {
+            get { EnsureLoaded(); return series; }
+        }
+
+        private static void EnsureLoaded()
+        {
+            if (loaded) return;
+
             var entries = Load();
-            var byNumber = new Dictionary<int, WaxModelEntry>(entries.Count);
+            var numberIndex = new Dictionary<int, WaxModelEntry>(entries.Count);
             var seriesSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seriesList = new List<string>();
             var grouped = new Dictionary<WaxModelCategory, List<WaxModelEntry>>();
@@ -86,7 +101,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
-                if (!byNumber.ContainsKey(entry.Number)) byNumber.Add(entry.Number, entry);
+                if (!numberIndex.ContainsKey(entry.Number)) numberIndex.Add(entry.Number, entry);
                 if (seriesSeen.Add(entry.Series)) seriesList.Add(entry.Series);
                 if (!grouped.TryGetValue(entry.Category, out var bucket))
                 {
@@ -100,14 +115,18 @@ namespace Sealingwax.Prototype
             foreach (var pair in grouped)
                 byCategory.Add(pair.Key, pair.Value.AsReadOnly());
 
-            All = entries;
-            Series = seriesList.AsReadOnly();
-            ByNumber = byNumber;
-            EntriesByCategory = byCategory;
+            all = entries;
+            series = seriesList.AsReadOnly();
+            byNumber = numberIndex;
+            entriesByCategory = byCategory;
+            loaded = true;
         }
 
-        internal static WaxModelEntry Find(int number) =>
-            ByNumber.TryGetValue(number, out var entry) ? entry : null;
+        internal static WaxModelEntry Find(int number)
+        {
+            EnsureLoaded();
+            return byNumber.TryGetValue(number, out var entry) ? entry : null;
+        }
 
         internal static Texture2D LoadThumbnail(int number) =>
             Resources.Load<Texture2D>($"ModelCatalog/Thumbs/{number}");
@@ -134,8 +153,11 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal static IReadOnlyList<WaxModelEntry> ByCategory(WaxModelCategory category) =>
-            EntriesByCategory.TryGetValue(category, out var entries) ? entries : Array.Empty<WaxModelEntry>();
+        internal static IReadOnlyList<WaxModelEntry> ByCategory(WaxModelCategory category)
+        {
+            EnsureLoaded();
+            return entriesByCategory.TryGetValue(category, out var entries) ? entries : Array.Empty<WaxModelEntry>();
+        }
 
         internal static bool ContainsIgnoreCase(string text, string query) =>
             text != null && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
