@@ -55,9 +55,17 @@ namespace Sealingwax.Prototype
         private string headShapeFilterId;
         private bool furnaceListOpen;
         private Vector2 furnaceListScroll;
+        private readonly WaxModelThumbnailCache modelThumbnails = new();
+        private readonly List<WaxFurnaceGridItem> listedFurnaces = new();
+        private readonly Dictionary<string, GUIContent> furnaceCellContentCache = new();
+        private readonly PanelText<long> furnaceListBalance = new();
+        private readonly PanelText<int> furnaceListCountText = new();
         private GUIStyle headCellStyle;
+        private GUIStyle iconGridCellLabelStyle;
         private const float HeadCellHeight = 176f;
         private static readonly GUILayoutOption[] HeadCellOptions = { GUILayout.Width(116f), GUILayout.Height(HeadCellHeight) };
+        private static readonly GUILayoutOption[] FurnaceCellOptions =
+            { GUILayout.Width(WaxIconGrid.FurnaceCellWidth), GUILayout.Height(WaxIconGrid.FurnaceCellHeight) };
         private static readonly GUILayoutOption[] HeadSearchInputOptions = { GUILayout.Width(170f), GUILayout.Height(22f) };
         private static readonly GUILayoutOption[] HeadFilterButtonOptions = { GUILayout.Height(22f) };
         private static readonly GUILayoutOption[] HeadClearButtonOptions = { GUILayout.Width(26f), GUILayout.Height(22f) };
@@ -185,11 +193,14 @@ namespace Sealingwax.Prototype
             }
 
             wrappedLabelStyle = new GUIStyle(panelSkin.label) { wordWrap = true };
-            encyclopediaRowStyle = new GUIStyle(panelSkin.button)
+            iconGridCellLabelStyle = new GUIStyle(panelSkin.label)
             {
+                alignment = TextAnchor.MiddleCenter,
                 wordWrap = true,
-                alignment = TextAnchor.MiddleLeft,
-                padding = new RectOffset(8, 8, 6, 6)
+                clipping = TextClipping.Clip,
+                fontSize = 11,
+                padding = new RectOffset(0, 0, 0, 0),
+                margin = new RectOffset(0, 0, 0, 0)
             };
             statusStyle = new GUIStyle(panelSkin.label) { fontSize = 16 };
             headCellStyle = new GUIStyle(panelSkin.button)
@@ -752,38 +763,143 @@ namespace Sealingwax.Prototype
             RefreshHeadList();
         }
 
+        private bool DrawIconGridCell(
+            GUIContent labelContent,
+            Texture2D thumbnail,
+            GUILayoutOption[] cellOptions,
+            float thumbnailHeight)
+        {
+            bool clicked = GUILayout.Button(GUIContent.none, headCellStyle, cellOptions);
+            Rect cellRect = GUILayoutUtility.GetLastRect();
+            if (Event.current.type == EventType.Repaint && cellRect.width > 0f && cellRect.height > 0f)
+            {
+                const float padding = 4f;
+                const float innerGap = 2f;
+                float innerWidth = Mathf.Max(0f, cellRect.width - padding * 2f);
+                if (thumbnail != null)
+                {
+                    float imageHeight = Mathf.Min(thumbnailHeight, Mathf.Max(0f, cellRect.height - padding * 3f));
+                    Rect imageRect = new(cellRect.x + padding, cellRect.y + padding, innerWidth, imageHeight);
+                    GUI.DrawTexture(imageRect, thumbnail, ScaleMode.ScaleToFit, alphaBlend: true);
+                    float textY = imageRect.yMax + innerGap;
+                    float textHeight = Mathf.Max(0f, cellRect.yMax - padding - textY);
+                    Rect textRect = new(cellRect.x + padding, textY, innerWidth, textHeight);
+                    GUI.Label(textRect, labelContent, iconGridCellLabelStyle);
+                }
+                else
+                {
+                    Rect textRect = new(
+                        cellRect.x + padding,
+                        cellRect.y + padding,
+                        innerWidth,
+                        Mathf.Max(0f, cellRect.height - padding * 2f));
+                    GUI.Label(textRect, labelContent, iconGridCellLabelStyle);
+                }
+            }
+            return clicked;
+        }
+
+        private GUIContent GetFurnaceCellContent(WaxFurnaceGridItem item)
+        {
+            string key = item.Furnace.FurnaceId;
+            if (!furnaceCellContentCache.TryGetValue(key, out GUIContent content))
+            {
+                content = new GUIContent(item.Label);
+                furnaceCellContentCache.Add(key, content);
+            }
+            else if (content.text != item.Label)
+            {
+                content.text = item.Label;
+            }
+            return content;
+        }
+
         private void DrawFurnaceList()
         {
+            if (Event.current.type == EventType.Layout || listedFurnaces.Count == 0)
+                WaxIconGrid.FillFurnaceItems(WaxFurnaceCatalog.All, productState, listedFurnaces);
+
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"炉一覧　所持金 {productState.MoneyYen:N0}円", statusStyle);
+            GUILayout.Label("炉一覧", statusStyle);
+            GUILayout.Space(8f);
+            GUILayout.Label(furnaceListBalance.Get(productState.MoneyYen, static yen => $"所持金 {yen:N0}円"), statusStyle);
+            GUILayout.Space(8f);
+            GUILayout.Label(furnaceListCountText.Get(listedFurnaces.Count, static count => $"表示 {count}件"), statusStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("閉じる (Tab)", InventoryCloseButtonOptions)) ToggleInventory();
             GUILayout.EndHorizontal();
 
+            GUILayout.Space(4f);
+            const int columns = WaxIconGrid.FurnaceColumns;
+            const float gap = WaxIconGrid.GridGap;
+            const float rowHeight = WaxIconGrid.FurnaceCellHeight + gap;
             bool enabled = GUI.enabled;
-            var equipped = WaxFurnaceCatalog.EquippedDefinition(productState);
             furnaceListScroll = GUILayout.BeginScrollView(furnaceListScroll, InventoryScrollOptions);
-            foreach (var entry in WaxFurnaceCatalog.All)
+            WaxFurnaceDefinition clicked = null;
+            if (listedFurnaces.Count == 0)
             {
-                bool isEquipped = entry == equipped;
-                bool owned = WaxFurnaceCatalog.IsOwned(productState, entry.FurnaceId);
-                string action = isEquipped ? "装備中" : owned ? "装備" : $"購入 {entry.PriceYen:N0}円";
-                GUI.enabled = enabled && !isEquipped && (owned || entry.PriceYen <= productState.MoneyYen);
-                string label = string.IsNullOrEmpty(entry.Note)
-                    ? $"{entry.DisplayName}　{action}"
-                    : $"{entry.DisplayName}［{entry.Note}］　{action}";
-                if (!GUILayout.Button(label)) continue;
-
-                long id = productState.NextTransactionId++;
-                bool committed = owned
-                    ? WaxFurnacePurchase.TryEquipFurnace(productState, productTransactions, id, entry.FurnaceId)
-                    : WaxFurnacePurchase.TryBuyFurnace(productState, productTransactions, id, entry.FurnaceId);
-                if (!committed) continue;
-                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
-                if (owned) ApplyEquippedFurnace();
+                GUILayout.Label("炉がありません。", wrappedLabelStyle);
             }
-            GUI.enabled = enabled;
+            else
+            {
+                var (firstRow, lastRow, totalRows) = WaxIconGrid.ComputeVisibleRowRange(
+                    listedFurnaces.Count, columns, furnaceListScroll.y, InventoryHeight, rowHeight);
+                Color previousBackground = GUI.backgroundColor;
+                Color previousContent = GUI.contentColor;
+                GUILayout.Space(firstRow * rowHeight);
+                for (int row = firstRow; row < lastRow; row++)
+                {
+                    GUILayout.BeginHorizontal();
+                    int end = Mathf.Min((row + 1) * columns, listedFurnaces.Count);
+                    for (int index = row * columns; index < end; index++)
+                    {
+                        if (index > row * columns) GUILayout.Space(gap);
+                        WaxFurnaceGridItem item = listedFurnaces[index];
+                        if (item.IsEquipped)
+                        {
+                            GUI.backgroundColor = new Color(0.76f, 0.50f, 0.12f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        else if (item.IsOwned)
+                        {
+                            GUI.backgroundColor = new Color(0.28f, 0.44f, 0.30f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        else
+                        {
+                            GUI.backgroundColor = new Color(0.32f, 0.32f, 0.35f, 1f);
+                            GUI.contentColor = new Color(0.84f, 0.84f, 0.88f, 1f);
+                        }
+                        GUI.enabled = enabled && item.CanInteract;
+                        Texture2D thumbnail = item.ResolveThumbnail(modelThumbnails);
+                        if (DrawIconGridCell(GetFurnaceCellContent(item), thumbnail,
+                            FurnaceCellOptions, WaxIconGrid.FurnaceThumbnailHeight))
+                        {
+                            clicked = item.Furnace;
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(gap);
+                }
+                GUILayout.Space((totalRows - lastRow) * rowHeight);
+                GUI.enabled = enabled;
+                GUI.backgroundColor = previousBackground;
+                GUI.contentColor = previousContent;
+            }
             GUILayout.EndScrollView();
+            if (clicked != null) SelectListedFurnace(clicked);
+        }
+
+        private void SelectListedFurnace(WaxFurnaceDefinition entry)
+        {
+            bool owned = WaxFurnaceCatalog.IsOwned(productState, entry.FurnaceId);
+            long id = productState.NextTransactionId++;
+            bool committed = owned
+                ? WaxFurnacePurchase.TryEquipFurnace(productState, productTransactions, id, entry.FurnaceId)
+                : WaxFurnacePurchase.TryBuyFurnace(productState, productTransactions, id, entry.FurnaceId);
+            if (!committed) return;
+            if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+            if (owned) ApplyEquippedFurnace();
         }
 
         private void DrawControlTab()

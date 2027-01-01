@@ -121,6 +121,7 @@ namespace Sealingwax.Prototype
         private void ReleaseInventoryResources()
         {
             headPreviews.Clear();
+            modelThumbnails.Clear();
             foreach (Texture2D icon in filmIconCache.Values)
             {
                 if (icon != null) Destroy(icon);

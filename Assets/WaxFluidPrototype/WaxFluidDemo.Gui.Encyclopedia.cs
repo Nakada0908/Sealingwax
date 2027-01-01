@@ -14,7 +14,10 @@ namespace Sealingwax.Prototype
             .Select(category => new GUIContent(WaxModelCatalog.CategoryLabel(category)))
             .Prepend(new GUIContent("全部")).ToArray();
         private static readonly GUILayoutOption[] EncyclopediaExpandWidthOptions = { GUILayout.ExpandWidth(true) };
-        private static readonly GUILayoutOption[] EncyclopediaScrollOptions = { GUILayout.Height(410f) };
+        private const float EncyclopediaScrollHeight = 410f;
+        private static readonly GUILayoutOption[] EncyclopediaScrollOptions = { GUILayout.Height(EncyclopediaScrollHeight) };
+        private static readonly GUILayoutOption[] EncyclopediaCellOptions =
+            { GUILayout.Width(WaxIconGrid.EncyclopediaCellWidth), GUILayout.Height(WaxIconGrid.EncyclopediaCellHeight) };
         private static readonly GUILayoutOption[] EncyclopediaPreviewButtonOptions = { GUILayout.Width(88f), GUILayout.Height(24f) };
 
         private bool encyclopediaOpen;
@@ -27,9 +30,8 @@ namespace Sealingwax.Prototype
         private GUIContent encyclopediaPreviewTitleContent;
         private bool IsEncyclopediaPreviewActive => encyclopediaPreview != null && encyclopediaPreview.IsActive;
         private Vector2 encyclopediaScroll;
-        private GUIStyle encyclopediaRowStyle;
-        private readonly Dictionary<int, GUIContent> encyclopediaRowContentCache = new();
-        private readonly List<GUIContent> encyclopediaRows = new();
+        private readonly Dictionary<int, GUIContent> encyclopediaCellContentCache = new();
+        private readonly List<WaxEncyclopediaGridItem> encyclopediaGridItems = new();
         private IReadOnlyList<WaxModelEntry> cachedEncyclopediaResults;
         private GUIContent encyclopediaCountContent;
         private WaxModelEntry displayedEntry;
@@ -74,13 +76,53 @@ namespace Sealingwax.Prototype
             EnsureEncyclopediaListCache(results);
             GUILayout.Label(encyclopediaCountContent, statusStyle);
             WaxModelEntry clicked = null;
+            const int columns = WaxIconGrid.EncyclopediaColumns;
+            const float gap = WaxIconGrid.GridGap;
+            const float rowHeight = WaxIconGrid.EncyclopediaCellHeight + gap;
             encyclopediaScroll = GUILayout.BeginScrollView(encyclopediaScroll, EncyclopediaScrollOptions);
-            for (int i = 0; i < results.Count; i++)
+            if (encyclopediaGridItems.Count == 0)
             {
-                var entry = results[i];
-                bool selected = entry == encyclopedia.Selected;
-                if (GUILayout.Toggle(selected, encyclopediaRows[i], encyclopediaRowStyle) && !selected)
-                    clicked = entry;
+                GUILayout.Label("条件に一致する項目がありません。", wrappedLabelStyle);
+            }
+            else
+            {
+                var (firstRow, lastRow, totalRows) = WaxIconGrid.ComputeVisibleRowRange(
+                    encyclopediaGridItems.Count, columns, encyclopediaScroll.y, EncyclopediaScrollHeight, rowHeight);
+                Color previousBackground = GUI.backgroundColor;
+                Color previousContent = GUI.contentColor;
+                GUILayout.Space(firstRow * rowHeight);
+                for (int row = firstRow; row < lastRow; row++)
+                {
+                    GUILayout.BeginHorizontal();
+                    int end = Mathf.Min((row + 1) * columns, encyclopediaGridItems.Count);
+                    for (int index = row * columns; index < end; index++)
+                    {
+                        if (index > row * columns) GUILayout.Space(gap);
+                        WaxEncyclopediaGridItem item = encyclopediaGridItems[index];
+                        bool selected = item.Entry == encyclopedia.Selected;
+                        if (selected)
+                        {
+                            GUI.backgroundColor = new Color(0.76f, 0.50f, 0.12f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        else
+                        {
+                            GUI.backgroundColor = new Color(0.32f, 0.32f, 0.35f, 1f);
+                            GUI.contentColor = Color.white;
+                        }
+                        Texture2D thumbnail = item.ResolveThumbnail(modelThumbnails);
+                        if (DrawIconGridCell(GetEncyclopediaCellContent(item), thumbnail,
+                            EncyclopediaCellOptions, WaxIconGrid.EncyclopediaThumbnailHeight) && !selected)
+                        {
+                            clicked = item.Entry;
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(gap);
+                }
+                GUILayout.Space((totalRows - lastRow) * rowHeight);
+                GUI.backgroundColor = previousBackground;
+                GUI.contentColor = previousContent;
             }
             GUILayout.EndScrollView();
             DrawEncyclopediaDetail();
@@ -99,19 +141,19 @@ namespace Sealingwax.Prototype
             if (cachedEncyclopediaResults == results) return;
             cachedEncyclopediaResults = results;
             encyclopediaCountContent = new GUIContent($"{results.Count}件");
-            encyclopediaRows.Clear();
-            if (encyclopediaRows.Capacity < results.Count) encyclopediaRows.Capacity = results.Count;
-            for (int i = 0; i < results.Count; i++)
-                encyclopediaRows.Add(GetEncyclopediaRowContent(results[i]));
+            WaxIconGrid.FillEncyclopediaItems(results, encyclopediaGridItems);
         }
 
-        private GUIContent GetEncyclopediaRowContent(WaxModelEntry entry)
+        private GUIContent GetEncyclopediaCellContent(WaxEncyclopediaGridItem item)
         {
-            if (!encyclopediaRowContentCache.TryGetValue(entry.Number, out var content))
+            if (!encyclopediaCellContentCache.TryGetValue(item.CatalogNumber, out var content))
             {
-                content = new GUIContent(
-                    $"{entry.Number}　{WaxModelCatalog.CategoryLabel(entry.Category)}　{entry.Series} ／ {entry.Name}");
-                encyclopediaRowContentCache.Add(entry.Number, content);
+                content = new GUIContent(item.Label);
+                encyclopediaCellContentCache.Add(item.CatalogNumber, content);
+            }
+            else if (content.text != item.Label)
+            {
+                content.text = item.Label;
             }
             return content;
         }
