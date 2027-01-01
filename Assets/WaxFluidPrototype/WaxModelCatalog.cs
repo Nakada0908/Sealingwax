@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using GLTFast;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace Sealingwax.Prototype
 {
@@ -70,13 +75,24 @@ namespace Sealingwax.Prototype
 
         internal static string CategoryLabel(WaxModelCategory category) => Labels[category];
 
-        // Resources.Load は MonoBehaviour のコンストラクタや静的初期化子からは呼べないため、
-        // カタログの読み込みは静的コンストラクタでは行わず、初回アクセス時に遅延させる。
+        internal const string ModelsRelativeDirectory = "ModelCatalog/Models";
+
+        // Resources.Load やファイル読み込み、Application.streamingAssetsPath は静的初期化子からは呼べないため、
+        // カタログとモデルの読み込みは初回アクセス時／呼び出し時に遅延させる。
         private static bool loaded;
         private static IReadOnlyList<WaxModelEntry> all;
         private static IReadOnlyList<string> series;
         private static Dictionary<int, WaxModelEntry> byNumber;
         private static Dictionary<WaxModelCategory, IReadOnlyList<WaxModelEntry>> entriesByCategory;
+        private static readonly Dictionary<int, GltfImport> loadedModels = new();
+        private static readonly Dictionary<int, Task<GltfImport>> pendingLoads = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetRuntimeState()
+        {
+            ClearModelCache();
+            pendingLoads.Clear();
+        }
 
         internal static IReadOnlyList<WaxModelEntry> All
         {
@@ -131,14 +147,36 @@ namespace Sealingwax.Prototype
         internal static Texture2D LoadThumbnail(int number) =>
             Resources.Load<Texture2D>($"ModelCatalog/Thumbs/{number}");
 
-        internal static string ModelResourcePath(int number) => $"ModelCatalog/Models/{number}";
+        internal static string ModelRelativePath(int number) => $"{ModelsRelativeDirectory}/{number}.glb";
 
-        internal static GameObject LoadModel(int number) =>
-            Resources.Load<GameObject>(ModelResourcePath(number));
+        internal static string ModelFilePath(int number) =>
+            Path.Combine(Application.streamingAssetsPath, "ModelCatalog", "Models", $"{number}.glb");
 
-        internal static bool IsInDisplayPool(int number) => Find(number) != null && LoadModel(number) != null;
+        internal static bool IsStreamingAssetsUriBased()
+        {
+            string root = Application.streamingAssetsPath;
+            return !string.IsNullOrEmpty(root) && root.Contains("://");
+        }
 
-        // 図鑑を開くだけのときは GLB を読み込まない。
+        internal static string ModelUri(int number)
+        {
+            string root = Application.streamingAssetsPath;
+            if (IsStreamingAssetsUriBased())
+                return $"{root.TrimEnd('/')}/{ModelRelativePath(number)}";
+            return new Uri(Path.GetFullPath(ModelFilePath(number))).AbsoluteUri;
+        }
+
+        internal static bool HasModelFile(int number)
+        {
+            if (number <= 0) return false;
+            if (IsStreamingAssetsUriBased()) return Find(number) != null;
+            string path = ModelFilePath(number);
+            return !string.IsNullOrEmpty(path) && File.Exists(path);
+        }
+
+        internal static bool IsInDisplayPool(int number) => Find(number) != null && HasModelFile(number);
+
+        // 図鑑を開くだけのときや一覧取得時は GLB を読み込まない（ファイル実在確認のみ）。
         internal static IReadOnlyList<WaxModelEntry> DisplayPool
         {
             get
@@ -147,10 +185,159 @@ namespace Sealingwax.Prototype
                 for (int i = 0; i < All.Count; i++)
                 {
                     var entry = All[i];
-                    if (LoadModel(entry.Number) != null) pool.Add(entry);
+                    if (HasModelFile(entry.Number)) pool.Add(entry);
                 }
                 return pool.AsReadOnly();
             }
+        }
+
+        internal static bool IsModelCached(int number) =>
+            loadedModels.TryGetValue(number, out var gltf) && gltf != null && gltf.LoadingDone;
+
+        internal static void ClearModelCache()
+        {
+            foreach (var pair in loadedModels)
+                pair.Value?.Dispose();
+            loadedModels.Clear();
+        }
+
+        internal static async Task<GltfImport> LoadModelAsync(int number, CancellationToken cancellationToken = default)
+        {
+            if (number <= 0 || cancellationToken.IsCancellationRequested) return null;
+
+            if (loadedModels.TryGetValue(number, out var cached) && cached != null && cached.LoadingDone)
+                return cached;
+
+            if (pendingLoads.TryGetValue(number, out var existingTask))
+            {
+                var shared = await existingTask;
+                return cancellationToken.IsCancellationRequested ? null : shared;
+            }
+
+            Task<GltfImport> loadTask = LoadGltfFromStreamingAssetsAsync(number);
+            pendingLoads[number] = loadTask;
+            try
+            {
+                GltfImport loadedGltf = await loadTask;
+                if (loadedGltf != null && loadedGltf.LoadingDone)
+                {
+                    if (loadedModels.TryGetValue(number, out var prev) && !ReferenceEquals(prev, loadedGltf))
+                        prev?.Dispose();
+                    loadedModels[number] = loadedGltf;
+                }
+                return cancellationToken.IsCancellationRequested ? null : loadedGltf;
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"[モデルカタログ] {number}.glb の読み込みに失敗しました: {error.Message}");
+                return null;
+            }
+            finally
+            {
+                if (pendingLoads.TryGetValue(number, out var current) && ReferenceEquals(current, loadTask))
+                    pendingLoads.Remove(number);
+            }
+        }
+
+        internal static async Task<GameObject> InstantiateModelAsync(
+            int number,
+            Transform parent,
+            CancellationToken cancellationToken = default)
+        {
+            bool hadParent = parent != null;
+            GltfImport gltf = await LoadModelAsync(number, cancellationToken);
+            if (gltf == null || cancellationToken.IsCancellationRequested || (hadParent && parent == null))
+                return null;
+
+            var container = new GameObject(number.ToString("D3"));
+            if (parent != null) container.transform.SetParent(parent, false);
+            try
+            {
+                bool ok = await gltf.InstantiateMainSceneAsync(container.transform, cancellationToken);
+                if (!ok || cancellationToken.IsCancellationRequested || (hadParent && parent == null))
+                {
+                    DestroyObject(container);
+                    return null;
+                }
+                return container;
+            }
+            catch (OperationCanceledException)
+            {
+                DestroyObject(container);
+                return null;
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"[モデルカタログ] {number}.glb の生成に失敗しました: {error.Message}");
+                DestroyObject(container);
+                return null;
+            }
+        }
+
+        private static async Task<byte[]> ReadModelBytesAsync(int number)
+        {
+            if (!IsStreamingAssetsUriBased())
+            {
+                string filePath = ModelFilePath(number);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                    return null;
+            }
+
+            string uri = ModelUri(number);
+            using var request = UnityWebRequest.Get(uri);
+            UnityWebRequestAsyncOperation operation = request.SendWebRequest();
+            while (!operation.isDone)
+                await Task.Yield();
+
+            if (request.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning($"[モデルカタログ] {number}.glb の取得に失敗しました ({uri}): {request.error}");
+                return null;
+            }
+
+            byte[] data = request.downloadHandler?.data;
+            if (data == null || data.Length == 0)
+            {
+                Debug.LogWarning($"[モデルカタログ] {number}.glb のデータが空です ({uri})。");
+                return null;
+            }
+            return data;
+        }
+
+        private static async Task<GltfImport> LoadGltfFromStreamingAssetsAsync(int number)
+        {
+            GltfImport gltf = null;
+            try
+            {
+                byte[] bytes = await ReadModelBytesAsync(number);
+                if (bytes == null) return null;
+
+                // EditMode では DontDestroyOnLoad の既定 DeferAgent が停止し得るため UninterruptedDeferAgent を使う。
+                IDeferAgent deferAgent = Application.isPlaying ? null : new UninterruptedDeferAgent();
+                gltf = new GltfImport(deferAgent: deferAgent);
+                var baseUri = new Uri(ModelUri(number));
+                bool ok = await gltf.LoadGltfBinary(bytes, baseUri);
+                if (!ok || !gltf.LoadingDone)
+                {
+                    gltf.Dispose();
+                    Debug.LogWarning($"[モデルカタログ] {number}.glb の glTFast 解析に失敗しました。");
+                    return null;
+                }
+                return gltf;
+            }
+            catch (Exception error)
+            {
+                gltf?.Dispose();
+                Debug.LogWarning($"[モデルカタログ] {number}.glb の読み込み中に例外が発生しました: {error.Message}");
+                return null;
+            }
+        }
+
+        private static void DestroyObject(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
         }
 
         internal static IReadOnlyList<WaxModelEntry> ByCategory(WaxModelCategory category)

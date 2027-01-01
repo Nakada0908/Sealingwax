@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
@@ -31,18 +32,20 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke("PASS 339 Inspector 調整項目（レイ最大距離3000・移動時間0.8・表示サイズ320）と Tooltip・初期値一致");
 
                 var state = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
-                controller.Populate(state);
+                Task populateTask = controller.PopulateAsync(state);
+                while (!populateTask.IsCompleted) yield return null;
+                populateTask.GetAwaiter().GetResult();
                 CheckTargetResolution(room, controller, state);
                 onJudgmentLine?.Invoke("PASS 339 レイ対象解決（道具モデル・子孫・ワックス棚全色袋と子孫・平台オファー6件・非対象拒否）");
                 yield return null;
 
                 if (reportProgress?.Invoke("状態遷移とカメラ復元・複製破棄", 0.4f) == true) yield break;
-                CheckInspectionTransitions(room, controller, state);
+                foreach (var step in CheckInspectionTransitions(room, controller, state)) yield return step;
                 onJudgmentLine?.Invoke("PASS 339 検査状態遷移（パネル閉じ・smoothstep・ヨー自由/ピッチ±60°・カメラ完全復元・複製破棄）");
                 yield return null;
 
                 if (reportProgress?.Invoke("検査からカート追加", 0.75f) == true) yield break;
-                CheckAddToCartEquivalence(room, controller, state);
+                foreach (var step in CheckAddToCartEquivalence(room, controller, state)) yield return step;
                 onJudgmentLine?.Invoke("PASS 339 検査からのカート追加が既存経路と同値（道具・色・オファー）かつ終了後に複製破棄");
             }
             finally
@@ -271,7 +274,7 @@ namespace Sealingwax.Prototype
             return root.GetChild(0);
         }
 
-        private static void CheckInspectionTransitions(Transform room, WaxShopController controller, WaxProductState state)
+        private static IEnumerable<object> CheckInspectionTransitions(Transform room, WaxShopController controller, WaxProductState state)
         {
             var stage = room.Find(InspectionStageName);
             var toolItem = FindFirstToolItem(room.Find(ToolShelves[0]));
@@ -290,7 +293,9 @@ namespace Sealingwax.Prototype
             controller.ForgeOpen = true;
 
             // 入る。
-            controller.EnterInspection(toolTarget);
+            Task enterToolTask = controller.EnterInspectionAsync(toolTarget);
+            while (!enterToolTask.IsCompleted) yield return null;
+            enterToolTask.GetAwaiter().GetResult();
             Require(!controller.CartOpen && !controller.ForgeOpen, "339 検査開始時にパネルが閉じられません。");
             Require(controller.InspectionPhase == WaxShopInspectionPhase.Entering,
                 "339 検査開始直後が Entering 状態になっていません。");
@@ -359,7 +364,9 @@ namespace Sealingwax.Prototype
             // ワックス色袋と平台オファーの複製生成・破棄も確認。
             foreach (var target in new[] { colourTarget, offerTarget })
             {
-                controller.EnterInspection(target);
+                Task enterTargetTask = controller.EnterInspectionAsync(target);
+                while (!enterTargetTask.IsCompleted) yield return null;
+                enterTargetTask.GetAwaiter().GetResult();
                 Require(controller.InspectionPreviewPivot != null && stage.childCount == 4,
                     $"339 {target.Kind} のプレビュー複製が生成されていません。");
                 if (target.Kind == WaxShopInspectKind.Colour)
@@ -380,7 +387,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void CheckAddToCartEquivalence(Transform room, WaxShopController controller, WaxProductState state)
+        private static IEnumerable<object> CheckAddToCartEquivalence(Transform room, WaxShopController controller, WaxProductState state)
         {
             var stage = room.Find(InspectionStageName);
             var toolItem = FindFirstToolItem(room.Find(ToolShelves[0]));
@@ -406,7 +413,9 @@ namespace Sealingwax.Prototype
             controller.SetCameraPoseForTest(initialPos, 0f, InitialPitch);
 
             // 道具追加。
-            controller.EnterInspection(toolTarget);
+            Task enterToolTask = controller.EnterInspectionAsync(toolTarget);
+            while (!enterToolTask.IsCompleted) yield return null;
+            enterToolTask.GetAwaiter().GetResult();
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
             Require(controller.ConfirmInspectionAddToCart(inspectState), "339 検査から道具をカートに追加できません。");
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
@@ -414,7 +423,9 @@ namespace Sealingwax.Prototype
                 "339 道具カート追加後に検査終了・複製破棄が完了していません。");
 
             // 色追加。
-            controller.EnterInspection(colourTarget);
+            Task enterColourTask = controller.EnterInspectionAsync(colourTarget);
+            while (!enterColourTask.IsCompleted) yield return null;
+            enterColourTask.GetAwaiter().GetResult();
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
             Require(controller.ConfirmInspectionAddToCart(inspectState), "339 検査から色をカートに追加できません。");
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
@@ -422,7 +433,9 @@ namespace Sealingwax.Prototype
                 "339 色カート追加後に検査終了・複製破棄が完了していません。");
 
             // オファー追加。
-            controller.EnterInspection(offerTarget);
+            Task enterOfferTask = controller.EnterInspectionAsync(offerTarget);
+            while (!enterOfferTask.IsCompleted) yield return null;
+            enterOfferTask.GetAwaiter().GetResult();
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);
             Require(controller.ConfirmInspectionAddToCart(inspectState), "339 検査からオファーをカートに追加できません。");
             controller.StepInspection(WaxShopController.DefaultInspectTransitionSeconds);

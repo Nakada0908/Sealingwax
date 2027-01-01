@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -208,6 +210,9 @@ namespace Sealingwax.Prototype
         private bool cachedCartIsEmpty = true;
         private bool forgeHeadsDirty = true;
         private int cachedOwnedHeadCount = -1;
+        private CancellationTokenSource lifecycleCts;
+        private int populateGeneration;
+        private int inspectionRequestId;
 
         private static string[] BuildColourStockLabels()
         {
@@ -223,17 +228,23 @@ namespace Sealingwax.Prototype
 
         private void Start()
         {
+            lifecycleCts = new CancellationTokenSource();
             EnsureViewReference();
             yaw = view != null ? view.localEulerAngles.y : 0f;
             pitch = view != null ? Mathf.DeltaAngle(0f, view.localEulerAngles.x) : 0f;
             save = new WaxProductSave();
             state = save.Load();
             transactions = new WaxProductTransactions(state, save);
-            Populate(state);
+            _ = PopulateAsync(state, lifecycleCts.Token);
         }
 
         private void OnDestroy()
         {
+            populateGeneration++;
+            inspectionRequestId++;
+            lifecycleCts?.Cancel();
+            lifecycleCts?.Dispose();
+            lifecycleCts = null;
             DestroyInspectionPreview();
             if (reticleTexture != null)
             {
@@ -315,7 +326,8 @@ namespace Sealingwax.Prototype
             if (hoveredTarget.IsValid && mouse != null && mouse.leftButton.wasPressedThisFrame
                 && !IsPointerOverRect(lastHeaderRect))
             {
-                EnterInspection(hoveredTarget);
+                CancellationToken token = lifecycleCts != null ? lifecycleCts.Token : default;
+                _ = EnterInspectionAsync(hoveredTarget, token);
             }
         }
 
@@ -355,7 +367,9 @@ namespace Sealingwax.Prototype
                 displayedOfferEntries,
                 out target);
 
-        internal void EnterInspection(WaxShopInspectTarget target)
+        internal async Task EnterInspectionAsync(
+            WaxShopInspectTarget target,
+            CancellationToken cancellationToken = default)
         {
             if (!target.IsValid) return;
             EnsureViewReference();
@@ -365,12 +379,8 @@ namespace Sealingwax.Prototype
             draggingInspectionModel = false;
 
             DestroyInspectionPreview();
+            int requestId = ++inspectionRequestId;
             var waxShelf = transform.Find(WaxShelfName);
-            inspectionPreviewPivot = WaxShopInspection.SpawnPreviewClone(
-                inspectionStageRoot,
-                waxShelf,
-                target,
-                inspectModelSizeMm);
 
             Vector3 stageOrigin = inspectionStageRoot != null
                 ? inspectionStageRoot.localPosition
@@ -379,6 +389,28 @@ namespace Sealingwax.Prototype
             WaxShopCameraPose stagePose = WaxShopInspection.ComputeStageCameraPose(stageOrigin, inspectModelSizeMm);
             inspection.BeginEnter(target, currentPose, stagePose, inspectTransitionSeconds);
             ApplyCameraPose(inspection.CurrentPose);
+
+            using CancellationTokenSource linkedCts = lifecycleCts != null
+                ? CancellationTokenSource.CreateLinkedTokenSource(lifecycleCts.Token, cancellationToken)
+                : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            CancellationToken token = linkedCts.Token;
+
+            Transform pivot = await WaxShopInspection.SpawnPreviewCloneAsync(
+                inspectionStageRoot,
+                waxShelf,
+                target,
+                inspectModelSizeMm,
+                token);
+            if (this == null || requestId != inspectionRequestId || !inspection.IsActive
+                || inspection.Phase == WaxShopInspectionPhase.Exiting)
+            {
+                if (pivot != null) WaxShopInspection.DestroyObject(pivot.gameObject);
+                return;
+            }
+
+            inspectionPreviewPivot = pivot;
+            if (inspectionPreviewPivot != null)
+                inspectionPreviewPivot.localRotation = inspection.ModelRotation;
         }
 
         internal void DragInspectModel(Vector2 mouseDelta)
@@ -398,6 +430,7 @@ namespace Sealingwax.Prototype
 
         internal void ExitInspection()
         {
+            inspectionRequestId++;
             draggingInspectionModel = false;
             if (!inspection.IsActive) return;
 
@@ -438,6 +471,7 @@ namespace Sealingwax.Prototype
 
         private void DestroyInspectionPreview()
         {
+            inspectionRequestId++;
             if (inspectionPreviewPivot != null)
             {
                 WaxShopInspection.DestroyObject(inspectionPreviewPivot.gameObject);
@@ -527,8 +561,9 @@ namespace Sealingwax.Prototype
             return result;
         }
 
-        internal void Populate(WaxProductState state)
+        internal async Task PopulateAsync(WaxProductState state, CancellationToken cancellationToken = default)
         {
+            int generation = ++populateGeneration;
             displayedTools.Clear();
             displayedToolEntries.Clear();
             displayedColours.Clear();
@@ -539,6 +574,7 @@ namespace Sealingwax.Prototype
             displayedToolCartLabels.Clear();
             displayedOfferCartLabels.Clear();
 
+            var pendingTools = new List<(Transform shelf, WaxModelEntry tool, WaxLayoutMarkerBox slot)>();
             var pool = WaxModelCatalog.DisplayPool;
             var owned = CollectOwnedToolIds(state);
             for (int i = 0; i < ToolShelves.Length; i++)
@@ -552,7 +588,7 @@ namespace Sealingwax.Prototype
                     displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
                     displayedToolEntries.Add(tool);
                     displayedToolCartLabels[tool.Number] = cartLabel;
-                    PlaceTool(shelf, tool, ToolSlot(slot++));
+                    pendingTools.Add((shelf, tool, ToolSlot(slot++)));
                 }
             }
 
@@ -585,6 +621,22 @@ namespace Sealingwax.Prototype
                 displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
                 PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
             }
+
+            // 全陳列モデルの読み込みを先行起動してキャッシュを温め、配置はひな壇順・スロット順を厳守する。
+            var preloadTasks = new Task[pendingTools.Count];
+            for (int i = 0; i < pendingTools.Count; i++)
+                preloadTasks[i] = WaxModelCatalog.LoadModelAsync(pendingTools[i].tool.Number, cancellationToken);
+
+            for (int i = 0; i < pendingTools.Count; i++)
+            {
+                if (this == null || generation != populateGeneration || cancellationToken.IsCancellationRequested)
+                    return;
+                var entry = pendingTools[i];
+                await PlaceToolAsync(entry.shelf, entry.tool, entry.slot, cancellationToken);
+            }
+
+            if (!cancellationToken.IsCancellationRequested && preloadTasks.Length > 0)
+                await Task.WhenAll(preloadTasks);
         }
 
         private void OnGUI()
@@ -992,9 +1044,25 @@ namespace Sealingwax.Prototype
         internal Quaternion ToolDisplayRotation(WaxModelCategory category)
             => Quaternion.Euler(0f, DisplayYawOffsetDegrees(category), 0f) * BaseDisplayRotation(category);
 
-        internal Transform PlaceTool(Transform shelf, WaxModelEntry tool, WaxLayoutMarkerBox slot)
+        internal async Task<Transform> PlaceToolAsync(
+            Transform shelf,
+            WaxModelEntry tool,
+            WaxLayoutMarkerBox slot,
+            CancellationToken cancellationToken = default)
         {
-            var model = Instantiate(WaxModelCatalog.LoadModel(tool.Number), shelf, false);
+            var model = await WaxModelCatalog.InstantiateModelAsync(tool.Number, shelf, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || shelf == null)
+            {
+                if (model != null) WaxShopInspection.DestroyObject(model);
+                return null;
+            }
+            if (model == null)
+            {
+                model = CreateToolPlaceholder(tool, shelf, slot);
+                EnsureToolColliders(model);
+                return model.transform;
+            }
+
             model.name = tool.Number.ToString("D3");
             var item = model.transform;
             Quaternion displayRotation = ToolDisplayRotation(tool.Category);
@@ -1007,6 +1075,18 @@ namespace Sealingwax.Prototype
             item.localPosition = item.localPosition * fit.Scale + fit.Position;
             EnsureToolColliders(model);
             return item;
+        }
+
+        private static GameObject CreateToolPlaceholder(WaxModelEntry tool, Transform shelf, WaxLayoutMarkerBox slot)
+        {
+            var placeholder = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            placeholder.name = tool.Number.ToString("D3");
+            var item = placeholder.transform;
+            item.SetParent(shelf, false);
+            float side = Mathf.Max(10f, Mathf.Min(slot.Size.x, Mathf.Min(slot.Size.y, slot.Size.z)) * 0.5f);
+            item.localScale = Vector3.one * side;
+            item.localPosition = new Vector3(slot.Center.x, slot.BottomY + side * 0.5f, slot.Center.z);
+            return placeholder;
         }
 
         private static void EnsureToolColliders(GameObject model)

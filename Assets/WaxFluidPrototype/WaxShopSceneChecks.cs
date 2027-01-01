@@ -1,11 +1,14 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 using static Sealingwax.Prototype.WaxShopLayout;
 
@@ -40,23 +43,91 @@ namespace Sealingwax.Prototype
                 if (reportProgress?.Invoke("GLB 陳列プール", 0.3f) == true) yield break;
                 var expected = WaxModelCatalog.All.Select(entry => entry.Number);
                 var pool = WaxModelCatalog.DisplayPool;
-                Require(pool.Select(entry => entry.Number).OrderBy(n => n).SequenceEqual(expected.OrderBy(n => n)),
-                    "321 GLB 陳列プールがカタログ全件と一致しません。");
+                Require(pool.Count == 495
+                    && pool.Select(entry => entry.Number).OrderBy(n => n).SequenceEqual(expected.OrderBy(n => n)),
+                    "321 GLB 陳列プールがカタログ全495件と一致しません。");
                 foreach (var entry in pool)
                 {
                     int number = entry.Number;
-                    var prefab = WaxModelCatalog.LoadModel(number);
+                    string filePath = WaxModelCatalog.ModelFilePath(number);
                     Require(WaxModelCatalog.IsInDisplayPool(number)
-                        && AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb"
-                        && prefab.GetComponentInChildren<MeshFilter>() != null, $"321 {number}番の GLB が無効です。");
+                        && WaxModelCatalog.HasModelFile(number)
+                        && File.Exists(filePath)
+                        && new FileInfo(filePath).Length > 0,
+                        $"321 {number}番の StreamingAssets GLB が無効です: {filePath}");
+                    Require(AssetDatabase.LoadAssetAtPath<GameObject>(
+                            $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb") == null,
+                        $"321 {number}番の GLB が旧 Resources パスに残っています。");
                 }
                 Require(WaxModelCatalog.IsInDisplayPool(27),
                     "321 27番（ワックス粒モールド）がプールに入っていません。");
-                onJudgmentLine?.Invoke($"PASS 321 カタログ全{pool.Count}件の GLB・27番の収録");
+
+                var holder = new GameObject("321 glb load check");
+                SceneManager.MoveGameObjectToScene(holder, scene);
+                try
+                {
+                    // 全件ファイル実在確認に加え、全8カテゴリの代表点＋27番・304番を実ロード＆キャッシュ検証。
+                    var sampleNumbers = new List<int>();
+                    foreach (WaxModelCategory category in Enum.GetValues(typeof(WaxModelCategory)))
+                    {
+                        var firstInCategory = WaxModelCatalog.ByCategory(category).FirstOrDefault();
+                        if (firstInCategory != null && !sampleNumbers.Contains(firstInCategory.Number))
+                            sampleNumbers.Add(firstInCategory.Number);
+                    }
+                    if (!sampleNumbers.Contains(27)) sampleNumbers.Add(27);
+                    if (!sampleNumbers.Contains(304)) sampleNumbers.Add(304);
+
+                    // 不在番号9999はプール外かつ例外なく null を返すこと。
+                    Require(!WaxModelCatalog.IsInDisplayPool(9999), "321 不在番号9999がプールに含まれています。");
+                    Task<GameObject> missingTask = WaxModelCatalog.InstantiateModelAsync(9999, holder.transform);
+                    while (!missingTask.IsCompleted) yield return null;
+                    Require(missingTask.GetAwaiter().GetResult() == null,
+                        "321 不在番号9999の読み込みが null 以外を返しました。");
+
+                    foreach (int number in sampleNumbers)
+                    {
+                        if (reportProgress?.Invoke($"GLB 実ロード検証 ({number})", 0.35f) == true) yield break;
+                        Task<GameObject> loadTask = WaxModelCatalog.InstantiateModelAsync(number, holder.transform);
+                        while (!loadTask.IsCompleted) yield return null;
+                        GameObject instance = loadTask.GetAwaiter().GetResult();
+                        try
+                        {
+                            var filter = instance != null ? instance.GetComponentInChildren<MeshFilter>() : null;
+                            Require(instance != null && filter != null && filter.sharedMesh != null
+                                && WaxModelCatalog.IsModelCached(number),
+                                $"321 {number}番の StreamingAssets GLB 実ロードまたはキャッシュに失敗しました。");
+                        }
+                        finally
+                        {
+                            if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+                        }
+
+                        // キャッシュ経由の2回目生成。
+                        Task<GameObject> cachedTask = WaxModelCatalog.InstantiateModelAsync(number, holder.transform);
+                        while (!cachedTask.IsCompleted) yield return null;
+                        GameObject cachedInstance = cachedTask.GetAwaiter().GetResult();
+                        try
+                        {
+                            var cachedFilter = cachedInstance != null ? cachedInstance.GetComponentInChildren<MeshFilter>() : null;
+                            Require(cachedInstance != null && cachedFilter != null && cachedFilter.sharedMesh != null,
+                                $"321 {number}番のキャッシュ経由再生成に失敗しました。");
+                        }
+                        finally
+                        {
+                            if (cachedInstance != null) UnityEngine.Object.DestroyImmediate(cachedInstance);
+                        }
+                    }
+                    onJudgmentLine?.Invoke($"PASS 321 StreamingAssets 全{pool.Count}件実在・旧Resources不在・27番収録・不在9999失敗・代表{sampleNumbers.Count}点実ロード＆キャッシュ");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
                 yield return null;
 
                 if (reportProgress?.Invoke("日替わり品出し", 0.6f) == true) yield break;
-                var first = CheckStock(room);
+                List<string> first = null;
+                foreach (var step in CheckStock(room, result => first = result)) yield return step;
                 var repeated = EditorSceneManager.NewPreviewScene();
                 try
                 {
@@ -65,15 +136,16 @@ namespace Sealingwax.Prototype
                     CheckLayout(rebuilt);
                     CheckMovementSpeedSettings(rebuilt.GetComponent<WaxShopController>());
                     CheckDisplayRotationSettings(rebuilt.GetComponent<WaxShopController>());
-                    var second = CheckStock(rebuilt);
-                    Require(first.SequenceEqual(second), "321 同日の陳列が一致しません。");
+                    List<string> second = null;
+                    foreach (var step in CheckStock(rebuilt, result => second = result)) yield return step;
+                    Require(first != null && second != null && first.SequenceEqual(second), "321 同日の陳列が一致しません。");
                 }
                 finally
                 {
                     EditorSceneManager.ClosePreviewScene(repeated);
                 }
                 onJudgmentLine?.Invoke("PASS 321 同日再現・4台ひな壇カテゴリ分離（ハンドル/マット別棚）・スプーン横向き配置・全SKU事前生成ワックス棚（仮袋・粒色一致）・平台にワックスのみ3×2");
-                CheckToolRotationAndYawOffset();
+                foreach (var step in CheckToolRotationAndYawOffset()) yield return step;
                 onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
             }
             finally
@@ -262,14 +334,16 @@ namespace Sealingwax.Prototype
                 $"321 {name} の位置または寸法が不正です。{bounds}");
         }
 
-        private static List<string> CheckStock(Transform room)
+        private static IEnumerable<object> CheckStock(Transform room, Action<List<string>> onResult)
         {
             var state = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
             var controller = room.GetComponent<WaxShopController>();
             var waxShelf = room.Find(WaxShelfName);
             var expectedColours = WaxShopCatalog.Colours;
             var preBakedBags = expectedColours.ToDictionary(sku => sku.ColourId, sku => waxShelf.Find(sku.ColourId));
-            controller.Populate(state);
+            Task populateTask = controller.PopulateAsync(state);
+            while (!populateTask.IsCompleted) yield return null;
+            populateTask.GetAwaiter().GetResult();
             WaxModelCategory[] shopCategories =
             {
                 WaxModelCategory.Furnace,
@@ -367,7 +441,7 @@ namespace Sealingwax.Prototype
                     WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb) < 0.001f, $"321 {wax.name} の色が不正です。");
                 lineup.Add(wax.name);
             }
-            return lineup;
+            onResult?.Invoke(lineup);
         }
 
         private static void CheckMovementSpeedSettings(WaxShopController controller)
@@ -439,7 +513,7 @@ namespace Sealingwax.Prototype
                 $"321 WaxShopController.{fieldName} の初期値({value})が既定値({expectedDefault})と一致しません。");
         }
 
-        private static void CheckToolRotationAndYawOffset()
+        private static IEnumerable<object> CheckToolRotationAndYawOffset()
         {
             var preview = EditorSceneManager.NewPreviewScene();
             try
@@ -454,14 +528,17 @@ namespace Sealingwax.Prototype
 
                 // ヘラ全件と代表スプーンの水平寝かせ回転・回転後バウンズのフィット検証
                 var spatulas = WaxModelCatalog.ByCategory(WaxModelCategory.Spatula)
-                    .Where(e => WaxModelCatalog.LoadModel(e.Number) != null).ToList();
+                    .Where(e => WaxModelCatalog.HasModelFile(e.Number)).ToList();
                 var sampleSpoon = WaxModelCatalog.ByCategory(WaxModelCategory.Spoon)
-                    .FirstOrDefault(e => WaxModelCatalog.LoadModel(e.Number) != null);
+                    .FirstOrDefault(e => WaxModelCatalog.HasModelFile(e.Number));
                 Require(spatulas.Count > 0 && sampleSpoon != null, "321 検証用のヘラまたはスプーン GLB が見つかりません。");
                 var horizontalTargets = new List<WaxModelEntry>(spatulas) { sampleSpoon };
                 foreach (var entry in horizontalTargets)
                 {
-                    var item = controller.PlaceTool(spoonShelf, entry, slot);
+                    Task<Transform> placeTask = controller.PlaceToolAsync(spoonShelf, entry, slot);
+                    while (!placeTask.IsCompleted) yield return null;
+                    var item = placeTask.GetAwaiter().GetResult();
+                    Require(item != null, $"321 {entry.Number}番（{entry.Category}）の配置に失敗しました。");
                     try
                     {
                         var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, spoonShelf);
@@ -484,16 +561,22 @@ namespace Sealingwax.Prototype
                 var furnaceField = typeof(WaxShopController).GetField("furnaceDisplayYawOffsetDegrees", flags);
                 var spoonField = typeof(WaxShopController).GetField("spoonDisplayYawOffsetDegrees", flags);
                 var sampleFurnace = WaxModelCatalog.ByCategory(WaxModelCategory.Furnace)
-                    .FirstOrDefault(e => WaxModelCatalog.LoadModel(e.Number) != null);
+                    .FirstOrDefault(e => WaxModelCatalog.HasModelFile(e.Number));
                 Require(furnaceField != null && spoonField != null && sampleFurnace != null,
                     "321 ヨーオフセット検証用のフィールドまたは炉 GLB が見つかりません。");
 
-                var defaultFurnace = controller.PlaceTool(furnaceShelf, sampleFurnace, slot);
+                Task<Transform> defaultFurnaceTask = controller.PlaceToolAsync(furnaceShelf, sampleFurnace, slot);
+                while (!defaultFurnaceTask.IsCompleted) yield return null;
+                var defaultFurnace = defaultFurnaceTask.GetAwaiter().GetResult();
+                Require(defaultFurnace != null, $"321 炉 {sampleFurnace.Number}番の既定配置に失敗しました。");
                 Transform rotatedFurnace = null;
                 try
                 {
                     furnaceField.SetValue(controller, 75f);
-                    rotatedFurnace = controller.PlaceTool(furnaceShelf, sampleFurnace, slot);
+                    Task<Transform> rotatedFurnaceTask = controller.PlaceToolAsync(furnaceShelf, sampleFurnace, slot);
+                    while (!rotatedFurnaceTask.IsCompleted) yield return null;
+                    rotatedFurnace = rotatedFurnaceTask.GetAwaiter().GetResult();
+                    Require(rotatedFurnace != null, $"321 炉 {sampleFurnace.Number}番の75°配置に失敗しました。");
                     var bounds = WaxLayoutMarkers.MeasureLocalBounds(rotatedFurnace, furnaceShelf);
                     Require(Mathf.Abs(Quaternion.Angle(defaultFurnace.localRotation, rotatedFurnace.localRotation) - 45f) < Tolerance
                         && Quaternion.Angle(rotatedFurnace.localRotation, Quaternion.Euler(0f, 75f, 0f)) < Tolerance,

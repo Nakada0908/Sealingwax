@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -36,15 +37,18 @@ namespace Sealingwax.Prototype
 
                 session = new WaxEncyclopediaPreviewSession();
 
-                CheckOpenFitAndTransition(root.transform, camera, session, onJudgmentLine);
+                foreach (var step in CheckOpenFitAndTransition(root.transform, camera, session, onJudgmentLine))
+                    yield return step;
                 yield return null;
 
                 if (reportProgress?.Invoke("ドラッグ回転・カメラ復帰", 0.45f) == true) yield break;
-                CheckRotationAndRestore(root.transform, camera, session, onJudgmentLine);
+                foreach (var step in CheckRotationAndRestore(root.transform, camera, session, onJudgmentLine))
+                    yield return step;
                 yield return null;
 
                 if (reportProgress?.Invoke("読み込み失敗時の案内表示", 0.8f) == true) yield break;
-                CheckLoadFailureHandling(root.transform, camera, session, onJudgmentLine);
+                foreach (var step in CheckLoadFailureHandling(root.transform, camera, session, onJudgmentLine))
+                    yield return step;
             }
             finally
             {
@@ -54,7 +58,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void CheckOpenFitAndTransition(
+        private static IEnumerable<object> CheckOpenFitAndTransition(
             Transform parent,
             Camera camera,
             WaxEncyclopediaPreviewSession session,
@@ -71,8 +75,12 @@ namespace Sealingwax.Prototype
             camera.farClipPlane = 10000f;
             camera.transform.SetPositionAndRotation(initialPos, initialRot);
 
-            Require(session.TryOpen(entry, parent, camera),
+            Task<bool> openTask = session.TryOpenAsync(entry, parent, camera);
+            while (!openTask.IsCompleted) yield return null;
+            Require(openTask.GetAwaiter().GetResult(),
                 "344 サンプル項目304のプレビュー開始に失敗しました。");
+            Require(WaxModelCatalog.IsModelCached(304),
+                "344 サンプル項目304がモデルキャッシュに保持されていません。");
             Require(session.Phase == WaxShopInspectionPhase.Entering && session.IsActive,
                 "344 プレビュー開始直後が Entering 状態になっていません。");
             Require(session.ActiveEntry == entry,
@@ -138,7 +146,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 344 サンプル304でステージ生成・モデル配置・自動フィット・smoothstep遷移・透視カメラ復帰");
         }
 
-        private static void CheckRotationAndRestore(
+        private static IEnumerable<object> CheckRotationAndRestore(
             Transform parent,
             Camera camera,
             WaxEncyclopediaPreviewSession session,
@@ -158,7 +166,9 @@ namespace Sealingwax.Prototype
             camera.farClipPlane = 200f;
             camera.transform.SetPositionAndRotation(orthoPos, orthoRot);
 
-            Require(session.TryOpen(entry, parent, camera, transitionSeconds: 0f),
+            Task<bool> openTask = session.TryOpenAsync(entry, parent, camera, transitionSeconds: 0f);
+            while (!openTask.IsCompleted) yield return null;
+            Require(openTask.GetAwaiter().GetResult(),
                 "344 サンプル項目1の即時プレビュー開始に失敗しました。");
             Require(session.IsInspecting && !camera.orthographic,
                 "344 プレビュー中に透視投影へ切り替わっていません。");
@@ -203,7 +213,7 @@ namespace Sealingwax.Prototype
             onJudgmentLine?.Invoke("PASS 344 ドラッグ回転（変化・ピッチ±60°・ヨー自由360°超）・平行投影カメラ完全復元・選択維持");
         }
 
-        private static void CheckLoadFailureHandling(
+        private static IEnumerable<object> CheckLoadFailureHandling(
             Transform parent,
             Camera camera,
             WaxEncyclopediaPreviewSession session,
@@ -215,10 +225,15 @@ namespace Sealingwax.Prototype
             camera.orthographicSize = 32f;
             camera.transform.SetPositionAndRotation(savedPos, savedRot);
 
-            // (a) 実在しない欠番27を既定ローダ（WaxModelCatalog.LoadModel）経由で開く。
+            // (a) 項目350で27番が収録済みのため、実在しない欠番9999を既定ローダ経由で開く。
+            const int missingNumber = 9999;
+            Require(WaxModelCatalog.Find(missingNumber) == null && !WaxModelCatalog.HasModelFile(missingNumber),
+                "344 欠番確認用の9999番が実在しています。");
             var missingEntry = new WaxModelEntry(
-                27, "欠番確認", "存在しないモデル", WaxModelCategory.Other, "missing/27.glb", null);
-            bool openedMissing = session.TryOpen(missingEntry, parent, camera);
+                missingNumber, "欠番確認", "存在しないモデル", WaxModelCategory.Other, "missing/9999.glb", null);
+            Task<bool> missingTask = session.TryOpenAsync(missingEntry, parent, camera);
+            while (!missingTask.IsCompleted) yield return null;
+            bool openedMissing = missingTask.GetAwaiter().GetResult();
             Require(!openedMissing
                 && !session.IsActive
                 && session.Phase == WaxShopInspectionPhase.Idle
@@ -227,11 +242,14 @@ namespace Sealingwax.Prototype
                 && Vector3.Distance(camera.transform.position, savedPos) < PoseTolerance
                 && Quaternion.Angle(camera.transform.rotation, savedRot) < 0.05f
                 && camera.orthographic,
-                "344 欠番27の読み込み失敗時に案内表示または状態維持が不正です。");
+                "344 欠番9999の読み込み失敗時に案内表示または状態維持が不正です。");
 
             // (b) 実在項目304に対し失敗ローダ（null返却）を渡した読み込み口分岐を検証。
             var validEntry = WaxModelCatalog.Find(304);
-            bool openedNullLoader = session.TryOpen(validEntry, parent, camera, modelLoader: _ => null);
+            Task<bool> nullLoaderTask = session.TryOpenAsync(
+                validEntry, parent, camera, modelLoader: (_, _, _) => Task.FromResult<GameObject>(null));
+            while (!nullLoaderTask.IsCompleted) yield return null;
+            bool openedNullLoader = nullLoaderTask.GetAwaiter().GetResult();
             Require(!openedNullLoader
                 && !session.IsActive
                 && session.Phase == WaxShopInspectionPhase.Idle
@@ -242,7 +260,7 @@ namespace Sealingwax.Prototype
                 && camera.orthographic,
                 "344 ローダnull返却分岐の読み込み失敗時に案内表示または状態維持が不正です。");
 
-            onJudgmentLine?.Invoke("PASS 344 読み込み失敗（欠番27実ロード＋ローダnull分岐）で例外なく案内表示・カメラ不変");
+            onJudgmentLine?.Invoke("PASS 344 読み込み失敗（欠番9999実ロード＋ローダnull分岐）で例外なく案内表示・カメラ不変");
         }
 
         private static float NormalizeSignedAngle(float angle)
