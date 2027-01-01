@@ -30,14 +30,14 @@ namespace Sealingwax.Prototype
                 "319 429番が騎士甲冑のヘッドと一致しません。");
             onJudgmentLine?.Invoke("PASS 319 万華鏡304～309番・空文字列検索・騎士甲冑のヘッド429番");
 
-            CheckCount(WaxModelCategory.Furnace, 110);
-            CheckCount(WaxModelCategory.Spoon, 81);
-            CheckCount(WaxModelCategory.Handle, 83);
-            CheckCount(WaxModelCategory.Head, 81);
-            CheckCount(WaxModelCategory.Mat, 78);
+            CheckCount(WaxModelCategory.Furnace, 136);
+            CheckCount(WaxModelCategory.Spoon, 82);
+            CheckCount(WaxModelCategory.Handle, 84);
+            CheckCount(WaxModelCategory.Head, 82);
+            CheckCount(WaxModelCategory.Mat, 79);
             CheckCount(WaxModelCategory.Spatula, 2);
             CheckCount(WaxModelCategory.Mould, 1);
-            CheckCount(WaxModelCategory.Other, 58);
+            CheckCount(WaxModelCategory.Other, 28);
             onJudgmentLine?.Invoke("PASS 319 全8カテゴリの件数が原簿と一致");
         }
 

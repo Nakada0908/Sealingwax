@@ -51,7 +51,7 @@
     {
       "number": 7,
       "series": "基本",
-      "name": "pkg60-007　可変スリーブ炉｜Telescoping Warmer",
+      "name": "pkg60-007　可変スリーブ炉",
       "category": "炉",
       "glb": "telescoping_warmer.glb",
       "size_mm": null
@@ -67,7 +67,7 @@
     {
       "number": 9,
       "series": "基本",
-      "name": "pkg60-009　淡い暖白の掌ノブ｜Ceramic Palm Knob",
+      "name": "pkg60-009　淡い暖白の掌ノブ",
       "category": "ハンドル",
       "glb": "ceramic_palm_knob.glb",
       "size_mm": null
@@ -75,7 +75,7 @@
     {
       "number": 10,
       "series": "基本",
-      "name": "pkg60-010　無地の小型角印ヘッド｜Blank Square Die",
+      "name": "pkg60-010　無地の小型角印ヘッド",
       "category": "ヘッド",
       "glb": "blank_square_head.glb",
       "size_mm": null
@@ -83,7 +83,7 @@
     {
       "number": 11,
       "series": "基本",
-      "name": "pkg60-011　着脱匙式の一口電熱台｜Spoon Heater Dock",
+      "name": "pkg60-011　着脱匙式の一口電熱台",
       "category": "炉",
       "glb": "spoon_heater_dock.glb",
       "size_mm": null
@@ -99,7 +99,7 @@
     {
       "number": 13,
       "series": "基本",
-      "name": "pkg60-013　一体二口キャンドル炉｜Divided Dual Warmer",
+      "name": "pkg60-013　一体二口キャンドル炉",
       "category": "炉",
       "glb": "divided_dual_warmer.glb",
       "size_mm": null
@@ -115,7 +115,7 @@
     {
       "number": 15,
       "series": "基本",
-      "name": "pkg60-015　吊り穴付き携帯金属柄｜Portable Pierced Handle",
+      "name": "pkg60-015　吊り穴付き携帯金属柄",
       "category": "ハンドル",
       "glb": "portable_pierced_handle.glb",
       "size_mm": null
@@ -226,8 +226,8 @@
     },
     {
       "number": 30,
-      "series": "030「飛行機",
-      "name": "胴体炉」",
+      "series": "飛行機",
+      "name": "胴体炉",
       "category": "炉",
       "glb": "airplane_furnace_030.glb",
       "size_mm": null
@@ -236,7 +236,7 @@
       "number": 31,
       "series": "飛行機",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "airplane_electric_031.glb",
       "size_mm": null
     },
@@ -288,7 +288,7 @@
       "number": 37,
       "series": "歯車",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "gear_electric_037.glb",
       "size_mm": [
         161.854,
@@ -334,7 +334,7 @@
     },
     {
       "number": 42,
-      "series": "042｜ゴシック",
+      "series": "ゴシック",
       "name": "大聖堂炉",
       "category": "炉",
       "glb": "gothic_furnace_042.glb",
@@ -344,7 +344,7 @@
       "number": 43,
       "series": "ゴシック",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "gothic_electric_043.glb",
       "size_mm": null
     },
@@ -402,8 +402,8 @@
     },
     {
       "number": 50,
-      "series": "050「青磁",
-      "name": "ツイストハンドル」",
+      "series": "青磁",
+      "name": "ツイストハンドル",
       "category": "ハンドル",
       "glb": "celadon_handle_050.glb",
       "size_mm": null
@@ -444,7 +444,7 @@
       "number": 55,
       "series": "菌糸",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "mushroom_electric_055.glb",
       "size_mm": null
     },
@@ -482,8 +482,8 @@
     },
     {
       "number": 60,
-      "series": "060「弦楽器",
-      "name": "炉」",
+      "series": "弦楽器",
+      "name": "炉",
       "category": "炉",
       "glb": "violin_furnace_060.glb",
       "size_mm": [
@@ -496,7 +496,7 @@
       "number": 61,
       "series": "弦楽器",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "violin_electric_061.glb",
       "size_mm": [
         136.0258,
@@ -514,8 +514,8 @@
     },
     {
       "number": 63,
-      "series": "063「弦楽器",
-      "name": "スプーン」",
+      "series": "弦楽器",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "violin_spoon_063.glb",
       "size_mm": [
@@ -542,7 +542,7 @@
     },
     {
       "number": 66,
-      "series": "066｜羽根",
+      "series": "羽根",
       "name": "球体炉",
       "category": "炉",
       "glb": "feather_furnace_066.glb",
@@ -550,9 +550,9 @@
     },
     {
       "number": 67,
-      "series": "067｜羽根",
+      "series": "羽根",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "feather_electric_067.glb",
       "size_mm": null
     },
@@ -566,7 +566,7 @@
     },
     {
       "number": 69,
-      "series": "069｜羽根",
+      "series": "羽根",
       "name": "スプーン",
       "category": "スプーン",
       "glb": "feather_spoon_069.glb",
@@ -574,7 +574,7 @@
     },
     {
       "number": 70,
-      "series": "070｜羽根",
+      "series": "羽根",
       "name": "マット",
       "category": "マット",
       "glb": "feather_mat_070.glb",
@@ -594,7 +594,7 @@
     },
     {
       "number": 72,
-      "series": "072｜機関車",
+      "series": "機関車",
       "name": "炉",
       "category": "炉",
       "glb": "loco_furnace_072.glb",
@@ -602,9 +602,9 @@
     },
     {
       "number": 73,
-      "series": "073｜機関車",
+      "series": "機関車",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "loco_electric_073.glb",
       "size_mm": null
     },
@@ -618,7 +618,7 @@
     },
     {
       "number": 75,
-      "series": "075｜機関車",
+      "series": "機関車",
       "name": "スプーン",
       "category": "スプーン",
       "glb": "loco_spoon_075.glb",
@@ -634,7 +634,7 @@
     },
     {
       "number": 77,
-      "series": "077｜機関車",
+      "series": "機関車",
       "name": "ヘッド",
       "category": "ヘッド",
       "glb": "loco_head_077.glb",
@@ -652,7 +652,7 @@
       "number": 79,
       "series": "天文",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "astro_electric_079.glb",
       "size_mm": null
     },
@@ -710,7 +710,7 @@
     },
     {
       "number": 86,
-      "series": "黒月 086｜ウォールナット",
+      "series": "黒月 086",
       "name": "ハンドル",
       "category": "ハンドル",
       "glb": "blackmoon_handle_086.glb",
@@ -766,7 +766,7 @@
     },
     {
       "number": 92,
-      "series": "テラコッタ 092｜太陽の焼き印の木製ハンドル",
+      "series": "テラコッタ 092",
       "name": "テラコッタ 092｜太陽の焼き印の木製ハンドル",
       "category": "ハンドル",
       "glb": "terracotta_handle_092.glb",
@@ -842,8 +842,8 @@
     },
     {
       "number": 108,
-      "series": "108「陶器の炉」F2",
-      "name": "108「陶器の炉」F2",
+      "series": "陶器の炉 F2",
+      "name": "陶器の炉 F2",
       "category": "炉",
       "glb": "f2_furnace_108.glb",
       "size_mm": null
@@ -866,8 +866,8 @@
     },
     {
       "number": 111,
-      "series": "111「折り紙・木組み",
-      "name": "炉」",
+      "series": "折り紙・木組み",
+      "name": "炉",
       "category": "炉",
       "glb": "origami_furnace_111.glb",
       "size_mm": [
@@ -880,7 +880,7 @@
       "number": 112,
       "series": "折り紙・木組み",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "origami_electric_112.glb",
       "size_mm": null
     },
@@ -894,8 +894,8 @@
     },
     {
       "number": 114,
-      "series": "114「折り紙・木組み",
-      "name": "スプーン」",
+      "series": "折り紙・木組み",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "origami_spoon_114.glb",
       "size_mm": [
@@ -932,7 +932,7 @@
       "number": 118,
       "series": "オーケストラ・アコースティック",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "orchestra_electric_118.glb",
       "size_mm": null
     },
@@ -986,7 +986,7 @@
     },
     {
       "number": 125,
-      "series": "125｜オリエント・エクスプレス＆蒸気機関",
+      "series": "オリエント・エクスプレス＆蒸気機関",
       "name": "ハンドル",
       "category": "ハンドル",
       "glb": "orient_handle_125.glb",
@@ -1048,7 +1048,7 @@
       "number": 131,
       "series": "錬金術",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "alchemy_electric_131.glb",
       "size_mm": null
     },
@@ -1098,9 +1098,9 @@
     },
     {
       "number": 137,
-      "series": "137「渾天儀",
-      "name": "電気炉」",
-      "category": "その他",
+      "series": "渾天儀",
+      "name": "電気炉",
+      "category": "炉",
       "glb": "armillary_electric_137.glb",
       "size_mm": null
     },
@@ -1148,7 +1148,7 @@
       "number": 143,
       "series": "クラゲ",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "jellyfish_electric_143.glb",
       "size_mm": null
     },
@@ -1174,7 +1174,7 @@
     },
     {
       "number": 146,
-      "series": "146｜クラゲ",
+      "series": "クラゲ",
       "name": "マット（pkg99）",
       "category": "マット",
       "glb": "jellyfish_mat_146.glb",
@@ -1259,7 +1259,7 @@
     {
       "number": 155,
       "series": "実験室",
-      "name": "電気炉 155｜SealingWax",
+      "name": "電気炉 155",
       "category": "その他",
       "glb": "lab_electric_155.glb",
       "size_mm": null
@@ -1306,8 +1306,8 @@
     },
     {
       "number": 160,
-      "series": "160「ムラーノガラス",
-      "name": "炉」",
+      "series": "ムラーノガラス",
+      "name": "炉",
       "category": "炉",
       "glb": "murano_furnace_160.glb",
       "size_mm": [
@@ -1320,7 +1320,7 @@
       "number": 161,
       "series": "ムラーノガラス",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "murano_electric_161.glb",
       "size_mm": null
     },
@@ -1376,7 +1376,7 @@
       "number": 167,
       "series": "金継ぎ",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "kintsugi_electric_167.glb",
       "size_mm": null
     },
@@ -1428,7 +1428,7 @@
       "number": 173,
       "series": "ジオード",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "geode_electric_173.glb",
       "size_mm": null
     },
@@ -1484,7 +1484,7 @@
       "number": 179,
       "series": "メープル",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "maple_electric_179.glb",
       "size_mm": null
     },
@@ -1540,7 +1540,7 @@
       "number": 185,
       "series": "縄文",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "jomon_electric_185.glb",
       "size_mm": null
     },
@@ -1596,7 +1596,7 @@
       "number": 191,
       "series": "ウォールナット",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "walnut_electric_191.glb",
       "size_mm": null
     },
@@ -1708,7 +1708,7 @@
       "number": 203,
       "series": "オルゴール",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "musicbox_electric_203.glb",
       "size_mm": null
     },
@@ -1756,7 +1756,7 @@
       "number": 209,
       "series": "ロココ",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "rococo_electric_209.glb",
       "size_mm": null
     },
@@ -1812,7 +1812,7 @@
       "number": 215,
       "series": "ティファニー",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "tiffany_electric_215.glb",
       "size_mm": null
     },
@@ -1838,7 +1838,7 @@
     },
     {
       "number": 218,
-      "series": "218｜ティファニー",
+      "series": "ティファニー",
       "name": "マット",
       "category": "マット",
       "glb": "tiffany_mat_218.glb",
@@ -1868,7 +1868,7 @@
       "number": 221,
       "series": "クロノメーター",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "chronometer_electric_221.glb",
       "size_mm": null
     },
@@ -1898,8 +1898,8 @@
     },
     {
       "number": 225,
-      "series": "225「クロノメーター",
-      "name": "ヘッド」",
+      "series": "クロノメーター",
+      "name": "ヘッド",
       "category": "ヘッド",
       "glb": "chronometer_head_225.glb",
       "size_mm": null
@@ -1916,7 +1916,7 @@
       "number": 227,
       "series": "バロメーター",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "barometer_electric_227.glb",
       "size_mm": null
     },
@@ -1942,7 +1942,7 @@
     },
     {
       "number": 230,
-      "series": "230｜バロメーター",
+      "series": "バロメーター",
       "name": "マット",
       "category": "マット",
       "glb": "barometer_mat_230.glb",
@@ -1998,7 +1998,7 @@
     },
     {
       "number": 236,
-      "series": "236｜アール・デコ",
+      "series": "アール・デコ",
       "name": "マット",
       "category": "マット",
       "glb": "artdeco_mat_236.glb",
@@ -2054,7 +2054,7 @@
     },
     {
       "number": 242,
-      "series": "242｜ガレ",
+      "series": "ガレ",
       "name": "マット",
       "category": "マット",
       "glb": "galle_mat_242.glb",
@@ -2110,7 +2110,7 @@
     },
     {
       "number": 248,
-      "series": "248｜アヴィアリー",
+      "series": "アヴィアリー",
       "name": "マット",
       "category": "マット",
       "glb": "aviary_mat_248.glb",
@@ -2166,7 +2166,7 @@
     },
     {
       "number": 254,
-      "series": "254｜アイスランド",
+      "series": "アイスランド",
       "name": "マット",
       "category": "マット",
       "glb": "iceland_mat_254.glb",
@@ -2212,7 +2212,7 @@
       "number": 258,
       "series": "アポセカリー",
       "name": "ハンドル",
-      "category": "炉",
+      "category": "ハンドル",
       "glb": "apothecary_handle_258.glb",
       "size_mm": null
     },
@@ -2220,7 +2220,7 @@
       "number": 259,
       "series": "アポセカリー",
       "name": "スプーン",
-      "category": "炉",
+      "category": "スプーン",
       "glb": "apothecary_spoon_259.glb",
       "size_mm": [
         107.42092,
@@ -2232,7 +2232,7 @@
       "number": 260,
       "series": "アポセカリー",
       "name": "マット",
-      "category": "炉",
+      "category": "マット",
       "glb": "apothecary_mat_260.glb",
       "size_mm": null
     },
@@ -2240,7 +2240,7 @@
       "number": 261,
       "series": "アポセカリー",
       "name": "ヘッド",
-      "category": "炉",
+      "category": "ヘッド",
       "glb": "apothecary_head_261.glb",
       "size_mm": null
     },
@@ -2256,7 +2256,7 @@
       "number": 263,
       "series": "製本",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "bookbinding_electric_263.glb",
       "size_mm": null
     },
@@ -2762,8 +2762,8 @@
     },
     {
       "number": 318,
-      "series": "318「エクエストリアン",
-      "name": "ハンドル」",
+      "series": "エクエストリアン",
+      "name": "ハンドル",
       "category": "ハンドル",
       "glb": "equestrian_handle_318.glb",
       "size_mm": [
@@ -2774,8 +2774,8 @@
     },
     {
       "number": 319,
-      "series": "319「エクエストリアン",
-      "name": "スプーン」",
+      "series": "エクエストリアン",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "equestrian_spoon_319.glb",
       "size_mm": null
@@ -2830,8 +2830,8 @@
     },
     {
       "number": 325,
-      "series": "325「蛇腹カメラ",
-      "name": "スプーン」",
+      "series": "蛇腹カメラ",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "bellows_spoon_325.glb",
       "size_mm": null
@@ -2886,8 +2886,8 @@
     },
     {
       "number": 331,
-      "series": "331「ゴンドラ",
-      "name": "スプーン」",
+      "series": "ゴンドラ",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "gondola_spoon_331.glb",
       "size_mm": null
@@ -2914,8 +2914,8 @@
     },
     {
       "number": 334,
-      "series": "334「養蜂",
-      "name": "炉」｜pkg156",
+      "series": "養蜂",
+      "name": "炉",
       "category": "炉",
       "glb": "beekeeping_furnace_334.glb",
       "size_mm": null
@@ -2986,8 +2986,8 @@
     },
     {
       "number": 342,
-      "series": "342「プリズム",
-      "name": "ハンドル」",
+      "series": "プリズム",
+      "name": "ハンドル",
       "category": "ハンドル",
       "glb": "prism_handle_342.glb",
       "size_mm": [
@@ -2998,8 +2998,8 @@
     },
     {
       "number": 343,
-      "series": "343「プリズム",
-      "name": "スプーン」",
+      "series": "プリズム",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "prism_spoon_343.glb",
       "size_mm": null
@@ -3054,8 +3054,8 @@
     },
     {
       "number": 349,
-      "series": "349「サイバーパンク",
-      "name": "スプーン」",
+      "series": "サイバーパンク",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "cyberpunk_spoon_349.glb",
       "size_mm": null
@@ -3110,8 +3110,8 @@
     },
     {
       "number": 361,
-      "series": "361「サムライ",
-      "name": "スプーン」",
+      "series": "サムライ",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "samurai_spoon_361.glb",
       "size_mm": null
@@ -3166,8 +3166,8 @@
     },
     {
       "number": 373,
-      "series": "373「ヴァイオリン工芸",
-      "name": "スプーン」",
+      "series": "ヴァイオリン工芸",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "violinclassic_spoon_373.glb",
       "size_mm": null
@@ -3210,8 +3210,8 @@
     },
     {
       "number": 396,
-      "series": "396「パティスリー",
-      "name": "ハンドル」",
+      "series": "パティスリー",
+      "name": "ハンドル",
       "category": "ハンドル",
       "glb": "patisserie_handle_396.glb",
       "size_mm": [
@@ -3222,8 +3222,8 @@
     },
     {
       "number": 397,
-      "series": "397「パティスリー",
-      "name": "スプーン」",
+      "series": "パティスリー",
+      "name": "スプーン",
       "category": "スプーン",
       "glb": "patisserie_spoon_397.glb",
       "size_mm": null
@@ -3260,7 +3260,7 @@
       "number": 401,
       "series": "ダ・ヴィンチ",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "davinci_electric_401.glb",
       "size_mm": null
     },
@@ -3308,7 +3308,7 @@
       "number": 407,
       "series": "バビロニア",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "babylon_electric_407.glb",
       "size_mm": null
     },
@@ -3356,7 +3356,7 @@
       "number": 413,
       "series": "多肉植物",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "succulent_electric_413.glb",
       "size_mm": null
     },
@@ -3404,7 +3404,7 @@
       "number": 419,
       "series": "サンゴ礁",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "coral_electric_419.glb",
       "size_mm": null
     },
@@ -3452,7 +3452,7 @@
       "number": 425,
       "series": "騎士甲冑",
       "name": "電気炉",
-      "category": "その他",
+      "category": "炉",
       "glb": "knight_electric_425.glb",
       "size_mm": null
     },
