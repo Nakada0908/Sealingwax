@@ -15,19 +15,32 @@ namespace Sealingwax.Prototype
         internal const float CounterDepth = 900f;
         internal const float CounterHeight = 1000f;
         internal const float CounterReachMm = 1500f;
-        internal const float ShelfHeight = 2000f;
         internal const float BoardThickness = 30f;
-        internal const float ToolShelfDepth = 550f;
-        internal const float ToolShelfLength = 1550f;
-        internal const float WaxShelfDepth = 400f;
-        internal const float WaxShelfLength = 2400f;
-        internal const int ShelfRows = 4;
-        internal const int ToolColumns = 5;
-        internal const int WaxColumns = 4;
-        internal const int ToolsPerRow = 2;
-        internal const int ToolColumnSpacing = 2;
-        internal const int FirstToolColumn = 1;
-        internal const int ToolsPerShelf = ShelfRows * ToolsPerRow;
+
+        // 道具ひな壇（左壁・3台）。段0が手前（低）、段2が壁側（高）。
+        internal const int ToolTierCount = 3;
+        internal const int ToolSlotsPerTier = 3;
+        internal const int ToolsPerShelf = ToolTierCount * ToolSlotsPerTier;
+        internal const float ToolStandLength = 1550f;
+        internal const float ToolTierDepth = 250f;
+        internal const float ToolStandDepth = ToolTierCount * ToolTierDepth;
+        internal const float ToolStandBaseHeight = 650f;
+        internal const float ToolTierRise = 300f;
+        internal const float ToolStandHeight = ToolStandBaseHeight + (ToolTierCount - 1) * ToolTierRise;
+        internal const float ToolSlotHeight = 260f;
+        internal const float ToolSlotPitch = ToolStandLength / ToolSlotsPerTier;
+
+        // ワックス壁（右壁・1面）。背板に全 SKU を格子状に事前配置する。
+        internal const string WaxWallName = "ワックス壁";
+        internal const string WaxWallBackboardName = "背板";
+        internal const float WaxWallLength = 4950f;
+        internal const float WaxWallHeight = 1800f;
+        internal const float WaxWallBottomY = 400f;
+        internal const float WaxWallBoardThickness = BoardThickness;
+        internal const float WaxWallMarginZ = 475f;
+        internal const float WaxWallMarginY = 300f;
+        internal const int WaxWallColumns = 5;
+
         internal const int TableRows = 3;
         internal const int TableColumns = 2;
         internal const int TableSlots = TableRows * TableColumns;
@@ -38,7 +51,6 @@ namespace Sealingwax.Prototype
         internal const float SlotPadding = 15f;
         internal const float WaxDiameter = 220f;
         internal const float WaxHeight = 140f;
-        internal const int FirstWaxRow = 1;
         internal const float SpawnZ = -2500f;
         internal const float InitialPitch = 15f;
         internal const string TableName = "平台";
@@ -47,17 +59,17 @@ namespace Sealingwax.Prototype
         internal const int CheckoutCounterIndex = 0;
         internal const int ForgeCounterIndex = 1;
         internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル・マット" };
-        internal static readonly string[] WaxShelves = { "ワックス棚1", "ワックス棚2" };
         internal static readonly string[] Counters = { "会計", "鍛冶" };
         internal static readonly Vector3 CounterSize = new(CounterWidth, CounterHeight, CounterDepth);
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
-        internal static readonly Vector3 ToolShelfSize = new(ToolShelfDepth, ShelfHeight, ToolShelfLength);
-        internal static readonly Vector3 WaxShelfSize = new(WaxShelfDepth, ShelfHeight, WaxShelfLength);
-        internal const float ShelfRowRise = (ShelfHeight - BoardThickness) / ShelfRows;
-
-        internal static Vector3 ShelfSize(bool tools) => tools ? ToolShelfSize : WaxShelfSize;
-        internal static int ShelfColumns(bool tools) => tools ? ToolColumns : WaxColumns;
-        internal static float ShelfColumnPitch(bool tools) => (ShelfSize(tools).z - BoardThickness) / ShelfColumns(tools);
+        internal static readonly Vector3 ToolStandSize = new(ToolStandDepth, ToolStandHeight, ToolStandLength);
+        internal static readonly Quaternion WaxWallPacketRotation = Quaternion.Euler(0f, 0f, 90f);
+        internal static readonly Vector3 WaxWallBackboardCenter = new(0f, WaxWallBottomY + WaxWallHeight / 2f, 0f);
+        internal static readonly Vector3 WaxWallBackboardSize = new(WaxWallBoardThickness, WaxWallHeight, WaxWallLength);
+        internal static readonly Vector3 WaxWallOrigin = new(
+            RoomWidth / 2 - WaxWallBoardThickness / 2f,
+            0f,
+            RoomDepth / 2 - ShelfBackInset - WaxWallLength / 2f);
 
         internal static Vector3 CounterCenter(int index)
         {
@@ -72,29 +84,47 @@ namespace Sealingwax.Prototype
             return offset.sqrMagnitude <= CounterReachMm * CounterReachMm;
         }
 
-        internal static Vector3 ShelfOrigin(bool tools, int index)
-        {
-            Vector3 size = ShelfSize(tools);
-            float x = RoomWidth / 2 - WallInset - size.x / 2;
-            float z = RoomDepth / 2 - ShelfBackInset - size.z / 2 - index * (size.z + WallInset);
-            return new(tools ? -x : x, 0f, z);
-        }
+        internal static float ToolTierHeight(int tier) => ToolStandBaseHeight + tier * ToolTierRise;
 
-        internal static WaxLayoutMarkerBox ShelfSlot(bool tools, int row, int column)
+        internal static float ToolTierCenterX(int tier) => ((ToolTierCount - 1) / 2f - tier) * ToolTierDepth;
+
+        internal static Vector3 ToolTierBoxCenter(int tier) => new(ToolTierCenterX(tier), ToolTierHeight(tier) / 2f, 0f);
+
+        internal static Vector3 ToolTierBoxSize(int tier) => new(ToolTierDepth, ToolTierHeight(tier), ToolStandLength);
+
+        internal static Vector3 ToolStandOrigin(int index)
         {
-            Vector3 size = ShelfSize(tools);
-            int columns = ShelfColumns(tools);
-            float pitch = ShelfColumnPitch(tools);
-            float rise = ShelfRowRise;
-            float x = tools ? BoardThickness / 2 : -BoardThickness / 2;
-            Vector3 center = new(x, row * rise + BoardThickness + (rise - BoardThickness) / 2,
-                (column + 0.5f - columns / 2f) * pitch);
-            Vector3 space = new(size.x - BoardThickness, rise - BoardThickness, pitch - BoardThickness);
-            return new WaxLayoutMarkerBox(center, space - new Vector3(2 * SlotPadding, 0f, 2 * SlotPadding));
+            float x = -(RoomWidth / 2 - WallInset - ToolStandDepth / 2);
+            float z = RoomDepth / 2 - ShelfBackInset - ToolStandLength / 2 - index * (ToolStandLength + WallInset);
+            return new(x, 0f, z);
         }
 
         internal static WaxLayoutMarkerBox ToolSlot(int index)
-            => ShelfSlot(true, index / ToolsPerRow, FirstToolColumn + ToolColumnSpacing * (index % ToolsPerRow));
+        {
+            int tier = index / ToolSlotsPerTier;
+            int column = index % ToolSlotsPerTier;
+            float topY = ToolTierHeight(tier);
+            float z = (column + 0.5f - ToolSlotsPerTier / 2f) * ToolSlotPitch;
+            Vector3 center = new(ToolTierCenterX(tier), topY + ToolSlotHeight / 2f, z);
+            Vector3 size = new(ToolTierDepth - 2 * SlotPadding, ToolSlotHeight, ToolSlotPitch - 2 * SlotPadding);
+            return new WaxLayoutMarkerBox(center, size);
+        }
+
+        internal static int WaxWallRows(int skuCount)
+            => skuCount <= 0 ? 0 : (skuCount + WaxWallColumns - 1) / WaxWallColumns;
+
+        internal static Vector3 WaxWallSlot(int index, int skuCount)
+        {
+            int rows = Mathf.Max(1, WaxWallRows(skuCount));
+            int row = index / WaxWallColumns;
+            int col = index % WaxWallColumns;
+            float colPitch = (WaxWallLength - 2 * WaxWallMarginZ) / WaxWallColumns;
+            float rowPitch = (WaxWallHeight - 2 * WaxWallMarginY) / rows;
+            float x = -(WaxWallBoardThickness + WaxHeight) / 2f;
+            float y = WaxWallBottomY + WaxWallHeight / 2f + ((rows - 1) / 2f - row) * rowPitch;
+            float z = ((WaxWallColumns - 1) / 2f - col) * colPitch;
+            return new(x, y, z);
+        }
 
         internal static Vector3 TableSlot(int index)
             => new((index % TableColumns - (TableColumns - 1) / 2f) * TableWidth / TableColumns, TableHeight,
