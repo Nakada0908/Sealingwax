@@ -14,12 +14,11 @@ namespace Sealingwax.Prototype
             if (reportProgress?.Invoke("モデルカタログ", 0f) == true) yield break;
 
             var all = WaxModelCatalog.All;
-            Require(all.Count == 390, $"319 カタログ件数が不一致です。実際の件数は {all.Count} 件です。");
+            Require(all.Count == 494, $"319 カタログ件数が不一致です。実際の件数は {all.Count} 件です。");
             Require(all.Select(entry => entry.Number).Distinct().Count() == all.Count,
                 "319 モデル番号が重複しています。");
-            foreach (int number in new[] { 96, 97, 98, 102, 103, 104, 105, 106 })
-                Require(WaxModelCatalog.Find(number) == null, $"319 停止番号 {number} が含まれています。");
-            onJudgmentLine?.Invoke("PASS 319 カタログ読み込み・390件・番号重複なし・停止番号なし");
+            Require(WaxModelCatalog.Find(27) == null, "319 欠番 27 が含まれています。");
+            onJudgmentLine?.Invoke("PASS 319 カタログ読み込み・494件・番号重複なし・欠番27なし");
 
             var matches = WaxModelCatalog.SearchSeries("万華鏡");
             Require(matches.Select(entry => entry.Number).OrderBy(number => number)
@@ -31,11 +30,11 @@ namespace Sealingwax.Prototype
                 "319 429番が騎士甲冑のヘッドと一致しません。");
             onJudgmentLine?.Invoke("PASS 319 万華鏡304～309番・空文字列検索・騎士甲冑のヘッド429番");
 
-            CheckCount(WaxModelCategory.Furnace, 74);
-            CheckCount(WaxModelCategory.Spoon, 64);
-            CheckCount(WaxModelCategory.Handle, 65);
-            CheckCount(WaxModelCategory.Head, 65);
-            CheckCount(WaxModelCategory.Mat, 61);
+            CheckCount(WaxModelCategory.Furnace, 110);
+            CheckCount(WaxModelCategory.Spoon, 81);
+            CheckCount(WaxModelCategory.Handle, 83);
+            CheckCount(WaxModelCategory.Head, 81);
+            CheckCount(WaxModelCategory.Mat, 78);
             CheckCount(WaxModelCategory.Spatula, 2);
             CheckCount(WaxModelCategory.Mould, 1);
             CheckCount(WaxModelCategory.Other, 58);
