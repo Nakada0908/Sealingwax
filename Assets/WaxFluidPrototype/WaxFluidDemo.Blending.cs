@@ -44,7 +44,7 @@ namespace Sealingwax.Prototype
         {
             if (productState == null || !blendingSession.TryExit(productState)) return false;
             blendingGramInputs.Clear();
-            blendingTargetPickerState.EndRingDrag();
+            blendingTargetPickerState.EndDrag();
             cameraConfiguredForBlending = false;
             PositionCamera();
             return true;
@@ -336,7 +336,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
 
             blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
-            if (hueRingPicker.Draw(blendingTargetPickerState, ringSize: 108f, labelStyle: GUI.skin.label))
+            if (hueRingPicker.Draw(blendingTargetPickerState, labelStyle: GUI.skin.label))
             {
                 if (blendingSession.TrySetTargetColor(blendingTargetPickerState.CurrentColor))
                     SyncBlendingHexInputFromTarget();

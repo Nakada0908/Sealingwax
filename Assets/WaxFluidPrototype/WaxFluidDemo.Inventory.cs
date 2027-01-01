@@ -536,7 +536,7 @@ namespace Sealingwax.Prototype
             if (lotSearch.PickerOpen)
             {
                 GUILayout.BeginVertical(GUI.skin.box);
-                hueRingPicker.Draw(lotSearch.PickerState, ringSize: 100f, labelStyle: GUI.skin.label);
+                hueRingPicker.Draw(lotSearch.PickerState, labelStyle: GUI.skin.label);
                 GUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("この色で検索", GUILayout.Width(104f)))
