@@ -33,7 +33,7 @@ namespace Sealingwax.Prototype
             {
                 var room = scene.GetRootGameObjects().Single().transform;
                 CheckLayout(room);
-                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇4台・ワックス棚（事前生成・仮袋）・平台・検査ステージ");
+                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇4台・ワックス棚（事前生成・496実モデル袋）・平台・検査ステージ");
                 CheckMovementSpeedSettings(room.GetComponent<WaxShopController>());
                 onJudgmentLine?.Invoke("PASS 321 ショップ移動速度の既定値（ダッシュ > 歩行 > 共用1200）・SerializeField宣言・初期値一致");
                 CheckDisplayRotationSettings(room.GetComponent<WaxShopController>());
@@ -59,6 +59,11 @@ namespace Sealingwax.Prototype
                             $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb") == null,
                         $"321 {number}番の GLB が旧 Resources パスに残っています。");
                 }
+                string waxBagPropPath = WaxShopSceneBuilder.WaxBagPropFilePath;
+                Require(File.Exists(waxBagPropPath) && new FileInfo(waxBagPropPath).Length > 0,
+                    $"321 ワックス袋プロップ GLB が見つからないか空です: {waxBagPropPath}");
+                Require(pool.All(entry => entry.Number != 496 && !string.Equals(entry.Glb, WaxBagPropRelativePath, StringComparison.OrdinalIgnoreCase)),
+                    "321 ワックス袋496がカタログ陳列プールに混入しています。");
                 Require(WaxModelCatalog.IsInDisplayPool(27),
                     "321 27番（ワックス粒モールド）がプールに入っていません。");
 
@@ -131,7 +136,9 @@ namespace Sealingwax.Prototype
                 var repeated = EditorSceneManager.NewPreviewScene();
                 try
                 {
-                    WaxShopSceneBuilder.Build(repeated);
+                    Task buildTask = WaxShopSceneBuilder.BuildAsync(repeated, persistAssets: false);
+                    while (!buildTask.IsCompleted) yield return null;
+                    buildTask.GetAwaiter().GetResult();
                     var rebuilt = repeated.GetRootGameObjects().Single().transform;
                     CheckLayout(rebuilt);
                     CheckMovementSpeedSettings(rebuilt.GetComponent<WaxShopController>());
@@ -144,7 +151,7 @@ namespace Sealingwax.Prototype
                 {
                     EditorSceneManager.ClosePreviewScene(repeated);
                 }
-                onJudgmentLine?.Invoke("PASS 321 同日再現・4台ひな壇カテゴリ分離（ハンドル/マット別棚）・スプーン横向き配置・全SKU事前生成ワックス棚（仮袋・粒色一致）・平台にワックスのみ3×2");
+                onJudgmentLine?.Invoke("PASS 321 同日再現・4台ひな壇カテゴリ分離（ハンドル/マット別棚）・スプーン横向き配置・全SKU事前生成ワックス棚（496実モデル・5メッシュ・23224三角・WaxFill色一致）・平台にワックスのみ3×2");
                 foreach (var step in CheckToolRotationAndYawOffset()) yield return step;
                 onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
             }
@@ -237,13 +244,7 @@ namespace Sealingwax.Prototype
             Require(displayedBagCount == colours.Count,
                 $"321 ワックス棚の段上陳列数({displayedBagCount})が SKU 総数({colours.Count})と一致しません。");
 
-            string[] bagBodyParts =
-            {
-                WaxBagBodyCenterName,
-                WaxBagBodyLeftName,
-                WaxBagBodyRightName,
-                WaxBagMouthBackName,
-            };
+            var seenFillMaterials = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
@@ -259,24 +260,60 @@ namespace Sealingwax.Prototype
                     && Mathf.Abs(bagBounds.min.y - slot.BottomY) < Tolerance,
                     $"321 ワックス棚の {sku.ColourId} 袋がスロットに収まっていないか段上面に着地していません。{bagBounds}");
 
-                for (int p = 0; p < bagBodyParts.Length; p++)
-                    CheckMaterialPart(bag.Find(bagBodyParts[p]), WaxShopSceneBuilder.WaxBagMaterialPath, WaxBagColor,
-                        $"321 {sku.ColourId} の袋本体 {bagBodyParts[p]}");
+                Require(bag.Find("袋本体_中央") == null && bag.Find("色ラベル") == null && bag.Find("ワックス粒_0") == null,
+                    $"321 ワックス棚の {sku.ColourId} に旧仮袋の部位が残っています。");
+
+                var modelRoot = bag.Find(WaxBagModelRootName);
+                Require(modelRoot != null
+                    && bag.childCount == 1
+                    && modelRoot.childCount == WaxBagExpectedMeshCount
+                    && Quaternion.Angle(modelRoot.localRotation, WaxBagModelLocalRotation) < Tolerance,
+                    $"321 ワックス棚の {sku.ColourId} が496実モデル構成（{WaxBagModelRootName}/{WaxBagExpectedMeshCount}メッシュ）になっていません。");
+
+                int totalTriangles = 0;
+                for (int p = 0; p < WaxBagPartNames.Length; p++)
+                {
+                    string partName = WaxBagPartNames[p];
+                    var part = modelRoot.Find(partName);
+                    Require(part != null, $"321 {sku.ColourId} の496部位 {partName} が存在しません。");
+                    var filter = part.GetComponent<MeshFilter>();
+                    Require(filter != null && filter.sharedMesh != null,
+                        $"321 {sku.ColourId} の496部位 {partName} にメッシュがありません。");
+                    string expectedMeshPath = WaxShopSceneBuilder.WaxBagMeshAssetPath(partName);
+                    string actualMeshPath = AssetDatabase.GetAssetPath(filter.sharedMesh);
+                    Require(actualMeshPath == expectedMeshPath,
+                        $"321 {sku.ColourId} の496部位 {partName} のメッシュアセットが不正です: {actualMeshPath}");
+                    totalTriangles += filter.sharedMesh.triangles.Length / 3;
+                }
+                Require(totalTriangles == WaxBagExpectedTotalTriangles,
+                    $"321 {sku.ColourId} の496三角数合計({totalTriangles})が期待値({WaxBagExpectedTotalTriangles})と一致しません。");
+
+                for (int p = 0; p < WaxBagSharedParts.Length; p++)
+                {
+                    var spec = WaxBagSharedParts[p];
+                    var part = modelRoot.Find(spec.PartName);
+                    var renderer = part != null ? part.GetComponent<Renderer>() : null;
+                    string expectedMatPath = WaxShopSceneBuilder.WaxBagSharedMaterialPath(spec.MaterialName);
+                    Require(renderer != null && renderer.sharedMaterial != null
+                        && AssetDatabase.GetAssetPath(renderer.sharedMaterial) == expectedMatPath
+                        && !renderer.sharedMaterial.name.StartsWith("ShopWaxFill_", StringComparison.Ordinal),
+                        $"321 {sku.ColourId} の共用部位 {spec.PartName} のマテリアルが不正です: {renderer?.sharedMaterial?.name}");
+                    if (spec.PartName == WaxBagPaperLabelName)
+                    {
+                        var baseMap = renderer.sharedMaterial.HasProperty("_BaseMap")
+                            ? renderer.sharedMaterial.GetTexture("_BaseMap")
+                            : null;
+                        Require(baseMap != null && AssetDatabase.GetAssetPath(baseMap) == WaxShopSceneBuilder.WaxBagPaperLabelTexturePath,
+                            $"321 {sku.ColourId} の {WaxBagPaperLabelName} のテクスチャ参照が不正です。");
+                    }
+                }
 
                 var expectedColor = WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb;
-                var expectedMatPath = WaxShopSceneBuilder.WaxMaterialPath(sku.ColourId);
-                CheckMaterialPart(bag.Find(WaxBagLabelName), expectedMatPath, expectedColor,
-                    $"321 {sku.ColourId} の色ラベル");
-
-                for (int k = 0; k < WaxBagBeadPlacements.Length; k++)
-                {
-                    var bead = bag.Find($"{WaxBagBeadPrefix}{k}");
-                    Require(bead != null && bead.childCount == WaxBagOctagonSlabCount,
-                        $"321 {sku.ColourId} の八角形ワックス粒 {k} が存在しないか構成面数が不正です。");
-                    for (int s = 0; s < WaxBagOctagonSlabCount; s++)
-                        CheckMaterialPart(bead.Find($"{WaxBagOctagonSlabPrefix}{s}"), expectedMatPath, expectedColor,
-                            $"321 {sku.ColourId} のワックス粒 {k}/{WaxBagOctagonSlabPrefix}{s}");
-                }
+                var expectedFillPath = WaxShopSceneBuilder.WaxFillMaterialPath(sku.ColourId);
+                CheckMaterialPart(modelRoot.Find(WaxBagWaxBeadsName), expectedFillPath, expectedColor,
+                    $"321 {sku.ColourId} の WaxFill（{WaxBagWaxBeadsName}）");
+                Require(seenFillMaterials.Add(expectedFillPath),
+                    $"321 WaxFill マテリアルが重複しています: {expectedFillPath}");
             }
 
             CheckBounds(room, TableName, new(0f, TableHeight / 2, TableZ), TableSize);
@@ -518,7 +555,9 @@ namespace Sealingwax.Prototype
             var preview = EditorSceneManager.NewPreviewScene();
             try
             {
-                WaxShopSceneBuilder.Build(preview);
+                Task buildTask = WaxShopSceneBuilder.BuildAsync(preview, persistAssets: false);
+                while (!buildTask.IsCompleted) yield return null;
+                buildTask.GetAwaiter().GetResult();
                 var room = preview.GetRootGameObjects().Single().transform;
                 var controller = room.GetComponent<WaxShopController>();
                 var furnaceShelf = room.Find(ToolShelves[0]);

@@ -30,7 +30,7 @@ namespace Sealingwax.Prototype
         internal const float ToolSlotHeight = 260f;
         internal const float ToolSlotPitch = ToolStandLength / ToolSlotsPerTier;
 
-        // ワックスひな壇（右壁・1台・2段×5スロット）。全10色 SKU の仮袋を事前配置する。
+        // ワックスひな壇（右壁・1台・2段×5スロット）。全10色 SKU の袋モデル（496）を事前配置する。
         internal const string WaxShelfName = "ワックス棚";
         internal const int WaxTierCount = 2;
         internal const int WaxSlotsPerTier = 5;
@@ -44,29 +44,45 @@ namespace Sealingwax.Prototype
         internal const float WaxSlotHeight = ToolSlotHeight;
         internal const float WaxSlotPitch = WaxShelfLength / WaxSlotsPerTier;
 
-        // 仮袋（プリミティブ構成）の部位名・色・粒配置。
-        internal const string WaxBagBodyCenterName = "袋本体_中央";
-        internal const string WaxBagBodyLeftName = "袋本体_左";
-        internal const string WaxBagBodyRightName = "袋本体_右";
-        internal const string WaxBagMouthBackName = "袋口_背面";
-        internal const string WaxBagLabelName = "色ラベル";
-        internal const string WaxBagBeadPrefix = "ワックス粒_";
-        internal const string WaxBagOctagonSlabPrefix = "八角面_";
-        internal static readonly Color WaxBagColor = new(0.62f, 0.57f, 0.50f, 1f);
-        internal const float WaxBagSmoothness = 0.15f;
-        internal const float WaxBagBeadDiameter = 34f;
-        internal const float WaxBagBeadThickness = 14f;
-        internal const int WaxBagOctagonSlabCount = 4;
-        internal const float WaxBagOctagonSlabHeightStep = 0.004f;
-        internal static readonly (Vector3 Position, Vector3 EulerDegrees)[] WaxBagBeadPlacements =
+        // 実モデル496（StreamingAssets/ShopProps/wax_bag.glb）の構成定数。
+        internal const string WaxBagPropRelativePath = "ShopProps/wax_bag.glb";
+        internal const string WaxBagModelRootName = "WaxBag496";
+        internal const string WaxBagPouchFilmName = "PouchFilm";
+        internal const string WaxBagWeldedSeamsName = "WeldedSeams";
+        internal const string WaxBagZipDoubleTrackName = "ZipDoubleTrack";
+        internal const string WaxBagPaperLabelName = "PaperLabel";
+        internal const string WaxBagWaxBeadsName = "WaxBeads";
+        internal const string WaxBagFillMaterialName = "WaxFill";
+        internal const string WaxBagClearPouchFilmMaterialName = "ClearPouchFilm";
+        internal const string WaxBagFrostedHeatSeamsMaterialName = "FrostedHeatSeams";
+        internal const string WaxBagDoubleTrackZipMaterialName = "DoubleTrackZip";
+        internal const string WaxBagIvoryPaperLabelMaterialName = "IvoryPaperLabel";
+        internal const int WaxBagExpectedMeshCount = 5;
+        internal const int WaxBagExpectedTotalTriangles = 23224;
+        internal static readonly Vector3 WaxBagModelSizeMm = new(75f, 100f, 35f);
+        // GLB の正面ラベル（+Z）を袋ローカル正面（-Z）へ向ける。
+        internal static readonly Quaternion WaxBagModelLocalRotation = Quaternion.Euler(0f, 180f, 0f);
+        internal static readonly string[] WaxBagPartNames =
         {
-            (new(-40f, 166f, -12f), new(-25f, 12f, 10f)),
-            (new(0f, 174f, -14f), new(-32f, -8f, -6f)),
-            (new(40f, 166f, -10f), new(-24f, -18f, -12f)),
-            (new(-14f, 182f, 4f), new(-18f, 25f, 8f)),
-            (new(-34f, 128f, -40f), new(-82f, 15f, 10f)),
-            (new(4f, 114f, -40f), new(-86f, -12f, -8f)),
-            (new(38f, 132f, -40f), new(-80f, -18f, 14f)),
+            WaxBagPouchFilmName,
+            WaxBagWeldedSeamsName,
+            WaxBagZipDoubleTrackName,
+            WaxBagPaperLabelName,
+            WaxBagWaxBeadsName,
+        };
+        internal static readonly string[] WaxBagNonFillPartNames =
+        {
+            WaxBagPouchFilmName,
+            WaxBagWeldedSeamsName,
+            WaxBagZipDoubleTrackName,
+            WaxBagPaperLabelName,
+        };
+        internal static readonly (string PartName, string MaterialName)[] WaxBagSharedParts =
+        {
+            (WaxBagPouchFilmName, WaxBagClearPouchFilmMaterialName),
+            (WaxBagWeldedSeamsName, WaxBagFrostedHeatSeamsMaterialName),
+            (WaxBagZipDoubleTrackName, WaxBagDoubleTrackZipMaterialName),
+            (WaxBagPaperLabelName, WaxBagIvoryPaperLabelMaterialName),
         };
 
         internal const int TableRows = 3;

@@ -485,12 +485,18 @@ namespace Sealingwax.Prototype
         private static Material FindWaxMaterialInBag(Transform bag, string colourId)
         {
             if (bag == null || string.IsNullOrEmpty(colourId)) return null;
-            string expectedName = $"ShopWax_{colourId}";
+            string fillName = $"ShopWaxFill_{colourId}";
+            string legacyName = $"ShopWax_{colourId}";
             var renderers = bag.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < renderers.Length; i++)
             {
                 var mat = renderers[i].sharedMaterial;
-                if (mat != null && mat.name == expectedName) return mat;
+                if (mat != null && mat.name == fillName) return mat;
+            }
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var mat = renderers[i].sharedMaterial;
+                if (mat != null && mat.name == legacyName) return mat;
             }
             return null;
         }
