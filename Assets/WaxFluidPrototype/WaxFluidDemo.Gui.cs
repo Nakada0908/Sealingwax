@@ -311,6 +311,11 @@ namespace Sealingwax.Prototype
             bool screenOverlayWasOpen = IsScreenOverlayOpen;
             if (!overlayWasOpen) listedHeads = null;
             UpdateFpsReadout();
+            if (IsEncyclopediaPreviewActive && startupError == null && fluid != null)
+            {
+                if (encyclopediaPreview.IsInspecting) DrawEncyclopediaPreviewBar();
+                return;
+            }
             if (IsBlendingScreenOpen && startupError == null && fluid != null)
             {
                 DrawBlendingScreen();
