@@ -14,11 +14,11 @@ namespace Sealingwax.Prototype
             if (reportProgress?.Invoke("モデルカタログ", 0f) == true) yield break;
 
             var all = WaxModelCatalog.All;
-            Require(all.Count == 494, $"319 カタログ件数が不一致です。実際の件数は {all.Count} 件です。");
+            Require(all.Count == 495, $"319 カタログ件数が不一致です。実際の件数は {all.Count} 件です。");
             Require(all.Select(entry => entry.Number).Distinct().Count() == all.Count,
                 "319 モデル番号が重複しています。");
-            Require(WaxModelCatalog.Find(27) == null, "319 欠番 27 が含まれています。");
-            onJudgmentLine?.Invoke("PASS 319 カタログ読み込み・494件・番号重複なし・欠番27なし");
+            Require(WaxModelCatalog.Find(27) != null, "319 27番（ワックス粒モールド）が含まれていません。");
+            onJudgmentLine?.Invoke("PASS 319 カタログ読み込み・495件・番号重複なし・27番収録");
 
             var matches = WaxModelCatalog.SearchSeries("万華鏡");
             Require(matches.Select(entry => entry.Number).OrderBy(number => number)

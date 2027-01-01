@@ -50,9 +50,9 @@ namespace Sealingwax.Prototype
                         && AssetDatabase.GetAssetPath(prefab) == $"Assets/WaxFluidPrototype/Resources/ModelCatalog/Models/{number}.glb"
                         && prefab.GetComponentInChildren<MeshFilter>() != null, $"321 {number}番の GLB が無効です。");
                 }
-                Require(!WaxModelCatalog.IsInDisplayPool(27),
-                    "321 カタログに無い番号がプールに入っています。");
-                onJudgmentLine?.Invoke($"PASS 321 カタログ全{pool.Count}件の GLB・欠番27の除外");
+                Require(WaxModelCatalog.IsInDisplayPool(27),
+                    "321 27番（ワックス粒モールド）がプールに入っていません。");
+                onJudgmentLine?.Invoke($"PASS 321 カタログ全{pool.Count}件の GLB・27番の収録");
                 yield return null;
 
                 if (reportProgress?.Invoke("日替わり品出し", 0.6f) == true) yield break;
