@@ -88,6 +88,9 @@ namespace Sealingwax.Prototype
         private GameObject mouldCavityRim;
         private string displayedMouldCavityId;
 
+        internal string DisplayedMouldCavityId => displayedMouldCavityId;
+        internal Mesh MouldCavityRimMesh => mouldCavityRim != null ? mouldCavityRim.GetComponent<MeshFilter>()?.sharedMesh : null;
+
         private Transform stampHandleRoot;
         private MeshRenderer stampHeadRenderer;
         private Transform stampVisualRoot;

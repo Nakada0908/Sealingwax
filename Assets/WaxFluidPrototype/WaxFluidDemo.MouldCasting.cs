@@ -222,6 +222,7 @@ namespace Sealingwax.Prototype
             "sphere" => "球体",
             "sunflower" => "ひまわり",
             "duck" => "アヒル",
+            "paw" => "肉球",
             _ => id
         };
 

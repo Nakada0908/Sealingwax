@@ -64,8 +64,10 @@ namespace Sealingwax.Prototype
                 "251 特注色の単価の初期値が一致しません。");
             Require(config.MouldPriceHeartYen == 600 &&
                 config.MouldPriceStarYen == 600 &&
+                config.MouldPriceSphereYen == 600 &&
                 config.MouldPriceSunflowerYen == 800 &&
-                config.MouldPriceDuckYen == 800,
+                config.MouldPriceDuckYen == 800 &&
+                config.MouldPricePawYen == 600,
                 "251 モールド価格の初期値が一致しません。");
             Require(config.HeadPriceSmallYen == 800 &&
                 config.HeadPriceLargeYen == 1200 &&
