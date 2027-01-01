@@ -92,6 +92,15 @@ namespace Sealingwax.Prototype
         private static string[] colourStockLabels;
         private static string[] ColourStockLabels => colourStockLabels ??= BuildColourStockLabels();
 
+        internal const float DefaultWalkSpeedMmPerSecond = 2400f;
+        internal const float DefaultDashSpeedMmPerSecond = 4800f;
+
+        [SerializeField, Tooltip("歩行速度（mm/秒）")]
+        private float walkSpeedMmPerSecond = DefaultWalkSpeedMmPerSecond;
+
+        [SerializeField, Tooltip("Shiftダッシュ時の移動速度（mm/秒）")]
+        private float dashSpeedMmPerSecond = DefaultDashSpeedMmPerSecond;
+
         private Transform view;
         private float yaw;
         private float pitch;
@@ -171,10 +180,12 @@ namespace Sealingwax.Prototype
             var keys = Keyboard.current;
             if (keys == null) return;
 
+            bool dashing = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
+            float speed = dashing ? dashSpeedMmPerSecond : walkSpeedMmPerSecond;
             Vector3 input = new(keys.dKey.ReadValue() - keys.aKey.ReadValue(), 0f,
                 keys.wKey.ReadValue() - keys.sKey.ReadValue());
             Vector3 step = Quaternion.Euler(0f, yaw, 0f) * input.normalized
-                * (WaxFirstPersonInteractions.FirstPersonMoveSpeedMmPerSecond * Time.deltaTime);
+                * (speed * Time.deltaTime);
             Vector3 next = view.localPosition + step;
             float margin = WaxEnvironmentLayout.PlayerWallMarginMm;
             next.x = Mathf.Clamp(next.x, -RoomWidth / 2 + margin, RoomWidth / 2 - margin);
