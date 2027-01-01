@@ -89,7 +89,8 @@ namespace Sealingwax.Prototype
 
         private static readonly GUILayoutOption[] StockButtonOptions = { GUILayout.Width(110f) };
         private static readonly GUILayoutOption[] CartRemoveButtonOptions = { GUILayout.Width(48f) };
-        private static readonly string[] ColourStockLabels = BuildColourStockLabels();
+        private static string[] colourStockLabels;
+        private static string[] ColourStockLabels => colourStockLabels ??= BuildColourStockLabels();
 
         private Transform view;
         private float yaw;
