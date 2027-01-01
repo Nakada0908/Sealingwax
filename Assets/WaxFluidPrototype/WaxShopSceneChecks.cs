@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -30,6 +31,8 @@ namespace Sealingwax.Prototype
                 var room = scene.GetRootGameObjects().Single().transform;
                 CheckLayout(room);
                 onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・棚5台・平台");
+                CheckMovementSpeedSettings(room.GetComponent<WaxShopController>());
+                onJudgmentLine?.Invoke("PASS 321 ショップ移動速度の既定値（ダッシュ > 歩行 > 共用1200）・SerializeField宣言・初期値一致");
                 yield return null;
 
                 if (reportProgress?.Invoke("GLB 陳列プール", 0.3f) == true) yield break;
@@ -58,6 +61,7 @@ namespace Sealingwax.Prototype
                     WaxShopSceneBuilder.Build(repeated);
                     var rebuilt = repeated.GetRootGameObjects().Single().transform;
                     CheckLayout(rebuilt);
+                    CheckMovementSpeedSettings(rebuilt.GetComponent<WaxShopController>());
                     var second = CheckStock(rebuilt);
                     Require(first.SequenceEqual(second), "321 同日の陳列が一致しません。");
                 }
@@ -165,6 +169,34 @@ namespace Sealingwax.Prototype
                 lineup.Add(wax.name);
             }
             return lineup;
+        }
+
+        private static void CheckMovementSpeedSettings(WaxShopController controller)
+        {
+            Require(controller != null, "321 WaxShopController が見つかりません。");
+            Require(Mathf.Approximately(WaxFirstPersonInteractions.FirstPersonMoveSpeedMmPerSecond, 1200f)
+                && WaxShopController.DefaultDashSpeedMmPerSecond > WaxShopController.DefaultWalkSpeedMmPerSecond
+                && WaxShopController.DefaultWalkSpeedMmPerSecond > WaxFirstPersonInteractions.FirstPersonMoveSpeedMmPerSecond,
+                "321 ショップ移動速度の既定値関係（ダッシュ > 歩行 > 共用1200）が不正です。");
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly;
+            CheckSerializedSpeedField(controller, "walkSpeedMmPerSecond", WaxShopController.DefaultWalkSpeedMmPerSecond, flags);
+            CheckSerializedSpeedField(controller, "dashSpeedMmPerSecond", WaxShopController.DefaultDashSpeedMmPerSecond, flags);
+        }
+
+        private static void CheckSerializedSpeedField(WaxShopController controller, string fieldName,
+            float expectedDefault, BindingFlags flags)
+        {
+            var field = typeof(WaxShopController).GetField(fieldName, flags);
+            Require(field != null
+                && field.FieldType == typeof(float)
+                && Attribute.IsDefined(field, typeof(SerializeField), false),
+                $"321 WaxShopController.{fieldName} が SerializeField の float として宣言されていません。");
+            Require(Attribute.IsDefined(field, typeof(TooltipAttribute), false),
+                $"321 WaxShopController.{fieldName} に Tooltip が付いていません。");
+            float value = (float)field.GetValue(controller);
+            Require(Mathf.Approximately(value, expectedDefault),
+                $"321 WaxShopController.{fieldName} の初期値({value})が既定値({expectedDefault})と一致しません。");
         }
     }
 }
