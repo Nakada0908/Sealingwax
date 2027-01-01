@@ -286,10 +286,76 @@ namespace Sealingwax.Prototype
         internal Vector4 PressedSurfacePlane => pressedSurface;
 #endif
 
+        internal static (Vector3 originWS, Vector3 directionWS) BuildRay(
+            Vector2 clipXY,
+            bool perspective,
+            Vector3 cameraPositionWS,
+            Matrix4x4 viewMatrix,
+            Matrix4x4 projectionMatrix,
+            Matrix4x4 inverseViewProjectionMatrix,
+            float nearClipValue)
+        {
+            if (perspective)
+            {
+                var viewDirVS = new Vector3(
+                    (clipXY.x + projectionMatrix.m02) / projectionMatrix.m00,
+                    (clipXY.y + projectionMatrix.m12) / projectionMatrix.m11,
+                    -1f);
+                // Matches HLSL mul(viewDirVS, (float3x3)UNITY_MATRIX_V) (row-vector times upper-left 3x3).
+                var worldDir = new Vector3(
+                    viewDirVS.x * viewMatrix.m00 + viewDirVS.y * viewMatrix.m10 + viewDirVS.z * viewMatrix.m20,
+                    viewDirVS.x * viewMatrix.m01 + viewDirVS.y * viewMatrix.m11 + viewDirVS.z * viewMatrix.m21,
+                    viewDirVS.x * viewMatrix.m02 + viewDirVS.y * viewMatrix.m12 + viewDirVS.z * viewMatrix.m22);
+                return (cameraPositionWS, worldDir.normalized);
+            }
+
+            Vector4 posH = inverseViewProjectionMatrix * new Vector4(clipXY.x, clipXY.y, nearClipValue, 1f);
+            Vector3 originWS = new Vector3(posH.x, posH.y, posH.z) / posH.w;
+            var directionWS = new Vector3(-viewMatrix.m20, -viewMatrix.m21, -viewMatrix.m22);
+            return (originWS, directionWS);
+        }
+
+        internal static Vector2 ComputeRayInterval(Vector3 origin, Vector3 direction, Vector3 size, float farLimit)
+        {
+            // Mirrors HLSL RayInterval in Resources/WaxDensityRaymarch.shader.
+            float sx = (direction.x >= 0f ? 1f : -1f) * Mathf.Max(Mathf.Abs(direction.x), 1e-6f);
+            float sy = (direction.y >= 0f ? 1f : -1f) * Mathf.Max(Mathf.Abs(direction.y), 1e-6f);
+            float sz = (direction.z >= 0f ? 1f : -1f) * Mathf.Max(Mathf.Abs(direction.z), 1e-6f);
+            var inv = new Vector3(1f / sx, 1f / sy, 1f / sz);
+            var low = new Vector3(-origin.x * inv.x, -origin.y * inv.y, -origin.z * inv.z);
+            var high = new Vector3((size.x - origin.x) * inv.x, (size.y - origin.y) * inv.y, (size.z - origin.z) * inv.z);
+            float enterX = Mathf.Min(low.x, high.x);
+            float enterY = Mathf.Min(low.y, high.y);
+            float enterZ = Mathf.Min(low.z, high.z);
+            float leaveX = Mathf.Max(low.x, high.x);
+            float leaveY = Mathf.Max(low.y, high.y);
+            float leaveZ = Mathf.Max(low.z, high.z);
+            return new Vector2(
+                Mathf.Max(0f, Mathf.Max(enterX, Mathf.Max(enterY, enterZ))),
+                Mathf.Min(farLimit, Mathf.Min(leaveX, Mathf.Min(leaveY, leaveZ))));
+        }
+
+        internal static Vector2 ComputePerspectiveRayInterval(
+            Vector3 origin,
+            Vector3 direction,
+            Vector3 cameraForward,
+            Vector3 size,
+            float nearClip,
+            float farClip,
+            float voxelSize)
+        {
+            float cosAngle = Mathf.Max(1e-4f, Vector3.Dot(direction, cameraForward));
+            float nearVoxel = (nearClip / cosAngle) / voxelSize;
+            float farVoxel = (farClip / cosAngle) / voxelSize;
+            Vector2 interval = ComputeRayInterval(origin, direction, size, farVoxel);
+            interval.x = Mathf.Max(interval.x, nearVoxel);
+            return interval;
+        }
+
         private void BeginCamera(ScriptableRenderContext context, Camera renderingCamera)
         {
             if (renderingCamera != camera) return;
-            if (!renderingCamera.orthographic || !Enabled) return;
+            if (!Enabled) return;
             bool showingCutParticles = cutParticleCount > 0;
             int count = showingCutParticles ? cutParticleCount : fluid.Count;
             if (count == 0) return;
@@ -379,6 +445,7 @@ namespace Sealingwax.Prototype
                 cameraData = renderingCamera.GetUniversalAdditionalCameraData();
                 cameraDataSource = renderingCamera;
             }
+            pass.UsePerspectiveRay = !renderingCamera.orthographic;
             cameraData.scriptableRenderer.EnqueuePass(pass);
         }
 

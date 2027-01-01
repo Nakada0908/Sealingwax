@@ -68,29 +68,89 @@ Shader "Sealingwax/Prototype Density Raymarch"
         int _ThinSheetMarbleColorCount;
         float _DebugDisplayMode; // 0=normal, 1=hit mask, 2=hit depth, 3=geometry normal, 4=lighting normal.
         float4 _DebugLightDir; // xyz=normalized override light direction, w>0.5 enables override.
+        float _UsePerspectiveRay; // 0=orthographic (legacy path unchanged), 1=perspective.
 
         struct RayVaryings
         {
             float4 positionCS : SV_POSITION;
             float3 originWS : TEXCOORD0;
+            float2 clipXY : TEXCOORD1;
         };
 
         RayVaryings RayVertex(uint id : SV_VertexID)
         {
-            // Orthographic projection is affine. Project the active box once per vertex,
-            // expanding by a pixel for rasterization roundoff. RayInterval still clips
-            // to the exact box, including for oblique views and the depth capture pass.
-            float4 grid = _WaxGrid[0];
-            float3 extent = 0.5 * _WaxGrid[1].xyz * grid.w;
-            float2 centerCS = TransformWorldToHClip(grid.xyz + extent).xy;
-            float2 extentCS = mul(abs((float3x3)UNITY_MATRIX_VP), extent).xy + 2.0 / _ScaledScreenParams.xy;
-            // Two triangles with corners (0,1,2) and (3,2,1).
-            uint corner = id < 3u ? id : 6u - id;
-            float2 signs = 2.0 * float2(corner & 1u, corner >> 1u) - 1.0;
             RayVaryings output;
-            output.positionCS = float4(clamp(centerCS + signs * extentCS, -1.0, 1.0), UNITY_NEAR_CLIP_VALUE, 1.0);
-            output.originWS = ComputeWorldSpacePosition(output.positionCS, UNITY_MATRIX_I_VP);
-            return output;
+            if (_UsePerspectiveRay > 0.5)
+            {
+                float4 pGrid = _WaxGrid[0];
+                float3 boxMin = pGrid.xyz;
+                float3 boxSize = _WaxGrid[1].xyz * pGrid.w;
+                float2 minNdc = float2(1e9, 1e9);
+                float2 maxNdc = float2(-1e9, -1e9);
+                bool anyInFront = false;
+                bool anyBehind = false;
+                [unroll]
+                for (uint cornerIdx = 0u; cornerIdx < 8u; cornerIdx++)
+                {
+                    float3 mask = float3(
+                        (float)(cornerIdx & 1u),
+                        (float)((cornerIdx >> 1u) & 1u),
+                        (float)((cornerIdx >> 2u) & 1u));
+                    float4 clipPos = TransformWorldToHClip(boxMin + boxSize * mask);
+                    if (clipPos.w > 1e-4)
+                    {
+                        anyInFront = true;
+                        float2 ndc = clipPos.xy / clipPos.w;
+                        minNdc = min(minNdc, ndc);
+                        maxNdc = max(maxNdc, ndc);
+                    }
+                    else
+                    {
+                        anyBehind = true;
+                    }
+                }
+                float2 pad = 2.0 / _ScaledScreenParams.xy;
+                if (!anyInFront)
+                {
+                    minNdc = float2(-2.0, -2.0);
+                    maxNdc = float2(-2.0, -2.0);
+                }
+                else if (anyBehind)
+                {
+                    minNdc = float2(-1.0, -1.0);
+                    maxNdc = float2(1.0, 1.0);
+                }
+                else
+                {
+                    minNdc = clamp(minNdc - pad, -1.0, 1.0);
+                    maxNdc = clamp(maxNdc + pad, -1.0, 1.0);
+                }
+                // Two triangles with corners (0,1,2) and (3,2,1).
+                uint pCorner = id < 3u ? id : 6u - id;
+                float2 uv = float2((float)(pCorner & 1u), (float)(pCorner >> 1u));
+                float2 posNdc = lerp(minNdc, maxNdc, uv);
+                output.positionCS = float4(posNdc, UNITY_NEAR_CLIP_VALUE, 1.0);
+                output.originWS = _WorldSpaceCameraPos.xyz;
+                output.clipXY = posNdc;
+                return output;
+            }
+            else
+            {
+                // Orthographic projection is affine. Project the active box once per vertex,
+                // expanding by a pixel for rasterization roundoff. RayInterval still clips
+                // to the exact box, including for oblique views and the depth capture pass.
+                float4 grid = _WaxGrid[0];
+                float3 extent = 0.5 * _WaxGrid[1].xyz * grid.w;
+                float2 centerCS = TransformWorldToHClip(grid.xyz + extent).xy;
+                float2 extentCS = mul(abs((float3x3)UNITY_MATRIX_VP), extent).xy + 2.0 / _ScaledScreenParams.xy;
+                // Two triangles with corners (0,1,2) and (3,2,1).
+                uint corner = id < 3u ? id : 6u - id;
+                float2 signs = 2.0 * float2(corner & 1u, corner >> 1u) - 1.0;
+                output.positionCS = float4(clamp(centerCS + signs * extentCS, -1.0, 1.0), UNITY_NEAR_CLIP_VALUE, 1.0);
+                output.originWS = ComputeWorldSpacePosition(output.positionCS, UNITY_MATRIX_I_VP);
+                output.clipXY = 0.0;
+                return output;
+            }
         }
 
         float4 ReadField(float3 position, float3 size)
@@ -622,9 +682,29 @@ Shader "Sealingwax/Prototype Density Raymarch"
             #endif
             float3 size = _WaxGrid[1].xyz;
             float3 origin = (input.originWS - grid.xyz) / grid.w;
-            float3 direction = -UNITY_MATRIX_V[2].xyz;
+            float3 direction;
             float clipRange = _ProjectionParams.z - _ProjectionParams.y;
-            float2 interval = RayInterval(origin, direction, size, clipRange / grid.w);
+            float cosAngle = 1.0;
+            float2 interval;
+            [branch]
+            if (_UsePerspectiveRay > 0.5)
+            {
+                float3 viewDirVS = float3(
+                    (input.clipXY.x + UNITY_MATRIX_P._m02) / UNITY_MATRIX_P._m00,
+                    (input.clipXY.y + UNITY_MATRIX_P._m12) / UNITY_MATRIX_P._m11,
+                    -1.0);
+                direction = normalize(mul(viewDirVS, (float3x3)UNITY_MATRIX_V));
+                cosAngle = max(1e-4, dot(direction, -UNITY_MATRIX_V[2].xyz));
+                float nearVoxel = (_ProjectionParams.y / cosAngle) / grid.w;
+                float farVoxel = (_ProjectionParams.z / cosAngle) / grid.w;
+                interval = RayInterval(origin, direction, size, farVoxel);
+                interval.x = max(interval.x, nearVoxel);
+            }
+            else
+            {
+                direction = -UNITY_MATRIX_V[2].xyz;
+                interval = RayInterval(origin, direction, size, clipRange / grid.w);
+            }
             if (interval.x > interval.y) discard;
 
             // Half-voxel spacing for short rays. For long rays, cover the entire box
@@ -993,11 +1073,20 @@ Shader "Sealingwax/Prototype Density Raymarch"
             }
 
             float surfaceDistance = upper * grid.w - sheetDepth;
-            eyeDepth = _ProjectionParams.y + surfaceDistance;
-            deviceDepth = saturate(surfaceDistance / clipRange);
-            #if UNITY_REVERSED_Z
-                deviceDepth = 1.0 - deviceDepth;
-            #endif
+            [branch]
+            if (_UsePerspectiveRay > 0.5)
+            {
+                eyeDepth = max(_ProjectionParams.y, surfaceDistance * cosAngle);
+                deviceDepth = saturate((rcp(eyeDepth) - _ZBufferParams.w) / _ZBufferParams.z);
+            }
+            else
+            {
+                eyeDepth = _ProjectionParams.y + surfaceDistance;
+                deviceDepth = saturate(surfaceDistance / clipRange);
+                #if UNITY_REVERSED_Z
+                    deviceDepth = 1.0 - deviceDepth;
+                #endif
+            }
             [branch]
             if (allowDebug && _DebugDisplayMode > 0.5)
             {
@@ -1030,7 +1119,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 float3 violet = float3(0.53, 0.25, 1.0);
                 lighting.aurora = hue < 0.5 ? lerp(float3(0.16, 1.0, 0.78), violet, 2.0 * hue)
                     : lerp(violet, float3(1.0, 0.28, 0.42), 2.0 * hue - 1.0);
-                lighting.pixelRadius = max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
+                lighting.pixelRadius = _UsePerspectiveRay > 0.5
+                    ? max(0.001, eyeDepth * rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y))
+                    : max(0.001, rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y));
                 glitter = GlitterReflection(grid, size, hit, colorPosition, (interval.y - upper) * grid.w, lighting);
                 if ((organicSheet || fullTopSheet) && sheetAlpha > 0.0) glitter *= 1.0 - sheetAlpha;
             }
@@ -1048,7 +1139,9 @@ Shader "Sealingwax/Prototype Density Raymarch"
                 if (powder > 0.0)
                 {
                     const float GrainSize = 0.30; // mm
-                    float pixelDiameter = 2.0 * rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y);
+                    float pixelDiameter = _UsePerspectiveRay > 0.5
+                        ? 2.0 * eyeDepth * rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y)
+                        : 2.0 * rcp(abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y);
                     float grainWidth = GrainSize * max(0.25, saturate(dot(normal, view)));
                     float grainVisibility = saturate(1.0 - pixelDiameter / grainWidth);
                     float grain = FlakeRandom(floor(worldHit / GrainSize)).x - 0.5;
