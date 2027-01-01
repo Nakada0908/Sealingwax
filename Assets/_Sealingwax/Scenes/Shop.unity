@@ -782,7 +782,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1081}
-
   m_Layer: 0
   m_Name: 炉
   m_TagString: Untagged
@@ -1846,7 +1845,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1211}
-
   m_Layer: 0
   m_Name: スプーン・ヘラ
   m_TagString: Untagged
@@ -2910,7 +2908,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1341}
-
   m_Layer: 0
   m_Name: ハンドル・マット
   m_TagString: Untagged
@@ -3974,7 +3971,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1471}
-
   m_Layer: 0
   m_Name: ワックス棚1
   m_TagString: Untagged
@@ -4952,7 +4948,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1591}
-
   m_Layer: 0
   m_Name: ワックス棚2
   m_TagString: Untagged
@@ -5930,7 +5925,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1711}
-
   m_Layer: 0
   m_Name: 平台
   m_TagString: Untagged
