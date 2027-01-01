@@ -246,6 +246,7 @@ namespace Sealingwax.Prototype
             new CheckStep("341", "341 密度レイマーチの透視投影対応（描画選択・レイ構築・境界ボックス交差）", WaxRaymarchPerspectiveChecks.RunCore),
             new CheckStep("342", "342 操作ガイド（アトリエ次アクション対応表・外すボタン名・ショップレティクル/常駐/カウンターヒント）", WaxOperationGuideChecks.RunCore),
             new CheckStep("344", "344 図鑑3Dプレビュー（実行時ステージ生成・モデル配置・ドラッグ回転・カメラ復帰・読み込み失敗案内）", WaxEncyclopediaPreviewChecks.RunCore),
+            new CheckStep("338", "338 炉一覧と図鑑のアイコン化（グリッド項目数・サムネイル解決と名前セルフォールバック・絞り込み一致）", WaxIconGridChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
