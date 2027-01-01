@@ -30,9 +30,11 @@ namespace Sealingwax.Prototype
             {
                 var room = scene.GetRootGameObjects().Single().transform;
                 CheckLayout(room);
-                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇3台・ワックス壁（事前生成）・平台・検査ステージ");
+                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・部屋・カウンター2台・ひな壇4台・ワックス壁（事前生成）・平台・検査ステージ");
                 CheckMovementSpeedSettings(room.GetComponent<WaxShopController>());
                 onJudgmentLine?.Invoke("PASS 321 ショップ移動速度の既定値（ダッシュ > 歩行 > 共用1200）・SerializeField宣言・初期値一致");
+                CheckDisplayRotationSettings(room.GetComponent<WaxShopController>());
+                onJudgmentLine?.Invoke("PASS 321 カテゴリ別陳列ヨーオフセットの既定値（炉30°・他0°）・Tooltip・スプーン/ヘラ寝かせ回転定義");
                 yield return null;
 
                 if (reportProgress?.Invoke("GLB 陳列プール", 0.3f) == true) yield break;
@@ -62,6 +64,7 @@ namespace Sealingwax.Prototype
                     var rebuilt = repeated.GetRootGameObjects().Single().transform;
                     CheckLayout(rebuilt);
                     CheckMovementSpeedSettings(rebuilt.GetComponent<WaxShopController>());
+                    CheckDisplayRotationSettings(rebuilt.GetComponent<WaxShopController>());
                     var second = CheckStock(rebuilt);
                     Require(first.SequenceEqual(second), "321 同日の陳列が一致しません。");
                 }
@@ -69,7 +72,9 @@ namespace Sealingwax.Prototype
                 {
                     EditorSceneManager.ClosePreviewScene(repeated);
                 }
-                onJudgmentLine?.Invoke("PASS 321 同日再現・カテゴリ別の道具とひな壇スロット内収まり・全SKU事前生成ワックス壁・平台にワックスのみ3×2");
+                onJudgmentLine?.Invoke("PASS 321 同日再現・4台ひな壇カテゴリ分離（ハンドル/マット別棚）・スプーン横向き配置・全SKU事前生成ワックス壁・平台にワックスのみ3×2");
+                CheckToolRotationAndYawOffset();
+                onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
             }
             finally
             {
@@ -94,6 +99,9 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < Counters.Length; i++)
                 CheckBounds(room, Counters[i], CounterCenter(i), CounterSize);
 
+            Require(ToolShelves.Length == 4
+                && ToolShelves.SequenceEqual(new[] { "炉", "スプーン・ヘラ", "ハンドル", "マット" }),
+                "321 ひな壇の台数または名前定義が仕様（炉／スプーン・ヘラ／ハンドル／マット）と一致しません。");
             Require(ToolsPerShelf == ToolTierCount * ToolSlotsPerTier, "321 ひな壇のスロット総数定義が不正です。");
             for (int s = 0; s < ToolsPerShelf; s++)
             {
@@ -101,6 +109,7 @@ namespace Sealingwax.Prototype
                 Require(Mathf.Abs(ToolSlot(s).BottomY - ToolTierHeight(tier)) < Tolerance,
                     $"321 ひな壇スロット {s} の高さが段 {tier} の上面と一致しません。");
             }
+            Bounds? previousStandBounds = null;
             for (int i = 0; i < ToolShelves.Length; i++)
             {
                 var stand = room.Find(ToolShelves[i]);
@@ -109,6 +118,16 @@ namespace Sealingwax.Prototype
                 for (int tier = 0; tier < ToolTierCount; tier++)
                     CheckBounds(stand, $"段{tier}", ToolTierBoxCenter(tier), ToolTierBoxSize(tier));
                 CheckBounds(room, ToolShelves[i], ToolStandOrigin(i) + Vector3.up * (ToolStandHeight / 2f), ToolStandSize);
+                var standBounds = BoundsOf(room, ToolShelves[i]);
+                Require(standBounds.min.z >= -RoomDepth / 2f + WallInset - Tolerance
+                    && standBounds.max.z <= RoomDepth / 2f - ShelfBackInset + Tolerance,
+                    $"321 ひな壇 {ToolShelves[i]} が左壁の有効範囲に収まっていません。{standBounds}");
+                if (previousStandBounds is Bounds prev)
+                {
+                    Require(prev.min.z - standBounds.max.z >= WallInset - Tolerance,
+                        $"321 ひな壇 {ToolShelves[i]} が前の棚と近接または重なっています。");
+                }
+                previousStandBounds = standBounds;
             }
 
             var waxWall = room.Find(WaxWallName);
@@ -190,6 +209,31 @@ namespace Sealingwax.Prototype
             var expectedColours = WaxShopCatalog.Colours;
             var preBakedPackets = expectedColours.ToDictionary(sku => sku.ColourId, sku => waxWall.Find(sku.ColourId));
             controller.Populate(state);
+            WaxModelCategory[] shopCategories =
+            {
+                WaxModelCategory.Furnace,
+                WaxModelCategory.Spoon,
+                WaxModelCategory.Spatula,
+                WaxModelCategory.Handle,
+                WaxModelCategory.Mat,
+            };
+            for (int i = 0; i < ToolShelves.Length; i++)
+            {
+                for (int c = 0; c < shopCategories.Length; c++)
+                {
+                    var cat = shopCategories[c];
+                    bool expectedMatch = i switch
+                    {
+                        0 => cat == WaxModelCategory.Furnace,
+                        1 => cat == WaxModelCategory.Spoon || cat == WaxModelCategory.Spatula,
+                        2 => cat == WaxModelCategory.Handle,
+                        3 => cat == WaxModelCategory.Mat,
+                        _ => false,
+                    };
+                    Require(WaxShopController.BelongsOnShelf(i, cat) == expectedMatch,
+                        $"321 BelongsOnShelf({i}, {cat}) の判定が不正です。");
+                }
+            }
             var lineup = new List<string>();
             for (int i = 0; i < ToolShelves.Length; i++)
             {
@@ -202,12 +246,30 @@ namespace Sealingwax.Prototype
                     Require(entry != null && WaxModelCatalog.IsInDisplayPool(number)
                         && WaxShopController.BelongsOnShelf(i, entry.Category) && !lineup.Contains(item.name),
                         $"321 {shelf.name} の道具が不正です。{number}");
+                    if (i == 2)
+                        Require(entry.Category == WaxModelCategory.Handle,
+                            $"321 ハンドル棚に別カテゴリ {entry.Category}（{number}番）が混入しています。");
+                    if (i == 3)
+                        Require(entry.Category == WaxModelCategory.Mat,
+                            $"321 マット棚に別カテゴリ {entry.Category}（{number}番）が混入しています。");
                     var box = ToolSlot(slot++);
                     var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, shelf);
                     var limit = new Bounds(box.Center, box.Size + Vector3.one * (2 * Tolerance));
                     Require(limit.Contains(bounds.min) && limit.Contains(bounds.max)
                         && Mathf.Abs(bounds.min.y - box.BottomY) < Tolerance,
                         $"321 {number}番がひな壇のスロットに収まっていません。");
+                    if (i == 1)
+                    {
+                        Require(bounds.size.z > bounds.size.y && bounds.size.z > bounds.size.x
+                            && Quaternion.Angle(item.localRotation, controller.ToolDisplayRotation(entry.Category)) < Tolerance,
+                            $"321 {number}番（{entry.Category}）が横向き水平で配置されていません。size={bounds.size}, rot={item.localRotation.eulerAngles}");
+                    }
+                    else if (i == 0)
+                    {
+                        Require(Quaternion.Angle(item.localRotation,
+                                Quaternion.Euler(0f, WaxShopController.DefaultFurnaceDisplayYawOffsetDegrees, 0f)) < Tolerance,
+                            $"321 炉 {number}番の既定ヨーオフセット（{WaxShopController.DefaultFurnaceDisplayYawOffsetDegrees}°）が反映されていません。rot={item.localRotation.eulerAngles}");
+                    }
                     lineup.Add(item.name);
                 }
                 Require(shelf.childCount == ToolTierCount + ToolsPerShelf,
@@ -268,6 +330,140 @@ namespace Sealingwax.Prototype
             float value = (float)field.GetValue(controller);
             Require(Mathf.Approximately(value, expectedDefault),
                 $"321 WaxShopController.{fieldName} の初期値({value})が既定値({expectedDefault})と一致しません。");
+        }
+
+        private static void CheckDisplayRotationSettings(WaxShopController controller)
+        {
+            Require(controller != null, "321 WaxShopController が見つかりません。");
+            Require(Mathf.Approximately(WaxShopController.DefaultFurnaceDisplayYawOffsetDegrees, 30f)
+                && Mathf.Approximately(WaxShopController.DefaultSpoonDisplayYawOffsetDegrees, 0f)
+                && Mathf.Approximately(WaxShopController.DefaultSpatulaDisplayYawOffsetDegrees, 0f)
+                && Mathf.Approximately(WaxShopController.DefaultHandleDisplayYawOffsetDegrees, 0f)
+                && Mathf.Approximately(WaxShopController.DefaultMatDisplayYawOffsetDegrees, 0f),
+                "321 カテゴリ別陳列ヨーオフセットの既定値定数（炉30°・他0°）が不正です。");
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly;
+            CheckSerializedYawField(controller, "furnaceDisplayYawOffsetDegrees", WaxShopController.DefaultFurnaceDisplayYawOffsetDegrees, flags);
+            CheckSerializedYawField(controller, "spoonDisplayYawOffsetDegrees", WaxShopController.DefaultSpoonDisplayYawOffsetDegrees, flags);
+            CheckSerializedYawField(controller, "spatulaDisplayYawOffsetDegrees", WaxShopController.DefaultSpatulaDisplayYawOffsetDegrees, flags);
+            CheckSerializedYawField(controller, "handleDisplayYawOffsetDegrees", WaxShopController.DefaultHandleDisplayYawOffsetDegrees, flags);
+            CheckSerializedYawField(controller, "matDisplayYawOffsetDegrees", WaxShopController.DefaultMatDisplayYawOffsetDegrees, flags);
+
+            Require(Quaternion.Angle(WaxShopController.BaseDisplayRotation(WaxModelCategory.Spoon), WaxShopController.SpoonDisplayBaseRotation) < Tolerance
+                && Quaternion.Angle(WaxShopController.BaseDisplayRotation(WaxModelCategory.Spatula), WaxShopController.SpoonDisplayBaseRotation) < Tolerance
+                && Quaternion.Angle(WaxShopController.BaseDisplayRotation(WaxModelCategory.Furnace), Quaternion.identity) < Tolerance
+                && Quaternion.Angle(WaxShopController.BaseDisplayRotation(WaxModelCategory.Handle), Quaternion.identity) < Tolerance
+                && Quaternion.Angle(WaxShopController.BaseDisplayRotation(WaxModelCategory.Mat), Quaternion.identity) < Tolerance,
+                "321 BaseDisplayRotation の既定回転が仕様と一致しません。");
+        }
+
+        private static void CheckSerializedYawField(WaxShopController controller, string fieldName,
+            float expectedDefault, BindingFlags flags)
+        {
+            var field = typeof(WaxShopController).GetField(fieldName, flags);
+            Require(field != null
+                && field.FieldType == typeof(float)
+                && Attribute.IsDefined(field, typeof(SerializeField), false),
+                $"321 WaxShopController.{fieldName} が SerializeField の float として宣言されていません。");
+            var tooltip = field.GetCustomAttribute<TooltipAttribute>(false);
+            Require(tooltip != null && !string.IsNullOrEmpty(tooltip.tooltip),
+                $"321 WaxShopController.{fieldName} に非空の Tooltip が付いていません。");
+            float value = (float)field.GetValue(controller);
+            Require(Mathf.Approximately(value, expectedDefault),
+                $"321 WaxShopController.{fieldName} の初期値({value})が既定値({expectedDefault})と一致しません。");
+        }
+
+        private static void CheckToolRotationAndYawOffset()
+        {
+            var preview = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                WaxShopSceneBuilder.Build(preview);
+                var room = preview.GetRootGameObjects().Single().transform;
+                var controller = room.GetComponent<WaxShopController>();
+                var furnaceShelf = room.Find(ToolShelves[0]);
+                var spoonShelf = room.Find(ToolShelves[1]);
+                var slot = ToolSlot(0);
+                var limit = new Bounds(slot.Center, slot.Size + Vector3.one * (2 * Tolerance));
+
+                // ヘラ全件と代表スプーンの水平寝かせ回転・回転後バウンズのフィット検証
+                var spatulas = WaxModelCatalog.ByCategory(WaxModelCategory.Spatula)
+                    .Where(e => WaxModelCatalog.LoadModel(e.Number) != null).ToList();
+                var sampleSpoon = WaxModelCatalog.ByCategory(WaxModelCategory.Spoon)
+                    .FirstOrDefault(e => WaxModelCatalog.LoadModel(e.Number) != null);
+                Require(spatulas.Count > 0 && sampleSpoon != null, "321 検証用のヘラまたはスプーン GLB が見つかりません。");
+                var horizontalTargets = new List<WaxModelEntry>(spatulas) { sampleSpoon };
+                foreach (var entry in horizontalTargets)
+                {
+                    var item = controller.PlaceTool(spoonShelf, entry, slot);
+                    try
+                    {
+                        var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, spoonShelf);
+                        Require(bounds.size.z > bounds.size.y && bounds.size.z > bounds.size.x,
+                            $"321 {entry.Number}番（{entry.Category}）の長い軸が水平になっていません。size={bounds.size}");
+                        Require(limit.Contains(bounds.min) && limit.Contains(bounds.max)
+                            && Mathf.Abs(bounds.min.y - slot.BottomY) < Tolerance,
+                            $"321 {entry.Number}番（{entry.Category}）が回転後バウンズでスロットに収まっていません。");
+                        Require(Quaternion.Angle(item.localRotation, WaxShopController.SpoonDisplayBaseRotation) < Tolerance,
+                            $"321 {entry.Number}番（{entry.Category}）の回転が SpoonDisplayBaseRotation と一致しません。");
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(item.gameObject);
+                    }
+                }
+
+                // 炉ヨーオフセットの変更が配置回転とフィットに反映されることを確認
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                var furnaceField = typeof(WaxShopController).GetField("furnaceDisplayYawOffsetDegrees", flags);
+                var spoonField = typeof(WaxShopController).GetField("spoonDisplayYawOffsetDegrees", flags);
+                var sampleFurnace = WaxModelCatalog.ByCategory(WaxModelCategory.Furnace)
+                    .FirstOrDefault(e => WaxModelCatalog.LoadModel(e.Number) != null);
+                Require(furnaceField != null && spoonField != null && sampleFurnace != null,
+                    "321 ヨーオフセット検証用のフィールドまたは炉 GLB が見つかりません。");
+
+                var defaultFurnace = controller.PlaceTool(furnaceShelf, sampleFurnace, slot);
+                Transform rotatedFurnace = null;
+                try
+                {
+                    furnaceField.SetValue(controller, 75f);
+                    rotatedFurnace = controller.PlaceTool(furnaceShelf, sampleFurnace, slot);
+                    var bounds = WaxLayoutMarkers.MeasureLocalBounds(rotatedFurnace, furnaceShelf);
+                    Require(Mathf.Abs(Quaternion.Angle(defaultFurnace.localRotation, rotatedFurnace.localRotation) - 45f) < Tolerance
+                        && Quaternion.Angle(rotatedFurnace.localRotation, Quaternion.Euler(0f, 75f, 0f)) < Tolerance,
+                        $"321 炉のヨーオフセット変更（30°→75°）が配置回転に反映されていません。default={defaultFurnace.localRotation.eulerAngles}, rotated={rotatedFurnace.localRotation.eulerAngles}");
+                    Require(limit.Contains(bounds.min) && limit.Contains(bounds.max)
+                        && Mathf.Abs(bounds.min.y - slot.BottomY) < Tolerance,
+                        $"321 炉のヨーオフセット変更（75°）後にスロットへ収まっていません。");
+                }
+                finally
+                {
+                    furnaceField.SetValue(controller, WaxShopController.DefaultFurnaceDisplayYawOffsetDegrees);
+                    UnityEngine.Object.DestroyImmediate(defaultFurnace.gameObject);
+                    if (rotatedFurnace != null) UnityEngine.Object.DestroyImmediate(rotatedFurnace.gameObject);
+                }
+
+                // スプーンの寝かせ回転とヨーオフセットが独立合成されることを確認
+                try
+                {
+                    spoonField.SetValue(controller, 15f);
+                    Require(Quaternion.Angle(
+                            controller.ToolDisplayRotation(WaxModelCategory.Spoon),
+                            Quaternion.Euler(0f, 15f, 0f) * WaxShopController.SpoonDisplayBaseRotation) < Tolerance
+                        && Quaternion.Angle(
+                            controller.ToolDisplayRotation(WaxModelCategory.Spatula),
+                            WaxShopController.SpoonDisplayBaseRotation) < Tolerance,
+                        "321 スプーンのヨーオフセットが寝かせ回転と独立合成されていません。");
+                }
+                finally
+                {
+                    spoonField.SetValue(controller, WaxShopController.DefaultSpoonDisplayYawOffsetDegrees);
+                }
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
         }
     }
 }

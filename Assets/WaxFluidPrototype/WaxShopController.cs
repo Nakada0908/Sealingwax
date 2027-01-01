@@ -111,6 +111,12 @@ namespace Sealingwax.Prototype
         internal const float DefaultInspectRayMaxDistanceMm = 3000f;
         internal const float DefaultInspectTransitionSeconds = 0.8f;
         internal const float DefaultInspectModelSizeMm = 320f;
+        internal const float DefaultFurnaceDisplayYawOffsetDegrees = 30f;
+        internal const float DefaultSpoonDisplayYawOffsetDegrees = 0f;
+        internal const float DefaultSpatulaDisplayYawOffsetDegrees = 0f;
+        internal const float DefaultHandleDisplayYawOffsetDegrees = 0f;
+        internal const float DefaultMatDisplayYawOffsetDegrees = 0f;
+        internal static readonly Quaternion SpoonDisplayBaseRotation = Quaternion.Euler(0f, 90f, 0f);
 
         [SerializeField, Tooltip("歩行速度（mm/秒）")]
         private float walkSpeedMmPerSecond = DefaultWalkSpeedMmPerSecond;
@@ -126,6 +132,21 @@ namespace Sealingwax.Prototype
 
         [SerializeField, Tooltip("検査ステージ上の商品モデル表示サイズ（mm）")]
         private float inspectModelSizeMm = DefaultInspectModelSizeMm;
+
+        [SerializeField, Tooltip("炉の陳列ヨー角オフセット（度）")]
+        private float furnaceDisplayYawOffsetDegrees = DefaultFurnaceDisplayYawOffsetDegrees;
+
+        [SerializeField, Tooltip("スプーンの陳列ヨー角オフセット（度）")]
+        private float spoonDisplayYawOffsetDegrees = DefaultSpoonDisplayYawOffsetDegrees;
+
+        [SerializeField, Tooltip("ヘラの陳列ヨー角オフセット（度）")]
+        private float spatulaDisplayYawOffsetDegrees = DefaultSpatulaDisplayYawOffsetDegrees;
+
+        [SerializeField, Tooltip("ハンドルの陳列ヨー角オフセット（度）")]
+        private float handleDisplayYawOffsetDegrees = DefaultHandleDisplayYawOffsetDegrees;
+
+        [SerializeField, Tooltip("マットの陳列ヨー角オフセット（度）")]
+        private float matDisplayYawOffsetDegrees = DefaultMatDisplayYawOffsetDegrees;
 
         private Transform view;
         private Camera viewCamera;
@@ -528,7 +549,7 @@ namespace Sealingwax.Prototype
                     displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
                     displayedToolEntries.Add(tool);
                     displayedToolCartLabels[tool.Number] = cartLabel;
-                    PlaceTool(shelf, tool.Number, ToolSlot(slot++));
+                    PlaceTool(shelf, tool, ToolSlot(slot++));
                 }
             }
 
@@ -915,21 +936,46 @@ namespace Sealingwax.Prototype
         {
             0 => category == WaxModelCategory.Furnace,
             1 => category == WaxModelCategory.Spoon || category == WaxModelCategory.Spatula,
-            2 => category == WaxModelCategory.Handle || category == WaxModelCategory.Mat,
+            2 => category == WaxModelCategory.Handle,
+            3 => category == WaxModelCategory.Mat,
             _ => false,
         };
 
-        private static void PlaceTool(Transform shelf, int number, WaxLayoutMarkerBox slot)
+        internal static Quaternion BaseDisplayRotation(WaxModelCategory category) => category switch
         {
-            var model = Instantiate(WaxModelCatalog.LoadModel(number), shelf, false);
-            model.name = number.ToString("D3");
+            WaxModelCategory.Spoon => SpoonDisplayBaseRotation,
+            WaxModelCategory.Spatula => SpoonDisplayBaseRotation,
+            _ => Quaternion.identity,
+        };
+
+        internal float DisplayYawOffsetDegrees(WaxModelCategory category) => category switch
+        {
+            WaxModelCategory.Furnace => furnaceDisplayYawOffsetDegrees,
+            WaxModelCategory.Spoon => spoonDisplayYawOffsetDegrees,
+            WaxModelCategory.Spatula => spatulaDisplayYawOffsetDegrees,
+            WaxModelCategory.Handle => handleDisplayYawOffsetDegrees,
+            WaxModelCategory.Mat => matDisplayYawOffsetDegrees,
+            _ => 0f,
+        };
+
+        internal Quaternion ToolDisplayRotation(WaxModelCategory category)
+            => Quaternion.Euler(0f, DisplayYawOffsetDegrees(category), 0f) * BaseDisplayRotation(category);
+
+        internal Transform PlaceTool(Transform shelf, WaxModelEntry tool, WaxLayoutMarkerBox slot)
+        {
+            var model = Instantiate(WaxModelCatalog.LoadModel(tool.Number), shelf, false);
+            model.name = tool.Number.ToString("D3");
             var item = model.transform;
+            Quaternion displayRotation = ToolDisplayRotation(tool.Category);
+            item.localRotation = displayRotation * item.localRotation;
+            item.localPosition = displayRotation * item.localPosition;
             item.localScale *= WaxFurnaceModelCatalog.ModelScale;
             var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, shelf);
             var fit = WaxLayoutBoxFit.Compute(bounds, slot);
             item.localScale *= fit.Scale;
             item.localPosition = item.localPosition * fit.Scale + fit.Position;
             EnsureToolColliders(model);
+            return item;
         }
 
         private static void EnsureToolColliders(GameObject model)

@@ -17,11 +17,11 @@ namespace Sealingwax.Prototype
         internal const float CounterReachMm = 1500f;
         internal const float BoardThickness = 30f;
 
-        // 道具ひな壇（左壁・3台）。段0が手前（低）、段2が壁側（高）。
+        // 道具ひな壇（左壁・4台）。段0が手前（低）、段2が壁側（高）。
         internal const int ToolTierCount = 3;
         internal const int ToolSlotsPerTier = 3;
         internal const int ToolsPerShelf = ToolTierCount * ToolSlotsPerTier;
-        internal const float ToolStandLength = 1550f;
+        internal const float ToolStandLength = 1125f;
         internal const float ToolTierDepth = 250f;
         internal const float ToolStandDepth = ToolTierCount * ToolTierDepth;
         internal const float ToolStandBaseHeight = 650f;
@@ -82,7 +82,7 @@ namespace Sealingwax.Prototype
 
         internal const int CheckoutCounterIndex = 0;
         internal const int ForgeCounterIndex = 1;
-        internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル・マット" };
+        internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル", "マット" };
         internal static readonly string[] Counters = { "会計", "鍛冶" };
         internal static readonly Vector3 CounterSize = new(CounterWidth, CounterHeight, CounterDepth);
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
