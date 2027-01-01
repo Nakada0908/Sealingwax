@@ -23,6 +23,20 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private readonly struct DisplayedColourRow
+        {
+            internal readonly WaxShopCatalog.Sku Sku;
+            internal readonly string StockLabel;
+            internal readonly Transform DisplayObject;
+
+            internal DisplayedColourRow(WaxShopCatalog.Sku sku, string stockLabel, Transform displayObject)
+            {
+                Sku = sku;
+                StockLabel = stockLabel;
+                DisplayObject = displayObject;
+            }
+        }
+
         private readonly struct DisplayedOfferRow
         {
             internal readonly WaxRandomShopOffer Offer;
@@ -106,7 +120,10 @@ namespace Sealingwax.Prototype
         private float pitch;
         private readonly WaxShopCart cart = new();
         private readonly List<DisplayedToolRow> displayedTools = new();
+        private readonly List<DisplayedColourRow> displayedColours = new();
+        private readonly List<string> displayedColourIds = new();
         private readonly List<DisplayedOfferRow> displayedOffers = new();
+        internal IReadOnlyList<string> DisplayedColourIds => displayedColourIds;
         private readonly Dictionary<int, string> displayedToolCartLabels = new();
         private readonly Dictionary<int, string> displayedOfferCartLabels = new();
         private readonly List<CartToolRow> cartToolRows = new();
@@ -238,6 +255,8 @@ namespace Sealingwax.Prototype
         internal void Populate(WaxProductState state)
         {
             displayedTools.Clear();
+            displayedColours.Clear();
+            displayedColourIds.Clear();
             displayedOffers.Clear();
             displayedToolCartLabels.Clear();
             displayedOfferCartLabels.Clear();
@@ -258,27 +277,18 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            var waxShelfTransforms = new Transform[WaxShelves.Length];
-            var waxShelfMaterials = new Material[WaxShelves.Length];
-            for (int i = 0; i < WaxShelves.Length; i++)
-            {
-                var shelf = transform.Find(WaxShelves[i]);
-                waxShelfTransforms[i] = shelf;
-                waxShelfMaterials[i] = shelf.GetComponentInChildren<Renderer>().sharedMaterial;
-            }
-            var properties = new MaterialPropertyBlock();
-            var labelFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-
+            var waxWall = transform.Find(WaxWallName);
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
-                int shelfIndex = i % WaxShelves.Length;
-                int slot = i / WaxShelves.Length;
-                var box = ShelfSlot(false, FirstWaxRow + slot / WaxColumns, slot % WaxColumns);
-                PlaceWax(waxShelfTransforms[shelfIndex], waxShelfMaterials[shelfIndex], properties,
-                    colours[i], box.BottomCenter, labelFont);
+                var sku = colours[i];
+                var display = waxWall != null ? waxWall.Find(sku.ColourId) : null;
+                if (display == null) continue;
+                displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[i], display));
+                displayedColourIds.Add(sku.ColourId);
             }
 
+            var properties = new MaterialPropertyBlock();
             var table = transform.Find(TableName);
             var tableMaterial = table.GetComponentInChildren<Renderer>().sharedMaterial;
             var offers = WaxRandomShop.OffersFor(state);
@@ -291,7 +301,7 @@ namespace Sealingwax.Prototype
                 string stockLabel = $"{cartLabel}　{offer.PriceYen:N0}円";
                 displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
                 displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
-                PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex), null);
+                PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
             }
         }
 
@@ -378,12 +388,11 @@ namespace Sealingwax.Prototype
                 if (DrawStockRow(row.StockLabel, owned ? "所持済み" : cart.Tools.ContainsKey(row.Tool.Number) ? "追加済み" : null))
                     cart.AddTool(row.Tool);
             }
-            var colours = WaxShopCatalog.Colours;
-            for (int i = 0; i < colours.Count; i++)
+            for (int i = 0; i < displayedColours.Count; i++)
             {
-                var sku = colours[i];
-                if (DrawStockRow(ColourStockLabels[i], state.UnlockedColourIds.Contains(sku.ColourId) ? null : "未解放"))
-                    cart.AddColour(sku.ColourId);
+                var row = displayedColours[i];
+                if (DrawStockRow(row.StockLabel, state.UnlockedColourIds.Contains(row.Sku.ColourId) ? null : "未解放"))
+                    cart.AddColour(row.Sku.ColourId);
             }
             for (int i = 0; i < displayedOffers.Count; i++)
             {
@@ -543,7 +552,7 @@ namespace Sealingwax.Prototype
         }
 
         private static void PlaceWax(Transform parent, Material material, MaterialPropertyBlock properties,
-            WaxShopCatalog.Sku sku, Vector3 bottom, Font labelFont)
+            WaxShopCatalog.Sku sku, Vector3 bottom)
         {
             var wax = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             wax.name = sku.ColourId;
@@ -556,19 +565,6 @@ namespace Sealingwax.Prototype
             properties.Clear();
             properties.SetVector("_BaseColor", WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb);
             renderer.SetPropertyBlock(properties);
-
-            if (labelFont == null) return;
-            var text = new GameObject("色名").AddComponent<TextMesh>();
-            text.transform.SetParent(wax.transform, false);
-            text.transform.position = parent.TransformPoint(bottom + new Vector3(-WaxShelfDepth / 2, WaxHeight / 2, 0f));
-            text.transform.localScale = new(1f / WaxDiameter, 2f / WaxHeight, 1f / WaxDiameter);
-            text.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-            text.font = labelFont;
-            text.GetComponent<Renderer>().sharedMaterial = labelFont.material;
-            text.anchor = TextAnchor.MiddleCenter;
-            text.characterSize = 10f;
-            text.fontSize = 32;
-            text.text = sku.ColourId;
         }
     }
 }

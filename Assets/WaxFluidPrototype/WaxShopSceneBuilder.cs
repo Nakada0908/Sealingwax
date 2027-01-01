@@ -12,7 +12,10 @@ namespace Sealingwax.Prototype
     internal static class WaxShopSceneBuilder
     {
         internal const string ScenePath = "Assets/_Sealingwax/Scenes/Shop.unity";
+        internal const string WaxMaterialsFolder = "Assets/WaxFluidPrototype/ShopMaterials";
         private const string Materials = "Assets/WaxFluidPrototype/LayoutMarkers/";
+
+        internal static string WaxMaterialPath(string colourId) => $"{WaxMaterialsFolder}/ShopWax_{colourId}.mat";
 
         [MenuItem("シーリングワックス/レイアウト/ショップを再生成")]
         private static void Rebuild()
@@ -20,6 +23,7 @@ namespace Sealingwax.Prototype
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Build(scene);
+            AssetDatabase.SaveAssets();
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new InvalidOperationException("Shop シーンを保存できません。");
 
@@ -50,9 +54,8 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < Counters.Length; i++)
                 Box(room, Counters[i], CounterCenter(i), CounterSize, wood);
             for (int i = 0; i < ToolShelves.Length; i++)
-                Shelf(room, ToolShelves[i], true, i, wood);
-            for (int i = 0; i < WaxShelves.Length; i++)
-                Shelf(room, WaxShelves[i], false, i, wood);
+                ToolStand(room, ToolShelves[i], i, wood);
+            WaxWall(room, wood);
 
             var table = Child(room, TableName, new(0f, 0f, TableZ));
             Box(table, "台", Vector3.up * (TableHeight / 2), TableSize, wood);
@@ -70,21 +73,77 @@ namespace Sealingwax.Prototype
             source.intensity = 1.2f;
         }
 
-        private static void Shelf(Transform room, string name, bool tools, int index, Material wood)
+        private static void ToolStand(Transform room, string name, int index, Material wood)
         {
-            var shelf = Child(room, name, ShelfOrigin(tools, index));
-            Vector3 size = ShelfSize(tools);
-            int columns = ShelfColumns(tools);
-            float back = (size.x - BoardThickness) / 2 * (tools ? -1f : 1f);
-            Box(shelf, "背板", new(back, ShelfHeight / 2, 0f), new(BoardThickness, ShelfHeight, size.z), wood);
-            float pitch = ShelfColumnPitch(tools);
-            for (int col = 0; col <= columns; col++)
-                Box(shelf, $"仕切り{col}", new(0f, ShelfHeight / 2, (col - columns / 2f) * pitch),
-                    new(size.x, ShelfHeight, BoardThickness), wood);
-            float rise = ShelfRowRise;
-            for (int row = 0; row <= ShelfRows; row++)
-                Box(shelf, $"棚板{row}", new(0f, row * rise + BoardThickness / 2, 0f),
-                    new(size.x, BoardThickness, size.z), wood);
+            var stand = Child(room, name, ToolStandOrigin(index));
+            for (int tier = 0; tier < ToolTierCount; tier++)
+                Box(stand, $"段{tier}", ToolTierBoxCenter(tier), ToolTierBoxSize(tier), wood);
+        }
+
+        private static void WaxWall(Transform room, Material wood)
+        {
+            var wall = Child(room, WaxWallName, WaxWallOrigin);
+            Box(wall, WaxWallBackboardName, WaxWallBackboardCenter, WaxWallBackboardSize, wood);
+            var colours = WaxShopCatalog.Colours;
+            for (int i = 0; i < colours.Count; i++)
+            {
+                var sku = colours[i];
+                var material = GetOrCreateWaxMaterial(sku, wood);
+                WaxPacket(wall, sku.ColourId, WaxWallSlot(i, colours.Count), material);
+            }
+        }
+
+        private static void WaxPacket(Transform parent, string colourId, Vector3 center, Material material)
+        {
+            var packet = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            packet.name = colourId;
+            packet.transform.SetParent(parent, false);
+            packet.transform.localPosition = center;
+            packet.transform.localRotation = WaxWallPacketRotation;
+            packet.transform.localScale = new(WaxDiameter, WaxHeight / 2f, WaxDiameter);
+            packet.GetComponent<Renderer>().sharedMaterial = material;
+            UnityEngine.Object.DestroyImmediate(packet.GetComponent<Collider>());
+        }
+
+        private static Material GetOrCreateWaxMaterial(WaxShopCatalog.Sku sku, Material template)
+        {
+            EnsureFolder(WaxMaterialsFolder);
+            string path = WaxMaterialPath(sku.ColourId);
+            Color color = WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb;
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (existing != null)
+            {
+                if (existing.HasProperty("_BaseColor") && existing.GetColor("_BaseColor") != color)
+                {
+                    existing.SetColor("_BaseColor", color);
+                    if (existing.HasProperty("_Color")) existing.SetColor("_Color", color);
+                    EditorUtility.SetDirty(existing);
+                }
+                return existing;
+            }
+
+            var created = template != null
+                ? new Material(template)
+                : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            created.name = $"ShopWax_{sku.ColourId}";
+            if (created.HasProperty("_BaseColor")) created.SetColor("_BaseColor", color);
+            if (created.HasProperty("_Color")) created.SetColor("_Color", color);
+            AssetDatabase.CreateAsset(created, path);
+            return created;
+        }
+
+        private static void EnsureFolder(string folderPath)
+        {
+            if (AssetDatabase.IsValidFolder(folderPath)) return;
+            string[] parts = folderPath.Split('/');
+            string current = parts[0];
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string next = current + "/" + parts[i];
+                if (!AssetDatabase.IsValidFolder(next))
+                    AssetDatabase.CreateFolder(current, parts[i]);
+                current = next;
+            }
         }
 
         private static Transform Child(Transform parent, string name, Vector3 position)
