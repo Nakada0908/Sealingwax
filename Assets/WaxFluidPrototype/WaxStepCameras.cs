@@ -142,13 +142,13 @@ namespace Sealingwax.Prototype
     {
         internal const float DefaultTransitionSeconds = 0.8f;
 
-        internal static readonly WaxStepCameraStopParams DefaultLoadBeadsStop = new(170f, 170f, 45f);
-        internal static readonly WaxStepCameraStopParams DefaultMeltStop = new(120f, 120f, 45f);
-        internal static readonly WaxStepCameraStopParams DefaultPourStop = new(50f, 155f, 72f);
-        internal static readonly WaxStepCameraStopParams DefaultPressStop = new(105f, 70f, 34f);
-        internal static readonly WaxStepCameraStopParams DefaultCoolStop = new(150f, 105f, 35f);
-        internal static readonly WaxStepCameraStopParams DefaultReleaseStop = new(125f, 55f, 24f);
-        internal static readonly WaxStepCameraStopParams DefaultBlendingStop = new(140f, 115f, 39f);
+        internal static readonly WaxStepCameraStopParams DefaultLoadBeadsStop = new(130f, 55f, 20f);
+        internal static readonly WaxStepCameraStopParams DefaultMeltStop = new(110f, 45f, 18f);
+        internal static readonly WaxStepCameraStopParams DefaultPourStop = new(95f, 70f, 32f);
+        internal static readonly WaxStepCameraStopParams DefaultPressStop = new(85f, 40f, 20f);
+        internal static readonly WaxStepCameraStopParams DefaultCoolStop = new(120f, 55f, 22f);
+        internal static readonly WaxStepCameraStopParams DefaultReleaseStop = new(95f, 35f, 16f);
+        internal static readonly WaxStepCameraStopParams DefaultBlendingStop = new(110f, 50f, 20f);
 
         internal static readonly (WaxWorkStep step, WaxStepCameraStopId stop)[] StepStopTable =
         {
