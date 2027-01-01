@@ -656,6 +656,7 @@ namespace Sealingwax.Prototype
             }
             bool layoutChanged = spoonStationMotion.ApplyLayout(activeLayout, fitScale);
             fluid?.ApplyLayout(activeLayout, fitScale);
+            workbenchStage?.UpdatePressFrame(fluid?.PressFrame);
             if ((spoonStationMotion.SetFurnaceSupportHeight(model) || layoutChanged) && fluid != null)
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,

@@ -1579,6 +1579,23 @@ float FormingConnectionBlend(float radius, float outlineRadius, float voxel)
     return u * u * (3.0 - 2.0 * u);
 }
 
+float4 _FormedFrameWall; // xy = frame center XZ, zw = inner/outer radii at imprint.
+
+bool FrameAllowsShoulder(float2 local, float radius, float outlineRadius, float voxel)
+{
+    if (_FormedFrameWall.w <= 0.0) return true;
+
+    // Check the entire radial run from the head edge, including the column
+    // footprint. An offset head can also have a shoulder outside the frame.
+    float2 end = local + float2(_FormedPlane.x, _FormedCenterZ) - _FormedFrameWall.xy;
+    float2 start = end - local * ((radius - outlineRadius) / max(radius, 1e-5));
+    float margin = 0.707107 * voxel;
+    if (max(length(start), length(end)) + margin <= _FormedFrameWall.z) return true;
+    float2 segment = end - start;
+    float t = saturate(-dot(start, segment) / max(dot(segment, segment), 1e-8));
+    return length(start + t * segment) - margin >= _FormedFrameWall.w;
+}
+
 float FormingEdgeFillWeight(float2 local, float radius, float outlineRadius)
 {
     float pitch = FormedActiveDiameter() / 512.0;
@@ -1621,7 +1638,7 @@ void MeasureFormingColumns(uint3 id : SV_DispatchThreadID)
             }
             entry.x = target / (Samples * Samples) - top;
         }
-        else if (top > FormedFloor)
+        else if (top > FormedFloor && FrameAllowsShoulder(local, radius, outlineRadius, grid.w))
         {
             // Use contiguous radial runs of occupied tray columns in the same annulus.
             // A detached column beyond a gap must not take part in the volume exchange.
@@ -1768,7 +1785,8 @@ void ApplyFormedStamp(uint3 id : SV_DispatchThreadID)
     float totalShift = 0.0;
     float frozenConnection = 0.0;
     bool shoulderConnected = false;
-    if (!inside && radius >= outlineRadius && radius < shoulderRadius)
+    if (!inside && radius >= outlineRadius && radius < shoulderRadius
+        && FrameAllowsShoulder(local, radius, outlineRadius, grid.w))
     {
         float4 saved = _FormingBalance[0];
         int2 savedColumn = (int2)floor((worldXZ - saved.xy) / saved.z);

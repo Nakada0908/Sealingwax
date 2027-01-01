@@ -137,6 +137,7 @@ namespace Sealingwax.Prototype
         private readonly GUIContent[] workFlowCurrentContents = new GUIContent[WaxWorkFlow.StepCount];
         private readonly GUIContent[] workFlowPendingContents = new GUIContent[WaxWorkFlow.StepCount];
         private readonly GUIContent[] workFlowHintContents = new GUIContent[WaxWorkFlow.StepCount];
+        private readonly GUIContent[] framedWorkFlowHintContents = new GUIContent[WaxWorkFlow.StepCount];
         private readonly GUIContent workbenchLabelContent = new();
         private readonly Dictionary<(string file, int line, int index), GUIContent> panelContent = new();
         private float scrollTop;
@@ -239,7 +240,8 @@ namespace Sealingwax.Prototype
                 workFlowDoneContents[i] = new GUIContent($"✓{label}");
                 workFlowCurrentContents[i] = new GUIContent($"▶{label}");
                 workFlowPendingContents[i] = new GUIContent(label);
-                workFlowHintContents[i] = new GUIContent(WaxOperationGuide.FormatAtelierNextAction(step));
+                workFlowHintContents[i] = new GUIContent(WaxOperationGuide.FormatAtelierNextAction(step, false));
+                framedWorkFlowHintContents[i] = new GUIContent(WaxOperationGuide.FormatAtelierNextAction(step, true));
             }
         }
 
@@ -572,7 +574,16 @@ namespace Sealingwax.Prototype
             GUI.backgroundColor = previousBackground;
             GUI.contentColor = previousContent;
             GUILayout.EndHorizontal();
-            GUILayout.Label(workFlowHintContents[(int)current], wrappedLabelStyle);
+            bool placed = fluid.PressFrame.HasValue;
+            GUILayout.Label((placed ? framedWorkFlowHintContents : workFlowHintContents)[(int)current], wrappedLabelStyle);
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && (meltingMode || (!pressed && !releasing && stampHeight >= RaisedStampHeight));
+            if (DrawButton(placed ? WaxOperationGuide.RemoveFrameButtonLabel : WaxOperationGuide.PlaceFrameButtonLabel))
+            {
+                fluid.SetPressFrame(!placed);
+                workbenchStage?.UpdatePressFrame(fluid.PressFrame);
+            }
+            GUI.enabled = enabled;
             GUILayout.EndVertical();
         }
 

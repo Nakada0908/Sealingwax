@@ -162,6 +162,8 @@ namespace Sealingwax.Prototype
             internal static readonly int StampRadius = Shader.PropertyToID("_StampRadius");
             internal static readonly int StampOutline = Shader.PropertyToID("_StampOutline");
             internal static readonly int MouldActive = Shader.PropertyToID("_MouldActive");
+            internal static readonly int FrameWall = Shader.PropertyToID("_FrameWall");
+            internal static readonly int FrameHeight = Shader.PropertyToID("_FrameHeight");
             internal static readonly int MouldVertexCount = Shader.PropertyToID("_MouldVertexCount");
             internal static readonly int MouldParams = Shader.PropertyToID("_MouldParams");
             internal static readonly int MouldInterior = Shader.PropertyToID("_MouldInterior");
@@ -247,6 +249,20 @@ namespace Sealingwax.Prototype
         private Vector3 activeGridMax = GridMax;
 
         internal Vector2 WorkMatCenterXZ => workMatCenterXZ;
+        internal FrameDescriptor? PressFrame { get; private set; }
+
+        internal void SetPressFrame(bool placed)
+        {
+            PressFrame = placed ? new FrameDescriptor(workMatCenterXZ) : null;
+            UploadPressFrame();
+        }
+
+        private void UploadPressFrame()
+        {
+            if (solver == null) return;
+            solver.SetVector(ShaderId.FrameWall, PressFrame?.Wall ?? Vector4.zero);
+            solver.SetFloat(ShaderId.FrameHeight, PressFrame.HasValue ? FrameDescriptor.HeightMm : 0f);
+        }
         internal Vector2 ActiveMouldCenterXZ => activeMouldCenterXZ;
         internal Vector3 ActiveDomainMin => activeDomainMin;
         internal Vector3 ActiveDomainMax => activeDomainMax;
@@ -311,6 +327,7 @@ namespace Sealingwax.Prototype
             bool gridChanged = activeGridMin != nextGridMin || activeGridMax != nextGridMax;
 
             workMatCenterXZ = nextWorkXZ;
+            if (domainChanged && PressFrame.HasValue) SetPressFrame(true);
             activeMouldCenterXZ = nextMouldXZ;
             activeDomainMin = nextDomainMin;
             activeDomainMax = nextDomainMax;

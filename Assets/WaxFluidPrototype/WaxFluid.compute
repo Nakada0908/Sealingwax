@@ -141,6 +141,8 @@ float4 _RimHeaterParams; // x = heat exchange (/s), y = overheat temp (C), z = b
 float _StampRadius;
 float4 _StampOutline[16];
 int _MouldActive;
+float4 _FrameWall; // xy = mat center XZ, zw = inner/outer radii (mm).
+float _FrameHeight; // Zero when the frame is absent.
 int _MouldVertexCount;
 float4 _MouldParams; // xy = center XZ (mm), z = max radius (mm), w = wall height (mm).
 float4 _MouldInterior; // xy = interior anchor XZ (mm), zw = unused.
@@ -456,6 +458,11 @@ bool IsSolidDirectlyAnchored(uint id, float4 particle)
         float r = length(local.xz);
         return r <= (_SpoonRadius - _Radius) + 0.01 && local.y <= SpoonFloor(local.xz) + 0.25 * _Spacing;
     }
+    if (_FrameHeight > 0.0 && abs(particle.y - (_DomainMin.y + _FrameHeight + _Radius)) <= 0.001)
+    {
+        float r = length(particle.xz - _FrameWall.xy);
+        if (r >= _FrameWall.z - _Radius && r <= _FrameWall.w + _Radius) return true;
+    }
     return particle.y <= _DomainMin.y + _Radius + 0.001;
 }
 
@@ -647,6 +654,40 @@ float4 ProjectToMouldCavity(uint id, float4 particle)
     return particle;
 }
 
+float3 ProjectToFrameWall(float3 previous, float3 position)
+{
+    float top = _DomainMin.y + _FrameHeight + _Radius;
+    if (position.y >= top) return position;
+
+    float2 delta = position.xz - _FrameWall.xy;
+    float radius = length(delta);
+    float inner = _FrameWall.z - _Radius;
+    float outer = _FrameWall.w + _Radius;
+    float previousRadius = length(previous.xz - _FrameWall.xy);
+    if (previous.y >= top)
+    {
+        // Use the landing point to distinguish a hit on the lip from a fall
+        // through the opening or outside the ring.
+        float t = (previous.y - top) / (previous.y - position.y);
+        previousRadius = length(lerp(previous.xz, position.xz, t) - _FrameWall.xy);
+        if (previousRadius >= inner && previousRadius <= outer)
+        {
+            if (radius >= inner && radius <= outer) position.y = top;
+            return position;
+        }
+    }
+
+    // Keep the incident side even when one correction crosses the entire wall.
+    // For a particle already in the wall at placement, use the nearer face.
+    bool inside = previousRadius <= 0.5 * (inner + outer);
+    if (inside ? radius > inner : radius < outer)
+    {
+        float2 direction = radius > 1e-5 ? delta / radius : float2(1.0, 0.0);
+        position.xz = _FrameWall.xy + direction * (inside ? inner : outer);
+    }
+    return position;
+}
+
 // w = 0: contained liquid, w = 1: poured liquid. Outside-tray releases
 // keep their own motion state until the desk is reached.
 float4 ProjectToContainer(uint id, float4 particle)
@@ -762,6 +803,8 @@ float4 ProjectToContainer(uint id, float4 particle)
     }
     particle.xyz = position;
     particle = ProjectToMouldCavity(id, particle);
+    if (_FrameHeight > 0.0 && !(_SpoonActive && particle.w < 0.5) && particle.w < WaxOutsideTray)
+        particle.xyz = ProjectToFrameWall(_Positions[id].xyz, particle.xyz);
     if (!(_SpoonActive && particle.w < 0.5))
         particle.xyz = clamp(particle.xyz, _DomainMin + _Radius, _DomainMax - _Radius);
     return particle;
@@ -937,6 +980,8 @@ void Predict(uint id : SV_DispatchThreadID)
     if (_ThermalState[id].z > 0.5)
     {
         float4 fixedWax = previous;
+        if (_FrameHeight > 0.0 && !(_SpoonActive && previous.w < 0.5))
+            fixedWax.xyz = ProjectToFrameWall(previous.xyz, fixedWax.xyz);
         if (id < (uint)_MountedPartCount)
         {
             fixedWax.y += _MountedPartShift;
@@ -949,6 +994,8 @@ void Predict(uint id : SV_DispatchThreadID)
             && abs(StampCeiling(fixedWax.xyz) - fixedWax.y) < _HeadAdhesionRange)
         {
             fixedWax.x += _StampStickShift;
+            if (_FrameHeight > 0.0)
+                fixedWax.xyz = ProjectToFrameWall(previous.xyz, fixedWax.xyz);
             _Predicted[id] = fixedWax;
             return;
         }
