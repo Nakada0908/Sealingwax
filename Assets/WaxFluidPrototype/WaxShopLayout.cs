@@ -56,6 +56,30 @@ namespace Sealingwax.Prototype
         internal const string TableName = "平台";
         internal const string CameraName = "Shop Camera";
 
+        // 検査ステージ（床下・通常視界外）。暗い背板＋台座＋スポットライトで検査対象を照らす。
+        internal const string InspectionStageName = "検査ステージ";
+        internal const string InspectionBackboardName = "背板";
+        internal const string InspectionPedestalName = "台座";
+        internal const string InspectionSpotlightName = "スポットライト";
+        internal const string InspectionPivotName = "検査モデル";
+        internal const float InspectionStageOriginY = -3000f;
+        internal static readonly Vector3 InspectionStageOrigin = new(0f, InspectionStageOriginY, 0f);
+        internal static readonly Vector3 InspectionBackboardCenter = new(0f, 400f, 420f);
+        internal static readonly Vector3 InspectionBackboardSize = new(3600f, 2000f, 40f);
+        internal const float InspectionPedestalDiameter = 460f;
+        internal const float InspectionPedestalHeight = 160f;
+        internal static readonly Vector3 InspectionPedestalCenter = new(0f, InspectionPedestalHeight / 2f, 0f);
+        internal static readonly Vector3 InspectionPedestalScale = new(InspectionPedestalDiameter, InspectionPedestalHeight / 2f, InspectionPedestalDiameter);
+        internal static readonly Vector3 InspectionSpotlightLocalPosition = new(0f, 950f, -550f);
+        internal static readonly Quaternion InspectionSpotlightLocalRotation = Quaternion.Euler(45f, 0f, 0f);
+        internal const float InspectionSpotlightRangeMm = 2500f;
+        internal const float InspectionSpotlightAngle = 60f;
+        internal const float InspectionSpotlightInnerAngle = 35f;
+        internal const float InspectionSpotlightIntensity = 300000f;
+        internal static readonly Color InspectionSpotlightColor = new(1f, 0.97f, 0.92f, 1f);
+        internal static readonly Color InspectionBackdropColor = new(0.04f, 0.045f, 0.055f, 1f);
+        internal const float InspectionBackdropSmoothness = 0.15f;
+
         internal const int CheckoutCounterIndex = 0;
         internal const int ForgeCounterIndex = 1;
         internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル・マット" };

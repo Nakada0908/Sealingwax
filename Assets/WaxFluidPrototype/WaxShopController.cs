@@ -108,6 +108,9 @@ namespace Sealingwax.Prototype
 
         internal const float DefaultWalkSpeedMmPerSecond = 2400f;
         internal const float DefaultDashSpeedMmPerSecond = 4800f;
+        internal const float DefaultInspectRayMaxDistanceMm = 3000f;
+        internal const float DefaultInspectTransitionSeconds = 0.8f;
+        internal const float DefaultInspectModelSizeMm = 320f;
 
         [SerializeField, Tooltip("歩行速度（mm/秒）")]
         private float walkSpeedMmPerSecond = DefaultWalkSpeedMmPerSecond;
@@ -115,15 +118,39 @@ namespace Sealingwax.Prototype
         [SerializeField, Tooltip("Shiftダッシュ時の移動速度（mm/秒）")]
         private float dashSpeedMmPerSecond = DefaultDashSpeedMmPerSecond;
 
+        [SerializeField, Tooltip("商品を指し示すレイの最大距離（mm）")]
+        private float inspectRayMaxDistanceMm = DefaultInspectRayMaxDistanceMm;
+
+        [SerializeField, Tooltip("検査ビューへのカメラ移動時間（秒）")]
+        private float inspectTransitionSeconds = DefaultInspectTransitionSeconds;
+
+        [SerializeField, Tooltip("検査ステージ上の商品モデル表示サイズ（mm）")]
+        private float inspectModelSizeMm = DefaultInspectModelSizeMm;
+
         private Transform view;
+        private Camera viewCamera;
+        private Transform inspectionStageRoot;
+        private Transform inspectionPreviewPivot;
         private float yaw;
         private float pitch;
         private readonly WaxShopCart cart = new();
+        private readonly WaxShopInspectionController inspection = new();
+        private WaxShopInspectTarget hoveredTarget;
         private readonly List<DisplayedToolRow> displayedTools = new();
+        private readonly List<WaxModelEntry> displayedToolEntries = new();
         private readonly List<DisplayedColourRow> displayedColours = new();
+        private readonly List<WaxShopCatalog.Sku> displayedColourSkus = new();
         private readonly List<string> displayedColourIds = new();
         private readonly List<DisplayedOfferRow> displayedOffers = new();
+        private readonly List<WaxRandomShopOffer> displayedOfferEntries = new();
         internal IReadOnlyList<string> DisplayedColourIds => displayedColourIds;
+        internal WaxShopInspectionPhase InspectionPhase => inspection.Phase;
+        internal bool IsInspecting => inspection.IsInspecting;
+        internal WaxShopInspectTarget ActiveInspectTarget => inspection.Target;
+        internal Transform InspectionPreviewPivot => inspectionPreviewPivot;
+        internal WaxShopCart Cart => cart;
+        internal bool CartOpen { get => cartOpen; set => cartOpen = value; }
+        internal bool ForgeOpen { get => forgeOpen; set => forgeOpen = value; }
         private readonly Dictionary<int, string> displayedToolCartLabels = new();
         private readonly Dictionary<int, string> displayedOfferCartLabels = new();
         private readonly List<CartToolRow> cartToolRows = new();
@@ -135,6 +162,12 @@ namespace Sealingwax.Prototype
         private WaxProductTransactions transactions;
         private bool cartOpen;
         private bool forgeOpen;
+        private bool draggingInspectionModel;
+        private Rect lastHeaderRect;
+        private Rect lastInspectionPanelRect;
+        private Texture2D reticleTexture;
+        private GUIStyle centeredLabelStyle;
+        private GUIStyle hintBoxStyle;
         private WaxHeadDefinition selectedHead;
         private Vector2 stockScroll;
         private Vector2 cartScroll;
@@ -166,18 +199,236 @@ namespace Sealingwax.Prototype
 
         private void Start()
         {
-            view = transform.Find(CameraName);
-            pitch = view.localEulerAngles.x;
+            EnsureViewReference();
+            yaw = view != null ? view.localEulerAngles.y : 0f;
+            pitch = view != null ? Mathf.DeltaAngle(0f, view.localEulerAngles.x) : 0f;
             save = new WaxProductSave();
             state = save.Load();
             transactions = new WaxProductTransactions(state, save);
             Populate(state);
         }
 
+        private void OnDestroy()
+        {
+            DestroyInspectionPreview();
+            if (reticleTexture != null)
+            {
+                WaxShopInspection.DestroyObject(reticleTexture);
+                reticleTexture = null;
+            }
+        }
+
+        private void EnsureViewReference()
+        {
+            if (view == null) view = transform.Find(CameraName);
+            if (viewCamera == null && view != null) viewCamera = view.GetComponent<Camera>();
+            if (inspectionStageRoot == null) inspectionStageRoot = transform.Find(InspectionStageName);
+        }
+
         private void Update()
         {
+            if (inspection.IsActive)
+            {
+                StepInspection(Time.deltaTime);
+                var keys = Keyboard.current;
+                if (inspection.IsInspecting)
+                {
+                    if (keys != null && keys.escapeKey.wasPressedThisFrame)
+                    {
+                        ExitInspection();
+                        return;
+                    }
+                    UpdateInspectionDrag();
+                }
+                else if (inspection.Phase == WaxShopInspectionPhase.Entering
+                    && keys != null && keys.escapeKey.wasPressedThisFrame)
+                {
+                    ExitInspection();
+                }
+                return;
+            }
+
             UpdateLook();
             UpdateMovement();
+            UpdateTargeting();
+        }
+
+        private void UpdateInspectionDrag()
+        {
+            var mouse = Mouse.current;
+            if (mouse == null)
+            {
+                draggingInspectionModel = false;
+                return;
+            }
+
+            if (mouse.leftButton.wasPressedThisFrame)
+                draggingInspectionModel = !IsPointerOverRect(lastInspectionPanelRect);
+            if (draggingInspectionModel && mouse.leftButton.isPressed)
+                DragInspectModel(mouse.delta.ReadValue());
+            if (mouse.leftButton.wasReleasedThisFrame || !mouse.leftButton.isPressed)
+                draggingInspectionModel = false;
+        }
+
+        private void UpdateTargeting()
+        {
+            EnsureViewReference();
+            if (view == null || cartOpen || forgeOpen)
+            {
+                hoveredTarget = default;
+                return;
+            }
+
+            Ray ray = viewCamera != null
+                ? viewCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
+                : new Ray(view.position, view.forward);
+            if (Physics.Raycast(ray, out RaycastHit hit, Mathf.Max(0f, inspectRayMaxDistanceMm)))
+                TryResolveHit(hit.transform, out hoveredTarget);
+            else
+                hoveredTarget = default;
+
+            var mouse = Mouse.current;
+            if (hoveredTarget.IsValid && mouse != null && mouse.leftButton.wasPressedThisFrame
+                && !IsPointerOverRect(lastHeaderRect))
+            {
+                EnterInspection(hoveredTarget);
+            }
+        }
+
+        private static bool IsPointerOverRect(Rect guiRect)
+        {
+            var mouse = Mouse.current;
+            if (mouse == null || guiRect.width <= 0f || guiRect.height <= 0f) return false;
+            Vector2 screenPos = mouse.position.ReadValue();
+            Vector2 guiPos = new(screenPos.x, Screen.height - screenPos.y);
+            return guiRect.Contains(guiPos);
+        }
+
+        internal WaxShopCameraPose GetCameraPose()
+        {
+            EnsureViewReference();
+            return new WaxShopCameraPose(view != null ? view.localPosition : Vector3.zero, yaw, pitch);
+        }
+
+        internal void SetCameraPoseForTest(Vector3 localPosition, float yawDegrees, float pitchDegrees)
+        {
+            EnsureViewReference();
+            yaw = yawDegrees;
+            pitch = pitchDegrees;
+            if (view != null)
+            {
+                view.localPosition = localPosition;
+                view.localRotation = Quaternion.Euler(pitch, yaw, 0f);
+            }
+        }
+
+        internal bool TryResolveHit(Transform hitTransform, out WaxShopInspectTarget target)
+            => WaxShopInspection.TryResolveTarget(
+                hitTransform,
+                transform,
+                displayedToolEntries,
+                displayedColourSkus,
+                displayedOfferEntries,
+                out target);
+
+        internal void EnterInspection(WaxShopInspectTarget target)
+        {
+            if (!target.IsValid) return;
+            EnsureViewReference();
+            cartOpen = false;
+            forgeOpen = false;
+            hoveredTarget = default;
+            draggingInspectionModel = false;
+
+            DestroyInspectionPreview();
+            var waxWall = transform.Find(WaxWallName);
+            inspectionPreviewPivot = WaxShopInspection.SpawnPreviewClone(
+                inspectionStageRoot,
+                waxWall,
+                target,
+                inspectModelSizeMm);
+
+            Vector3 stageOrigin = inspectionStageRoot != null
+                ? inspectionStageRoot.localPosition
+                : InspectionStageOrigin;
+            WaxShopCameraPose currentPose = GetCameraPose();
+            WaxShopCameraPose stagePose = WaxShopInspection.ComputeStageCameraPose(stageOrigin, inspectModelSizeMm);
+            inspection.BeginEnter(target, currentPose, stagePose, inspectTransitionSeconds);
+            ApplyCameraPose(inspection.CurrentPose);
+        }
+
+        internal void DragInspectModel(Vector2 mouseDelta)
+        {
+            inspection.ApplyDrag(mouseDelta);
+            if (inspectionPreviewPivot != null)
+                inspectionPreviewPivot.localRotation = inspection.ModelRotation;
+        }
+
+        internal bool ConfirmInspectionAddToCart(WaxProductState overrideState = null)
+        {
+            var targetState = overrideState ?? state;
+            bool added = WaxShopInspection.TryAddToCart(inspection.Target, targetState, cart);
+            ExitInspection();
+            return added;
+        }
+
+        internal void ExitInspection()
+        {
+            draggingInspectionModel = false;
+            if (!inspection.IsActive) return;
+
+            inspection.BeginExit(inspectTransitionSeconds);
+            ApplyCameraPose(inspection.CurrentPose);
+            if (!inspection.IsActive)
+            {
+                RestoreSavedCameraAngles();
+                DestroyInspectionPreview();
+            }
+        }
+
+        internal void StepInspection(float deltaSeconds)
+        {
+            bool completedExit = inspection.Advance(deltaSeconds);
+            ApplyCameraPose(inspection.CurrentPose);
+            if (completedExit)
+            {
+                RestoreSavedCameraAngles();
+                DestroyInspectionPreview();
+            }
+        }
+
+        private void ApplyCameraPose(WaxShopCameraPose pose)
+        {
+            EnsureViewReference();
+            if (view == null) return;
+            view.localPosition = pose.Position;
+            view.localRotation = pose.Rotation;
+        }
+
+        private void RestoreSavedCameraAngles()
+        {
+            yaw = inspection.SavedPose.YawDegrees;
+            pitch = inspection.SavedPose.PitchDegrees;
+            ApplyCameraPose(inspection.SavedPose);
+        }
+
+        private void DestroyInspectionPreview()
+        {
+            if (inspectionPreviewPivot != null)
+            {
+                WaxShopInspection.DestroyObject(inspectionPreviewPivot.gameObject);
+                inspectionPreviewPivot = null;
+            }
+            EnsureViewReference();
+            if (inspectionStageRoot != null)
+            {
+                for (int i = inspectionStageRoot.childCount - 1; i >= 0; i--)
+                {
+                    var child = inspectionStageRoot.GetChild(i);
+                    if (child.name == InspectionPivotName)
+                        WaxShopInspection.DestroyObject(child.gameObject);
+                }
+            }
         }
 
         private void UpdateLook()
@@ -255,9 +506,12 @@ namespace Sealingwax.Prototype
         internal void Populate(WaxProductState state)
         {
             displayedTools.Clear();
+            displayedToolEntries.Clear();
             displayedColours.Clear();
+            displayedColourSkus.Clear();
             displayedColourIds.Clear();
             displayedOffers.Clear();
+            displayedOfferEntries.Clear();
             displayedToolCartLabels.Clear();
             displayedOfferCartLabels.Clear();
 
@@ -272,6 +526,7 @@ namespace Sealingwax.Prototype
                     string stockLabel = $"{tool.Number:D3} {tool.Name}　{WaxBalanceConfig.ToolPriceYen(tool.Category):N0}円";
                     string cartLabel = $"{tool.Number:D3} {tool.Name} × 1";
                     displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
+                    displayedToolEntries.Add(tool);
                     displayedToolCartLabels[tool.Number] = cartLabel;
                     PlaceTool(shelf, tool.Number, ToolSlot(slot++));
                 }
@@ -284,7 +539,9 @@ namespace Sealingwax.Prototype
                 var sku = colours[i];
                 var display = waxWall != null ? waxWall.Find(sku.ColourId) : null;
                 if (display == null) continue;
+                EnsureWaxPacketCollider(display.gameObject);
                 displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[i], display));
+                displayedColourSkus.Add(sku);
                 displayedColourIds.Add(sku.ColourId);
             }
 
@@ -300,6 +557,7 @@ namespace Sealingwax.Prototype
                 string cartLabel = FormatOfferLabel(sku, offer);
                 string stockLabel = $"{cartLabel}　{offer.PriceYen:N0}円";
                 displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
+                displayedOfferEntries.Add(offer);
                 displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
                 PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
             }
@@ -308,6 +566,12 @@ namespace Sealingwax.Prototype
         private void OnGUI()
         {
             if (state == null) return;
+            if (inspection.IsActive)
+            {
+                if (inspection.IsInspecting) DrawInspectionPanel();
+                return;
+            }
+
             bool nearCheckout = IsNearCounter(view.localPosition, CheckoutCounterIndex);
             bool nearForge = IsNearCounter(view.localPosition, ForgeCounterIndex);
             bool showCart = cartOpen;
@@ -315,9 +579,125 @@ namespace Sealingwax.Prototype
             float width = Mathf.Min(760f, Screen.width - 24f);
             GUILayout.BeginArea(new Rect(12f, 12f, width, Screen.height - 24f));
             DrawHeader(nearForge, showCart, showForge);
+            if (Event.current.type == EventType.Repaint)
+            {
+                Rect headerLocal = GUILayoutUtility.GetLastRect();
+                lastHeaderRect = new Rect(12f + headerLocal.x, 12f + headerLocal.y, headerLocal.width, headerLocal.height);
+            }
             if (showCart) DrawCart(nearCheckout);
             else if (showForge) DrawForge();
             GUILayout.EndArea();
+
+            if (!showCart && !showForge) DrawReticleAndHint();
+        }
+
+        private void DrawReticleAndHint()
+        {
+            EnsureReticleTexture();
+            float centerX = Screen.width * 0.5f;
+            float centerY = Screen.height * 0.5f;
+            const float reticleSize = 24f;
+            GUI.DrawTexture(
+                new Rect(centerX - reticleSize * 0.5f, centerY - reticleSize * 0.5f, reticleSize, reticleSize),
+                reticleTexture);
+
+            if (!hoveredTarget.IsValid) return;
+            EnsureHintStyles();
+            string hint = $"{hoveredTarget.DisplayName}　{hoveredTarget.PriceLabel}";
+            GUIContent content = new(hint);
+            Vector2 size = hintBoxStyle.CalcSize(content);
+            float x = centerX - size.x * 0.5f;
+            float y = centerY + reticleSize * 0.5f + 8f;
+            GUI.Box(new Rect(x, y, size.x, size.y), content, hintBoxStyle);
+        }
+
+        private void DrawInspectionPanel()
+        {
+            EnsureHintStyles();
+            var target = inspection.Target;
+            if (!target.IsValid) return;
+
+            float panelWidth = Mathf.Min(640f, Screen.width - 24f);
+            float panelHeight = 132f;
+            float x = (Screen.width - panelWidth) * 0.5f;
+            float y = Screen.height - panelHeight - 20f;
+            lastInspectionPanelRect = new Rect(x, y, panelWidth, panelHeight);
+
+            GUILayout.BeginArea(lastInspectionPanelRect, GUI.skin.box);
+            GUILayout.Space(4f);
+            GUILayout.Label($"{target.DisplayName}　{target.PriceLabel}", centeredLabelStyle);
+            GUILayout.Label(target.Description, centeredLabelStyle);
+            GUILayout.Space(6f);
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            string unavailable = WaxShopInspection.GetCartUnavailableReason(target, state, cart);
+            GUI.enabled = unavailable == null;
+            if (GUILayout.Button(unavailable ?? "カートに入れる", GUILayout.Width(160f), GUILayout.Height(32f)))
+                ConfirmInspectionAddToCart();
+            GUI.enabled = true;
+            GUILayout.Space(16f);
+            if (GUILayout.Button("戻す（Esc）", GUILayout.Width(140f), GUILayout.Height(32f)))
+                ExitInspection();
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            GUILayout.Label("ドラッグで回転（上下±60°）", centeredLabelStyle);
+            GUILayout.EndArea();
+        }
+
+        private void EnsureHintStyles()
+        {
+            if (centeredLabelStyle == null)
+            {
+                centeredLabelStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    wordWrap = true,
+                };
+            }
+            if (hintBoxStyle == null)
+            {
+                hintBoxStyle = new GUIStyle(GUI.skin.box)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    padding = new RectOffset(10, 10, 4, 4),
+                };
+            }
+        }
+
+        private void EnsureReticleTexture()
+        {
+            if (reticleTexture != null) return;
+            const int size = 32;
+            reticleTexture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+
+            float center = (size - 1) * 0.5f;
+            var pixels = new Color32[size * size];
+            for (int py = 0; py < size; py++)
+            {
+                for (int px = 0; px < size; px++)
+                {
+                    float dx = px - center;
+                    float dy = py - center;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color c = Color.clear;
+
+                    // 中央ドット（暗い縁取り＋白）
+                    if (r <= 1.8f) c = new Color(1f, 1f, 1f, 0.95f);
+                    else if (r <= 3.0f) c = new Color(0f, 0f, 0f, 0.65f);
+                    // 外側の円リング（暗い縁取り＋白）
+                    else if (Mathf.Abs(r - 10.5f) <= 0.9f) c = new Color(1f, 1f, 1f, 0.88f);
+                    else if (Mathf.Abs(r - 10.5f) <= 2.0f) c = new Color(0f, 0f, 0f, 0.52f);
+
+                    pixels[py * size + px] = c;
+                }
+            }
+            reticleTexture.SetPixels32(pixels);
+            reticleTexture.Apply(false, true);
         }
 
         private void DrawHeader(bool nearForge, bool showCart, bool showForge)
@@ -549,6 +929,45 @@ namespace Sealingwax.Prototype
             var fit = WaxLayoutBoxFit.Compute(bounds, slot);
             item.localScale *= fit.Scale;
             item.localPosition = item.localPosition * fit.Scale + fit.Position;
+            EnsureToolColliders(model);
+        }
+
+        private static void EnsureToolColliders(GameObject model)
+        {
+            var existing = model.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < existing.Length; i++)
+                existing[i].enabled = true;
+            if (existing.Length > 0) return;
+
+            var filters = model.GetComponentsInChildren<MeshFilter>(false);
+            bool added = false;
+            for (int i = 0; i < filters.Length; i++)
+            {
+                var filter = filters[i];
+                if (filter == null || filter.sharedMesh == null) continue;
+                var box = filter.gameObject.AddComponent<BoxCollider>();
+                var meshBounds = filter.sharedMesh.bounds;
+                box.center = meshBounds.center;
+                box.size = meshBounds.size;
+                added = true;
+            }
+            if (!added) model.AddComponent<BoxCollider>();
+        }
+
+        private static void EnsureWaxPacketCollider(GameObject packet)
+        {
+            var existing = packet.GetComponent<Collider>();
+            if (existing != null)
+            {
+                existing.enabled = true;
+                return;
+            }
+            // PrimitiveType.Cylinder の標準メッシュは直径1・高さ2。AddComponent の既定 height=1 を上書きする。
+            var capsule = packet.AddComponent<CapsuleCollider>();
+            capsule.center = Vector3.zero;
+            capsule.radius = 0.5f;
+            capsule.height = 2f;
+            capsule.direction = 1;
         }
 
         private static void PlaceWax(Transform parent, Material material, MaterialPropertyBlock properties,
@@ -556,7 +975,6 @@ namespace Sealingwax.Prototype
         {
             var wax = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             wax.name = sku.ColourId;
-            wax.GetComponent<Collider>().enabled = false;
             wax.transform.SetParent(parent, false);
             wax.transform.localPosition = bottom + Vector3.up * (WaxHeight / 2);
             wax.transform.localScale = new(WaxDiameter, WaxHeight / 2, WaxDiameter);
