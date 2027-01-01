@@ -30,16 +30,44 @@ namespace Sealingwax.Prototype
         internal const float ToolSlotHeight = 260f;
         internal const float ToolSlotPitch = ToolStandLength / ToolSlotsPerTier;
 
-        // ワックス壁（右壁・1面）。背板に全 SKU を格子状に事前配置する。
-        internal const string WaxWallName = "ワックス壁";
-        internal const string WaxWallBackboardName = "背板";
-        internal const float WaxWallLength = 4950f;
-        internal const float WaxWallHeight = 1800f;
-        internal const float WaxWallBottomY = 400f;
-        internal const float WaxWallBoardThickness = BoardThickness;
-        internal const float WaxWallMarginZ = 475f;
-        internal const float WaxWallMarginY = 300f;
-        internal const int WaxWallColumns = 5;
+        // ワックスひな壇（右壁・1台・2段×5スロット）。全10色 SKU の仮袋を事前配置する。
+        internal const string WaxShelfName = "ワックス棚";
+        internal const int WaxTierCount = 2;
+        internal const int WaxSlotsPerTier = 5;
+        internal const int WaxShelfSlots = WaxTierCount * WaxSlotsPerTier;
+        internal const float WaxShelfLength = 2000f;
+        internal const float WaxTierDepth = ToolTierDepth;
+        internal const float WaxShelfDepth = WaxTierCount * WaxTierDepth;
+        internal const float WaxShelfBaseHeight = ToolStandBaseHeight;
+        internal const float WaxTierRise = ToolTierRise;
+        internal const float WaxShelfHeight = WaxShelfBaseHeight + (WaxTierCount - 1) * WaxTierRise;
+        internal const float WaxSlotHeight = ToolSlotHeight;
+        internal const float WaxSlotPitch = WaxShelfLength / WaxSlotsPerTier;
+
+        // 仮袋（プリミティブ構成）の部位名・色・粒配置。
+        internal const string WaxBagBodyCenterName = "袋本体_中央";
+        internal const string WaxBagBodyLeftName = "袋本体_左";
+        internal const string WaxBagBodyRightName = "袋本体_右";
+        internal const string WaxBagMouthBackName = "袋口_背面";
+        internal const string WaxBagLabelName = "色ラベル";
+        internal const string WaxBagBeadPrefix = "ワックス粒_";
+        internal const string WaxBagOctagonSlabPrefix = "八角面_";
+        internal static readonly Color WaxBagColor = new(0.62f, 0.57f, 0.50f, 1f);
+        internal const float WaxBagSmoothness = 0.15f;
+        internal const float WaxBagBeadDiameter = 34f;
+        internal const float WaxBagBeadThickness = 14f;
+        internal const int WaxBagOctagonSlabCount = 4;
+        internal const float WaxBagOctagonSlabHeightStep = 0.004f;
+        internal static readonly (Vector3 Position, Vector3 EulerDegrees)[] WaxBagBeadPlacements =
+        {
+            (new(-40f, 166f, -12f), new(-25f, 12f, 10f)),
+            (new(0f, 174f, -14f), new(-32f, -8f, -6f)),
+            (new(40f, 166f, -10f), new(-24f, -18f, -12f)),
+            (new(-14f, 182f, 4f), new(-18f, 25f, 8f)),
+            (new(-34f, 128f, -40f), new(-82f, 15f, 10f)),
+            (new(4f, 114f, -40f), new(-86f, -12f, -8f)),
+            (new(38f, 132f, -40f), new(-80f, -18f, 14f)),
+        };
 
         internal const int TableRows = 3;
         internal const int TableColumns = 2;
@@ -87,13 +115,13 @@ namespace Sealingwax.Prototype
         internal static readonly Vector3 CounterSize = new(CounterWidth, CounterHeight, CounterDepth);
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
         internal static readonly Vector3 ToolStandSize = new(ToolStandDepth, ToolStandHeight, ToolStandLength);
-        internal static readonly Quaternion WaxWallPacketRotation = Quaternion.Euler(0f, 0f, 90f);
-        internal static readonly Vector3 WaxWallBackboardCenter = new(0f, WaxWallBottomY + WaxWallHeight / 2f, 0f);
-        internal static readonly Vector3 WaxWallBackboardSize = new(WaxWallBoardThickness, WaxWallHeight, WaxWallLength);
-        internal static readonly Vector3 WaxWallOrigin = new(
-            RoomWidth / 2 - WaxWallBoardThickness / 2f,
+        internal static readonly Vector3 WaxShelfSize = new(WaxShelfDepth, WaxShelfHeight, WaxShelfLength);
+        internal static readonly Vector3 WaxShelfOrigin = new(
+            RoomWidth / 2 - WallInset - WaxShelfDepth / 2f,
             0f,
-            RoomDepth / 2 - ShelfBackInset - WaxWallLength / 2f);
+            TableZ);
+        // 袋ローカル正面 -Z を棚ローカル -X（店内中央向き）に向ける。
+        internal static readonly Quaternion WaxShelfBagRotation = Quaternion.Euler(0f, 90f, 0f);
 
         internal static Vector3 CounterCenter(int index)
         {
@@ -134,20 +162,32 @@ namespace Sealingwax.Prototype
             return new WaxLayoutMarkerBox(center, size);
         }
 
-        internal static int WaxWallRows(int skuCount)
-            => skuCount <= 0 ? 0 : (skuCount + WaxWallColumns - 1) / WaxWallColumns;
+        internal static float WaxTierHeight(int tier) => WaxShelfBaseHeight + tier * WaxTierRise;
 
-        internal static Vector3 WaxWallSlot(int index, int skuCount)
+        internal static float WaxTierCenterX(int tier) => (tier - (WaxTierCount - 1) / 2f) * WaxTierDepth;
+
+        internal static Vector3 WaxTierBoxCenter(int tier) => new(WaxTierCenterX(tier), WaxTierHeight(tier) / 2f, 0f);
+
+        internal static Vector3 WaxTierBoxSize(int tier) => new(WaxTierDepth, WaxTierHeight(tier), WaxShelfLength);
+
+        internal static bool IsWaxTierName(string name)
         {
-            int rows = Mathf.Max(1, WaxWallRows(skuCount));
-            int row = index / WaxWallColumns;
-            int col = index % WaxWallColumns;
-            float colPitch = (WaxWallLength - 2 * WaxWallMarginZ) / WaxWallColumns;
-            float rowPitch = (WaxWallHeight - 2 * WaxWallMarginY) / rows;
-            float x = -(WaxWallBoardThickness + WaxHeight) / 2f;
-            float y = WaxWallBottomY + WaxWallHeight / 2f + ((rows - 1) / 2f - row) * rowPitch;
-            float z = ((WaxWallColumns - 1) / 2f - col) * colPitch;
-            return new(x, y, z);
+            for (int tier = 0; tier < WaxTierCount; tier++)
+            {
+                if (name == $"段{tier}") return true;
+            }
+            return false;
+        }
+
+        internal static WaxLayoutMarkerBox WaxShelfSlot(int index)
+        {
+            int tier = index / WaxSlotsPerTier;
+            int column = index % WaxSlotsPerTier;
+            float topY = WaxTierHeight(tier);
+            float z = ((WaxSlotsPerTier - 1) / 2f - column) * WaxSlotPitch;
+            Vector3 center = new(WaxTierCenterX(tier), topY + WaxSlotHeight / 2f, z);
+            Vector3 size = new(WaxTierDepth - 2 * SlotPadding, WaxSlotHeight, WaxSlotPitch - 2 * SlotPadding);
+            return new WaxLayoutMarkerBox(center, size);
         }
 
         internal static Vector3 TableSlot(int index)

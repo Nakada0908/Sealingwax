@@ -200,9 +200,9 @@ namespace Sealingwax.Prototype
                 return false;
             }
 
-            if (containerName == WaxWallName)
+            if (containerName == WaxShelfName)
             {
-                if (itemName == WaxWallBackboardName || displayedColours == null) return false;
+                if (IsWaxTierName(itemName) || displayedColours == null) return false;
                 for (int i = 0; i < displayedColours.Count; i++)
                 {
                     var sku = displayedColours[i];
@@ -373,7 +373,7 @@ namespace Sealingwax.Prototype
 
         internal static Transform SpawnPreviewClone(
             Transform stageRoot,
-            Transform waxWall,
+            Transform waxShelf,
             WaxShopInspectTarget target,
             float modelSizeMm)
         {
@@ -406,6 +406,24 @@ namespace Sealingwax.Prototype
 
             if (target.ColourSku != null)
             {
+                var shelfBag = waxShelf != null ? waxShelf.Find(target.ColourSku.ColourId) : null;
+                if (target.Kind == WaxShopInspectKind.Colour && shelfBag != null)
+                {
+                    var clone = UnityEngine.Object.Instantiate(shelfBag.gameObject, pivot, false);
+                    clone.name = target.ColourSku.ColourId;
+                    StripColliders(clone);
+                    var item = clone.transform;
+                    item.localPosition = Vector3.zero;
+                    item.localRotation = Quaternion.identity;
+                    item.localScale = Vector3.one;
+                    var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, pivot);
+                    float maxExtent = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+                    float scale = maxExtent > 1e-5f ? clampedSize / maxExtent : 1f;
+                    item.localScale *= scale;
+                    item.localPosition = item.localPosition * scale - bounds.center * scale;
+                    return pivot;
+                }
+
                 var cylinder = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 cylinder.name = target.ColourSku.ColourId;
                 StripColliders(cylinder);
@@ -418,11 +436,10 @@ namespace Sealingwax.Prototype
                     clampedSize);
 
                 var renderer = cylinder.GetComponent<Renderer>();
-                var wallPacket = waxWall != null ? waxWall.Find(target.ColourSku.ColourId) : null;
-                var wallMaterial = wallPacket != null ? wallPacket.GetComponent<Renderer>()?.sharedMaterial : null;
-                if (wallMaterial != null)
+                var waxMaterial = FindWaxMaterialInBag(shelfBag, target.ColourSku.ColourId);
+                if (waxMaterial != null)
                 {
-                    renderer.sharedMaterial = wallMaterial;
+                    renderer.sharedMaterial = waxMaterial;
                 }
                 else
                 {
@@ -437,6 +454,19 @@ namespace Sealingwax.Prototype
             }
 
             return pivot;
+        }
+
+        private static Material FindWaxMaterialInBag(Transform bag, string colourId)
+        {
+            if (bag == null || string.IsNullOrEmpty(colourId)) return null;
+            string expectedName = $"ShopWax_{colourId}";
+            var renderers = bag.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var mat = renderers[i].sharedMaterial;
+                if (mat != null && mat.name == expectedName) return mat;
+            }
+            return null;
         }
 
         private static void StripColliders(GameObject root)
