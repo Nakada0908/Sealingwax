@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxShopLayout;
 
@@ -146,13 +148,13 @@ namespace Sealingwax.Prototype
                 WaxShopInspection.DestroyObject(colliders[i]);
         }
 
-        internal static Transform SpawnFittedModel(
+        internal static Transform FitModelInstance(
             Transform stageRoot,
             WaxModelEntry entry,
-            GameObject prefab,
+            GameObject instance,
             float modelSizeMm)
         {
-            if (stageRoot == null || entry == null || prefab == null) return null;
+            if (stageRoot == null || entry == null || instance == null) return null;
 
             float clampedSize = Mathf.Max(10f, modelSizeMm);
             var pivot = new GameObject(PivotName).transform;
@@ -160,11 +162,14 @@ namespace Sealingwax.Prototype
             pivot.localPosition = new Vector3(0f, WaxShopInspection.ComputePivotLocalY(clampedSize), 0f);
             pivot.localRotation = Quaternion.identity;
 
-            var clone = UnityEngine.Object.Instantiate(prefab, pivot, false);
-            clone.name = entry.Number.ToString("D3");
-            StripColliders(clone);
+            instance.name = entry.Number.ToString("D3");
+            var item = instance.transform;
+            item.SetParent(pivot, false);
+            item.localPosition = Vector3.zero;
+            item.localRotation = Quaternion.identity;
+            item.localScale = Vector3.one;
+            StripColliders(instance);
 
-            var item = clone.transform;
             item.localScale *= WaxFurnaceModelCatalog.ModelScale;
             var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, pivot);
             float maxExtent = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
@@ -186,8 +191,11 @@ namespace Sealingwax.Prototype
         private Quaternion endCameraRotation = Quaternion.identity;
         private float elapsed;
         private float duration;
+        private int openRequestId;
+        private CancellationTokenSource activeLoadCts;
 
         internal WaxShopInspectionPhase Phase { get; private set; } = WaxShopInspectionPhase.Idle;
+        internal bool IsLoading { get; private set; }
         internal bool IsActive => Phase != WaxShopInspectionPhase.Idle;
         internal bool IsInspecting => Phase == WaxShopInspectionPhase.Inspecting;
         internal bool IsTransitioning =>
@@ -208,24 +216,76 @@ namespace Sealingwax.Prototype
             Quaternion.AngleAxis(ModelPitchDegrees, Vector3.right)
             * Quaternion.AngleAxis(ModelYawDegrees, Vector3.up);
 
-        internal bool TryOpen(
+        internal void CancelPendingLoad()
+        {
+            openRequestId++;
+            if (activeLoadCts != null)
+            {
+                activeLoadCts.Cancel();
+                activeLoadCts.Dispose();
+                activeLoadCts = null;
+            }
+            IsLoading = false;
+        }
+
+        internal async Task<bool> TryOpenAsync(
             WaxModelEntry entry,
             Transform parent,
             Camera camera,
             Shader litShader = null,
             float transitionSeconds = WaxEncyclopediaPreview.DefaultTransitionSeconds,
             float modelSizeMm = WaxEncyclopediaPreview.DefaultModelSizeMm,
-            Func<int, GameObject> modelLoader = null)
+            Func<int, Transform, CancellationToken, Task<GameObject>> modelLoader = null,
+            CancellationToken cancellationToken = default)
         {
+            CancelPendingLoad();
             if (entry == null || parent == null || camera == null)
             {
                 ErrorMessage = WaxEncyclopediaPreview.LoadFailedMessage;
                 return false;
             }
 
-            Func<int, GameObject> loader = modelLoader ?? WaxModelCatalog.LoadModel;
-            GameObject prefab = loader(entry.Number);
-            if (prefab == null)
+            int requestId = ++openRequestId;
+            var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            activeLoadCts = linkedCts;
+            CancellationToken linkedToken = linkedCts.Token;
+            IsLoading = true;
+            ErrorMessage = null;
+
+            Func<int, Transform, CancellationToken, Task<GameObject>> loader =
+                modelLoader ?? WaxModelCatalog.InstantiateModelAsync;
+            GameObject instance = null;
+            try
+            {
+                instance = await loader(entry.Number, parent, linkedToken);
+            }
+            catch (OperationCanceledException)
+            {
+                if (instance != null) WaxShopInspection.DestroyObject(instance);
+                return false;
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"[図鑑プレビュー] {entry.Number}.glb の読み込み中に例外が発生しました: {error.Message}");
+                if (instance != null) WaxShopInspection.DestroyObject(instance);
+                instance = null;
+            }
+            finally
+            {
+                if (ReferenceEquals(activeLoadCts, linkedCts))
+                    activeLoadCts = null;
+                linkedCts.Dispose();
+                if (requestId == openRequestId)
+                    IsLoading = false;
+            }
+
+            if (requestId != openRequestId || linkedToken.IsCancellationRequested || parent == null || camera == null)
+            {
+                if (instance != null) WaxShopInspection.DestroyObject(instance);
+                return false;
+            }
+
+            if (instance == null)
             {
                 ErrorMessage = WaxEncyclopediaPreview.LoadFailedMessage;
                 return false;
@@ -236,9 +296,10 @@ namespace Sealingwax.Prototype
             StageRoot.gameObject.SetActive(true);
 
             DestroyPreviewPivot();
-            PreviewPivot = WaxEncyclopediaPreview.SpawnFittedModel(StageRoot, entry, prefab, modelSizeMm);
+            PreviewPivot = WaxEncyclopediaPreview.FitModelInstance(StageRoot, entry, instance, modelSizeMm);
             if (PreviewPivot == null)
             {
+                WaxShopInspection.DestroyObject(instance);
                 ErrorMessage = WaxEncyclopediaPreview.LoadFailedMessage;
                 if (!IsActive) StageRoot.gameObject.SetActive(false);
                 return false;
@@ -294,6 +355,7 @@ namespace Sealingwax.Prototype
 
         internal void BeginExit(float transitionSeconds = WaxEncyclopediaPreview.DefaultTransitionSeconds)
         {
+            CancelPendingLoad();
             if (Phase == WaxShopInspectionPhase.Idle) return;
 
             elapsed = 0f;
@@ -341,6 +403,7 @@ namespace Sealingwax.Prototype
 
         internal void CancelImmediate()
         {
+            CancelPendingLoad();
             if (!IsActive) return;
             CompleteExit();
         }
@@ -438,6 +501,7 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            CancelPendingLoad();
             if (IsActive) CompleteExit();
             DestroyPreviewPivot();
             if (StageRoot != null)

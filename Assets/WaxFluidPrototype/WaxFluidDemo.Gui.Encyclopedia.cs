@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -23,6 +24,7 @@ namespace Sealingwax.Prototype
         private bool encyclopediaOpen;
         private WaxModelEncyclopedia encyclopedia;
         private WaxEncyclopediaPreviewSession encyclopediaPreview;
+        private int encyclopediaPreviewRequestId;
         private bool draggingEncyclopediaPreview;
         private Rect lastEncyclopediaPreviewBarRect;
         private GUIStyle encyclopediaPreviewCenteredStyle;
@@ -167,8 +169,15 @@ namespace Sealingwax.Prototype
             GUILayout.Space(8f);
             GUILayout.BeginHorizontal();
             GUILayout.Label(encyclopediaDetailHeader, statusStyle, EncyclopediaExpandWidthOptions);
-            if (GUILayout.Button(WaxEncyclopediaPreview.OpenButtonLabel, panelSkin.button, EncyclopediaPreviewButtonOptions))
+            bool previewLoading = encyclopediaPreview != null && encyclopediaPreview.IsLoading;
+            bool prevGuiEnabled = GUI.enabled;
+            if (previewLoading) GUI.enabled = false;
+            if (GUILayout.Button(previewLoading ? "読込中..." : WaxEncyclopediaPreview.OpenButtonLabel,
+                panelSkin.button, EncyclopediaPreviewButtonOptions))
+            {
                 TryOpenEncyclopediaPreview(entry);
+            }
+            GUI.enabled = prevGuiEnabled;
             GUILayout.EndHorizontal();
             if (encyclopediaPreviewErrorContent != null)
                 GUILayout.Label(encyclopediaPreviewErrorContent, wrappedLabelStyle);
@@ -191,6 +200,8 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            encyclopediaPreviewRequestId++;
+            encyclopediaPreview?.CancelPendingLoad();
             displayedEntry = entry;
             encyclopediaPreviewErrorContent = null;
             encyclopediaThumbnail = WaxModelCatalog.LoadThumbnail(entry.Number);
@@ -205,6 +216,8 @@ namespace Sealingwax.Prototype
 
         private void ClearEncyclopediaDetail()
         {
+            encyclopediaPreviewRequestId++;
+            encyclopediaPreview?.CancelPendingLoad();
             displayedEntry = null;
             encyclopediaThumbnail = null;
             encyclopediaDetailHeader = null;
@@ -217,8 +230,20 @@ namespace Sealingwax.Prototype
 
         private void TryOpenEncyclopediaPreview(WaxModelEntry entry)
         {
+            _ = OpenEncyclopediaPreviewAsync(entry);
+        }
+
+        private async Task OpenEncyclopediaPreviewAsync(WaxModelEntry entry)
+        {
+            int requestId = ++encyclopediaPreviewRequestId;
             encyclopediaPreview ??= new WaxEncyclopediaPreviewSession();
-            if (!encyclopediaPreview.TryOpen(entry, transform, demoCamera, litShader))
+            bool opened = await encyclopediaPreview.TryOpenAsync(entry, transform, demoCamera, litShader);
+            if (this == null || requestId != encyclopediaPreviewRequestId || !encyclopediaOpen || displayedEntry != entry)
+            {
+                if (opened) encyclopediaPreview?.CancelImmediate();
+                return;
+            }
+            if (!opened)
             {
                 encyclopediaPreviewErrorContent = new GUIContent(
                     encyclopediaPreview.ErrorMessage ?? WaxEncyclopediaPreview.LoadFailedMessage);
@@ -293,8 +318,11 @@ namespace Sealingwax.Prototype
 
         private void CancelEncyclopediaPreviewImmediate()
         {
+            encyclopediaPreviewRequestId++;
             draggingEncyclopediaPreview = false;
-            if (encyclopediaPreview == null || !encyclopediaPreview.IsActive) return;
+            if (encyclopediaPreview == null) return;
+            encyclopediaPreview.CancelPendingLoad();
+            if (!encyclopediaPreview.IsActive) return;
             encyclopediaPreview.CancelImmediate();
             RestoreAfterEncyclopediaPreviewExit();
         }
@@ -351,6 +379,7 @@ namespace Sealingwax.Prototype
 
         private void ReleaseEncyclopediaPreviewResources()
         {
+            encyclopediaPreviewRequestId++;
             draggingEncyclopediaPreview = false;
             lastEncyclopediaPreviewBarRect = default;
             encyclopediaPreview?.Dispose();

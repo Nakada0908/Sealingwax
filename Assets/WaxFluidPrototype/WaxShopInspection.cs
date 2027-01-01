@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxShopLayout;
 
@@ -372,13 +374,14 @@ namespace Sealingwax.Prototype
             else UnityEngine.Object.DestroyImmediate(obj);
         }
 
-        internal static Transform SpawnPreviewClone(
+        internal static async Task<Transform> SpawnPreviewCloneAsync(
             Transform stageRoot,
             Transform waxShelf,
             WaxShopInspectTarget target,
-            float modelSizeMm)
+            float modelSizeMm,
+            CancellationToken cancellationToken = default)
         {
-            if (stageRoot == null || !target.IsValid) return null;
+            if (stageRoot == null || !target.IsValid || cancellationToken.IsCancellationRequested) return null;
 
             float clampedSize = Mathf.Max(10f, modelSizeMm);
             var pivot = new GameObject(InspectionPivotName).transform;
@@ -388,10 +391,16 @@ namespace Sealingwax.Prototype
 
             if (target.Kind == WaxShopInspectKind.Tool)
             {
-                var prefab = WaxModelCatalog.LoadModel(target.Tool.Number);
-                if (prefab != null)
+                var clone = await WaxModelCatalog.InstantiateModelAsync(target.Tool.Number, pivot, cancellationToken);
+                if (cancellationToken.IsCancellationRequested || stageRoot == null || pivot == null)
                 {
-                    var clone = UnityEngine.Object.Instantiate(prefab, pivot, false);
+                    if (clone != null) DestroyObject(clone);
+                    if (pivot != null) DestroyObject(pivot.gameObject);
+                    return null;
+                }
+
+                if (clone != null)
+                {
                     clone.name = target.Tool.Number.ToString("D3");
                     StripColliders(clone);
                     var item = clone.transform;
@@ -401,6 +410,10 @@ namespace Sealingwax.Prototype
                     float scale = maxExtent > 1e-5f ? clampedSize / maxExtent : 1f;
                     item.localScale *= scale;
                     item.localPosition = item.localPosition * scale - bounds.center * scale;
+                }
+                else
+                {
+                    CreateFallbackPlaceholder(pivot, target.Tool.Number.ToString("D3"), clampedSize * 0.5f);
                 }
                 return pivot;
             }
@@ -455,6 +468,18 @@ namespace Sealingwax.Prototype
             }
 
             return pivot;
+        }
+
+        private static GameObject CreateFallbackPlaceholder(Transform parent, string name, float sizeMm)
+        {
+            var placeholder = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            placeholder.name = name;
+            StripColliders(placeholder);
+            placeholder.transform.SetParent(parent, false);
+            placeholder.transform.localPosition = Vector3.zero;
+            placeholder.transform.localRotation = Quaternion.identity;
+            placeholder.transform.localScale = Vector3.one * Mathf.Max(10f, sizeMm);
+            return placeholder;
         }
 
         private static Material FindWaxMaterialInBag(Transform bag, string colourId)
