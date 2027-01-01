@@ -35,6 +35,7 @@ namespace Sealingwax.Prototype
             blendingGramInputs.Clear();
             SyncBlendingHexInputFromTarget();
             blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
+            if (playMode.IsSeatedFirstPerson) EnterSeatedBlendingCamera();
             cameraConfiguredForBlending = true;
             PositionCamera();
             return true;
@@ -45,6 +46,7 @@ namespace Sealingwax.Prototype
             if (productState == null || !blendingSession.TryExit(productState)) return false;
             blendingGramInputs.Clear();
             blendingTargetPickerState.EndDrag();
+            if (playMode.IsSeatedFirstPerson) ExitSeatedBlendingCamera();
             cameraConfiguredForBlending = false;
             PositionCamera();
             return true;

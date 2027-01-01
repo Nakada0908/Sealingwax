@@ -100,6 +100,23 @@ namespace Sealingwax.Prototype
         [SerializeField, Range(0f, 1f)] private float escapePitChance = 0.08f;
         [SerializeField] private bool matteRim = true;
         [SerializeField] private bool logRimDiagnostics = true;
+        [Header("337 ステップ連動カメラ")]
+        [SerializeField, Min(0f), Tooltip("ステップ間カメラ移動のイージング所要時間（秒）")]
+        private float stepCameraTransitionSeconds = WaxStepCameras.DefaultTransitionSeconds;
+        [SerializeField, Tooltip("①入れる：ワックス皿＋炉を見るストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams loadBeadsCameraStop = WaxStepCameras.DefaultLoadBeadsStop;
+        [SerializeField, Tooltip("②溶かす：炉の寄りストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams meltCameraStop = WaxStepCameras.DefaultMeltStop;
+        [SerializeField, Tooltip("③注ぐ：作業マット真上寄りストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams pourCameraStop = WaxStepCameras.DefaultPourStop;
+        [SerializeField, Tooltip("④押す：ヘッドとマットの正面寄りストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams pressCameraStop = WaxStepCameras.DefaultPressStop;
+        [SerializeField, Tooltip("⑤冷やす：押す位置より少し引いたストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams coolCameraStop = WaxStepCameras.DefaultCoolStop;
+        [SerializeField, Tooltip("⑥外す：マットの寄り・少し低い角度のストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams releaseCameraStop = WaxStepCameras.DefaultReleaseStop;
+        [SerializeField, Tooltip("調合モード：スプーン／調合エリアの寄りストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams blendingCameraStop = WaxStepCameras.DefaultBlendingStop;
         private int pitBatchSeed = Environment.TickCount;
         private WaxEscapePit escapePit;
         private WaxEscapePit pouredPit;
@@ -112,6 +129,10 @@ namespace Sealingwax.Prototype
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
         private readonly WaxWorkFlow workFlow = new();
+        private readonly WaxStepCameraController stepCamera = new();
+        private WaxWorkStep lastObservedWorkStep;
+        private bool stepCameraInitialized;
+        private WaxStepCameraStopId stopBeforeBlending = WaxStepCameraStopId.Home;
         private WaxPlayModeState playMode = new();
         private bool IsFirstPersonMode => playMode.IsFirstPerson;
         private float firstPersonYaw;
@@ -256,6 +277,8 @@ namespace Sealingwax.Prototype
             }
 
             activeLayout = WaxLayoutMarkers.ResolveFromScene(transform);
+            stepCameraInitialized = false;
+            stepCamera.SetEnabled(false);
             fluid = new WaxFluidSimulation(particleResolution);
             fluid.ApplyLayout(activeLayout);
             beadMelting = new WaxBeadMelting(fluid.PortionsPerBead);

@@ -58,10 +58,79 @@ namespace Sealingwax.Prototype
                 pieceFinished: pieceFinished);
         }
 
+        private WaxStepCameraConfig CurrentStepCameraConfig() => new(
+            stepCameraTransitionSeconds,
+            loadBeadsCameraStop,
+            meltCameraStop,
+            pourCameraStop,
+            pressCameraStop,
+            coolCameraStop,
+            releaseCameraStop,
+            blendingCameraStop);
+
+        private WaxStepCameraStop ComputeStepCameraStop(WaxStepCameraStopId stopId)
+            => WaxStepCameras.ComputeStop(activeLayout, stopId, CurrentStepCameraConfig());
+
+        private void SnapSeatedCameraToStop(WaxStepCameraStopId stopId)
+        {
+            WaxStepCameraStop stop = ComputeStepCameraStop(stopId);
+            stepCamera.SnapTo(stop);
+            firstPersonYaw = stop.BaseYawDegrees;
+            firstPersonPitch = stop.BasePitchDegrees;
+        }
+
+        private void BeginSeatedStepCameraTransition(WaxStepCameraStopId stopId)
+        {
+            if (!stepCameraInitialized || !stepCamera.Enabled) return;
+            WaxStepCameraStop target = ComputeStepCameraStop(stopId);
+            var startPose = new WaxStepCameraPose(
+                stepCamera.CurrentPose.Position, firstPersonYaw, firstPersonPitch);
+            stepCamera.BeginTransition(startPose, target, stepCameraTransitionSeconds);
+            if (!stepCamera.IsTransitioning)
+            {
+                firstPersonYaw = target.BaseYawDegrees;
+                firstPersonPitch = target.BasePitchDegrees;
+            }
+        }
+
+        private void MoveCameraToHomeStop()
+        {
+            if (!playMode.IsSeatedFirstPerson || IsBlendingScreenOpen) return;
+            BeginSeatedStepCameraTransition(WaxStepCameraStopId.Home);
+        }
+
+        private void EnterSeatedBlendingCamera()
+        {
+            if (!stepCameraInitialized) return;
+            stopBeforeBlending = stepCamera.TargetStop;
+            BeginSeatedStepCameraTransition(WaxStepCameraStopId.Blending);
+        }
+
+        private void ExitSeatedBlendingCamera()
+        {
+            if (!stepCameraInitialized) return;
+            BeginSeatedStepCameraTransition(stopBeforeBlending);
+        }
+
+        private void AdvanceSeatedStepCamera(float deltaSeconds)
+        {
+            if (stepCamera.Advance(deltaSeconds))
+            {
+                firstPersonYaw = stepCamera.CurrentPose.YawDegrees;
+                firstPersonPitch = stepCamera.CurrentPose.PitchDegrees;
+            }
+        }
+
         private void UpdateWorkFlow(bool pieceFinished = false)
         {
             if (fluid == null || beadMelting == null) return;
-            workFlow.Observe(CaptureWorkFlowSnapshot(pieceFinished));
+            WaxWorkStep nextStep = workFlow.Observe(CaptureWorkFlowSnapshot(pieceFinished));
+            if (!stepCameraInitialized || nextStep == lastObservedWorkStep) return;
+            lastObservedWorkStep = nextStep;
+            if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
+            {
+                BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
+            }
         }
 
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
@@ -752,7 +821,11 @@ namespace Sealingwax.Prototype
             closeView = false;
             CancelActivePointerTools();
             firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
-            (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
+            stepCamera.SetEnabled(true);
+            SnapSeatedCameraToStop(WaxStepCameraStopId.Home);
+            lastObservedWorkStep = workFlow.CurrentStep;
+            stopBeforeBlending = WaxStepCameraStopId.Home;
+            stepCameraInitialized = true;
             workbenchStage?.SetPlayerAvatarVisible(false);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             SetFirstPersonCursorLock(!inventoryOpen && !IsScreenOverlayOpen);
@@ -777,6 +850,7 @@ namespace Sealingwax.Prototype
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             if (wasFirstPerson)
             {
+                stepCamera.SetEnabled(false);
                 SetFirstPersonCursorLock(false);
                 firstPersonTargetPrompt = default;
                 workbenchStage?.SetPlayerAvatarVisible(true);
@@ -799,10 +873,18 @@ namespace Sealingwax.Prototype
             if (!IsFirstPersonMode || !playMode.TrySetFirstPersonCameraMode(cameraMode)) return;
             if (cameraMode == WaxFirstPersonCameraMode.Seated)
             {
-                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
+                stepCamera.SetEnabled(true);
+                WaxStepCameraStopId resumeStop = stepCamera.TargetStop;
+                if (workFlow.CurrentStep != lastObservedWorkStep)
+                {
+                    lastObservedWorkStep = workFlow.CurrentStep;
+                    resumeStop = WaxStepCameras.StopForStep(workFlow.CurrentStep);
+                }
+                SnapSeatedCameraToStop(resumeStop);
             }
             else
             {
+                stepCamera.SetEnabled(false);
                 firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
                 (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
                     WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
@@ -1151,6 +1233,14 @@ namespace Sealingwax.Prototype
             UpdateTrialPresentation();
             ResetMeasurements();
             workFlow.Reset();
+            if (stepCameraInitialized && lastObservedWorkStep != workFlow.CurrentStep)
+            {
+                lastObservedWorkStep = workFlow.CurrentStep;
+                if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
+                {
+                    BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(workFlow.CurrentStep));
+                }
+            }
             return true;
         }
 

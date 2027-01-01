@@ -264,9 +264,14 @@ namespace Sealingwax.Prototype
                     {
                         if (playMode.IsSeatedFirstPerson)
                         {
-                            (float baseYaw, _) = WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout);
-                            (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.StepSeatedLook(
-                                firstPersonYaw, firstPersonPitch, delta.x, delta.y, baseYaw);
+                            if (!stepCamera.IsInputBlocked)
+                            {
+                                float baseYaw = stepCameraInitialized
+                                    ? stepCamera.ActiveBaseYawDegrees
+                                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout).yaw;
+                                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.StepSeatedLook(
+                                    firstPersonYaw, firstPersonPitch, delta.x, delta.y, baseYaw);
+                            }
                         }
                         else
                         {
