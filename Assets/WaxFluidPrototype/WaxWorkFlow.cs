@@ -73,7 +73,14 @@ namespace Sealingwax.Prototype
 
         internal void Reset() => CurrentStep = WaxWorkStep.LoadBeads;
 
-        internal WaxWorkStep Observe(WaxWorkFlowSnapshot snapshot)
+        internal bool ProceedToPour()
+        {
+            if (CurrentStep != WaxWorkStep.Melt) return false;
+            CurrentStep = WaxWorkStep.Pour;
+            return true;
+        }
+
+        internal WaxWorkStep Observe(WaxWorkFlowSnapshot snapshot, bool holdMeltStep = false)
         {
             // 完成品確定は常に次の1枚（入れる）へ戻す。
             if (snapshot.PieceFinished)
@@ -94,7 +101,7 @@ namespace Sealingwax.Prototype
                 WaxWorkStep next = CurrentStep switch
                 {
                     WaxWorkStep.LoadBeads => snapshot.SpoonBeadCount > 0 ? WaxWorkStep.Melt : CurrentStep,
-                    WaxWorkStep.Melt => snapshot.AllSpoonWaxMelted ? WaxWorkStep.Pour : CurrentStep,
+                    WaxWorkStep.Melt => !holdMeltStep && snapshot.AllSpoonWaxMelted ? WaxWorkStep.Pour : CurrentStep,
                     WaxWorkStep.Pour => snapshot.HasPouredPool ? WaxWorkStep.Press : CurrentStep,
                     WaxWorkStep.Press => snapshot.PressExecuted ? WaxWorkStep.Cool : CurrentStep,
                     WaxWorkStep.Cool => snapshot.CanReleaseHead ? WaxWorkStep.Release : CurrentStep,

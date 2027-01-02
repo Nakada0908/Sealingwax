@@ -152,6 +152,7 @@ namespace Sealingwax.Prototype
             LoadOneBeadFromLot = lotId => PlayUiLoadLotOneBead(lotId),
             FreeRefill = PlayUiFreeRefill,
             ProceedToMelt = () => PlayUiProceedToMelt(),
+            ProceedToPour = PlayUiProceedToPour,
             MoveSpoonToFurnace = PlayUiMoveSpoonToFurnace,
             MoveSpoonToWork = PlayUiMoveSpoonToWork,
             ToggleStirring = PlayUiToggleStirring,
@@ -477,6 +478,12 @@ namespace Sealingwax.Prototype
             UpdateWorkFlow();
             SyncPlayCanvasUi();
             return workFlow.CurrentStep != WaxWorkStep.LoadBeads;
+        }
+
+        private void PlayUiProceedToPour()
+        {
+            if (!ShouldShowPlayCanvas || IsBlendingScreenOpen || !meltingMode) return;
+            if (workFlow.ProceedToPour()) UpdateWorkFlow();
         }
 
         // 項目377：実プレイの［炉へ移動］は 374 座り高さ補正込みの着座位置まで一動作で運ぶ。

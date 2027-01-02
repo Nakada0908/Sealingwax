@@ -124,7 +124,8 @@ namespace Sealingwax.Prototype
         private void UpdateWorkFlow(bool pieceFinished = false)
         {
             if (fluid == null || beadMelting == null) return;
-            WaxWorkStep nextStep = workFlow.Observe(CaptureWorkFlowSnapshot(pieceFinished));
+            WaxWorkStep nextStep = workFlow.Observe(
+                CaptureWorkFlowSnapshot(pieceFinished), holdMeltStep: IsAtelierRealPlayUiTarget);
             if (stepCameraInitialized && nextStep != lastObservedWorkStep)
             {
                 lastObservedWorkStep = nextStep;

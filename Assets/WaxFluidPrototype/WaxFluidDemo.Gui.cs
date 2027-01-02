@@ -598,7 +598,10 @@ namespace Sealingwax.Prototype
             GUI.contentColor = previousContent;
             GUILayout.EndHorizontal();
             bool placed = fluid.PressFrame.HasValue;
-            GUILayout.Label((placed ? framedWorkFlowHintContents : workFlowHintContents)[(int)current], wrappedLabelStyle);
+            if (current == WaxWorkStep.Melt && IsAtelierRealPlayUiTarget)
+                GUILayout.Label($"次の操作：混ぜるか、F12で実プレイ画面に戻って［{WaxOperationGuide.ProceedToPourButtonLabel}］を押す", wrappedLabelStyle);
+            else
+                GUILayout.Label((placed ? framedWorkFlowHintContents : workFlowHintContents)[(int)current], wrappedLabelStyle);
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && (meltingMode || (!pressed && !releasing && stampHeight >= RaisedStampHeight));
             if (DrawButton(placed ? WaxOperationGuide.RemoveFrameButtonLabel : WaxOperationGuide.PlaceFrameButtonLabel))
