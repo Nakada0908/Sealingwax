@@ -87,11 +87,88 @@ namespace Sealingwax.Prototype
             CommitActivePenStroke();
         }
 
+        // 項目376：工房（アトリエ実プレイ）ではカーソルを常に表示し、ロックしない。
+        internal static bool ShouldAlwaysShowCursor(WaxPlayMode playMode, string sceneName)
+            => WaxPlayCanvasUi.IsRealPlayUiTarget(playMode, sceneName);
+
+        internal bool ShouldKeepAtelierRealPlayCursorVisible =>
+            ShouldAlwaysShowCursor(playMode.Current, gameObject.scene.name);
+
+        internal static bool CanLockFirstPersonCursor(WaxPlayMode playMode, string sceneName, bool requestedLock)
+            => requestedLock
+                && playMode == WaxPlayMode.FirstPersonPlay
+                && !ShouldAlwaysShowCursor(playMode, sceneName);
+
+        internal static (bool visible, CursorLockMode lockState) ResolveCursorState(
+            WaxPlayMode playMode,
+            string sceneName,
+            bool requestedLock)
+        {
+            bool locked = CanLockFirstPersonCursor(playMode, sceneName, requestedLock);
+            return (!locked, locked ? CursorLockMode.Locked : CursorLockMode.None);
+        }
+
+        internal static bool ShouldLockCursorOnFirstPersonClick(
+            WaxPlayMode playMode,
+            string sceneName,
+            WaxFirstPersonCameraMode cameraMode,
+            bool pointerOverUi,
+            bool overlayOpen,
+            bool leftButtonPressedThisFrame)
+        {
+            if (!leftButtonPressedThisFrame || pointerOverUi || overlayOpen) return false;
+            return CanLockFirstPersonCursor(playMode, sceneName, requestedLock: true);
+        }
+
+        internal static bool ShouldUseFreeWalkDragLook(
+            WaxPlayMode playMode,
+            string sceneName,
+            WaxFirstPersonCameraMode cameraMode)
+            => ShouldAlwaysShowCursor(playMode, sceneName)
+                && cameraMode == WaxFirstPersonCameraMode.FreeWalk;
+
+        internal static bool UpdateFreeWalkDragState(
+            bool currentlyDragging,
+            bool canDragLook,
+            bool pointerOverUi,
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame)
+        {
+            if (!canDragLook || !leftHeld || leftReleasedThisFrame) return false;
+            if (leftPressedThisFrame) return !pointerOverUi;
+            return currentlyDragging;
+        }
+
+        internal void EnsureAtelierRealPlayCursorVisible()
+        {
+            if (!ShouldKeepAtelierRealPlayCursorVisible) return;
+            firstPersonCursorLocked = false;
+            if (Cursor.lockState != CursorLockMode.None)
+                Cursor.lockState = CursorLockMode.None;
+            if (!Cursor.visible)
+                Cursor.visible = true;
+        }
+
+        private void OnApplicationFocus(bool hasFocus) => HandleApplicationFocus(hasFocus);
+
+        internal void HandleApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus) draggingFreeWalkLook = false;
+            if (playMode != null) EnsureAtelierRealPlayCursorVisible();
+        }
+
         private void SetFirstPersonCursorLock(bool locked)
         {
-            firstPersonCursorLocked = locked && IsFirstPersonMode;
-            Cursor.lockState = firstPersonCursorLocked ? CursorLockMode.Locked : CursorLockMode.None;
-            Cursor.visible = !firstPersonCursorLocked;
+            var (visible, lockState) = ResolveCursorState(playMode.Current, gameObject.scene.name, locked);
+            firstPersonCursorLocked = lockState == CursorLockMode.Locked;
+            Cursor.lockState = lockState;
+            Cursor.visible = visible;
+            if (!locked || !ShouldUseFreeWalkDragLook(
+                playMode.Current, gameObject.scene.name, playMode.FirstPersonCameraMode))
+            {
+                draggingFreeWalkLook = false;
+            }
         }
 
         private void HandleKeyboard()
@@ -342,33 +419,93 @@ namespace Sealingwax.Prototype
                 WaxFirstPersonInteractions.MaxPitchDegrees);
         }
 
+        internal void HandleFirstPersonPointer(
+            bool overlayOpen,
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame,
+            bool pointerOverUi,
+            Vector2 mouseDelta)
+        {
+            if (!IsFirstPersonMode) return;
+            if (ShouldKeepAtelierRealPlayCursorVisible)
+            {
+                EnsureAtelierRealPlayCursorVisible();
+                bool canDragLook = !overlayOpen && ShouldUseFreeWalkDragLook(
+                    playMode.Current, gameObject.scene.name, playMode.FirstPersonCameraMode);
+                draggingFreeWalkLook = UpdateFreeWalkDragState(
+                    draggingFreeWalkLook,
+                    canDragLook,
+                    pointerOverUi,
+                    leftPressedThisFrame,
+                    leftHeld,
+                    leftReleasedThisFrame);
+                if (draggingFreeWalkLook && mouseDelta != Vector2.zero)
+                {
+                    ApplyFirstPersonLookDelta(mouseDelta);
+                }
+                CancelActivePointerTools();
+                return;
+            }
+
+            firstPersonCursorLocked = Cursor.lockState == CursorLockMode.Locked;
+            if (overlayOpen)
+            {
+                SetFirstPersonCursorLock(false);
+                CancelActivePointerTools();
+                return;
+            }
+
+            if (firstPersonCursorLocked)
+            {
+                if (mouseDelta != Vector2.zero)
+                {
+                    ApplyFirstPersonLookDelta(mouseDelta);
+                }
+            }
+            else if (ShouldLockCursorOnFirstPersonClick(
+                playMode.Current,
+                gameObject.scene.name,
+                playMode.FirstPersonCameraMode,
+                pointerOverUi,
+                overlayOpen,
+                leftPressedThisFrame))
+            {
+                SetFirstPersonCursorLock(true);
+            }
+            CancelActivePointerTools();
+        }
+
         private void HandlePointer()
         {
             if (IsFirstPersonMode)
             {
-                firstPersonCursorLocked = Cursor.lockState == CursorLockMode.Locked;
-                if (inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen)
+                bool overlayOpen = inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen || IsBlendingScreenOpen;
+                Mouse fpMouse = Mouse.current;
+                if (fpMouse == null)
                 {
-                    SetFirstPersonCursorLock(false);
-                    CancelActivePointerTools();
+                    if (ShouldKeepAtelierRealPlayCursorVisible)
+                    {
+                        EnsureAtelierRealPlayCursorVisible();
+                        draggingFreeWalkLook = false;
+                        CancelActivePointerTools();
+                    }
+                    else if (overlayOpen)
+                    {
+                        SetFirstPersonCursorLock(false);
+                        CancelActivePointerTools();
+                    }
                     return;
                 }
-
-                Mouse fpMouse = Mouse.current;
-                if (fpMouse == null) return;
-                if (firstPersonCursorLocked)
-                {
-                    Vector2 delta = fpMouse.delta.ReadValue();
-                    if (delta != Vector2.zero)
-                    {
-                        ApplyFirstPersonLookDelta(delta);
-                    }
-                }
-                else if (fpMouse.leftButton.wasPressedThisFrame && !IsPointerOverGuiPanel(fpMouse.position.ReadValue()))
-                {
-                    SetFirstPersonCursorLock(true);
-                }
-                CancelActivePointerTools();
+                bool leftPressed = fpMouse.leftButton.wasPressedThisFrame;
+                bool pointerOverUi = leftPressed && IsPointerOverGuiPanel(fpMouse.position.ReadValue());
+                HandleFirstPersonPointer(
+                    overlayOpen,
+                    leftPressed,
+                    fpMouse.leftButton.isPressed,
+                    fpMouse.leftButton.wasReleasedThisFrame,
+                    pointerOverUi,
+                    fpMouse.delta.ReadValue());
                 return;
             }
             if (inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen)

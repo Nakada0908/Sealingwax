@@ -1304,15 +1304,21 @@ namespace Sealingwax.Prototype
 
             if (rightBound - leftBound < 120f) return;
 
-            string guide = playMode.IsSeatedFirstPerson
-                ? (stepCamera.IsTransitioning
-                    ? "実プレイ（座り視点・カメラ移動中）"
-                    : firstPersonCursorLocked
-                        ? "実プレイ（座り視点・視点固定）｜E操作・Escカーソル解除"
-                        : "実プレイ（座り視点・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可")
-                : (firstPersonCursorLocked
-                    ? "実プレイ（歩行）｜WASD移動・マウス視点・E操作・Escカーソル解除"
-                    : "実プレイ（歩行・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可");
+            string guide = ShouldKeepAtelierRealPlayCursorVisible
+                ? (playMode.IsSeatedFirstPerson
+                    ? (stepCamera.IsTransitioning
+                        ? "実プレイ（座り視点・カメラ移動中）"
+                        : "実プレイ（座り視点・視点固定）｜E操作・左右パネル操作可")
+                    : "実プレイ（歩行）｜WASD移動・ドラッグで視点回転・E操作・左右パネル操作可")
+                : (playMode.IsSeatedFirstPerson
+                    ? (stepCamera.IsTransitioning
+                        ? "実プレイ（座り視点・カメラ移動中）"
+                        : firstPersonCursorLocked
+                            ? "実プレイ（座り視点・視点固定）｜E操作・Escカーソル解除"
+                            : "実プレイ（座り視点・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可")
+                    : (firstPersonCursorLocked
+                        ? "実プレイ（歩行）｜WASD移動・マウス視点・E操作・Escカーソル解除"
+                        : "実プレイ（歩行・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可"));
             workbenchLabelContent.text = guide;
             Vector2 guideSize = workbenchLabelStyle.CalcSize(workbenchLabelContent);
             float guideX = (leftBound + rightBound - guideSize.x) * 0.5f;

@@ -848,6 +848,7 @@ namespace Sealingwax.Prototype
 
         private void SelectPlayMode(WaxPlayMode mode)
         {
+            draggingFreeWalkLook = false;
             if (mode == WaxPlayMode.FirstPersonPlay)
             {
                 if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
@@ -890,6 +891,8 @@ namespace Sealingwax.Prototype
         private void SelectFirstPersonCameraMode(WaxFirstPersonCameraMode cameraMode)
         {
             if (!IsFirstPersonMode || !playMode.TrySetFirstPersonCameraMode(cameraMode)) return;
+            draggingFreeWalkLook = false;
+            EnsureAtelierRealPlayCursorVisible();
             if (cameraMode == WaxFirstPersonCameraMode.Seated)
             {
                 stepCamera.SetEnabled(true);

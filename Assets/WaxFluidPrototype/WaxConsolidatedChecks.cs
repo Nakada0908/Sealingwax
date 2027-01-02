@@ -258,6 +258,7 @@ namespace Sealingwax.Prototype
             new CheckStep("372", "372 実プレイ（座り視点）注ぐ工程のE/Q/Z傾けとインタラクト競合優先・お試し維持", WaxFluidDemo.RunSeatedPourInputChecks),
             new CheckStep("373", "373 実プレイの初期付与と投入パネルの無料補充", WaxFluidDemo.RunNewGameRefillChecks),
             new CheckStep("374", "374 投入表示の粒と不透明背景・炉上の攪拌道具とスプーン外底の干渉", WaxFluidDemo.RunSpoonPlacementChecks),
+            new CheckStep("376", "376 アトリエ実プレイのカーソル常時表示・非ロック維持と歩行ドラッグ視点", WaxFluidDemo.RunCursorVisibilityChecks),
         };
 
         private static IEnumerator<object> activeRun;

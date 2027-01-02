@@ -968,8 +968,8 @@ namespace Sealingwax.Prototype
             shopBtn = CreateCompactButton(rowObj.transform, "ショップ", 120f, () => actions.GoToShop?.Invoke(), out _);
             resetBtn = CreateCompactButton(rowObj.transform, "リセット", 110f, () => actions.ResetTrial?.Invoke(), out _);
 
-            Text hint = CreateText(rowObj.transform, "KeyHint", "Esc：カーソル解除｜F12：製作用UI", 15, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleRight);
-            SetLayoutMinWidth(hint.gameObject, 280f);
+            Text hint = CreateText(rowObj.transform, "KeyHint", "F12：製作用UI", 15, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleRight);
+            SetLayoutMinWidth(hint.gameObject, 160f);
 
             // 2行目：次にやることの案内文（項目342準拠）
             nextOut = CreateText(barObj.transform, "NextAction", string.Empty, 17, FontStyle.Normal, MainTextColor, TextAnchor.MiddleLeft);
