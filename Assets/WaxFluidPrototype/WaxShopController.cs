@@ -103,6 +103,26 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private readonly struct BuybackPieceRow
+        {
+            internal readonly long PieceId;
+            internal readonly string Label;
+            internal readonly string SelectedLabel;
+
+            internal BuybackPieceRow(long pieceId, string label, string selectedLabel)
+            {
+                PieceId = pieceId;
+                Label = label;
+                SelectedLabel = selectedLabel;
+            }
+        }
+
+        private const int OrderColourGridColumns = 5;
+        private const int MinOrderPieces = 1;
+        private const int MaxOrderPieces = 100;
+        private const int DefaultOrderPieces = 5;
+        private static readonly GUILayoutOption[] OrderStepButtonOptions = { GUILayout.Width(48f) };
+
         private static readonly GUILayoutOption[] StockButtonOptions = { GUILayout.Width(110f) };
         private static readonly GUILayoutOption[] CartRemoveButtonOptions = { GUILayout.Width(48f) };
         private static string[] colourStockLabels;
@@ -174,17 +194,23 @@ namespace Sealingwax.Prototype
         internal WaxShopCart Cart => cart;
         internal bool CartOpen { get => cartOpen; set => cartOpen = value; }
         internal bool ForgeOpen { get => forgeOpen; set => forgeOpen = value; }
+        internal bool BuybackOpen => buybackOpen;
+        internal bool WaxOrderOpen => waxOrderOpen;
+        private bool AnyPanelOpen => cartOpen || forgeOpen || buybackOpen || waxOrderOpen;
         private readonly Dictionary<int, string> displayedToolCartLabels = new();
         private readonly Dictionary<int, string> displayedOfferCartLabels = new();
         private readonly List<CartToolRow> cartToolRows = new();
         private readonly List<CartColourRow> cartColourRows = new();
         private readonly List<CartOfferRow> cartOfferRows = new();
         private readonly List<ForgeHeadRow> forgeHeadRows = new();
+        private readonly List<BuybackPieceRow> buybackPieceRows = new();
         private WaxProductSave save;
         private WaxProductState state;
         private WaxProductTransactions transactions;
         private bool cartOpen;
         private bool forgeOpen;
+        private bool buybackOpen;
+        private bool waxOrderOpen;
         private bool draggingInspectionModel;
         private Rect lastHeaderRect;
         private Rect lastInspectionPanelRect;
@@ -195,9 +221,19 @@ namespace Sealingwax.Prototype
         private readonly GUIContent counterHintContent = new();
         private GUIContent persistentHintContent;
         private WaxHeadDefinition selectedHead;
+        private long selectedBuybackPieceId = -1;
+        private bool buybackDirty = true;
+        private int cachedBuybackPieceCount = -1;
+        private string buybackStatusMessage;
+        private string selectedOrderColourId;
+        private WaxKind selectedOrderKind = WaxKind.Tenacious;
+        private int orderPieces = DefaultOrderPieces;
+        private string waxOrderStatusMessage;
         private Vector2 stockScroll;
         private Vector2 cartScroll;
         private Vector2 forgeScroll;
+        private Vector2 buybackScroll;
+        private Vector2 waxOrderScroll;
         private float cachedStockColumnWidth = -1f;
         private GUILayoutOption[] stockColumnOptions;
         private long cachedMoneyYen;
@@ -308,7 +344,7 @@ namespace Sealingwax.Prototype
         private void UpdateTargeting()
         {
             EnsureViewReference();
-            if (view == null || cartOpen || forgeOpen)
+            if (view == null || AnyPanelOpen)
             {
                 hoveredTarget = default;
                 return;
@@ -356,6 +392,73 @@ namespace Sealingwax.Prototype
                 view.localPosition = localPosition;
                 view.localRotation = Quaternion.Euler(pitch, yaw, 0f);
             }
+            SyncCounterPanelsToPosition();
+        }
+
+        internal bool IsNearBuybackCounter()
+        {
+            EnsureViewReference();
+            return view != null && IsNearCounter(view.localPosition, BuybackCounterIndex);
+        }
+
+        internal bool IsNearWaxOrderCounter()
+        {
+            EnsureViewReference();
+            return view != null && IsNearCounter(view.localPosition, WaxOrderCounterIndex);
+        }
+
+        internal bool TryOpenBuybackPanel()
+        {
+            if (inspection.IsActive || !IsNearBuybackCounter())
+            {
+                buybackOpen = false;
+                return false;
+            }
+            cartOpen = false;
+            forgeOpen = false;
+            waxOrderOpen = false;
+            buybackOpen = true;
+            buybackDirty = true;
+            buybackStatusMessage = null;
+            return true;
+        }
+
+        internal void CloseBuybackPanel()
+        {
+            buybackOpen = false;
+            buybackStatusMessage = null;
+        }
+
+        internal bool TryOpenWaxOrderPanel()
+        {
+            if (inspection.IsActive || !IsNearWaxOrderCounter())
+            {
+                waxOrderOpen = false;
+                return false;
+            }
+            cartOpen = false;
+            forgeOpen = false;
+            buybackOpen = false;
+            waxOrderOpen = true;
+            waxOrderStatusMessage = null;
+            EnsureWaxOrderSelection();
+            return true;
+        }
+
+        internal void CloseWaxOrderPanel()
+        {
+            waxOrderOpen = false;
+            waxOrderStatusMessage = null;
+        }
+
+        internal void SyncCounterPanelsToPosition()
+        {
+            EnsureViewReference();
+            if (view == null) return;
+            Vector3 position = view.localPosition;
+            if (!IsNearCounter(position, ForgeCounterIndex)) forgeOpen = false;
+            if (!IsNearCounter(position, BuybackCounterIndex)) buybackOpen = false;
+            if (!IsNearCounter(position, WaxOrderCounterIndex)) waxOrderOpen = false;
         }
 
         internal bool TryResolveHit(Transform hitTransform, out WaxShopInspectTarget target)
@@ -375,6 +478,8 @@ namespace Sealingwax.Prototype
             EnsureViewReference();
             cartOpen = false;
             forgeOpen = false;
+            buybackOpen = false;
+            waxOrderOpen = false;
             hoveredTarget = default;
             draggingInspectionModel = false;
 
@@ -492,7 +597,7 @@ namespace Sealingwax.Prototype
         private void UpdateLook()
         {
             var mouse = Mouse.current;
-            if (mouse == null || cartOpen || forgeOpen) return;
+            if (mouse == null || AnyPanelOpen) return;
 
             Vector2 delta = mouse.delta.ReadValue() * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel;
             yaw += delta.x;
@@ -517,7 +622,7 @@ namespace Sealingwax.Prototype
             next.x = Mathf.Clamp(next.x, -RoomWidth / 2 + margin, RoomWidth / 2 - margin);
             next.z = Mathf.Clamp(next.z, -RoomDepth / 2 + margin, RoomDepth / 2 - margin);
             view.localPosition = next;
-            if (!IsNearCounter(next, ForgeCounterIndex)) forgeOpen = false;
+            SyncCounterPanelsToPosition();
         }
 
         internal static IEnumerable<WaxModelEntry> ToolsForShelf(WaxProductState state, int index,
@@ -649,22 +754,31 @@ namespace Sealingwax.Prototype
             }
 
             bool nearCheckout = IsNearCounter(view.localPosition, CheckoutCounterIndex);
+            bool nearBuyback = IsNearCounter(view.localPosition, BuybackCounterIndex);
+            bool nearWaxOrder = IsNearCounter(view.localPosition, WaxOrderCounterIndex);
             bool nearForge = IsNearCounter(view.localPosition, ForgeCounterIndex);
+            if (!nearBuyback) buybackOpen = false;
+            if (!nearWaxOrder) waxOrderOpen = false;
+            if (!nearForge) forgeOpen = false;
             bool showCart = cartOpen;
+            bool showBuyback = buybackOpen && nearBuyback;
+            bool showWaxOrder = waxOrderOpen && nearWaxOrder;
             bool showForge = forgeOpen && nearForge;
             float width = Mathf.Min(760f, Screen.width - 24f);
             GUILayout.BeginArea(new Rect(12f, 12f, width, Screen.height - 24f));
-            DrawHeader(nearForge, showCart, showForge);
+            DrawHeader(nearBuyback, nearWaxOrder, nearForge, showCart, showBuyback, showWaxOrder, showForge);
             if (Event.current.type == EventType.Repaint)
             {
                 Rect headerLocal = GUILayoutUtility.GetLastRect();
                 lastHeaderRect = new Rect(12f + headerLocal.x, 12f + headerLocal.y, headerLocal.width, headerLocal.height);
             }
             if (showCart) DrawCart(nearCheckout);
+            else if (showBuyback) DrawBuyback();
+            else if (showWaxOrder) DrawWaxOrder();
             else if (showForge) DrawForge();
             GUILayout.EndArea();
 
-            if (!showCart && !showForge)
+            if (!showCart && !showBuyback && !showWaxOrder && !showForge)
             {
                 DrawReticleAndHint();
                 DrawShopBottomHints(nearCheckout, nearForge);
@@ -804,7 +918,8 @@ namespace Sealingwax.Prototype
             reticleTexture.Apply(false, true);
         }
 
-        private void DrawHeader(bool nearForge, bool showCart, bool showForge)
+        private void DrawHeader(bool nearBuyback, bool nearWaxOrder, bool nearForge,
+            bool showCart, bool showBuyback, bool showWaxOrder, bool showForge)
         {
             GUILayout.BeginHorizontal(GUI.skin.box);
             if (cachedMoneyLabel == null || cachedMoneyYen != state.MoneyYen)
@@ -824,12 +939,28 @@ namespace Sealingwax.Prototype
             {
                 cartOpen = !showCart;
                 forgeOpen = false;
+                buybackOpen = false;
+                waxOrderOpen = false;
+            }
+            GUI.enabled = nearBuyback;
+            if (GUILayout.Button(showBuyback ? "買い取りを閉じる" : WaxOperationGuide.ShopBuybackButtonLabel))
+            {
+                if (showBuyback) CloseBuybackPanel();
+                else TryOpenBuybackPanel();
+            }
+            GUI.enabled = nearWaxOrder;
+            if (GUILayout.Button(showWaxOrder ? "注文を閉じる" : WaxOperationGuide.ShopWaxOrderButtonLabel))
+            {
+                if (showWaxOrder) CloseWaxOrderPanel();
+                else TryOpenWaxOrderPanel();
             }
             GUI.enabled = nearForge;
             if (GUILayout.Button(showForge ? "鍛冶を閉じる" : WaxOperationGuide.ShopForgeButtonLabel))
             {
                 forgeOpen = !showForge;
                 cartOpen = false;
+                buybackOpen = false;
+                waxOrderOpen = false;
             }
             GUI.enabled = true;
             if (GUILayout.Button("アトリエに戻る"))
@@ -973,6 +1104,222 @@ namespace Sealingwax.Prototype
             bool clicked = GUILayout.Button("削除", CartRemoveButtonOptions);
             GUILayout.EndHorizontal();
             return clicked;
+        }
+
+        private void DrawBuyback()
+        {
+            RefreshBuybackCacheIfNeeded();
+            long priceYen = WaxBuyback.PriceYen;
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.Label($"買い取り　手元の完成品（1個 {priceYen:N0}円固定）");
+            if (buybackPieceRows.Count == 0)
+            {
+                GUILayout.Label("買い取りできる手元の完成品がありません");
+            }
+            else
+            {
+                buybackScroll = GUILayout.BeginScrollView(buybackScroll);
+                for (int i = 0; i < buybackPieceRows.Count; i++)
+                {
+                    var row = buybackPieceRows[i];
+                    if (GUILayout.Button(row.PieceId == selectedBuybackPieceId ? row.SelectedLabel : row.Label))
+                        selectedBuybackPieceId = row.PieceId;
+                }
+                GUILayout.EndScrollView();
+            }
+
+            if (!string.IsNullOrEmpty(buybackStatusMessage))
+                GUILayout.Label(buybackStatusMessage);
+
+            var selectedPiece = selectedBuybackPieceId >= 0 ? state.FindPiece(selectedBuybackPieceId) : null;
+            bool canSell = selectedPiece != null && selectedPiece.Location == WaxPieceLocation.Hand;
+            GUI.enabled = canSell;
+            if (GUILayout.Button($"選択した完成品を売る（{priceYen:N0}円）"))
+            {
+                long soldId = selectedBuybackPieceId;
+                if (WaxBuyback.TrySellPiece(state, transactions, soldId))
+                {
+                    selectedBuybackPieceId = -1;
+                    buybackDirty = true;
+                    buybackStatusMessage = $"完成品 #{soldId} を {priceYen:N0}円 で買い取りました";
+                }
+                else
+                {
+                    buybackDirty = true;
+                    buybackStatusMessage = "買い取りに失敗しました";
+                }
+            }
+            GUI.enabled = true;
+            GUILayout.EndVertical();
+        }
+
+        private void RefreshBuybackCacheIfNeeded()
+        {
+            if (!buybackDirty && cachedBuybackPieceCount == state.FinishedPieces.Count) return;
+            buybackDirty = false;
+            cachedBuybackPieceCount = state.FinishedPieces.Count;
+            buybackPieceRows.Clear();
+
+            long priceYen = WaxBuyback.PriceYen;
+            bool selectionStillHand = false;
+            for (int i = 0; i < state.FinishedPieces.Count; i++)
+            {
+                var piece = state.FinishedPieces[i];
+                if (piece == null || piece.Location != WaxPieceLocation.Hand) continue;
+                if (piece.PieceId == selectedBuybackPieceId) selectionStillHand = true;
+
+                var head = string.IsNullOrEmpty(piece.HeadId) ? null : WaxHeadCatalog.Find(piece.HeadId);
+                string headName = head != null
+                    ? head.DisplayName
+                    : string.IsNullOrEmpty(piece.HeadId) ? "無地" : piece.HeadId;
+                string colourSuffix = string.Empty;
+                if (!piece.ColourTotals.IsZero)
+                {
+                    string dominantId = WaxRequestCatalog.DominantColourId(piece.ColourTotals);
+                    var sku = WaxShopCatalog.Find(dominantId);
+                    if (sku != null)
+                        colourSuffix = $"（{WaxParticleColor.Palette[sku.PaletteIndex].Name}）";
+                }
+                string label = $"#{piece.PieceId} {headName}{colourSuffix}　{priceYen:N0}円";
+                buybackPieceRows.Add(new BuybackPieceRow(piece.PieceId, label, "● " + label));
+            }
+            if (!selectionStillHand) selectedBuybackPieceId = -1;
+        }
+
+        private void EnsureWaxOrderSelection()
+        {
+            if (state == null) return;
+            if (!string.IsNullOrEmpty(selectedOrderColourId)
+                && WaxShopCatalog.Find(selectedOrderColourId) != null
+                && state.UnlockedColourIds.Contains(selectedOrderColourId))
+            {
+                return;
+            }
+            var colours = WaxShopCatalog.Colours;
+            for (int i = 0; i < colours.Count; i++)
+            {
+                if (state.UnlockedColourIds.Contains(colours[i].ColourId))
+                {
+                    selectedOrderColourId = colours[i].ColourId;
+                    return;
+                }
+            }
+            if (colours.Count > 0 && (string.IsNullOrEmpty(selectedOrderColourId)
+                || WaxShopCatalog.Find(selectedOrderColourId) == null))
+            {
+                selectedOrderColourId = colours[0].ColourId;
+            }
+        }
+
+        private static string WaxOrderKindLabel(WaxKind kind) => kind switch
+        {
+            WaxKind.Runny => "サラサラ",
+            WaxKind.Tenacious => "粘り強い",
+            WaxKind.Sunflower => "ヒマワリ",
+            WaxKind.GlueGun => "透明グルー",
+            _ => kind.ToString(),
+        };
+
+        private void DrawWaxOrder()
+        {
+            EnsureWaxOrderSelection();
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.Label($"ワックス注文（即日納品・八角形 1粒{WaxBeadMelting.GramsPerBead:0.0}g）");
+            waxOrderScroll = GUILayout.BeginScrollView(waxOrderScroll);
+
+            GUILayout.Label("色");
+            var colours = WaxShopCatalog.Colours;
+            for (int i = 0; i < colours.Count; i += OrderColourGridColumns)
+            {
+                GUILayout.BeginHorizontal();
+                int end = Mathf.Min(i + OrderColourGridColumns, colours.Count);
+                for (int j = i; j < end; j++)
+                {
+                    var sku = colours[j];
+                    bool unlocked = state.UnlockedColourIds.Contains(sku.ColourId);
+                    bool selected = sku.ColourId == selectedOrderColourId;
+                    string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
+                    string label = unlocked
+                        ? (selected ? $"● {name} {sku.YenPerPiece:N0}円" : $"{name} {sku.YenPerPiece:N0}円")
+                        : $"{name}（未解放）";
+                    GUI.enabled = unlocked;
+                    if (GUILayout.Button(label))
+                    {
+                        selectedOrderColourId = sku.ColourId;
+                        waxOrderStatusMessage = null;
+                    }
+                    GUI.enabled = true;
+                }
+                GUILayout.EndHorizontal();
+            }
+
+            GUILayout.Space(6f);
+            GUILayout.Label("種類");
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < WaxShopPurchase.OrderableKinds.Length; i++)
+            {
+                var kind = WaxShopPurchase.OrderableKinds[i];
+                string label = WaxOrderKindLabel(kind);
+                if (GUILayout.Button(kind == selectedOrderKind ? "● " + label : label))
+                {
+                    selectedOrderKind = kind;
+                    waxOrderStatusMessage = null;
+                }
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6f);
+            GUILayout.Label("個数（粒）");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("-10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 10, MinOrderPieces, MaxOrderPieces);
+            if (GUILayout.Button("-5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 5, MinOrderPieces, MaxOrderPieces);
+            if (GUILayout.Button("-1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 1, MinOrderPieces, MaxOrderPieces);
+            GUILayout.Label($"{orderPieces}粒（{orderPieces * WaxBeadMelting.GramsPerBead:0.0}g）");
+            if (GUILayout.Button("+1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 1, MinOrderPieces, MaxOrderPieces);
+            if (GUILayout.Button("+5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 5, MinOrderPieces, MaxOrderPieces);
+            if (GUILayout.Button("+10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 10, MinOrderPieces, MaxOrderPieces);
+            GUILayout.EndHorizontal();
+
+            GUILayout.EndScrollView();
+
+            bool colourUnlocked = !string.IsNullOrEmpty(selectedOrderColourId)
+                && state.UnlockedColourIds.Contains(selectedOrderColourId);
+            long? maybePrice = colourUnlocked
+                ? WaxShopPurchase.PriceFor(selectedOrderColourId, selectedOrderKind, orderPieces)
+                : null;
+            bool affordable = maybePrice is long orderPrice && orderPrice <= state.MoneyYen;
+            if (!colourUnlocked)
+                GUILayout.Label("解放済みの色を選んでください");
+            else if (maybePrice is not long totalYen)
+                GUILayout.Label("この組み合わせは注文できません");
+            else
+            {
+                GUILayout.Label($"合計 {totalYen:N0}円");
+                if (!affordable) GUILayout.Label("所持金が不足しています");
+            }
+
+            if (!string.IsNullOrEmpty(waxOrderStatusMessage))
+                GUILayout.Label(waxOrderStatusMessage);
+
+            GUI.enabled = colourUnlocked && maybePrice.HasValue && affordable;
+            if (GUILayout.Button("注文して即日納品"))
+            {
+                string orderedColourId = selectedOrderColourId;
+                WaxKind orderedKind = selectedOrderKind;
+                int orderedPieces = orderPieces;
+                if (WaxShopPurchase.TryOrderWax(state, transactions, orderedColourId, orderedKind, orderedPieces))
+                {
+                    var sku = WaxShopCatalog.Find(orderedColourId);
+                    string colourName = sku != null ? WaxParticleColor.Palette[sku.PaletteIndex].Name : orderedColourId;
+                    waxOrderStatusMessage = $"{colourName} {WaxOrderKindLabel(orderedKind)} × {orderedPieces}粒（{orderedPieces * WaxBeadMelting.GramsPerBead:0.0}g）を納品しました";
+                }
+                else
+                {
+                    waxOrderStatusMessage = "注文に失敗しました";
+                }
+            }
+            GUI.enabled = true;
+            GUILayout.EndVertical();
         }
 
         private void DrawForge()

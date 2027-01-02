@@ -4,11 +4,25 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxShopPurchase
     {
+        // ワックス注文・販売の対象種類（IsKindForSale が true を返す4種。GlitterTenacious は対象外）。
+        internal static readonly WaxKind[] OrderableKinds =
+        {
+            WaxKind.Runny,
+            WaxKind.Tenacious,
+            WaxKind.Sunflower,
+            WaxKind.GlueGun,
+        };
+
         internal static long? PriceFor(string colourId, int pieces)
             => PriceFor(WaxShopCatalog.Find(colourId), pieces);
 
+        internal static long? PriceFor(string colourId, WaxKind kind, int pieces)
+            => !IsKindForSale(kind) ? null : PriceFor(WaxShopCatalog.Find(colourId), pieces);
+
         private static long? PriceFor(WaxShopCatalog.Sku sku, int pieces)
-            => sku == null || pieces < 1 ? null : sku.YenPerPiece * pieces;
+            => sku == null || pieces < 1 || sku.YenPerPiece <= 0 || pieces > long.MaxValue / sku.YenPerPiece
+                ? null
+                : sku.YenPerPiece * pieces;
 
         internal static bool TryBuyColour(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, string colourId, int pieces)
@@ -16,6 +30,27 @@ namespace Sealingwax.Prototype
 
         internal static bool IsKindForSale(WaxKind kind)
             => kind is WaxKind.Runny or WaxKind.Tenacious or WaxKind.Sunflower or WaxKind.GlueGun;
+
+        internal static bool TryOrderWax(WaxProductState state, WaxProductTransactions transactions,
+            string colourId, WaxKind kind, int pieces)
+        {
+            if (state == null || transactions == null || !IsKindForSale(kind)) return false;
+            var sku = WaxShopCatalog.Find(colourId);
+            if (PriceFor(sku, pieces) is not long price) return false;
+
+            lock (state)
+            {
+                if (!state.UnlockedColourIds.Contains(colourId) || price > state.MoneyYen) return false;
+                var units = WaxParticleColor.Palette[sku.PaletteIndex].Units;
+                return transactions.TryCommitNext(() =>
+                {
+                    if (!state.UnlockedColourIds.Contains(colourId) || price > state.MoneyYen) return false;
+                    state.MoneyYen -= price;
+                    AddLot(state, units, WaxShopCatalog.ShapeId, kind, pieces);
+                    return true;
+                });
+            }
+        }
 
         internal static bool TryBuyColourKind(WaxProductState state, WaxProductTransactions transactions,
             long transactionId, string colourId, WaxKind kind, int pieces)
