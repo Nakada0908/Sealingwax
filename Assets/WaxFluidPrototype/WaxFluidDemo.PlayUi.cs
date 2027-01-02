@@ -423,8 +423,12 @@ namespace Sealingwax.Prototype
             return workFlow.CurrentStep != WaxWorkStep.LoadBeads;
         }
 
+        // 項目377：実プレイの［炉へ移動］は 374 座り高さ補正込みの着座位置まで一動作で運ぶ。
+        // スプーン／炉モデル変更直後でも Update 待ちなく正規の着座高さを目的地へ確定してから移動を開始する。
         private void PlayUiMoveSpoonToFurnace()
         {
+            if (IsAtelierRealPlayUiTarget && productState != null)
+                ApplyEquippedFurnace();
             MoveSpoonTo(WaxSpoonStation.Furnace);
             SyncPlayCanvasUi();
         }
