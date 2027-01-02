@@ -106,7 +106,8 @@ namespace Sealingwax.Prototype
         internal Action RemovePressFrame;
         internal Action SwitchToStampForPress;
         internal Action StartPress;
-        internal Action KeepPressedCooling;
+        internal Action CyclePressSpeed;
+        internal Action CycleGap;
         internal Action RaiseHead;
         internal Action FinishPiece;
         internal Action ToggleBlending;
@@ -136,23 +137,36 @@ namespace Sealingwax.Prototype
         internal IReadOnlyList<WaxPlayUiLoadLotItem> LoadableLots;
         internal IReadOnlyList<Color> LoadedBeadColors;
         internal bool IsHeating;
+        internal float SpoonTemperature;
+        internal float MeltFraction;
+        internal bool AllSpoonWaxMelted;
         internal bool IsSpoonMoving;
         internal bool IsSpoonOverFurnace;
         internal bool IsSpoonAtWork;
         internal bool IsStirring;
         internal bool CanTiltSpoon;
         internal float SpoonTiltDegrees;
+        internal bool IsAtMaxTilt;
         internal int NormalPouredCount;
         internal bool CanToggleFrame;
         internal bool CanSwitchToStamp;
         internal bool CanStartPress;
+        internal string HeadName;
+        internal float PressSpeed;
+        internal float MinimumGap;
+        internal bool CanCycleGap;
+        internal bool SheetReturnBlocked;
+        internal bool HasCastSession;
+        internal bool IsReleasing;
         internal bool IsPressed;
-        internal bool CanKeepPressedCooling;
+        internal bool HasReleasedImprint;
+        internal bool CanReleaseHead;
         internal bool CanRaiseHead;
         internal bool CanFinishPiece;
         internal bool CanReset;
-        internal float SolidFraction;
-        internal float PouredTemperature;
+        internal string ReleaseSolidification;
+        internal float? ReleaseTemperatureCeiling;
+        internal float? PouredTemperature;
         internal int BlendingSelectedLotCount;
         internal decimal BlendingSelectedGrams;
         internal bool CanExecuteManualBlend;
@@ -296,12 +310,10 @@ namespace Sealingwax.Prototype
         private readonly Button pressLevelButton;
         private readonly Button pressSwitchToStampButton;
         private readonly Button pressStartButton;
+        private readonly Button pressSpeedButton;
+        private readonly Button pressGapButton;
         private readonly Button pressFrameButton;
         private readonly Text pressFrameLabel;
-
-        // ⑤ 冷やす
-        private readonly Button coolKeepPressedButton;
-        private readonly Button coolRaiseEarlyButton;
 
         // ⑥ 外す
         private readonly Button releaseRaiseHeadButton;
@@ -491,6 +503,8 @@ namespace Sealingwax.Prototype
 
             // ③ 注ぐ
             RectTransform pourBody = CreateStepPanel(WaxAtelierGuideState.Pour, out stepStatusTexts[(int)WaxAtelierGuideState.Pour]);
+            CreateText(pourBody, "KeyboardHint", "E 長押しで傾ける　Q 長押しで戻す\nZ で水平に戻す",
+                16, FontStyle.Normal, MainTextColor, TextAnchor.MiddleLeft);
             pourMoveToWorkButton = CreateButton(pourBody, WaxOperationGuide.MoveToWorkButtonLabel, true, () => this.actions.MoveSpoonToWork?.Invoke(), out _);
             pourTiltIncreaseButton = CreateHoldButton(pourBody, WaxOperationGuide.TiltIncreaseButtonLabel, true, out pourTiltIncreaseHold);
             pourTiltDecreaseButton = CreateHoldButton(pourBody, "Q 傾き－（長押し）", false, out pourTiltDecreaseHold);
@@ -504,12 +518,12 @@ namespace Sealingwax.Prototype
             pressLevelButton = CreateButton(pressContinuePourGroup.transform, "Z 水平に戻す", false, () => this.actions.LevelSpoon?.Invoke(), out _);
             pressSwitchToStampButton = CreateButton(pressContinuePourGroup.transform, WaxOperationGuide.PressTrialButtonLabel, true, () => this.actions.SwitchToStampForPress?.Invoke(), out _);
             pressStartButton = CreateButton(pressBody, WaxOperationGuide.HeadPressButtonLabel, true, () => this.actions.StartPress?.Invoke(), out _);
+            pressSpeedButton = CreateButton(pressBody, "押す速さを切り替える", false, () => this.actions.CyclePressSpeed?.Invoke(), out _);
+            pressGapButton = CreateButton(pressBody, "押し深さ（最小隙間）を切り替える", false, () => this.actions.CycleGap?.Invoke(), out _);
             pressFrameButton = CreateButton(pressBody, WaxOperationGuide.PlaceFrameButtonLabel, false, () => this.actions.TogglePressFrame?.Invoke(), out pressFrameLabel);
 
             // ⑤ 冷やす
-            RectTransform coolBody = CreateStepPanel(WaxAtelierGuideState.Cool, out stepStatusTexts[(int)WaxAtelierGuideState.Cool]);
-            coolKeepPressedButton = CreateButton(coolBody, WaxOperationGuide.CoolKeepPressedButtonLabel, true, () => this.actions.KeepPressedCooling?.Invoke(), out _);
-            coolRaiseEarlyButton = CreateButton(coolBody, WaxOperationGuide.HeadRaiseButtonLabel, false, () => this.actions.RaiseHead?.Invoke(), out _);
+            CreateStepPanel(WaxAtelierGuideState.Cool, out stepStatusTexts[(int)WaxAtelierGuideState.Cool]);
 
             // ⑥ 外す
             RectTransform releaseBody = CreateStepPanel(WaxAtelierGuideState.Release, out stepStatusTexts[(int)WaxAtelierGuideState.Release]);
@@ -611,7 +625,7 @@ namespace Sealingwax.Prototype
                     ? $"次の操作：上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました（［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む）"
                     : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.LoadedBeadCount > 0
                         ? $"次の操作：さらに1粒ずつ入れるか、［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む（現在 {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
-                        : WaxOperationGuide.FormatAtelierNextAction(snapshot.WorkStep, snapshot.FramePlaced);
+                        : WaxOperationGuide.FormatPlayNextAction(snapshot);
             SetTextIfChanged(nextActionText, nextLine);
 
             SetTextIfChanged(blendingNavButtonLabel, snapshot.IsBlendingActive ? "作業場へ戻る" : "調合");
@@ -624,15 +638,8 @@ namespace Sealingwax.Prototype
             SyncLoadBeadsPanel(snapshot, canLoadOne);
 
             // ② 溶かす（項目371：自動加熱）
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.Melt],
-                snapshot.IsSpoonMoving
-                    ? "スプーン移動中…"
-                    : snapshot.IsHeating
-                        ? $"自動加熱中（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
-                        : snapshot.IsSpoonOverFurnace
-                            ? $"炉の上（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
-                            : $"炉へ移動すると自動で加熱が始まります（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）");
+            if (state == WaxAtelierGuideState.Melt)
+                SetTextIfChanged(stepStatusTexts[(int)state], MeltStatus(snapshot));
             meltLoadOneButton.interactable = canLoadOne;
             meltMoveToFurnaceButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving
                 && !snapshot.IsSpoonOverFurnace && snapshot.SpoonTiltDegrees <= 0f;
@@ -640,48 +647,37 @@ namespace Sealingwax.Prototype
             SetTextIfChanged(meltStirLabel, snapshot.IsStirring ? "混ぜるのを止める" : "混ぜる");
 
             // ③ 注ぐ
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.Pour],
-                snapshot.IsSpoonMoving
-                    ? "スプーン移動中…"
-                    : $"傾き：{snapshot.SpoonTiltDegrees:F0}°　注ぎ：{snapshot.NormalPouredCount}粒子");
+            if (state == WaxAtelierGuideState.Pour)
+                SetTextIfChanged(stepStatusTexts[(int)state], PourStatus(snapshot));
             pourMoveToWorkButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving && !snapshot.IsSpoonAtWork && snapshot.SpoonTiltDegrees <= 0f;
-            pourTiltIncreaseButton.interactable = snapshot.CanTiltSpoon;
+            pourTiltIncreaseButton.interactable = snapshot.CanTiltSpoon && !snapshot.IsAtMaxTilt;
             pourTiltDecreaseButton.interactable = snapshot.CanTiltSpoon && snapshot.SpoonTiltDegrees > 0f;
             pourLevelButton.interactable = snapshot.CanTiltSpoon && snapshot.SpoonTiltDegrees > 0f;
             pourFrameButton.interactable = snapshot.CanToggleFrame;
             SetTextIfChanged(pourFrameLabel, snapshot.FramePlaced ? WaxOperationGuide.RemoveFrameButtonLabel : WaxOperationGuide.PlaceFrameButtonLabel);
 
             // ④ 押す
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.Press],
-                snapshot.IsMeltingMode
-                    ? $"注ぎ済み {snapshot.NormalPouredCount}粒子（続けて注ぐこともできます）"
-                    : "準備ができたらヘッドを押して下ろします。");
+            if (state == WaxAtelierGuideState.Press)
+                SetTextIfChanged(stepStatusTexts[(int)state], PressStatus(snapshot));
             pressContinuePourGroup.SetActive(snapshot.IsMeltingMode);
-            pressTiltIncreaseButton.interactable = snapshot.IsMeltingMode && snapshot.CanTiltSpoon;
+            pressTiltIncreaseButton.interactable = snapshot.IsMeltingMode && snapshot.CanTiltSpoon && !snapshot.IsAtMaxTilt;
             pressLevelButton.interactable = snapshot.IsMeltingMode && snapshot.CanTiltSpoon && snapshot.SpoonTiltDegrees > 0f;
             pressSwitchToStampButton.interactable = snapshot.CanSwitchToStamp;
             pressStartButton.interactable = snapshot.CanStartPress;
+            pressSpeedButton.interactable = snapshot.CanStartPress;
+            pressGapButton.gameObject.SetActive(!snapshot.IsMeltingMode);
+            pressGapButton.interactable = snapshot.CanCycleGap;
             pressFrameButton.interactable = snapshot.CanToggleFrame;
             SetTextIfChanged(pressFrameLabel, snapshot.FramePlaced ? WaxOperationGuide.RemoveFrameButtonLabel : WaxOperationGuide.PlaceFrameButtonLabel);
 
             // ⑤ 冷やす
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.Cool],
-                $"固化：{snapshot.SolidFraction:P0}　温度：{snapshot.PouredTemperature:F1}℃");
-            coolKeepPressedButton.interactable = snapshot.CanKeepPressedCooling;
-            coolRaiseEarlyButton.interactable = snapshot.CanRaiseHead;
+            if (state == WaxAtelierGuideState.Cool)
+                SetTextIfChanged(stepStatusTexts[(int)state], CoolStatus(snapshot));
 
             // ⑥ 外す
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.Release],
-                snapshot.IsPressed
-                    ? $"固化：{snapshot.SolidFraction:P0}（ヘッドを上げられます）"
-                    : snapshot.CanFinishPiece
-                        ? "完成品を確定できます。"
-                        : "ヘッドを上げて仕上げてください。");
-            releaseRaiseHeadButton.interactable = snapshot.CanRaiseHead;
+            if (state == WaxAtelierGuideState.Release)
+                SetTextIfChanged(stepStatusTexts[(int)state], ReleaseStatus(snapshot));
+            releaseRaiseHeadButton.interactable = snapshot.CanReleaseHead && snapshot.CanRaiseHead;
             releaseRemoveFrameButton.gameObject.SetActive(snapshot.FramePlaced);
             releaseRemoveFrameButton.interactable = snapshot.FramePlaced && snapshot.CanToggleFrame;
             releaseFinishPieceButton.interactable = snapshot.CanFinishPiece;
@@ -713,6 +709,81 @@ namespace Sealingwax.Prototype
             blendingClearButton.interactable = snapshot.BlendingSelectedLotCount > 0;
             blendingExecuteButton.interactable = snapshot.CanExecuteManualBlend;
             blendingExitButton.interactable = true;
+        }
+
+        private static string MeltStatus(WaxPlayUiSnapshot snapshot)
+        {
+            string state;
+            if (!snapshot.IsMeltingMode) state = "スプーンを使う工程で炉へ移動できます。";
+            else if (snapshot.IsSpoonMoving) state = "スプーン移動中…";
+            else if (snapshot.AllSpoonWaxMelted) state = "全て溶けました。注ぐ工程へ進みます。";
+            else if (snapshot.IsHeating) state = "自動加熱中（炉の上）";
+            else if (snapshot.IsSpoonOverFurnace) state = "炉の上で自動加熱を待っています。";
+            else if (snapshot.SpoonTiltDegrees > 0f) state = "炉へ移動するにはスプーンを水平に戻してください。";
+            else state = "炉へ移動すると自動で加熱が始まります。";
+
+            string stock = snapshot.IsSpoonAtLimit ? "（上限）"
+                : !snapshot.HasLoadableTrayLot ? "（追加できる在庫なし）"
+                : !snapshot.CanLoadMoreBeads ? "（スプーンに追加できません）" : "";
+            return $"{state}\nスプーン {snapshot.SpoonTemperature:F1}℃　溶融 {snapshot.MeltFraction:P1}"
+                + $"\n投入 {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒{stock}";
+        }
+
+        private static string PourStatus(WaxPlayUiSnapshot snapshot)
+        {
+            string state;
+            if (!snapshot.IsMeltingMode) state = "押印に切り替えたため注げません。";
+            else if (snapshot.IsSpoonMoving) state = "スプーン移動中…";
+            else if (snapshot.IsSpoonOverFurnace) state = snapshot.AllSpoonWaxMelted
+                ? "全て溶けました。作業場所へ移動して注ぎます。"
+                : "作業場所へ移動すると傾けられます。";
+            else if (!snapshot.CanTiltSpoon) state = "スプーンを傾けられる位置まで移動してください。";
+            else if (snapshot.IsAtMaxTilt) state = "傾きは上限です。Q または Z で戻せます。";
+            else if (snapshot.SpoonTiltDegrees <= 0f) state = "水平です。E を長押しして注ぎます。";
+            else if (!snapshot.IsSpoonAtWork) state = "移動するには Z で水平に戻してください。";
+            else state = "作業場所で注いでいます。";
+            return $"傾き {snapshot.SpoonTiltDegrees:F1}°　注ぎ済み {snapshot.NormalPouredCount}粒子\n{state}";
+        }
+
+        private static string PressStatus(WaxPlayUiSnapshot snapshot)
+        {
+            string state;
+            if (snapshot.IsPressed) state = "ヘッドを押しています。";
+            else if (snapshot.IsReleasing) state = "ヘッドを上げています。";
+            else if (snapshot.IsMeltingMode && snapshot.HasCastSession) state = "型への注ぎを終えてください。";
+            else if (snapshot.IsMeltingMode && snapshot.SheetReturnBlocked) state = "シートを戻せるまで押印に切り替えられません。";
+            else if (snapshot.IsMeltingMode && !snapshot.CanStartPress) state = "ワックスを作業場所に注いでください。";
+            else if (snapshot.IsMeltingMode) state = $"注ぎ済み {snapshot.NormalPouredCount}粒子。続けて注ぐこともできます。";
+            else if (!snapshot.CanStartPress) state = "押印するワックスとシートの準備を確認してください。";
+            else if (!snapshot.CanCycleGap) state = "シートを戻せるまで押し深さを変更できません。";
+            else state = "ヘッドを押せます。";
+
+            string gap = snapshot.IsMeltingMode ? "押印試験で深さを変更" : $"最小隙間 {snapshot.MinimumGap:F1}mm";
+            return $"装備中のヘッド {snapshot.HeadName}\n押す速さ {snapshot.PressSpeed:F0}mm/s　{gap}\n{state}";
+        }
+
+        private static string CoolStatus(WaxPlayUiSnapshot snapshot)
+        {
+            string temperature = snapshot.PouredTemperature.HasValue ? $"{snapshot.PouredTemperature:F1}℃" : "計測待ち";
+            if (snapshot.ReleaseTemperatureCeiling.HasValue)
+                temperature += $"（目安 {snapshot.ReleaseTemperatureCeiling:F0}℃以下）";
+            string state = snapshot.CanReleaseHead ? "外せるようになりました。「外す」へ進みます。"
+                : "ヘッドを下げたまま、外せるまで待ちます。";
+            return $"プール平均温度 {temperature}\n{snapshot.ReleaseSolidification}\n{state}";
+        }
+
+        private static string ReleaseStatus(WaxPlayUiSnapshot snapshot)
+        {
+            if (snapshot.IsPressed)
+            {
+                if (!snapshot.CanReleaseHead) return $"まだ冷えていません。\n{snapshot.ReleaseSolidification}";
+                return snapshot.CanRaiseHead ? "ヘッドを外せます。" : "押印が終わるまで待ってください。";
+            }
+            if (snapshot.IsReleasing) return "ヘッドを上げています。";
+            if (snapshot.FramePlaced && snapshot.CanToggleFrame) return "ヘッドを外しました。フレームを外してください。";
+            if (snapshot.CanFinishPiece) return "ヘッドを外しました。完成品を確定できます。";
+            if (snapshot.SheetReturnBlocked) return "シートを戻せるまで完成品を確定できません。";
+            return "完成品として確定できる刻印がありません。";
         }
 
         private void ResolveUiFont()
