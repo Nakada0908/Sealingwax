@@ -655,20 +655,35 @@ namespace Sealingwax.Prototype
             return owned;
         }
 
+        internal static string ShelfLineupKey(int index) => "shop-tool-" + index;
+
         private static IEnumerable<WaxModelEntry> ToolsForShelf(WaxProductState state, int index,
             IReadOnlyList<WaxModelEntry> pool, List<string> owned)
         {
+            if (state == null || pool == null || index < 0 || index >= ToolShelves.Length)
+                return Array.Empty<WaxModelEntry>();
+
             var candidates = new List<string>();
+            var allowedByNumber = new Dictionary<int, WaxModelEntry>();
             for (int i = 0; i < pool.Count; i++)
             {
                 var entry = pool[i];
-                if (WaxShopCatalog.IsDefaultOwnedToolNumber(entry.Number)) continue;
-                if (BelongsOnShelf(index, entry.Category)) candidates.Add(entry.Number.ToString("D3"));
+                if (entry == null || WaxShopCatalog.IsDefaultOwnedToolNumber(entry.Number)) continue;
+                if (!BelongsOnShelf(index, entry.Category)) continue;
+                if (allowedByNumber.ContainsKey(entry.Number)) continue;
+                allowedByNumber.Add(entry.Number, entry);
+                candidates.Add(entry.Number.ToString("D3"));
             }
-            var selected = WaxDailyRandomLineup.GetOrCreate(state, "shop-tool-" + index, candidates, owned, ToolsPerShelf);
-            var result = new WaxModelEntry[selected.Count];
-            for (int i = 0; i < selected.Count; i++)
-                result[i] = WaxModelCatalog.Find(int.Parse(selected[i]));
+            var selected = WaxDailyRandomLineup.GetOrCreate(state, ShelfLineupKey(index), candidates, owned, ToolsPerShelf);
+            var result = new List<WaxModelEntry>(Math.Min(selected.Count, ToolsPerShelf));
+            var seen = new HashSet<int>();
+            for (int i = 0; i < selected.Count && result.Count < ToolsPerShelf; i++)
+            {
+                if (!int.TryParse(selected[i], out int number)) continue;
+                if (!allowedByNumber.TryGetValue(number, out var entry)) continue;
+                if (!seen.Add(number)) continue;
+                result.Add(entry);
+            }
             return result;
         }
 
@@ -694,9 +709,12 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < ToolShelves.Length; i++)
             {
                 var shelf = transform.Find(ToolShelves[i]);
+                if (shelf == null) continue;
+                ClearShelfTools(shelf);
                 int slot = 0;
                 foreach (var tool in ToolsForShelf(state, i, pool, owned))
                 {
+                    if (tool == null || !BelongsOnShelf(i, tool.Category) || slot >= ToolsPerShelf) continue;
                     string stockLabel = $"{tool.Number:D3} {tool.Name}　{WaxBalanceConfig.ToolPriceYen(tool.Category):N0}円";
                     string cartLabel = $"{tool.Number:D3} {tool.Name} × 1";
                     displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
@@ -721,19 +739,24 @@ namespace Sealingwax.Prototype
 
             var properties = new MaterialPropertyBlock();
             var table = transform.Find(TableName);
-            var tableMaterial = table.GetComponentInChildren<Renderer>().sharedMaterial;
-            var offers = WaxRandomShop.OffersFor(state);
-            for (int i = 0; i < offers.Count; i++)
+            if (table != null)
             {
-                var offer = offers[i];
-                if (offer.SlotIndex >= TableSlots) break;
-                var sku = WaxShopCatalog.Find(offer.ColourId);
-                string cartLabel = FormatOfferLabel(sku, offer);
-                string stockLabel = $"{cartLabel}　{offer.PriceYen:N0}円";
-                displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
-                displayedOfferEntries.Add(offer);
-                displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
-                PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
+                ClearTableOffers(table);
+                var tableRenderer = table.GetComponentInChildren<Renderer>();
+                var tableMaterial = tableRenderer != null ? tableRenderer.sharedMaterial : null;
+                var offers = WaxRandomShop.OffersFor(state);
+                for (int i = 0; i < offers.Count; i++)
+                {
+                    var offer = offers[i];
+                    if (offer.SlotIndex >= TableSlots) break;
+                    var sku = WaxShopCatalog.Find(offer.ColourId);
+                    string cartLabel = FormatOfferLabel(sku, offer);
+                    string stockLabel = $"{cartLabel}　{offer.PriceYen:N0}円";
+                    displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
+                    displayedOfferEntries.Add(offer);
+                    displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
+                    PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
+                }
             }
 
             // 全陳列モデルの読み込みを先行起動してキャッシュを温め、配置はひな壇順・スロット順を厳守する。
@@ -1436,6 +1459,12 @@ namespace Sealingwax.Prototype
             WaxLayoutMarkerBox slot,
             CancellationToken cancellationToken = default)
         {
+            if (tool == null || shelf == null || cancellationToken.IsCancellationRequested)
+                return null;
+            int shelfIndex = ShelfIndexByName(shelf.name);
+            if (shelf.name == SpareStandName || (shelfIndex >= 0 && !BelongsOnShelf(shelfIndex, tool.Category)))
+                return null;
+
             var model = await WaxModelCatalog.InstantiateModelAsync(tool.Number, shelf, cancellationToken);
             if (cancellationToken.IsCancellationRequested || shelf == null)
             {
@@ -1512,6 +1541,28 @@ namespace Sealingwax.Prototype
             {
                 box.center = bounds.center;
                 box.size = bounds.size;
+            }
+        }
+
+        private static void ClearShelfTools(Transform shelf)
+        {
+            for (int i = shelf.childCount - 1; i >= 0; i--)
+            {
+                var child = shelf.GetChild(i);
+                if (IsToolTierName(child.name)) continue;
+                child.SetParent(null, false);
+                WaxShopInspection.DestroyObject(child.gameObject);
+            }
+        }
+
+        private static void ClearTableOffers(Transform table)
+        {
+            for (int i = table.childCount - 1; i >= 0; i--)
+            {
+                var child = table.GetChild(i);
+                if (child.name == "台") continue;
+                child.SetParent(null, false);
+                WaxShopInspection.DestroyObject(child.gameObject);
             }
         }
 
