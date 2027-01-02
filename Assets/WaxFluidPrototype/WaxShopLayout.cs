@@ -2,26 +2,27 @@ using UnityEngine;
 
 namespace Sealingwax.Prototype
 {
-    // v9 の内法。床の中心を原点とし、奥を +Z とする。単位は mm。
+    // v10 の内法。床の中心を原点とし、奥を +Z とする。単位は mm。
     internal static class WaxShopLayout
     {
-        internal const float RoomWidth = 5600f;
-        internal const float RoomDepth = 6600f;
+        internal const float RoomWidth = 6400f;
+        internal const float RoomDepth = 7200f;
         internal const float RoomHeight = WaxEnvironmentLayout.RoomHeightMm;
         internal const float WallThickness = WaxEnvironmentLayout.RoomShellThicknessMm;
         internal const float WallInset = 150f;
         internal const float ShelfBackInset = 1450f;
-        internal const float CounterWidth = 2200f;
+        internal const float ForgeCounterWidth = 2200f;
+        internal const float CheckoutCounterWidth = 2900f;
         internal const float CounterDepth = 900f;
         internal const float CounterHeight = 1000f;
         internal const float CounterReachMm = 1500f;
         internal const float BoardThickness = 30f;
 
-        // 道具ひな壇（左壁・4台）。段0が手前（低）、段2が壁側（高）。
+        // 道具ひな壇（左壁・5台）。段0が手前（低）、段2が壁側（高）。
         internal const int ToolTierCount = 3;
         internal const int ToolSlotsPerTier = 3;
         internal const int ToolsPerShelf = ToolTierCount * ToolSlotsPerTier;
-        internal const float ToolStandLength = 1125f;
+        internal const float ToolStandLength = 1000f;
         internal const float ToolTierDepth = 250f;
         internal const float ToolStandDepth = ToolTierCount * ToolTierDepth;
         internal const float ToolStandBaseHeight = 650f;
@@ -91,11 +92,11 @@ namespace Sealingwax.Prototype
         internal const float TableWidth = 1000f;
         internal const float TableDepth = 1500f;
         internal const float TableHeight = 800f;
-        internal const float TableZ = -200f;
+        internal const float TableZ = -1100f;
         internal const float SlotPadding = 15f;
         internal const float WaxDiameter = 220f;
         internal const float WaxHeight = 140f;
-        internal const float SpawnZ = -2500f;
+        internal const float SpawnZ = -RoomDepth / 2f + 800f;
         internal const float InitialPitch = 15f;
         internal const string TableName = "平台";
         internal const string CameraName = "Shop Camera";
@@ -126,23 +127,34 @@ namespace Sealingwax.Prototype
 
         internal const int CheckoutCounterIndex = 0;
         internal const int ForgeCounterIndex = 1;
-        internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル", "マット" };
+        // 買い取り・ワックス注文は右カウンターの近接ゾーンを共用する。
+        internal const int BuybackCounterIndex = CheckoutCounterIndex;
+        internal const int WaxOrderCounterIndex = CheckoutCounterIndex;
+        internal const int MouldShelfIndex = 4;
+        internal const string SpareStandName = "予備";
+        internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル", "マット", "型" };
         internal static readonly string[] Counters = { "会計", "鍛冶" };
-        internal static readonly Vector3 CounterSize = new(CounterWidth, CounterHeight, CounterDepth);
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
         internal static readonly Vector3 ToolStandSize = new(ToolStandDepth, ToolStandHeight, ToolStandLength);
         internal static readonly Vector3 WaxShelfSize = new(WaxShelfDepth, WaxShelfHeight, WaxShelfLength);
         internal static readonly Vector3 WaxShelfOrigin = new(
             RoomWidth / 2 - WallInset - WaxShelfDepth / 2f,
             0f,
-            TableZ);
+            RoomDepth / 2f - ShelfBackInset - WaxShelfLength / 2f);
+        internal static readonly Vector3 SpareStandOrigin = new(
+            RoomWidth / 2f - WallInset - ToolStandDepth / 2f,
+            0f,
+            -RoomDepth / 4f);
         // 袋ローカル正面 -Z を棚ローカル -X（店内中央向き）に向ける。
         internal static readonly Quaternion WaxShelfBagRotation = Quaternion.Euler(0f, 90f, 0f);
 
+        internal static Vector3 CounterSize(int index)
+            => new(index == CheckoutCounterIndex ? CheckoutCounterWidth : ForgeCounterWidth, CounterHeight, CounterDepth);
+
         internal static Vector3 CounterCenter(int index)
         {
-            float x = RoomWidth / 2 - WallInset - CounterWidth / 2;
-            return new(index == CheckoutCounterIndex ? -x : x, CounterHeight / 2, RoomDepth / 2 - WallInset - CounterDepth / 2);
+            float x = RoomWidth / 2f - WallInset - CounterSize(index).x / 2f;
+            return new(index == CheckoutCounterIndex ? x : -x, CounterHeight / 2f, RoomDepth / 2f - WallInset - CounterDepth / 2f);
         }
 
         internal static bool IsNearCounter(Vector3 position, int index)

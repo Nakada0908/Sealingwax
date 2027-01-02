@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using static Sealingwax.Prototype.WaxCheckHelpers;
+using static Sealingwax.Prototype.WaxShopLayout;
 
 namespace Sealingwax.Prototype
 {
@@ -29,15 +30,24 @@ namespace Sealingwax.Prototype
                 CheckForge(save);
                 onJudgmentLine?.Invoke("PASS 322 鍛冶の残高不足・即日納品・再依頼拒否・読込後の装備");
 
-                for (int i = 0; i < WaxShopLayout.Counters.Length; i++)
+                var checkout = new Vector3(1600f, 1600f, 2100f);
+                var forge = new Vector3(-1950f, 1600f, 2100f);
+                Require(IsNearCounter(checkout, CheckoutCounterIndex)
+                    && IsNearCounter(checkout, BuybackCounterIndex)
+                    && IsNearCounter(checkout, WaxOrderCounterIndex)
+                    && !IsNearCounter(checkout, ForgeCounterIndex)
+                    && IsNearCounter(forge, ForgeCounterIndex)
+                    && !IsNearCounter(forge, CheckoutCounterIndex),
+                    "322 v10 の右会計・左鍛冶の近接判定が不正です。");
+                for (int i = 0; i < Counters.Length; i++)
                 {
-                    var center = WaxShopLayout.CounterCenter(i);
-                    var edge = center + new Vector3(0f, 1000f, -WaxShopLayout.CounterReachMm);
-                    Require(WaxShopLayout.IsNearCounter(edge, i)
-                        && !WaxShopLayout.IsNearCounter(edge - new Vector3(0f, 0f, 1f), i)
-                        && !WaxShopLayout.IsNearCounter(center, 1 - i), "322 カウンターの距離判定が不正です。");
+                    var center = CounterCenter(i);
+                    var edge = center + new Vector3(0f, 1000f, -CounterReachMm);
+                    Require(IsNearCounter(edge, i)
+                        && !IsNearCounter(edge - new Vector3(0f, 0f, 1f), i)
+                        && !IsNearCounter(center, 1 - i), "322 カウンターの距離判定が不正です。");
                 }
-                onJudgmentLine?.Invoke("PASS 322 会計・鍛冶カウンターの水平距離と境界");
+                onJudgmentLine?.Invoke("PASS 322 右会計（買い取り・ワックス注文共用）・左鍛冶の水平距離と境界");
             }
             finally
             {
@@ -110,8 +120,13 @@ namespace Sealingwax.Prototype
 
             WaxGameClock.Advance(state, WaxGameClock.SecondsPerGameDay);
             var tomorrow = WaxShopController.ToolsForShelf(state, 0, pool).ToArray();
-            Require(tomorrow.Length == WaxShopLayout.ToolsPerShelf && tomorrow.All(tool => tool.Number != purchased),
+            Require(tomorrow.Length == ToolsPerShelf && tomorrow.All(tool => tool.Number != purchased),
                 "322 未所持の候補が十分にあるのに購入済みの道具が選ばれました。");
+
+            var mouldState = new WaxProductState { OwnedToolNumbers = { 18 } };
+            var moulds = WaxShopController.ToolsForShelf(mouldState, MouldShelfIndex, pool);
+            Require(moulds.Select(tool => tool.Number).SequenceEqual(new[] { 27, 18 }),
+                "322 型の未所持優先と所持済みの補充が不正です。");
         }
 
         private static void CheckForge(WaxProductSave save)

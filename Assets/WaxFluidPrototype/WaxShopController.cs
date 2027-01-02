@@ -1021,6 +1021,7 @@ namespace Sealingwax.Prototype
             1 => category == WaxModelCategory.Spoon || category == WaxModelCategory.Spatula,
             2 => category == WaxModelCategory.Handle,
             3 => category == WaxModelCategory.Mat,
+            MouldShelfIndex => category == WaxModelCategory.Mould,
             _ => false,
         };
 

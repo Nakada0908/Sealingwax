@@ -90,14 +90,7 @@ namespace Sealingwax.Prototype
             Box(room, "奥壁", new(0f, y, z), end, floor);
             Box(room, "入口側壁", new(0f, y, -z), end, floor);
 
-            for (int i = 0; i < Counters.Length; i++)
-                Box(room, Counters[i], CounterCenter(i), CounterSize, wood);
-            for (int i = 0; i < ToolShelves.Length; i++)
-                ToolStand(room, ToolShelves[i], i, wood);
-            await WaxShelfAsync(scene, room, wood, persistAssets);
-
-            var table = Child(room, TableName, new(0f, 0f, TableZ));
-            Box(table, "台", Vector3.up * (TableHeight / 2), TableSize, wood);
+            await BuildFurnitureAsync(scene, room, wood, persistAssets);
             var camera = Child(room, CameraName, new(0f, WaxFirstPersonInteractions.EyeHeightFromFloorMm, SpawnZ));
             camera.gameObject.tag = "MainCamera";
             camera.localRotation = Quaternion.Euler(InitialPitch, 0f, 0f);
@@ -176,11 +169,25 @@ namespace Sealingwax.Prototype
             return created;
         }
 
-        private static void ToolStand(Transform room, string name, int index, Material wood)
+        private static async Task BuildFurnitureAsync(Scene scene, Transform room, Material wood, bool persistAssets)
         {
-            var stand = Child(room, name, ToolStandOrigin(index));
+            for (int i = 0; i < Counters.Length; i++)
+                Box(room, Counters[i], CounterCenter(i), CounterSize(i), wood);
+            for (int i = 0; i < ToolShelves.Length; i++)
+                ToolStand(room, ToolShelves[i], ToolStandOrigin(i), wood);
+            ToolStand(room, SpareStandName, SpareStandOrigin, wood).localRotation = Quaternion.Euler(0f, 180f, 0f);
+            await WaxShelfAsync(scene, room, wood, persistAssets);
+
+            var table = Child(room, TableName, new(0f, 0f, TableZ));
+            Box(table, "台", Vector3.up * (TableHeight / 2), TableSize, wood);
+        }
+
+        private static Transform ToolStand(Transform room, string name, Vector3 origin, Material wood)
+        {
+            var stand = Child(room, name, origin);
             for (int tier = 0; tier < ToolTierCount; tier++)
                 Box(stand, $"段{tier}", ToolTierBoxCenter(tier), ToolTierBoxSize(tier), wood);
+            return stand;
         }
 
         private static async Task WaxShelfAsync(Scene scene, Transform room, Material wood, bool persistAssets)
