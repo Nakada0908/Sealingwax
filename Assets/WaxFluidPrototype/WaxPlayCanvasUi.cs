@@ -169,6 +169,7 @@ namespace Sealingwax.Prototype
         internal bool CanReleaseHead;
         internal bool CanRaiseHead;
         internal bool CanFinishPiece;
+        internal bool CanPaintFinishedPiece;
         internal bool CanReset;
         internal string ReleaseSolidification;
         internal float? ReleaseTemperatureCeiling;
@@ -278,6 +279,7 @@ namespace Sealingwax.Prototype
         private readonly Text moneyText;
         private readonly Text dayText;
         private readonly Text nextActionText;
+        private readonly Text keyHintText;
         private readonly Button blendingNavButton;
         private readonly Text blendingNavButtonLabel;
         private readonly Button shopNavButton;
@@ -498,6 +500,7 @@ namespace Sealingwax.Prototype
                 out moneyText,
                 out dayText,
                 out nextActionText,
+                out keyHintText,
                 out blendingNavButton,
                 out blendingNavButtonLabel,
                 out shopNavButton,
@@ -659,6 +662,8 @@ namespace Sealingwax.Prototype
                         ? $"次の操作：さらに1粒ずつ入れるか、［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む（現在 {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
                         : WaxOperationGuide.FormatPlayNextAction(snapshot);
             SetTextIfChanged(nextActionText, nextLine);
+            SetTextIfChanged(keyHintText, state == WaxAtelierGuideState.LoadBeads && snapshot.CanPaintFinishedPiece
+                ? "F12：道具・装飾で色塗り" : "F12：製作用UI");
 
             SetTextIfChanged(blendingNavButtonLabel, snapshot.IsBlendingActive ? "作業場へ戻る" : "調合");
             blendingNavButton.interactable = true;
@@ -938,6 +943,7 @@ namespace Sealingwax.Prototype
             out Text moneyOut,
             out Text dayOut,
             out Text nextOut,
+            out Text keyHintOut,
             out Button blendingBtn,
             out Text blendingLabel,
             out Button shopBtn,
@@ -996,8 +1002,8 @@ namespace Sealingwax.Prototype
             shopBtn = CreateCompactButton(rowObj.transform, "ショップ", 120f, () => actions.GoToShop?.Invoke(), out _);
             resetBtn = CreateCompactButton(rowObj.transform, "リセット", 110f, () => actions.ResetTrial?.Invoke(), out _);
 
-            Text hint = CreateText(rowObj.transform, "KeyHint", "F12：製作用UI", 15, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleRight);
-            SetLayoutMinWidth(hint.gameObject, 160f);
+            keyHintOut = CreateText(rowObj.transform, "KeyHint", "F12：製作用UI", 15, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleRight);
+            SetLayoutMinWidth(keyHintOut.gameObject, 160f);
 
             // 2行目：次にやることの案内文（項目342準拠）
             nextOut = CreateText(barObj.transform, "NextAction", string.Empty, 17, FontStyle.Normal, MainTextColor, TextAnchor.MiddleLeft);

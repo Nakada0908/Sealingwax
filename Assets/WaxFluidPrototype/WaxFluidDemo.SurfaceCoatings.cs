@@ -23,6 +23,9 @@ namespace Sealingwax.Prototype
 
         internal WaxFinishedPiece ActiveFinishedTrayPiece => finishedPieceWorkspace?.ActivePiece;
 
+        private bool IsViewingFinishedTrayInRealPlay =>
+            focusFinishedTray && IsAtelierRealPlayUiTarget && ShouldDrawProductionImGui && !IsBlendingScreenOpen;
+
         internal bool CanPaintFinishedPieceOnTray => !IsScreenOverlayOpen && !inventoryOpen
             && finishedPieceWorkspace != null && finishedPieceWorkspace.HasPaintablePiece;
 
@@ -159,8 +162,7 @@ namespace Sealingwax.Prototype
 
             if (DrawButton(focusFinishedTray ? "作業台へ戻る" : "完成台を見る"))
             {
-                focusFinishedTray = !focusFinishedTray;
-                PositionCamera();
+                SetFinishedTrayFocus(!focusFinishedTray);
             }
 
             bool ready = CanPaintFinishedPieceOnTray;
@@ -174,6 +176,14 @@ namespace Sealingwax.Prototype
 
             if (!ready) DrawLabel("離型して完成品を確定すると、完成台の上で塗れます。", wrappedLabelStyle);
             else DrawLabel("完成台の完成品を左ドラッグで塗れます。柄の近くでは溝に吸着し、ふちは自由に塗れます。", wrappedLabelStyle);
+        }
+
+        private void SetFinishedTrayFocus(bool focused)
+        {
+            CancelActivePointerTools();
+            draggingFreeWalkLook = false;
+            focusFinishedTray = focused;
+            PositionCamera();
         }
 
         private void DrawFinishedPieceSelector()
@@ -240,26 +250,24 @@ namespace Sealingwax.Prototype
 
         private bool HandleFreehandPenPointer()
         {
-            if (!CanPaintFinishedPieceOnTray)
-            {
-                CommitActivePenStroke();
-                return false;
-            }
-            if (demoCamera == null)
-            {
-                CommitActivePenStroke();
-                return false;
-            }
-
             Mouse mouse = Mouse.current;
             if (mouse == null || !mouse.leftButton.isPressed)
             {
                 CommitActivePenStroke();
                 return false;
             }
+            return ApplyFreehandPenPointer(mouse.leftButton.wasPressedThisFrame, mouse.position.ReadValue());
+        }
 
-            Vector2 mousePosition = mouse.position.ReadValue();
-            if (mouse.leftButton.wasPressedThisFrame)
+        private bool ApplyFreehandPenPointer(bool leftPressed, Vector2 mousePosition)
+        {
+            if (!CanPaintFinishedPieceOnTray || demoCamera == null)
+            {
+                CommitActivePenStroke();
+                return false;
+            }
+
+            if (leftPressed)
             {
                 if (IsPointerOverGuiPanel(mousePosition))
                 {
