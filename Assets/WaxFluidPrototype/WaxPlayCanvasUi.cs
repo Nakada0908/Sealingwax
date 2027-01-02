@@ -53,6 +53,87 @@ namespace Sealingwax.Prototype
         }
     }
 
+    // 項目384：投入パネルのロットカードをドラッグしてスプーン上へ配置する補助コンポーネント。
+    // クリック（1回押し＝定位置に1粒）は維持しつつ、ドラッグ開始時のみ直後の onClick を抑止する。
+    internal sealed class WaxUiLoadLotDragHandler : MonoBehaviour,
+        IPointerDownHandler, IBeginDragHandler, IDragHandler, IEndDragHandler
+    {
+        private Button button;
+        private Func<long> getLotId;
+        private Action<long, Vector2> onBegin;
+        private Action<long, Vector2> onDrag;
+        private Action<long, Vector2> onEnd;
+        private Action onCancel;
+        private bool isDragging;
+        private bool suppressNextClick;
+        private long draggedLotId;
+
+        internal void Bind(
+            Button targetButton,
+            Func<long> getLotId,
+            Action<long, Vector2> onBegin,
+            Action<long, Vector2> onDrag,
+            Action<long, Vector2> onEnd,
+            Action onCancel)
+        {
+            button = targetButton;
+            this.getLotId = getLotId;
+            this.onBegin = onBegin;
+            this.onDrag = onDrag;
+            this.onEnd = onEnd;
+            this.onCancel = onCancel;
+        }
+
+        internal bool ConsumeClickSuppression()
+        {
+            if (!suppressNextClick) return false;
+            suppressNextClick = false;
+            return true;
+        }
+
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            suppressNextClick = false;
+        }
+
+        public void OnBeginDrag(PointerEventData eventData)
+        {
+            if (eventData == null || eventData.button != PointerEventData.InputButton.Left) return;
+            if (button == null || !button.interactable || !isActiveAndEnabled) return;
+            long lotId = getLotId != null ? getLotId() : 0;
+            if (lotId == 0) return;
+
+            isDragging = true;
+            suppressNextClick = true;
+            draggedLotId = lotId;
+            onBegin?.Invoke(lotId, eventData.position);
+        }
+
+        public void OnDrag(PointerEventData eventData)
+        {
+            if (!isDragging || eventData == null) return;
+            onDrag?.Invoke(draggedLotId, eventData.position);
+        }
+
+        public void OnEndDrag(PointerEventData eventData)
+        {
+            if (!isDragging) return;
+            isDragging = false;
+            long lotId = draggedLotId;
+            draggedLotId = 0;
+            onEnd?.Invoke(lotId, eventData != null ? eventData.position : Vector2.zero);
+        }
+
+        private void OnDisable()
+        {
+            if (!isDragging) return;
+            isDragging = false;
+            draggedLotId = 0;
+            suppressNextClick = false;
+            onCancel?.Invoke();
+        }
+    }
+
     internal readonly struct WaxPlayUiBlendingLotItem
     {
         internal readonly long LotId;
@@ -97,6 +178,10 @@ namespace Sealingwax.Prototype
     {
         internal Action LoadOneBead;
         internal Action<long> LoadOneBeadFromLot;
+        internal Action<long, Vector2> BeginLoadLotDrag;
+        internal Action<long, Vector2> UpdateLoadLotDrag;
+        internal Action<long, Vector2> EndLoadLotDrag;
+        internal Action CancelLoadLotDrag;
         internal Action<string> FreeRefill;
         internal Action ProceedToMelt;
         internal Action ProceedToPour;
@@ -250,6 +335,7 @@ namespace Sealingwax.Prototype
         {
             internal GameObject Root;
             internal Button Button;
+            internal WaxUiLoadLotDragHandler DragHandler;
             internal Image SwatchImage;
             internal Text RemainingText;
             internal Text DetailText;
@@ -295,6 +381,10 @@ namespace Sealingwax.Prototype
         private readonly List<LoadLotCardView> loadLotCards = new();
         private readonly Button loadProceedToMeltButton;
         private readonly Text loadProceedToMeltLabel;
+        private readonly GameObject loadDragGhostRoot;
+        private readonly RectTransform loadDragGhostRect;
+        private readonly Image loadDragGhostImage;
+        private readonly Outline loadDragGhostOutline;
         private int visibleLoadLotCardCount;
 
         // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
@@ -597,6 +687,17 @@ namespace Sealingwax.Prototype
             blendingClearButton = CreateButton(blendingBody, "選択クリア", false, () => this.actions.ClearBlendingSelection?.Invoke(), out _);
             blendingExecuteButton = CreateButton(blendingBody, WaxOperationGuide.ExecuteBlendButtonLabel, true, () => this.actions.ExecuteManualBlend?.Invoke(), out _);
             blendingExitButton = CreateButton(blendingBody, "作業場へ戻る", false, () => this.actions.ExitBlending?.Invoke(), out _);
+
+            // 項目384：ロットカードからのドラッグ中にカーソルへ追従する小型見本（レイキャスト無効）。
+            loadDragGhostRoot = new GameObject("LoadDragGhost", typeof(RectTransform), typeof(Image), typeof(Outline));
+            loadDragGhostRoot.transform.SetParent(canvasRoot.transform, worldPositionStays: false);
+            loadDragGhostRect = loadDragGhostRoot.GetComponent<RectTransform>();
+            loadDragGhostRect.sizeDelta = new Vector2(34f, 34f);
+            loadDragGhostImage = loadDragGhostRoot.GetComponent<Image>();
+            loadDragGhostImage.raycastTarget = false;
+            loadDragGhostOutline = loadDragGhostRoot.GetComponent<Outline>();
+            loadDragGhostOutline.effectDistance = new Vector2(2f, -2f);
+            loadDragGhostRoot.SetActive(false);
 
             SetActiveStepPanel(WaxAtelierGuideState.LoadBeads);
         }
@@ -1253,9 +1354,20 @@ namespace Sealingwax.Prototype
             };
             button.onClick.AddListener(() =>
             {
+                if (card.DragHandler != null && card.DragHandler.ConsumeClickSuppression()) return;
                 if (card.LotId != 0)
                     actions.LoadOneBeadFromLot?.Invoke(card.LotId);
             });
+
+            var dragHandler = cardObj.AddComponent<WaxUiLoadLotDragHandler>();
+            dragHandler.Bind(
+                button,
+                () => card.LotId,
+                (lotId, pos) => actions.BeginLoadLotDrag?.Invoke(lotId, pos),
+                (lotId, pos) => actions.UpdateLoadLotDrag?.Invoke(lotId, pos),
+                (lotId, pos) => actions.EndLoadLotDrag?.Invoke(lotId, pos),
+                () => actions.CancelLoadLotDrag?.Invoke());
+            card.DragHandler = dragHandler;
 
             // 色スウォッチ（お着替え風のタイル見本）
             var swatchObj = new GameObject("Swatch", typeof(RectTransform), typeof(Image), typeof(Outline));
@@ -1306,12 +1418,35 @@ namespace Sealingwax.Prototype
             return card;
         }
 
+        internal void SetLoadDragGhost(bool visible, Vector2 screenPosition, Color swatchColor, bool validDropTarget)
+        {
+            if (loadDragGhostRoot == null || loadDragGhostRect == null || loadDragGhostImage == null) return;
+            if (!visible || !IsVisible)
+            {
+                if (loadDragGhostRoot.activeSelf) loadDragGhostRoot.SetActive(false);
+                return;
+            }
+            var canvasRect = canvasRoot != null ? canvasRoot.GetComponent<RectTransform>() : null;
+            if (canvasRect != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                canvasRect, screenPosition, null, out Vector2 localPos))
+            {
+                loadDragGhostRect.anchoredPosition = localPos;
+            }
+            Color fill = swatchColor.gamma;
+            fill.a = validDropTarget ? 0.92f : 0.45f;
+            loadDragGhostImage.color = fill;
+            if (loadDragGhostOutline != null)
+                loadDragGhostOutline.effectColor = validDropTarget ? LimitNoticeBorderColor : new Color(0.85f, 0.25f, 0.22f, 0.9f);
+            if (!loadDragGhostRoot.activeSelf) loadDragGhostRoot.SetActive(true);
+            loadDragGhostRoot.transform.SetAsLastSibling();
+        }
+
         private void SyncLoadBeadsPanel(WaxPlayUiSnapshot snapshot, bool canLoadOne)
         {
             string statusLine = snapshot.IsSpoonAtLimit
-                ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（上限）"
+                ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（上限・ドラッグで位置調整）"
                 : snapshot.HasLoadableTrayLot
-                    ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（1回押し＝1粒）"
+                    ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（押し＝1粒／ドラッグ配置・調整）"
                     : $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（在庫なし）";
             SetTextIfChanged(stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads], statusLine);
 
@@ -1367,7 +1502,7 @@ namespace Sealingwax.Prototype
                     card.Button.interactable = cardInteractable;
                     SetTextIfChanged(
                         card.ActionText,
-                        snapshot.IsSpoonAtLimit ? "上限（追加不可）" : "＋1粒入れる");
+                        snapshot.IsSpoonAtLimit ? "上限（追加不可）" : "＋1粒 / ドラッグ");
                     card.ActionText.color = cardInteractable ? AccentTextColor : MutedTextColor;
                     if (!card.Root.activeSelf)
                         card.Root.SetActive(true);

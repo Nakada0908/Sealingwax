@@ -12,6 +12,10 @@ namespace Sealingwax.Prototype
         private WaxSpoonLoadingOverlay spoonLoadingOverlay;
         private bool showProductionImGuiInRealPlay;
         private bool spoonLoadingConfirmed;
+        internal enum WaxSpoonDragPlaceMode { None, FromLotCard, RepositionBead }
+        private WaxSpoonDragPlaceMode spoonDragMode;
+        private long spoonDragLotId;
+        private int spoonDragBeadIndex = -1;
         private readonly List<WaxLot> playUiBlendingLots = new();
         private readonly List<WaxPlayUiBlendingLotItem> playUiBlendingItems = new();
         private readonly List<WaxPlayUiLoadLotItem> playUiLoadLots = new();
@@ -128,6 +132,45 @@ namespace Sealingwax.Prototype
             && !IsScreenOverlayOpen
             && workFlow.CurrentStep == WaxWorkStep.LoadBeads;
 
+        // 項目384：実プレイの投入拡大表示中（未加熱・スプーン停止・他オーバーレイなし）のみドラッグ配置・置き直しを許可する。
+        internal static bool ShouldAllowSpoonLoadingDragPlace(
+            bool shouldShowPlayCanvas,
+            bool isOverlayVisible,
+            bool meltingMode,
+            bool isHeating,
+            bool isSpoonMoving,
+            bool isBlendingScreenOpen,
+            bool isEncyclopediaPreviewActive,
+            bool inventoryOpen,
+            bool isScreenOverlayOpen,
+            WaxWorkStep workStep)
+            => shouldShowPlayCanvas
+                && isOverlayVisible
+                && meltingMode
+                && !isHeating
+                && !isSpoonMoving
+                && !isBlendingScreenOpen
+                && !isEncyclopediaPreviewActive
+                && !inventoryOpen
+                && !isScreenOverlayOpen
+                && workStep == WaxWorkStep.LoadBeads;
+
+        internal bool IsSpoonLoadingDragPlaceTarget =>
+            ShouldAllowSpoonLoadingDragPlace(
+                ShouldShowPlayCanvas,
+                spoonLoadingOverlay != null && spoonLoadingOverlay.IsVisible,
+                meltingMode,
+                beadMelting != null && beadMelting.Heating,
+                spoonStationMotion.IsMoving,
+                IsBlendingScreenOpen,
+                IsEncyclopediaPreviewActive,
+                inventoryOpen,
+                IsScreenOverlayOpen,
+                workFlow.CurrentStep);
+
+        internal WaxSpoonDragPlaceMode CurrentSpoonDragMode => spoonDragMode;
+        internal int CurrentSpoonDragBeadIndex => spoonDragBeadIndex;
+
         internal void ToggleProductionImGui()
         {
             if (!IsAtelierRealPlayUiTarget) return;
@@ -157,6 +200,10 @@ namespace Sealingwax.Prototype
         {
             LoadOneBead = PlayUiLoadFirstAvailableOneBead,
             LoadOneBeadFromLot = lotId => PlayUiLoadLotOneBead(lotId),
+            BeginLoadLotDrag = (lotId, pos) => BeginSpoonLoadingLotDrag(lotId, pos),
+            UpdateLoadLotDrag = (lotId, pos) => UpdateSpoonLoadingLotDrag(lotId, pos),
+            EndLoadLotDrag = (lotId, pos) => EndSpoonLoadingLotDrag(lotId, pos),
+            CancelLoadLotDrag = CancelSpoonLoadingDrag,
             FreeRefill = PlayUiFreeRefill,
             ProceedToMelt = () => PlayUiProceedToMelt(),
             ProceedToPour = PlayUiProceedToPour,
@@ -191,6 +238,8 @@ namespace Sealingwax.Prototype
             }
             if (!ShouldShowSpoonLoadingOverlay || demoCamera == null || meltingStage == null || beadMelting == null)
             {
+                if (spoonDragMode != WaxSpoonDragPlaceMode.None)
+                    CancelSpoonLoadingDrag();
                 spoonLoadingOverlay.Hide();
                 return;
             }
@@ -201,6 +250,8 @@ namespace Sealingwax.Prototype
                 WaxSpoonModelCatalog.EquippedModel(productState),
                 meltingStage,
                 beadMelting);
+            if (!IsSpoonLoadingDragPlaceTarget && spoonDragMode != WaxSpoonDragPlaceMode.None)
+                CancelSpoonLoadingDrag();
         }
 
         internal void SyncPlayCanvasUi()
@@ -471,9 +522,203 @@ namespace Sealingwax.Prototype
             return loaded;
         }
 
+        // 項目384：実プレイの投入工程で指定したスプーンローカル XZ へちょうど1粒装填する（既存の LoadFromTray 経路）。
+        internal bool TryPlayUiLoadLotOneBeadAt(long lotId, Vector2 spoonLocalXZ)
+        {
+            if (!IsSpoonLoadingDragPlaceTarget) return false;
+            if (!WaxMeltingStage.IsWithinSpoonBowl(spoonLocalXZ)) return false;
+            if (!CanLoadOneBeadFromLot(lotId)) return false;
+            Vector2 clamped = WaxMeltingStage.ClampDropPoint(spoonLocalXZ);
+            int beforeCount = beadMelting.LoadedBeadCount;
+            LoadFromTray(lotId, bulk: false, placementXZ: clamped);
+            bool loaded = beadMelting.LoadedBeadCount == beforeCount + 1;
+            UpdateWorkFlow();
+            SyncPlayCanvasUi();
+            return loaded;
+        }
+
+        // 項目384：溶かす前に配置済みの粒をスプーン内の別位置へ置き直す（在庫は一切増減しない）。
+        internal bool TryPlayUiRepositionBead(int beadIndex, Vector2 spoonLocalXZ)
+        {
+            if (!IsSpoonLoadingDragPlaceTarget || beadMelting == null || meltingStage == null) return false;
+            if (beadIndex < 0 || beadIndex >= beadMelting.LoadedBeadCount) return false;
+            if (beadMelting.RemainingParticles(beadIndex) < beadMelting.PortionsPerBead) return false;
+            if (!WaxMeltingStage.IsWithinSpoonBowl(spoonLocalXZ)) return false;
+            Vector2 clamped = WaxMeltingStage.ClampDropPoint(spoonLocalXZ);
+            if (!beadMelting.TrySetBeadEmissionOrigin(beadIndex, clamped)) return false;
+            if (!meltingStage.PlaceBeadAt(beadMelting, beadIndex, clamped)) return false;
+            UpdateTrialPresentation();
+            SyncPlayCanvasUi();
+            return true;
+        }
+
+        internal bool BeginSpoonLoadingLotDrag(long lotId, Vector2 screenPosition)
+        {
+            EnsureAtelierRealPlayCursorVisible();
+            if (!IsSpoonLoadingDragPlaceTarget || !CanLoadOneBeadFromLot(lotId))
+            {
+                CancelSpoonLoadingDrag();
+                return false;
+            }
+            spoonDragMode = WaxSpoonDragPlaceMode.FromLotCard;
+            spoonDragLotId = lotId;
+            spoonDragBeadIndex = -1;
+            UpdateSpoonLoadingLotDragPreview(lotId, screenPosition);
+            return true;
+        }
+
+        internal void UpdateSpoonLoadingLotDrag(long lotId, Vector2 screenPosition)
+        {
+            EnsureAtelierRealPlayCursorVisible();
+            if (spoonDragMode != WaxSpoonDragPlaceMode.FromLotCard || spoonDragLotId != lotId) return;
+            if (!IsSpoonLoadingDragPlaceTarget || !CanLoadOneBeadFromLot(lotId))
+            {
+                CancelSpoonLoadingDrag();
+                return;
+            }
+            UpdateSpoonLoadingLotDragPreview(lotId, screenPosition);
+        }
+
+        internal bool EndSpoonLoadingLotDrag(long lotId, Vector2 screenPosition)
+        {
+            EnsureAtelierRealPlayCursorVisible();
+            bool wasActive = spoonDragMode == WaxSpoonDragPlaceMode.FromLotCard && spoonDragLotId == lotId;
+            CancelSpoonLoadingDrag();
+            if (!wasActive || !IsSpoonLoadingDragPlaceTarget || spoonLoadingOverlay == null) return false;
+            if (playCanvasUi != null && playCanvasUi.IsScreenPointOverUi(screenPosition)) return false;
+            if (!spoonLoadingOverlay.TryProjectScreenToSpoonXZ(screenPosition, out Vector2 spoonLocalXZ)) return false;
+            if (!WaxMeltingStage.IsWithinSpoonBowl(spoonLocalXZ)) return false;
+            return TryPlayUiLoadLotOneBeadAt(lotId, spoonLocalXZ);
+        }
+
+        internal void CancelSpoonLoadingDrag()
+        {
+            spoonDragMode = WaxSpoonDragPlaceMode.None;
+            spoonDragLotId = 0;
+            spoonDragBeadIndex = -1;
+            spoonLoadingOverlay?.SetDragPreview(false, Vector2.zero, null, Color.white);
+            playCanvasUi?.SetLoadDragGhost(false, Vector2.zero, Color.white, validDropTarget: false);
+        }
+
+        internal void ApplySpoonLoadingBeadDragScreenInput(
+            Vector2 screenPosition,
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame,
+            bool pointerOverUi)
+        {
+            EnsureAtelierRealPlayCursorVisible();
+            // ロットカードからのドラッグ中は Unity EventSystem 側が処理する。
+            if (spoonDragMode == WaxSpoonDragPlaceMode.FromLotCard) return;
+
+            if (!IsSpoonLoadingDragPlaceTarget || spoonLoadingOverlay == null)
+            {
+                if (spoonDragMode == WaxSpoonDragPlaceMode.RepositionBead)
+                    CancelSpoonLoadingDrag();
+                return;
+            }
+
+            if (leftReleasedThisFrame)
+            {
+                if (spoonDragMode == WaxSpoonDragPlaceMode.RepositionBead)
+                {
+                    int beadIndex = spoonDragBeadIndex;
+                    CancelSpoonLoadingDrag();
+                    if (!pointerOverUi
+                        && spoonLoadingOverlay.TryProjectScreenToSpoonXZ(screenPosition, out Vector2 dropXZ)
+                        && WaxMeltingStage.IsWithinSpoonBowl(dropXZ))
+                    {
+                        TryPlayUiRepositionBead(beadIndex, dropXZ);
+                    }
+                }
+                return;
+            }
+
+            if (leftPressedThisFrame)
+            {
+                if (pointerOverUi || !leftHeld)
+                {
+                    if (spoonDragMode == WaxSpoonDragPlaceMode.RepositionBead)
+                        CancelSpoonLoadingDrag();
+                    return;
+                }
+                if (spoonLoadingOverlay.TryPickDisplayedBead(screenPosition, out int pickedIndex)
+                    && beadMelting != null
+                    && pickedIndex < beadMelting.LoadedBeadCount
+                    && beadMelting.RemainingParticles(pickedIndex) >= beadMelting.PortionsPerBead)
+                {
+                    spoonDragMode = WaxSpoonDragPlaceMode.RepositionBead;
+                    spoonDragLotId = 0;
+                    spoonDragBeadIndex = pickedIndex;
+                    UpdateSpoonLoadingRepositionPreview(pickedIndex, screenPosition, pointerOverUi: false);
+                }
+                return;
+            }
+
+            if (spoonDragMode == WaxSpoonDragPlaceMode.RepositionBead)
+            {
+                if (!leftHeld)
+                {
+                    CancelSpoonLoadingDrag();
+                    return;
+                }
+                UpdateSpoonLoadingRepositionPreview(spoonDragBeadIndex, screenPosition, pointerOverUi);
+            }
+        }
+
+        private void UpdateSpoonLoadingLotDragPreview(long lotId, Vector2 screenPosition)
+        {
+            WaxLot lot = productState?.FindLot(lotId);
+            if (lot == null || spoonLoadingOverlay == null || meltingStage == null) return;
+            Color swatch = lot.MeanColor;
+            bool overUi = playCanvasUi != null && playCanvasUi.IsScreenPointOverUi(screenPosition);
+            Vector2 hitXZ = default;
+            bool validDrop = !overUi
+                && spoonLoadingOverlay.TryProjectScreenToSpoonXZ(screenPosition, out hitXZ)
+                && WaxMeltingStage.IsWithinSpoonBowl(hitXZ);
+            if (validDrop)
+            {
+                float smoothness;
+                Mesh mesh = meltingStage.ResolveBeadMeshForShape(lot.ShapeId, out smoothness);
+                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness);
+            }
+            else
+            {
+                spoonLoadingOverlay.SetDragPreview(false, Vector2.zero, null, swatch);
+            }
+            playCanvasUi?.SetLoadDragGhost(true, screenPosition, swatch, validDrop);
+        }
+
+        private void UpdateSpoonLoadingRepositionPreview(int beadIndex, Vector2 screenPosition, bool pointerOverUi)
+        {
+            if (beadMelting == null || spoonLoadingOverlay == null || meltingStage == null
+                || beadIndex < 0 || beadIndex >= beadMelting.LoadedBeadCount)
+            {
+                CancelSpoonLoadingDrag();
+                return;
+            }
+            Color swatch = WaxParticleColor.ToColor(beadMelting.ColorUnitsForBead(beadIndex));
+            Vector2 hitXZ = default;
+            bool validDrop = !pointerOverUi
+                && spoonLoadingOverlay.TryProjectScreenToSpoonXZ(screenPosition, out hitXZ)
+                && WaxMeltingStage.IsWithinSpoonBowl(hitXZ);
+            if (validDrop)
+            {
+                float smoothness;
+                Mesh mesh = meltingStage.ResolveBeadMeshForShape(beadMelting.ShapeIdForBead(beadIndex), out smoothness);
+                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness);
+            }
+            else
+            {
+                spoonLoadingOverlay.SetDragPreview(false, Vector2.zero, null, swatch);
+            }
+            playCanvasUi?.SetLoadDragGhost(true, screenPosition, swatch, validDrop);
+        }
+
         internal bool PlayUiProceedToMelt()
         {
             if (beadMelting == null || beadMelting.LoadedBeadCount <= 0) return false;
+            CancelSpoonLoadingDrag();
             spoonLoadingConfirmed = true;
             UpdateWorkFlow();
             SyncPlayCanvasUi();

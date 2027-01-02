@@ -38,6 +38,7 @@ namespace Sealingwax.Prototype
         private readonly Vector3[] beadNormals = new Vector3[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[] beadCenters = new Vector3[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[] beadVelocities = new Vector3[WaxBeadMelting.MaximumBeads];
+        private readonly bool[] beadPlacementLocked = new bool[WaxBeadMelting.MaximumBeads];
         private bool beadDropActive;
         private float beadDropElapsed;
         private bool beadPositionsDirty;
@@ -313,8 +314,49 @@ namespace Sealingwax.Prototype
             triangles.Add(c);
         }
 
+        internal static bool IsWithinSpoonBowl(Vector2 localXZ)
+            => float.IsFinite(localXZ.x) && float.IsFinite(localXZ.y)
+                && localXZ.magnitude <= WaxFluidSimulation.SpoonRadius;
+
         internal static Vector2 ClampDropPoint(Vector2 localXZ)
             => Vector2.ClampMagnitude(localXZ, MaxDropRadius);
+
+        internal Mesh ResolveBeadMeshForShape(string shapeId, out float smoothness)
+        {
+            var master = BeadModels.Get(shapeId);
+            smoothness = master.Mesh != null ? master.Smoothness : 0.3f;
+            return master.Mesh != null ? master.Mesh : beadShapes.Get(shapeId);
+        }
+
+        internal bool PlaceBeadAt(WaxBeadMelting melting, int bead, Vector2 localXZ)
+        {
+            if (melting == null || !melting.HasBatch || bead < 0 || bead >= melting.ActiveBeadCount)
+                return false;
+            if (!IsWithinSpoonBowl(localXZ)) return false;
+
+            Vector2 clamped = ClampDropPoint(localXZ);
+            Vector3 normal = FloorNormal(clamped.x, clamped.y);
+            float y = Floor(clamped.x, clamped.y) + BeadRadius / normal.y;
+            float minDistSq = (2f * BeadRadius) * (2f * BeadRadius);
+            int count = melting.ActiveBeadCount;
+            for (int other = 0; other < count; other++)
+            {
+                if (other == bead) continue;
+                if (melting.HasTrayBeads && melting.RemainingParticles(other) == 0) continue;
+                Vector3 otherCenter = beadCenters[other];
+                float dx = clamped.x - otherCenter.x;
+                float dz = clamped.y - otherCenter.z;
+                float horizSq = dx * dx + dz * dz;
+                if (horizSq < minDistSq)
+                    y = Mathf.Max(y, otherCenter.y + Mathf.Sqrt(minDistSq - horizSq));
+            }
+            beadCenters[bead] = new Vector3(clamped.x, y, clamped.y);
+            beadVelocities[bead] = Vector3.zero;
+            beadPlacementLocked[bead] = true;
+            UpdateBeadContact(bead);
+            beadPositionsDirty = true;
+            return true;
+        }
 
         internal static Vector2 ApplyDropJitter(Vector2 dropPointXZ, int sequence)
         {
@@ -403,6 +445,7 @@ namespace Sealingwax.Prototype
             beadPositionsDirty = true;
             for (int bead = firstBead; bead < melting.ActiveBeadCount; bead++)
             {
+                beadPlacementLocked[bead] = false;
                 float x;
                 float z;
                 if (melting.BeadEmissionOrigin(bead) is Vector2 origin)
@@ -428,6 +471,7 @@ namespace Sealingwax.Prototype
             if (!melting.HasBatch)
             {
                 beadDropActive = false;
+                Array.Clear(beadPlacementLocked, 0, beadPlacementLocked.Length);
                 return;
             }
             if (!beadDropActive) return;
@@ -437,6 +481,7 @@ namespace Sealingwax.Prototype
             float limit = WaxFluidSimulation.SpoonRadius - BeadRadius;
             for (int bead = 0; bead < count; bead++)
             {
+                if (beadPlacementLocked[bead]) continue;
                 if (melting.HasTrayBeads && melting.RemainingParticles(bead) == 0) continue;
                 Vector3 velocity = beadVelocities[bead] + Vector3.down * (BeadGravity * seconds);
                 Vector3 center = beadCenters[bead] + velocity * seconds;
@@ -472,23 +517,43 @@ namespace Sealingwax.Prototype
             for (int b = a + 1; b < count; b++)
             {
                 if (melting.HasTrayBeads && (melting.RemainingParticles(a) == 0 || melting.RemainingParticles(b) == 0)) continue;
+                bool lockA = beadPlacementLocked[a];
+                bool lockB = beadPlacementLocked[b];
+                if (lockA && lockB) continue;
                 Vector3 delta = beadCenters[b] - beadCenters[a];
                 float distance = delta.magnitude;
                 if (distance >= 2f * BeadRadius) continue;
                 Vector3 normal = distance > 1e-4f ? delta / distance : Vector3.right;
-                Vector3 correction = normal * ((2f * BeadRadius - distance) * 0.5f);
-                beadCenters[a] -= correction;
-                beadCenters[b] += correction;
-                float approach = Vector3.Dot(beadVelocities[b] - beadVelocities[a], normal);
-                if (approach < 0f)
+                float overlap = 2f * BeadRadius - distance;
+                if (lockA)
                 {
-                    Vector3 impulse = normal * ((1f + BeadPairRestitution) * approach * 0.5f);
-                    beadVelocities[a] += impulse;
-                    beadVelocities[b] -= impulse;
+                    beadCenters[b] += normal * overlap;
+                    float approach = Vector3.Dot(beadVelocities[b], normal);
+                    if (approach < 0f) beadVelocities[b] -= (1f + BeadPairRestitution) * approach * normal;
+                }
+                else if (lockB)
+                {
+                    beadCenters[a] -= normal * overlap;
+                    float approach = Vector3.Dot(-beadVelocities[a], normal);
+                    if (approach < 0f) beadVelocities[a] += (1f + BeadPairRestitution) * approach * normal;
+                }
+                else
+                {
+                    Vector3 correction = normal * (overlap * 0.5f);
+                    beadCenters[a] -= correction;
+                    beadCenters[b] += correction;
+                    float approach = Vector3.Dot(beadVelocities[b] - beadVelocities[a], normal);
+                    if (approach < 0f)
+                    {
+                        Vector3 impulse = normal * ((1f + BeadPairRestitution) * approach * 0.5f);
+                        beadVelocities[a] += impulse;
+                        beadVelocities[b] -= impulse;
+                    }
                 }
             }
             for (int bead = 0; bead < count; bead++)
             {
+                if (beadPlacementLocked[bead]) continue;
                 if (melting.HasTrayBeads && melting.RemainingParticles(bead) == 0) continue;
                 Vector3 center = beadCenters[bead];
                 Vector2 radial = new(center.x, center.z);
@@ -539,6 +604,7 @@ namespace Sealingwax.Prototype
 
         internal void ResetTools()
         {
+            Array.Clear(beadPlacementLocked, 0, beadPlacementLocked.Length);
             stirringPhase = 0f;
             stirrerTip = StirrerTip(0f);
             stirrerMovedManually = false;

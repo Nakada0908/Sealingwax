@@ -140,6 +140,14 @@ namespace Sealingwax.Prototype
         internal string ShapeIdForBead(int bead) => beadShapeIds[bead] ?? WaxShopCatalog.ShapeId;
         internal IReadOnlyDictionary<WaxKind, decimal> KindRatiosForBead(int bead) => beadKindRatios[bead];
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
+        internal bool TrySetBeadEmissionOrigin(int bead, Vector2 localXZ)
+        {
+            if (!HasBatch || bead < 0 || bead >= ActiveBeadCount) return false;
+            if (RemainingParticles(bead) < PortionsPerBead) return false;
+            if (!WaxMeltingStage.IsWithinSpoonBowl(localXZ)) return false;
+            beadEmissionOrigins[bead] = WaxMeltingStage.ClampDropPoint(localXZ);
+            return true;
+        }
         internal Vector3Int ColorUnitsForBead(int bead)
             => beadLotColors[bead] ?? MixedColorUnits ?? WaxParticleColor.PaletteUnits(beadPaletteIndices[bead]);
 
