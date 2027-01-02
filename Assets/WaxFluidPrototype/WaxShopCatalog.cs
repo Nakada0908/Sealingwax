@@ -93,9 +93,12 @@ namespace Sealingwax.Prototype
 
         internal const WaxKind Kind = WaxKind.Tenacious;
         internal const string ShapeId = "octagon";
+        internal const int DefaultOctagonMouldModelNumber = 27;
         internal const WaxGlitterKind GlitterKind = WaxGlitterKind.None;
         internal const long GlitterUnits = 0;
         internal const bool IsReuse = false;
+
+        internal static bool IsDefaultOwnedToolNumber(int number) => number == DefaultOctagonMouldModelNumber;
 
         internal static Sku Find(string colourId)
         {

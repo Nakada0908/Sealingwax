@@ -64,11 +64,7 @@ namespace Sealingwax.Prototype
         private void UpdateTrialPresentation()
         {
             if (IsEncyclopediaPreviewActive)
-            {
-                if (surfaceRenderer != null) surfaceRenderer.Enabled = false;
-                if (densityRenderer != null) densityRenderer.Enabled = false;
                 return;
-            }
             bool stampVisible = !meltingMode && showHead;
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,

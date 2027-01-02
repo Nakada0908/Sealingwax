@@ -50,7 +50,8 @@ namespace Sealingwax.Prototype
 
         internal void AddTool(WaxModelEntry tool)
         {
-            if (tool == null || tool.Category == WaxModelCategory.Head) return;
+            if (tool == null || tool.Category == WaxModelCategory.Head
+                || WaxShopCatalog.IsDefaultOwnedToolNumber(tool.Number)) return;
             if (tools.TryGetValue(tool.Number, out var existing) && existing == tool) return;
             tools[tool.Number] = tool;
             MarkChanged();

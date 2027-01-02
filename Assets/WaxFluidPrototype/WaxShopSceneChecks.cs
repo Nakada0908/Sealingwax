@@ -152,7 +152,7 @@ namespace Sealingwax.Prototype
                 {
                     EditorSceneManager.ClosePreviewScene(repeated);
                 }
-                onJudgmentLine?.Invoke("PASS 321 同日再現・5台ひな壇カテゴリ分離（型18/27番を含む）・スプーン横向き配置・全SKU事前生成ワックス棚（496実モデル・5メッシュ・23224三角・WaxFill色一致）・平台にワックスのみ3×2");
+                onJudgmentLine?.Invoke("PASS 321 同日再現・5台ひな壇カテゴリ分離（型18番のみ陳列・初期所持27番除外）・スプーン横向き配置・全SKU事前生成ワックス棚（496実モデル・5メッシュ・23224三角・WaxFill色一致）・平台にワックスのみ3×2");
                 foreach (var step in CheckToolRotationAndYawOffset()) yield return step;
                 onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
             }
@@ -472,14 +472,21 @@ namespace Sealingwax.Prototype
                     }
                     lineup.Add(item.name);
                 }
-                int expectedCount = i == MouldShelfIndex ? 2 : ToolsPerShelf;
+                int expectedCount = i == MouldShelfIndex ? 1 : ToolsPerShelf;
                 Require(shelf.childCount == ToolTierCount + expectedCount,
                     $"321 {shelf.name} の構成数が不正です。");
                 Require(slot == expectedCount, $"321 {shelf.name} の点数が不正です。");
                 if (i == MouldShelfIndex)
-                    Require(shelf.Find("018") != null && shelf.Find("027") != null
+                {
+                    var testCart = new WaxShopCart();
+                    testCart.AddTool(WaxModelCatalog.Find(WaxShopCatalog.DefaultOctagonMouldModelNumber));
+                    Require(shelf.Find("018") != null && shelf.Find("027") == null
+                        && WaxShopCatalog.IsDefaultOwnedToolNumber(27)
+                        && !WaxShopCatalog.IsDefaultOwnedToolNumber(18)
+                        && testCart.IsEmpty
                         && WaxBalanceConfig.ToolPriceYen(WaxModelCategory.Mould) == 600,
-                        "321 型の陳列（18・27番）または価格が不正です。");
+                        "321 型の陳列（18番のみ・初期所持27番除外）・カート拒否または価格が不正です。");
+                }
             }
             Require(room.Find(SpareStandName).childCount == ToolTierCount, "321 予備の壇に商品が陳列されています。");
 

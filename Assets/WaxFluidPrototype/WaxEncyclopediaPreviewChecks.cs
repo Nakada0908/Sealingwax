@@ -4,15 +4,16 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
 {
-    // 項目344：図鑑3Dプレビュー（実行時ステージ生成・モデル配置・ドラッグ回転・カメラ復帰・読み込み失敗案内）。
+    // 項目344/360：図鑑3Dプレビュー（その場オーバーレイ生成・モデル配置・無制限ドラッグ回転・カメラ不変・読み込み失敗案内）。
     internal static class WaxEncyclopediaPreviewChecks
     {
-        private const float Tolerance = 1e-3f;
         private const float PoseTolerance = 1e-4f;
 
         internal static IEnumerable<object> RunCore(Action<string> onJudgmentLine,
@@ -37,12 +38,12 @@ namespace Sealingwax.Prototype
 
                 session = new WaxEncyclopediaPreviewSession();
 
-                foreach (var step in CheckOpenFitAndTransition(root.transform, camera, session, onJudgmentLine))
+                foreach (var step in CheckOpenFitAndOverlay(root.transform, camera, session, onJudgmentLine))
                     yield return step;
                 yield return null;
 
-                if (reportProgress?.Invoke("ドラッグ回転・カメラ復帰", 0.45f) == true) yield break;
-                foreach (var step in CheckRotationAndRestore(root.transform, camera, session, onJudgmentLine))
+                if (reportProgress?.Invoke("無制限ドラッグ回転・カメラ不変", 0.45f) == true) yield break;
+                foreach (var step in CheckRotationAndOrthoPreservation(root.transform, camera, session, onJudgmentLine))
                     yield return step;
                 yield return null;
 
@@ -58,7 +59,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static IEnumerable<object> CheckOpenFitAndTransition(
+        private static IEnumerable<object> CheckOpenFitAndOverlay(
             Transform parent,
             Camera camera,
             WaxEncyclopediaPreviewSession session,
@@ -69,6 +70,7 @@ namespace Sealingwax.Prototype
 
             Vector3 initialPos = new(120f, 380f, -640f);
             Quaternion initialRot = Quaternion.Euler(24f, -15f, 0f);
+            int initialMask = camera.cullingMask;
             camera.orthographic = false;
             camera.fieldOfView = 58f;
             camera.nearClipPlane = 5f;
@@ -81,78 +83,89 @@ namespace Sealingwax.Prototype
                 "344 サンプル項目304のプレビュー開始に失敗しました。");
             Require(WaxModelCatalog.IsModelCached(304),
                 "344 サンプル項目304がモデルキャッシュに保持されていません。");
-            Require(session.Phase == WaxShopInspectionPhase.Entering && session.IsActive,
-                "344 プレビュー開始直後が Entering 状態になっていません。");
+            Require(session.Phase == WaxShopInspectionPhase.Inspecting && session.IsActive && session.IsInspecting,
+                "344 プレビュー開始直後が Inspecting 状態になっていません。");
             Require(session.ActiveEntry == entry,
                 "344 ActiveEntry が選択項目304と一致しません。");
 
-            // ステージ構成（暗い背板・台座・スポットライト・コライダー無し）。
-            Transform stage = parent.Find(WaxEncyclopediaPreview.StageName);
-            Require(stage != null && stage.gameObject.activeSelf,
-                "344 実行時プレビューステージが生成または有効化されていません。");
-            Require(stage.Find(WaxEncyclopediaPreview.BackboardName) != null
-                && stage.Find(WaxEncyclopediaPreview.PedestalName) != null
-                && stage.Find(WaxEncyclopediaPreview.SpotlightName)?.GetComponent<Light>()?.type == LightType.Spot,
-                "344 プレビューステージに背板・台座・スポットライトが揃っていません。");
-            Require(stage.GetComponentsInChildren<Collider>(true).Length == 0,
-                "344 プレビューステージまたはモデル複製にコライダーが残っています。");
+            // カメラが移動・回転・投影変更されていないこと。
+            Require(Vector3.Distance(camera.transform.position, initialPos) < PoseTolerance
+                && Quaternion.Angle(camera.transform.rotation, initialRot) < 0.05f
+                && !camera.orthographic
+                && Mathf.Abs(camera.fieldOfView - 58f) < PoseTolerance
+                && Mathf.Abs(camera.nearClipPlane - 5f) < PoseTolerance
+                && Mathf.Abs(camera.farClipPlane - 10000f) < PoseTolerance,
+                "344 プレビュー開始後にメインカメラの位置・向き・投影が変化しています。");
 
-            // モデル配置とバウンズ自動フィット。
+            // オーバーレイ構成（URP Overlayカメラ・半透明黒背景・スポットライト・コライダー無し）。
+            Transform overlayRoot = session.OverlayRoot;
+            Camera overlayCamera = session.OverlayCamera;
+            Renderer backdrop = session.BackdropRenderer;
+            Require(overlayRoot != null && overlayRoot.gameObject.activeSelf && overlayCamera != null && backdrop != null,
+                "344 実行時プレビューオーバーレイが生成または有効化されていません。");
+            var overlayData = overlayCamera.GetUniversalAdditionalCameraData();
+            var baseData = camera.GetUniversalAdditionalCameraData();
+            int layerBit = 1 << WaxPreviewOverlay.PreviewLayer;
+            Require(overlayCamera.enabled
+                && overlayData != null && overlayData.renderType == CameraRenderType.Overlay
+                && baseData != null && baseData.cameraStack.Contains(overlayCamera)
+                && overlayCamera.cullingMask == layerBit
+                && (camera.cullingMask & layerBit) == 0,
+                "344 オーバーレイカメラの URP 設定または cameraStack / cullingMask が不正です。");
+            var backdropMat = backdrop.sharedMaterial;
+            Color backdropColor = backdropMat != null && backdropMat.HasProperty("_BaseColor")
+                ? backdropMat.GetColor("_BaseColor")
+                : Color.clear;
+            Require(backdrop.gameObject.layer == WaxPreviewOverlay.PreviewLayer
+                && backdropMat != null
+                && backdropMat.renderQueue == (int)RenderQueue.Background
+                && backdropColor.r <= 0.01f && backdropColor.g <= 0.01f && backdropColor.b <= 0.01f
+                && backdropColor.a > 0f && backdropColor.a < 1f
+                && Mathf.Abs(backdropColor.a - WaxPreviewOverlay.OverlayBackdropAlpha) < 0.01f,
+                $"344 半透明黒オーバーレイ背景の設定が不正です: color={backdropColor}, queue={backdropMat?.renderQueue}");
+            Require(overlayRoot.Find(WaxPreviewOverlay.KeyLightName)?.GetComponent<Light>()?.type == LightType.Spot,
+                "344 プレビューオーバーレイにスポットライトが揃っていません。");
+            Require(overlayRoot.GetComponentsInChildren<Collider>(true).Length == 0,
+                "344 プレビューオーバーレイまたはモデル複製にコライダーが残っています。");
+
+            // モデル配置・専用レイヤー・バウンズ自動フィット。
             Transform pivot = session.PreviewPivot;
-            Require(pivot != null && stage.Find(WaxEncyclopediaPreview.PivotName) == pivot,
-                "344 モデルピボットがステージに置かれていません。");
-            var bounds = WaxLayoutMarkers.MeasureLocalBounds(pivot, stage);
+            Require(pivot != null && overlayRoot.Find(WaxPreviewOverlay.PivotName) == pivot,
+                "344 モデルピボットがオーバーレイに置かれていません。");
+            RequireAllOnLayer(pivot, WaxPreviewOverlay.PreviewLayer, "344 サンプル304");
+            var bounds = WaxLayoutMarkers.MeasureLocalBounds(pivot, overlayRoot);
             float maxExtent = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
             Require(maxExtent > 1f && maxExtent <= WaxEncyclopediaPreview.DefaultModelSizeMm + 1f,
                 $"344 フィット後のモデルサイズが不正です: {bounds.size}");
-            float expectedPivotY = WaxShopInspection.ComputePivotLocalY(WaxEncyclopediaPreview.DefaultModelSizeMm);
-            Require(Mathf.Abs(bounds.center.x) < 1f
-                && Mathf.Abs(bounds.center.y - expectedPivotY) < 1f
-                && Mathf.Abs(bounds.center.z) < 1f,
-                $"344 モデル中心がピボットに揃っていません: {bounds.center}");
+            Require(bounds.center.magnitude < 1f,
+                $"344 モデル中心がピボット原点に揃っていません: {bounds.center}");
 
-            // smoothstep 中間値（t=0.5 → s=0.5）。
-            var (stagePos, stageRot) = WaxEncyclopediaPreview.ComputeStageCameraWorldTransform(
-                parent, WaxEncyclopediaPreview.DefaultModelSizeMm);
-            session.Advance(WaxEncyclopediaPreview.DefaultTransitionSeconds * 0.5f);
-            Vector3 expectedMidPos = Vector3.Lerp(initialPos, stagePos, 0.5f);
-            Require(Vector3.Distance(camera.transform.position, expectedMidPos) < Tolerance,
-                $"344 smoothstep 中間位置が不正です: actual={camera.transform.position}, expected={expectedMidPos}");
-
-            // 到着。
-            session.Advance(WaxEncyclopediaPreview.DefaultTransitionSeconds * 0.5f);
-            Require(session.Phase == WaxShopInspectionPhase.Inspecting
-                && Vector3.Distance(camera.transform.position, stagePos) < PoseTolerance
-                && Quaternion.Angle(camera.transform.rotation, stageRot) < 0.05f,
-                "344 プレビューステージ正面カメラに到達していません。");
-
-            // 終了して片付けを確認。
-            session.BeginExit();
-            Require(session.Phase == WaxShopInspectionPhase.Exiting,
-                "344 終了開始直後が Exiting 状態になっていません。");
-            Require(session.Advance(WaxEncyclopediaPreview.DefaultTransitionSeconds),
-                "344 退出完了時に Advance が true を返しませんでした。");
+            // 終了して片付け・カメラ不変を確認。
+            session.Close();
             Require(session.Phase == WaxShopInspectionPhase.Idle
                 && !session.IsActive
                 && session.ActiveEntry == null
                 && session.PreviewPivot == null
-                && !stage.gameObject.activeSelf
-                && stage.Find(WaxEncyclopediaPreview.PivotName) == null,
-                "344 終了後の状態リセットまたはモデル破棄が不完全です。");
+                && !overlayRoot.gameObject.activeSelf
+                && !overlayCamera.enabled
+                && !baseData.cameraStack.Contains(overlayCamera)
+                && camera.cullingMask == initialMask
+                && overlayRoot.Find(WaxPreviewOverlay.PivotName) == null,
+                "344 終了後の状態リセットまたはモデル破棄・オーバーレイ解除が不完全です。");
             Require(Vector3.Distance(camera.transform.position, initialPos) < PoseTolerance
                 && Quaternion.Angle(camera.transform.rotation, initialRot) < 0.05f,
-                "344 透視カメラの位置・向きが完全復元されていません。");
+                "344 透視カメラの位置・向きが変化しています。");
 
-            onJudgmentLine?.Invoke("PASS 344 サンプル304でステージ生成・モデル配置・自動フィット・smoothstep遷移・透視カメラ復帰");
+            onJudgmentLine?.Invoke("PASS 344 サンプル304でその場オーバーレイ・半透明黒背景・自動フィット・カメラ不変");
         }
 
-        private static IEnumerable<object> CheckRotationAndRestore(
+        private static IEnumerable<object> CheckRotationAndOrthoPreservation(
             Transform parent,
             Camera camera,
             WaxEncyclopediaPreviewSession session,
             Action<string> onJudgmentLine)
         {
-            // 図鑑選択状態がプレビュー往復で維持されること、および平行投影カメラが完全復元されること。
+            // 図鑑選択状態がプレビュー往復で維持されること、および平行投影カメラが一切変化しないこと。
             var encyclopedia = new WaxModelEncyclopedia();
             encyclopedia.Select(1);
             WaxModelEntry entry = encyclopedia.Selected;
@@ -160,57 +173,68 @@ namespace Sealingwax.Prototype
 
             Vector3 orthoPos = new(58f, 52f, -72f);
             Quaternion orthoRot = Quaternion.Euler(35f, -38f, 0f);
+            int initialMask = camera.cullingMask;
             camera.orthographic = true;
             camera.orthographicSize = 49f;
             camera.nearClipPlane = 0.1f;
             camera.farClipPlane = 200f;
             camera.transform.SetPositionAndRotation(orthoPos, orthoRot);
 
-            Task<bool> openTask = session.TryOpenAsync(entry, parent, camera, transitionSeconds: 0f);
+            Task<bool> openTask = session.TryOpenAsync(entry, parent, camera);
             while (!openTask.IsCompleted) yield return null;
             Require(openTask.GetAwaiter().GetResult(),
-                "344 サンプル項目1の即時プレビュー開始に失敗しました。");
-            Require(session.IsInspecting && !camera.orthographic,
-                "344 プレビュー中に透視投影へ切り替わっていません。");
+                "344 サンプル項目1のプレビュー開始に失敗しました。");
+            Require(session.IsInspecting
+                && camera.orthographic
+                && Mathf.Abs(camera.orthographicSize - 49f) < PoseTolerance
+                && Mathf.Abs(camera.nearClipPlane - 0.1f) < PoseTolerance
+                && Mathf.Abs(camera.farClipPlane - 200f) < PoseTolerance
+                && Vector3.Distance(camera.transform.position, orthoPos) < PoseTolerance
+                && Quaternion.Angle(camera.transform.rotation, orthoRot) < 0.05f,
+                "344 プレビュー中に平行投影カメラの設定または位置・向きが変化しています。");
 
+            // 無制限ドラッグ回転（ピッチ±60°クランプ撤廃・ヨー360°超自由回転）。
             Quaternion initialModelRot = session.PreviewPivot.localRotation;
             session.ApplyDrag(new Vector2(200f, 50f));
             Require(Quaternion.Angle(initialModelRot, session.PreviewPivot.localRotation) > 1f,
                 "344 ドラッグ入力でモデル回転が変化していません。");
 
-            // ピッチ上限（+60°）・下限（-60°）クランプ。
-            session.ApplyDrag(new Vector2(0f, 1000f));
-            float clampedUp = NormalizeSignedAngle(session.PreviewPivot.localRotation.eulerAngles.x);
-            Require(Mathf.Abs(clampedUp - WaxShopInspection.MaxInspectPitchDegrees) < 0.05f,
-                $"344 ピッチ上限(+60°)クランプが不正です: {clampedUp}");
+            session.ApplyDrag(new Vector2(-200f, 950f));
+            float expectedUpPitch = 1000f * WaxShopInspection.DragSensitivityDegreesPerPixel;
+            Require(session.ModelPitchDegrees > 90f
+                && Quaternion.Angle(session.PreviewPivot.localRotation, Quaternion.AngleAxis(expectedUpPitch, Vector3.right)) < 0.05f,
+                $"344 ピッチ上方向の無制限回転が不正です: pitch={session.ModelPitchDegrees}, expected={expectedUpPitch}");
 
             session.ApplyDrag(new Vector2(0f, -2000f));
-            float clampedDown = NormalizeSignedAngle(session.PreviewPivot.localRotation.eulerAngles.x);
-            Require(Mathf.Abs(clampedDown - WaxShopInspection.MinInspectPitchDegrees) < 0.05f,
-                $"344 ピッチ下限(-60°)クランプが不正です: {clampedDown}");
+            float expectedDownPitch = -1000f * WaxShopInspection.DragSensitivityDegreesPerPixel;
+            Require(session.ModelPitchDegrees < -90f
+                && Quaternion.Angle(session.PreviewPivot.localRotation, Quaternion.AngleAxis(expectedDownPitch, Vector3.right)) < 0.05f,
+                $"344 ピッチ下方向の無制限回転が不正です: pitch={session.ModelPitchDegrees}, expected={expectedDownPitch}");
 
-            // ヨー自由回転（360°超）。
             session.ApplyDrag(new Vector2(-1500f, 0f));
             Require(Mathf.Abs(session.ModelYawDegrees) > 360f,
                 $"344 ヨーが 360° を超えて自由に回転しません: {session.ModelYawDegrees}");
 
-            // 終了 → 平行投影カメラ全項目完全復元・図鑑選択維持。
-            session.BeginExit(transitionSeconds: 0f);
+            // 終了 → 平行投影カメラ不変・オーバーレイ解除・図鑑選択維持。
+            session.Close();
+            var baseData = camera.GetUniversalAdditionalCameraData();
             Require(session.Phase == WaxShopInspectionPhase.Idle
                 && session.PreviewPivot == null
-                && !session.StageRoot.gameObject.activeSelf,
-                "344 即時終了後の後片付けが不完全です。");
+                && !session.OverlayRoot.gameObject.activeSelf
+                && !baseData.cameraStack.Contains(session.OverlayCamera)
+                && camera.cullingMask == initialMask,
+                "344 終了後の後片付けが不完全です。");
             Require(camera.orthographic
                 && Mathf.Abs(camera.orthographicSize - 49f) < PoseTolerance
                 && Mathf.Abs(camera.nearClipPlane - 0.1f) < PoseTolerance
                 && Mathf.Abs(camera.farClipPlane - 200f) < PoseTolerance
                 && Vector3.Distance(camera.transform.position, orthoPos) < PoseTolerance
                 && Quaternion.Angle(camera.transform.rotation, orthoRot) < 0.05f,
-                "344 平行投影カメラの投影設定または位置・向きが完全復元されていません。");
+                "344 平行投影カメラの投影設定または位置・向きが変化しています。");
             Require(encyclopedia.Selected == entry,
                 "344 プレビュー終了後に図鑑の選択項目が維持されていません。");
 
-            onJudgmentLine?.Invoke("PASS 344 ドラッグ回転（変化・ピッチ±60°・ヨー自由360°超）・平行投影カメラ完全復元・選択維持");
+            onJudgmentLine?.Invoke("PASS 344 無制限ドラッグ回転（ピッチ±90°超・ヨー360°超）・平行投影カメラ不変・選択維持");
         }
 
         private static IEnumerable<object> CheckLoadFailureHandling(
@@ -224,6 +248,7 @@ namespace Sealingwax.Prototype
             camera.orthographic = true;
             camera.orthographicSize = 32f;
             camera.transform.SetPositionAndRotation(savedPos, savedRot);
+            var baseData = camera.GetUniversalAdditionalCameraData();
 
             // (a) 項目350で27番が収録済みのため、実在しない欠番9999を既定ローダ経由で開く。
             const int missingNumber = 9999;
@@ -239,6 +264,7 @@ namespace Sealingwax.Prototype
                 && session.Phase == WaxShopInspectionPhase.Idle
                 && session.ErrorMessage == WaxEncyclopediaPreview.LoadFailedMessage
                 && session.PreviewPivot == null
+                && (session.OverlayCamera == null || !baseData.cameraStack.Contains(session.OverlayCamera))
                 && Vector3.Distance(camera.transform.position, savedPos) < PoseTolerance
                 && Quaternion.Angle(camera.transform.rotation, savedRot) < 0.05f
                 && camera.orthographic,
@@ -255,18 +281,21 @@ namespace Sealingwax.Prototype
                 && session.Phase == WaxShopInspectionPhase.Idle
                 && session.ErrorMessage == WaxEncyclopediaPreview.LoadFailedMessage
                 && session.PreviewPivot == null
+                && (session.OverlayCamera == null || !baseData.cameraStack.Contains(session.OverlayCamera))
                 && Vector3.Distance(camera.transform.position, savedPos) < PoseTolerance
                 && Quaternion.Angle(camera.transform.rotation, savedRot) < 0.05f
                 && camera.orthographic,
                 "344 ローダnull返却分岐の読み込み失敗時に案内表示または状態維持が不正です。");
 
-            onJudgmentLine?.Invoke("PASS 344 読み込み失敗（欠番9999実ロード＋ローダnull分岐）で例外なく案内表示・カメラ不変");
+            onJudgmentLine?.Invoke("PASS 344 読み込み失敗（欠番9999実ロード＋ローダnull分岐）で例外なく案内表示・オーバーレイ未接続・カメラ不変");
         }
 
-        private static float NormalizeSignedAngle(float angle)
+        private static void RequireAllOnLayer(Transform root, int expectedLayer, string label)
         {
-            float a = Mathf.Repeat(angle, 360f);
-            return a > 180f ? a - 360f : a;
+            Require(root != null && root.gameObject.layer == expectedLayer,
+                $"{label} の {root?.name ?? "null"} がレイヤー {expectedLayer} にありません。");
+            for (int i = 0; i < root.childCount; i++)
+                RequireAllOnLayer(root.GetChild(i), expectedLayer, label);
         }
     }
 }
