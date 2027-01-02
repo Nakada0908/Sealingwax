@@ -168,6 +168,13 @@ namespace Sealingwax.Prototype
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
             && stampHeight >= RaisedStampHeight;
 
+        internal static bool ShouldAutoStandAfterFinishPiece(
+            WaxPlayMode mode,
+            WaxFirstPersonCameraMode cameraMode,
+            string sceneName)
+            => WaxPlayCanvasUi.IsRealPlayUiTarget(mode, sceneName)
+                && cameraMode == WaxFirstPersonCameraMode.Seated;
+
         private bool TryFinishPiece()
         {
             if (!CanFinishPiece || SheetReturnBlocked) return false;
@@ -187,6 +194,11 @@ namespace Sealingwax.Prototype
             // 通常の押印リセットは注いだ蝋を再現するため、空のスプーンへ戻る経路を使う。
             meltingMode = true;
             ResetTrial(keepBaseHeat: true, preserveSpoonFilm: true);
+            if (ShouldAutoStandAfterFinishPiece(playMode.Current, playMode.FirstPersonCameraMode, gameObject.scene.name))
+            {
+                SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.FreeWalk);
+                SyncPlayCanvasUi();
+            }
             return true;
         }
 
@@ -853,6 +865,50 @@ namespace Sealingwax.Prototype
         {
             playMode = new WaxPlayModeState(WaxPlayMode.FirstPersonPlay);
             ApplyFirstPersonPlayEntry();
+            if (!IsTrialScene && WaxRoomTransitions.ConsumeEnterWorkshopStanding())
+            {
+                EnterWorkshopStandingAtDoor();
+            }
+        }
+
+        private void EnterWorkshopStandingAtDoor()
+        {
+            playMode.TrySetFirstPersonCameraMode(WaxFirstPersonCameraMode.FreeWalk);
+            stepCamera.SetEnabled(false);
+            firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxRoomLayout.WorkshopDoorSpawnXZ);
+            (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.LookAtAngles(
+                WaxFirstPersonInteractions.EyeWorldPosition(firstPersonPosition),
+                activeLayout.WorkMat.HasMarker ? activeLayout.WorkMatCenter : WaxEnvironmentLayout.FirstPersonInitialLookTarget);
+            PositionCamera();
+            UpdateTrialPresentation();
+            UpdateFirstPersonTargetPrompt();
+        }
+
+        internal bool TrySitAtWorkshopDesk()
+        {
+            if (!IsFirstPersonMode || !playMode.IsFreeWalkFirstPerson) return false;
+            SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.Seated);
+            return true;
+        }
+
+        internal bool TryStandUpFromWorkshopDesk()
+        {
+            if (!IsFirstPersonMode || !playMode.IsSeatedFirstPerson) return false;
+            SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.FreeWalk);
+            return true;
+        }
+
+        internal bool TryHandleWorkshopDoorKey(System.Action<string> sceneLoader = null)
+        {
+            if (!IsAtelierRealPlayUiTarget || !playMode.IsFreeWalkFirstPerson) return false;
+            if (IsScreenOverlayOpen || inventoryOpen || encyclopediaOpen || IsBlendingScreenOpen || closeView)
+                return false;
+            if (!WaxRoomLayout.IsNearWorkshopDoor(firstPersonPosition)) return false;
+
+            SetFirstPersonCursorLock(false);
+            WaxRoomTransitions.MarkEnterSalesFloorFromWorkshop();
+            return WaxRoomTransitions.TrySaveAndLoadScene(
+                productSave, productState, WaxRoomLayout.SalesFloorSceneName, sceneLoader);
         }
 
         private void ApplyFirstPersonPlayEntry()
@@ -949,6 +1005,7 @@ namespace Sealingwax.Prototype
             UpdateTrialPresentation();
             UpdateFirstPersonTargetPrompt();
             ResetMeasurements();
+            SyncPlayCanvasUi();
         }
 
         private bool TryFindFirstLoadableTrayLot(out long lotId)

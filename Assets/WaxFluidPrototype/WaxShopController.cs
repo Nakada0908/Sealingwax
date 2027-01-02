@@ -1042,7 +1042,7 @@ namespace Sealingwax.Prototype
                 waxOrderOpen = false;
             }
             GUI.enabled = true;
-            if (GUILayout.Button("アトリエに戻る"))
+            if (GUILayout.Button(WaxOperationGuide.ShopReturnToWorkshopButtonLabel))
             {
                 save.Save(state);
                 SceneManager.LoadScene("Atelier");

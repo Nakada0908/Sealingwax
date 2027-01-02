@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using GLTFast;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -61,6 +64,8 @@ namespace Sealingwax.Prototype
         private readonly Transform resetStationRoot;
         private readonly Transform headStandRoot;
         private readonly Transform finishedTrayRoot;
+        private readonly GameObject plainRoomRoot;
+        private readonly Transform roomModelHost;
         private readonly Transform floorTransform;
         private readonly Transform deskTopTransform;
         private readonly Transform deskLegTransform;
@@ -135,6 +140,14 @@ namespace Sealingwax.Prototype
         internal Vector3 DeskScaleMm => deskTopTransform.localScale;
         internal float DeskTopWorldY => root.transform.TransformPoint(
             deskTopTransform.localPosition + Vector3.up * (deskTopTransform.localScale.y * 0.5f)).y;
+        internal GameObject PlainRoomFallbackRoot => plainRoomRoot;
+        internal Transform RoomModelHost => roomModelHost;
+        internal bool HasLoadedRoomKit => WaxRoomKitModels.HasValidVisualRoot(roomModelHost, WaxRoomLayout.WorkshopRoomModelRootName);
+        internal bool ShowsPlainRoomFallback => plainRoomRoot != null && plainRoomRoot.activeSelf;
+        internal Task<bool> ApplyRoomKitAsync(
+            CancellationToken cancellationToken = default,
+            Func<string, Task<GltfImport>> loader = null)
+            => WaxRoomKitModels.ApplyWorkshopRoomAsync(roomModelHost, plainRoomRoot, cancellationToken, loader);
         internal float FloorWorldY => root.transform.TransformPoint(
             floorTransform.localPosition + Vector3.up * (floorTransform.localScale.y * 0.5f)).y;
         internal float DeskLegBottomWorldY => root.transform.TransformPoint(
@@ -254,8 +267,10 @@ namespace Sealingwax.Prototype
             stampWoodMaterial = CreateLitMaterial(litShader, new Color(0.38f, 0.17f, 0.11f), 0.45f, 0.0f);
             mouldCavityRimMaterial = CreateLitMaterial(litShader, new Color(0.45f, 0.42f, 0.39f), 0.35f, 0.45f);
 
-            // Plain room shell (floor, 4 walls, ceiling) providing real-world scale reference.
-            floorTransform = BuildPlainRoom(root.transform, litShader);
+            // Plain room shell (floor, 4 walls, ceiling) providing real-world scale reference and GLB fallback.
+            (plainRoomRoot, floorTransform) = BuildPlainRoom(root.transform, litShader);
+            roomModelHost = new GameObject("工房部屋ルート").transform;
+            roomModelHost.SetParent(root.transform, false);
 
             // Real-size workbench desk (1050 x 580 x 750 mm); top face aligns exactly with DeskTopY (-2 mm).
             (deskTopTransform, deskLegTransform) = BuildRealSizeDesk(root.transform, deskMaterial, furnaceWoodMaterial);
@@ -1118,9 +1133,9 @@ namespace Sealingwax.Prototype
             ownedMaterials.Clear();
         }
 
-        private Transform BuildPlainRoom(Transform parent, Shader litShader)
+        private (GameObject roomRoot, Transform floor) BuildPlainRoom(Transform parent, Shader litShader)
         {
-            var roomRoot = new GameObject("プレーンな部屋");
+            var roomRoot = new GameObject(WaxRoomLayout.WorkshopPlainRoomFallbackName);
             roomRoot.transform.SetParent(parent, false);
 
             Material floorMaterial = CreateLitMaterial(litShader, new Color(0.36f, 0.31f, 0.26f), 0.14f, 0.0f);
@@ -1150,7 +1165,7 @@ namespace Sealingwax.Prototype
             CreateRoomShell("天井", ceilingMaterial, roomRoot.transform,
                 new Vector3(cx, ceilingY + t * 0.5f, cz), new Vector3(w + t * 2f, t, d + t * 2f));
 
-            return floor.transform;
+            return (roomRoot, floor.transform);
         }
 
         private static GameObject CreateRoomShell(

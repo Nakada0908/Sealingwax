@@ -128,6 +128,7 @@ namespace Sealingwax.Prototype
         private WaxDensityFieldRenderer densityRenderer;
         private WaxLayoutSnapshot activeLayout = WaxLayoutSnapshot.Default;
         private WaxWorkbenchStage workbenchStage;
+        private System.Threading.CancellationTokenSource roomKitCts;
         private WaxMeltingStage meltingStage;
         private bool showWorkbenchLabels = true;
         private readonly WaxWorkFlow workFlow = new();
