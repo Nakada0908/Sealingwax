@@ -703,6 +703,10 @@ namespace Sealingwax.Prototype
             displayedToolCartLabels.Clear();
             displayedOfferCartLabels.Clear();
 
+            await WaxShopFurnitureModels.ApplyAllShopFurnitureAsync(transform, cancellationToken);
+            if (this == null || generation != populateGeneration || cancellationToken.IsCancellationRequested)
+                return;
+
             var pendingTools = new List<(Transform shelf, WaxModelEntry tool, WaxLayoutMarkerBox slot)>();
             var pool = WaxModelCatalog.DisplayPool;
             var owned = CollectOwnedToolIds(state);
@@ -711,6 +715,7 @@ namespace Sealingwax.Prototype
                 var shelf = transform.Find(ToolShelves[i]);
                 if (shelf == null) continue;
                 ClearShelfTools(shelf);
+                float[] tierHeights = WaxShopFurnitureModels.MeasureStandTierHeights(shelf);
                 int slot = 0;
                 foreach (var tool in ToolsForShelf(state, i, pool, owned))
                 {
@@ -720,17 +725,19 @@ namespace Sealingwax.Prototype
                     displayedTools.Add(new DisplayedToolRow(tool, stockLabel, cartLabel));
                     displayedToolEntries.Add(tool);
                     displayedToolCartLabels[tool.Number] = cartLabel;
-                    pendingTools.Add((shelf, tool, ToolSlot(slot++)));
+                    pendingTools.Add((shelf, tool, ToolSlot(slot++, tierHeights)));
                 }
             }
 
             var waxShelf = transform.Find(WaxShelfName);
+            float[] waxTierHeights = WaxShopFurnitureModels.MeasureStandTierHeights(waxShelf);
             var colours = WaxShopCatalog.Colours;
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
                 var display = waxShelf != null ? waxShelf.Find(sku.ColourId) : null;
                 if (display == null) continue;
+                ReSeatWaxBagOnShelf(waxShelf, display, WaxShelfSlot(i, waxTierHeights));
                 EnsureWaxBagCollider(display.gameObject);
                 displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[i], display));
                 displayedColourSkus.Add(sku);
@@ -1555,16 +1562,35 @@ namespace Sealingwax.Prototype
             if (!added) model.AddComponent<BoxCollider>();
         }
 
+        private static void ReSeatWaxBagOnShelf(Transform waxShelf, Transform bag, WaxLayoutMarkerBox slot)
+        {
+            if (waxShelf == null || bag == null) return;
+            bag.localPosition = slot.BottomCenter;
+            bag.localRotation = WaxShelfBagRotation;
+            var modelRoot = bag.Find(WaxBagModelRootName);
+            if (modelRoot == null) return;
+            modelRoot.localPosition = Vector3.zero;
+            modelRoot.localRotation = WaxBagModelLocalRotation;
+            modelRoot.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+            var rawBounds = WaxLayoutMarkers.MeasureLocalBounds(modelRoot, waxShelf);
+            var fit = WaxLayoutBoxFit.Compute(rawBounds, slot);
+            modelRoot.localScale *= fit.Scale;
+            var scaledBounds = WaxLayoutMarkers.MeasureLocalBounds(modelRoot, waxShelf);
+            Vector3 shelfDelta = new(
+                slot.Center.x - scaledBounds.center.x,
+                slot.BottomY - scaledBounds.min.y + WaxBagGroundClearance,
+                slot.Center.z - scaledBounds.center.z);
+            modelRoot.localPosition += Quaternion.Inverse(WaxShelfBagRotation) * shelfDelta;
+        }
+
         private static void EnsureWaxBagCollider(GameObject bag)
         {
             var existing = bag.GetComponentsInChildren<Collider>(true);
-            if (existing.Length > 0)
-            {
-                for (int i = 0; i < existing.Length; i++)
-                    existing[i].enabled = true;
-                return;
-            }
-            var box = bag.AddComponent<BoxCollider>();
+            for (int i = 0; i < existing.Length; i++)
+                existing[i].enabled = true;
+            var box = bag.GetComponent<BoxCollider>();
+            if (box == null && existing.Length > 0) return;
+            if (box == null) box = bag.AddComponent<BoxCollider>();
             var bounds = WaxLayoutMarkers.MeasureLocalBounds(bag.transform, bag.transform);
             if (bounds.size.sqrMagnitude > 1e-6f)
             {
@@ -1578,7 +1604,7 @@ namespace Sealingwax.Prototype
             for (int i = shelf.childCount - 1; i >= 0; i--)
             {
                 var child = shelf.GetChild(i);
-                if (IsToolTierName(child.name)) continue;
+                if (IsToolTierName(child.name) || IsFurnitureVisualName(child.name)) continue;
                 child.SetParent(null, false);
                 WaxShopInspection.DestroyObject(child.gameObject);
             }

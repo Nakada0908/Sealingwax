@@ -186,6 +186,7 @@ namespace Sealingwax.Prototype
 
             if (IsToolShelfName(containerName))
             {
+                if (IsToolTierName(itemName) || IsFurnitureVisualName(itemName)) return false;
                 if (!int.TryParse(itemName, out int number) || displayedTools == null) return false;
                 for (int i = 0; i < displayedTools.Count; i++)
                 {
@@ -201,7 +202,7 @@ namespace Sealingwax.Prototype
 
             if (containerName == WaxShelfName)
             {
-                if (IsWaxTierName(itemName) || displayedColours == null) return false;
+                if (IsWaxTierName(itemName) || IsFurnitureVisualName(itemName) || displayedColours == null) return false;
                 for (int i = 0; i < displayedColours.Count; i++)
                 {
                     var sku = displayedColours[i];

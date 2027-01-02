@@ -238,7 +238,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < waxShelf.childCount; i++)
             {
                 var child = waxShelf.GetChild(i);
-                if (!WaxShopLayout.IsWaxTierName(child.name)) return child;
+                if (!WaxShopLayout.IsWaxTierName(child.name) && !WaxShopLayout.IsFurnitureVisualName(child.name)) return child;
             }
             return null;
         }
