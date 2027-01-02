@@ -36,6 +36,20 @@ namespace Sealingwax.Prototype
         // 項目371：実プレイでは加熱ボタンを廃止し、溶かす工程かつスプーンが炉の上にある間だけ自動で加熱を ON にする。
         internal bool IsRealPlayAutoHeatingTarget => IsAtelierRealPlayUiTarget;
 
+        // 項目393：本番（実プレイ）では押し深さ（既定 1.1mm）・押す速さ（既定 22mm/s）を固定し、
+        // 試作モード（PressTrial / MeltingTrial または WaxFluidTrial シーン）では現行どおり変更可能にする。
+        internal static bool ShouldFixPressParameters(WaxPlayMode mode, string sceneName)
+            => WaxPlayCanvasUi.IsRealPlayUiTarget(mode, sceneName);
+
+        internal bool IsPressParametersFixed =>
+            ShouldFixPressParameters(playMode.Current, gameObject.scene.name);
+
+        internal float EffectivePressSpeed =>
+            IsPressParametersFixed ? PressSpeeds[DefaultPressSpeedIndex] : PressSpeeds[pressSpeedIndex];
+
+        internal float EffectiveMinimumGap =>
+            IsPressParametersFixed ? LoweredStampHeights[DefaultGapIndex] : LoweredStampHeights[gapIndex];
+
         internal static bool ShouldAutoHeat(
             bool isRealPlayAutoHeatingTarget,
             bool isBlendingScreenOpen,
@@ -242,6 +256,7 @@ namespace Sealingwax.Prototype
             RemovePressFrame = PlayUiRemovePressFrame,
             SwitchToStampForPress = PlayUiSwitchToStampForPress,
             StartPress = PlayUiStartPress,
+            // 項目393：既存チェック368（WaxStepPanelChecks.cs）非変更維持のため結線は残すが、実プレイ UI からはボタンを削除し呼ばない。
             CyclePressSpeed = CyclePressSpeed,
             CycleGap = CycleGap,
             RaiseHead = PlayUiRaiseHead,
@@ -380,9 +395,9 @@ namespace Sealingwax.Prototype
             playUiSnapshot.CanSwitchToStamp = canSwitchToStamp;
             playUiSnapshot.CanStartPress = canStartPress;
             playUiSnapshot.HeadName = WaxHeadCatalog.EquippedDefinition(productState).DisplayName;
-            playUiSnapshot.PressSpeed = PressSpeeds[pressSpeedIndex];
-            playUiSnapshot.MinimumGap = LoweredStampHeights[gapIndex];
-            playUiSnapshot.CanCycleGap = !meltingMode && canStartPress && !SheetReturnBlocked;
+            playUiSnapshot.PressSpeed = EffectivePressSpeed;
+            playUiSnapshot.MinimumGap = EffectiveMinimumGap;
+            playUiSnapshot.CanCycleGap = !IsPressParametersFixed && !meltingMode && canStartPress && !SheetReturnBlocked;
             playUiSnapshot.SheetReturnBlocked = SheetReturnBlocked;
             playUiSnapshot.HasCastSession = productState.CastSession != null;
             playUiSnapshot.IsReleasing = releasing;

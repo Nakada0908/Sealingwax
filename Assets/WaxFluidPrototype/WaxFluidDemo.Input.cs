@@ -563,7 +563,7 @@ namespace Sealingwax.Prototype
             {
                 CycleGrooveWidth();
             }
-            if (!meltingMode && keyboard.bKey.wasPressedThisFrame)
+            if (!meltingMode && !IsPressParametersFixed && keyboard.bKey.wasPressedThisFrame)
             {
                 CycleGap();
             }

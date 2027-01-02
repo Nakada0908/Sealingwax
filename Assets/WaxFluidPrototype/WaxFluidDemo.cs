@@ -34,6 +34,7 @@ namespace Sealingwax.Prototype
 
         // 仮置き: 遅い・普通・速いの押す速さ (mm/s)。初期値は普通。
         internal const float DefaultPressSpeed = 22f;
+        internal const int DefaultPressSpeedIndex = 1;
         private static readonly float[] PressSpeeds = { 5f, DefaultPressSpeed, 50f };
         // Wax squeezes in the final 2 mm. The slow approach allows up to ~0.4 s there (~8x the ~0.05 s baseline squeeze).
         // Default press time grows from 1.19 s to ~1.5 s (+0.3 s). PR #88 slowed the full descent to 5.24 s.
@@ -43,8 +44,10 @@ namespace Sealingwax.Prototype
         // 仮置き: 02-3 の精度・負荷試験用。製品の溝寸法や最小厚みの決定値ではない。
         private static readonly float[] GrooveWidths = { 3f, 1.5f, 1f };
         // 比較試験は先頭の隙間を使用し、通常の押印は 1.1 mm から始める（2026-12-21 ユーザー決定）。
+        internal const int DefaultGapIndex = 3;
         private static readonly float[] LoweredStampHeights =
             { WaxFluidSimulation.ReferencePressGap, WaxFluidSimulation.RimPressGap, 1.5f, 1.1f };
+        internal static float DefaultMinimumGap => LoweredStampHeights[DefaultGapIndex];
 
         // 仮: 06-1 の押し行程は既存の比較距離を維持する。
         internal const float AirTrialEndHeight = WaxFluidSimulation.ReferencePressGap;
@@ -221,10 +224,10 @@ namespace Sealingwax.Prototype
         private float pressStartOffset;
         private int lastStampTiltFrame = -1;
         private int lastStampOffsetFrame = -1;
-        private int pressSpeedIndex = 1;
-        private readonly int releaseSpeedIndex = 1; // ヘッドを上げる速さは 22 mm/s に固定。
+        private int pressSpeedIndex = DefaultPressSpeedIndex;
+        private readonly int releaseSpeedIndex = DefaultPressSpeedIndex; // ヘッドを上げる速さは 22 mm/s に固定。
         private int grooveWidthIndex;
-        private int gapIndex = 3;
+        private int gapIndex = DefaultGapIndex;
         private float simulatedTime;
         private bool pressed;
         private bool blockedBySolid;
@@ -479,7 +482,7 @@ namespace Sealingwax.Prototype
         {
             // Keep the low edge's gap at the configured press limit, including the collision radius.
             float stampRadius = fluid != null ? fluid.ActiveStampOutline.MaxRadius : WaxFluidSimulation.StampRadius;
-            return DoublePressActive ? secondPressHeight : LoweredStampHeights[gapIndex]
+            return DoublePressActive ? secondPressHeight : EffectiveMinimumGap
                 + Mathf.Abs(Mathf.Tan(tiltRadians)) * (stampRadius + fluid.CollisionRadius);
         }
 
@@ -564,7 +567,7 @@ namespace Sealingwax.Prototype
             float destination = pressed ? minimumStampHeight : RaisedStampHeight;
             float speed = !pressed ? PressSpeeds[releaseSpeedIndex]
                 : DoublePressActive ? DoublePressSpeed
-                : PressApproachSpeed(stampHeight, minimumStampHeight, PressSpeeds[pressSpeedIndex]);
+                : PressApproachSpeed(stampHeight, minimumStampHeight, EffectivePressSpeed);
             float candidate = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             candidate = Mathf.Max(candidate, minimumStampHeight);

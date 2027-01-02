@@ -765,7 +765,7 @@ namespace Sealingwax.Prototype
 
         private void CycleGap()
         {
-            if (SheetReturnBlocked) return;
+            if (IsPressParametersFixed || SheetReturnBlocked) return;
             gapIndex = (gapIndex + 1) % LoweredStampHeights.Length;
             ResetTrial();
         }
@@ -807,6 +807,7 @@ namespace Sealingwax.Prototype
 
         private void CyclePressSpeed()
         {
+            if (IsPressParametersFixed) return;
             pressSpeedIndex = (pressSpeedIndex + 1) % PressSpeeds.Length;
             ResetMeasurements();
         }
@@ -913,6 +914,11 @@ namespace Sealingwax.Prototype
 
         private void ApplyFirstPersonPlayEntry()
         {
+            if (IsPressParametersFixed)
+            {
+                pressSpeedIndex = DefaultPressSpeedIndex;
+                gapIndex = DefaultGapIndex;
+            }
             meltingStage.UseBowlSeating = IsAtelierRealPlayUiTarget;
             // 起動時は炉の生成後に装備スプーンが決まるため、実プレイへの切替時に座り位置を確定する。
             if (IsAtelierRealPlayUiTarget) ApplyEquippedFurnace();

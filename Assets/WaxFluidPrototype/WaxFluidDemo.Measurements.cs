@@ -29,8 +29,8 @@ namespace Sealingwax.Prototype
         private string HeadReleaseSettings => $"{WaxKindLabel(fluid.Kind)}／"
             + $"{(fluid.BaseKind == WaxBaseKind.Marble ? "大理石" : "シリコンマット")}／{fluid.Count * fluid.ParticleGrams:F3}g／"
             + $"台の初温 {fluid.BaseInitialTemperature:F1}℃・離型時 {fluid.BaseTemperature:F2}℃／"
-            + $"押す {PressSpeeds[pressSpeedIndex]:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
-            + $"{(fluid.UsesPatternStamp ? StampPatternName : $"溝幅 {fluid.GrooveWidth:F1}")}・隙間 {LoweredStampHeights[gapIndex]:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
+            + $"押す {EffectivePressSpeed:F0}・上げる {PressSpeeds[releaseSpeedIndex]:F0}mm/s／押し始め {pressInitialTemperature:F1}℃／"
+            + $"{(fluid.UsesPatternStamp ? StampPatternName : $"溝幅 {fluid.GrooveWidth:F1}")}・隙間 {EffectiveMinimumGap:F1}・位置 {stampOffset:F2}mm／傾き {stampTiltDegrees:F2}度／"
             + $"温め直し {(fluid.ReheatSide == 0 ? "切" : fluid.ReheatSide < 0 ? "左" : "右")}";
 
         private const float FrameTimingDisplayInterval = 0.2f;
@@ -347,8 +347,8 @@ namespace Sealingwax.Prototype
                 + $"pattern_forming_outcome={formingOutcome} {formingHeights} pattern_forming_surface_alive={fluid.FormedStamp != null} pattern_forming_display_mode={mode}{formingInvalidator}{formingStep}\n"
                 + FormattableString.Invariant($"furnace={fluid.Furnace} electric_furnace_unlocked={electricFurnaceUnlocked} bubble_stirring_rate_per_particle_s={fluid.EffectiveBubbleStirringRate:F6} bubble_pouring_rate_per_particle={fluid.EffectiveBubblePouringRate:F6}\n")
                 + FormattableString.Invariant($"particles={fluid.Count} amount={(fluid.HasPouredInitialState ? "poured" : lowAmount ? "low" : "sufficient")} spacing_mm={fluid.ParticleSpacing:F2} collision_radius_mm={fluid.CollisionRadius:F2} visual_radius_mm={VisualRadius:F2} iterations={WaxFluidSimulation.Iterations} step_ms={WaxFluidSimulation.StepSeconds * 1000f:F3}\n")
-                + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={LoweredStampHeights[gapIndex]:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
-                + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F2} stamp_offset_mm={stampOffset:F2} speed_mm_s={PressSpeeds[pressSpeedIndex]:F0} simulated_s={simulatedTime:F3}\n")
+                + FormattableString.Invariant($"groove_width_mm={fluid.GrooveWidth:F1} groove_depth_mm={WaxFluidSimulation.GrooveDepth:F1} selected_min_gap_mm={EffectiveMinimumGap:F1} current_center_gap_mm={stampHeight:F3} current_head_plane_min_gap_mm={CurrentHeadPlaneMinimumGap:F3} current_collision_low_edge_gap_mm={lowEdgeGap:F3} (geometry provisional)\n")
+                + FormattableString.Invariant($"trial={(meltingMode ? "melting" : "stamping")} mode={mode} view={(topView ? "top" : "angled")} close_view={closeView} paused={paused} head_visible={showHead} pressed={pressed} tilt_deg={stampTiltDegrees:F2} stamp_offset_mm={stampOffset:F2} speed_mm_s={EffectivePressSpeed:F0} simulated_s={simulatedTime:F3}\n")
                 + surfaceSettings
                 + $"{powderSettings}\n{penSettings}\n{sheetSettings}\n{reuseSettings}\n"
                 + FormattableString.Invariant($"screen={Screen.width}x{Screen.height} camera={demoCamera.pixelWidth}x{demoCamera.pixelHeight} render_scale={RenderScale:F3} render_target_estimate={Mathf.RoundToInt(demoCamera.scaledPixelWidth * RenderScale)}x{Mathf.RoundToInt(demoCamera.scaledPixelHeight * RenderScale)} vSync={QualitySettings.vSyncCount} target_fps={Application.targetFrameRate} editor={Application.isEditor}\n")

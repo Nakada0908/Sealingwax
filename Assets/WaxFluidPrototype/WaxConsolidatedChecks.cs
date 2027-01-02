@@ -277,6 +277,7 @@ namespace Sealingwax.Prototype
             new CheckStep("389", "389 調合の分かりやすさ（予測色一致・状態表示と案内の追随・確定前結果と生成ロットの一致）", WaxBlendingClarityChecks.RunCore),
             new CheckStep("391", "391 溶かす画面のヘラの出し入れ・挿入中だけのドラッグ攪拌・自動攪拌廃止", WaxFluidDemo.RunSpatulaStirChecks),
             new CheckStep("392", "392 実プレイ（座り視点）注ぐ工程のWASD/矢印スプーン位置移動・範囲クランプ・傾け同時移動・他工程非対象", WaxFluidDemo.RunSeatedPourMoveChecks),
+            new CheckStep("393", "393 本番（実プレイ）の押し深さ1.1mm・押す速さ22mm/s固定と切替廃止・試作モード変更維持", WaxFluidDemo.RunPressFixedChecks),
         };
 
         private static IEnumerator<object> activeRun;

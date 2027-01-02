@@ -1135,8 +1135,8 @@ namespace Sealingwax.Prototype
                 HandleStampOffset(left, right);
             }
             GUILayout.BeginHorizontal();
-            DrawLabel(pressSpeedText.Get(PressSpeeds[pressSpeedIndex], static v => $"押す速さ {v:F0}mm/s"), useValueWidth: true);
-            if (DrawButton("S 速さ"))
+            DrawLabel(pressSpeedText.Get(EffectivePressSpeed, static v => $"押す速さ {v:F0}mm/s"), useValueWidth: true);
+            if (!IsPressParametersFixed && DrawButton("S 速さ"))
             {
                 CyclePressSpeed();
             }
@@ -1168,8 +1168,8 @@ namespace Sealingwax.Prototype
                     _ => "成形：未押印"
                 });
             GUILayout.BeginHorizontal();
-            DrawLabel(gapSettingText.Get(LoweredStampHeights[gapIndex], static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);
-            if (DrawButton("B 隙間"))
+            DrawLabel(gapSettingText.Get(EffectiveMinimumGap, static v => $"最小隙間設定 {v:F1}mm（仮）"), useValueWidth: true);
+            if (!IsPressParametersFixed && DrawButton("B 隙間"))
             {
                 CycleGap();
             }

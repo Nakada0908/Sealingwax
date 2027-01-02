@@ -475,8 +475,6 @@ namespace Sealingwax.Prototype
         private readonly Button pressLevelButton;
         private readonly Button pressSwitchToStampButton;
         private readonly Button pressStartButton;
-        private readonly Button pressSpeedButton;
-        private readonly Button pressGapButton;
         private readonly Button pressFrameButton;
         private readonly Text pressFrameLabel;
 
@@ -599,6 +597,23 @@ namespace Sealingwax.Prototype
                 {
                     string text = texts[t].text;
                     if (text != null && (text.Contains(WaxOperationGuide.StartHeatingButtonLabel) || text.Contains("加熱を止め")))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool HasAnyPressTuningButtonInPlayCanvas()
+        {
+            if (canvasRoot == null) return false;
+            Button[] buttons = canvasRoot.GetComponentsInChildren<Button>(includeInactive: true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Text[] texts = buttons[i].GetComponentsInChildren<Text>(includeInactive: true);
+                for (int t = 0; t < texts.Length; t++)
+                {
+                    string text = texts[t].text;
+                    if (text != null && (text.Contains("押す速さ") || text.Contains("押し深さ") || text.Contains("最小隙間")))
                         return true;
                 }
             }
@@ -815,8 +830,6 @@ namespace Sealingwax.Prototype
             pressLevelButton = CreateButton(pressContinuePourGroup.transform, "Z 水平に戻す", false, () => this.actions.LevelSpoon?.Invoke(), out _);
             pressSwitchToStampButton = CreateButton(pressContinuePourGroup.transform, WaxOperationGuide.PressTrialButtonLabel, true, () => this.actions.SwitchToStampForPress?.Invoke(), out _);
             pressStartButton = CreateButton(pressBody, WaxOperationGuide.HeadPressButtonLabel, true, () => this.actions.StartPress?.Invoke(), out _);
-            pressSpeedButton = CreateButton(pressBody, "押す速さを切り替える", false, () => this.actions.CyclePressSpeed?.Invoke(), out _);
-            pressGapButton = CreateButton(pressBody, "押し深さ（最小隙間）を切り替える", false, () => this.actions.CycleGap?.Invoke(), out _);
             pressFrameButton = CreateButton(pressBody, WaxOperationGuide.PlaceFrameButtonLabel, false, () => this.actions.TogglePressFrame?.Invoke(), out pressFrameLabel);
 
             // ⑤ 冷やす
@@ -1009,9 +1022,6 @@ namespace Sealingwax.Prototype
             pressLevelButton.interactable = snapshot.IsMeltingMode && snapshot.CanTiltSpoon && snapshot.SpoonTiltDegrees > 0f;
             pressSwitchToStampButton.interactable = snapshot.CanSwitchToStamp;
             pressStartButton.interactable = snapshot.CanStartPress;
-            pressSpeedButton.interactable = snapshot.CanStartPress;
-            pressGapButton.gameObject.SetActive(!snapshot.IsMeltingMode);
-            pressGapButton.interactable = snapshot.CanCycleGap;
             pressFrameButton.interactable = snapshot.CanToggleFrame;
             SetTextIfChanged(pressFrameLabel, snapshot.FramePlaced ? WaxOperationGuide.RemoveFrameButtonLabel : WaxOperationGuide.PlaceFrameButtonLabel);
 
@@ -1075,11 +1085,9 @@ namespace Sealingwax.Prototype
             else if (snapshot.IsMeltingMode && !snapshot.CanStartPress) state = "ワックスを作業場所に注いでください。";
             else if (snapshot.IsMeltingMode) state = $"注ぎ済み {snapshot.NormalPouredCount}粒子。続けて注ぐこともできます。";
             else if (!snapshot.CanStartPress) state = "押印するワックスとシートの準備を確認してください。";
-            else if (!snapshot.CanCycleGap) state = "シートを戻せるまで押し深さを変更できません。";
             else state = "ヘッドを押せます。";
 
-            string gap = snapshot.IsMeltingMode ? "押印試験で深さを変更" : $"最小隙間 {snapshot.MinimumGap:F1}mm";
-            return $"装備中のヘッド {snapshot.HeadName}\n押す速さ {snapshot.PressSpeed:F0}mm/s　{gap}\n{state}";
+            return $"装備中のヘッド {snapshot.HeadName}\n押し深さ {snapshot.MinimumGap:F1}mm（固定）　押す速さ {snapshot.PressSpeed:F0}mm/s（固定）\n{state}";
         }
 
         private static string CoolStatus(WaxPlayUiSnapshot snapshot)
