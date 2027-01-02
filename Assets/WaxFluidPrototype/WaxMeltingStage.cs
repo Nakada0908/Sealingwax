@@ -76,6 +76,8 @@ namespace Sealingwax.Prototype
         private Vector3 stirrerTip;
         private bool stirrerMovedManually;
 
+        internal Mesh SpoonMesh => spoonMesh;
+        internal Transform BeadTransform(int bead) => beads[bead].transform;
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
         internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;
         internal bool BeadActive(int bead) => beads[bead].gameObject.activeSelf;
@@ -105,43 +107,13 @@ namespace Sealingwax.Prototype
             dropMarkerMaterial.SetFloat(SmoothnessId, 0.4f);
 
             spoonMesh = CreateSpoonMesh();
-            standardBowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
-            standardBowl.transform.SetParent(root.transform, false);
-            standardBowl.GetComponent<MeshFilter>().sharedMesh = spoonMesh;
-            standardBowl.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
+            (standardBowl, standardHandle) = CreateStandardSpoonVisual(
+                root.transform, spoonMesh, spoonMaterial, spoonFerruleMaterial, spoonWoodMaterial);
             var coating = new GameObject("スプーン内面の薄膜", typeof(MeshFilter), typeof(MeshRenderer));
             coating.transform.SetParent(root.transform, false);
             filmFilter = coating.GetComponent<MeshFilter>();
             filmRenderer = coating.GetComponent<MeshRenderer>();
             coating.SetActive(false);
-
-            standardHandle = new GameObject("スプーンの柄");
-            Transform spoonHandle = standardHandle.transform;
-            spoonHandle.SetParent(root.transform, false);
-            spoonHandle.localPosition = new Vector3(WaxFluidSimulation.SpoonRadius, Floor(WaxFluidSimulation.SpoonRadius) - 0.3f, 0f);
-            spoonHandle.localRotation = Quaternion.Euler(0f, 0f, 14f);
-
-            GameObject neck = CreateProp("スプーンの首", PrimitiveType.Cube, spoonMaterial);
-            neck.transform.SetParent(spoonHandle, false);
-            neck.transform.localPosition = new Vector3(3.4f, 0f, 0f);
-            neck.transform.localScale = new Vector3(7.2f, 1.1f, 3.0f);
-
-            GameObject ferrule = CreateProp("スプーンの口金", PrimitiveType.Cylinder, spoonFerruleMaterial);
-            ferrule.transform.SetParent(spoonHandle, false);
-            ferrule.transform.localPosition = new Vector3(8.0f, 0f, 0f);
-            ferrule.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-            ferrule.transform.localScale = new Vector3(4.2f, 1.3f, 4.2f);
-
-            GameObject grip = CreateProp("スプーンの木柄", PrimitiveType.Cylinder, spoonWoodMaterial);
-            grip.transform.SetParent(spoonHandle, false);
-            grip.transform.localPosition = new Vector3(15.1f, 0f, 0f);
-            grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-            grip.transform.localScale = new Vector3(5.4f, 6.0f, 5.4f);
-
-            GameObject pommel = CreateProp("スプーンの柄頭", PrimitiveType.Sphere, spoonWoodMaterial);
-            pommel.transform.SetParent(spoonHandle, false);
-            pommel.transform.localPosition = new Vector3(21.1f, 0f, 0f);
-            pommel.transform.localScale = new Vector3(5.4f, 5.4f, 5.4f);
 
             dropMarker = CreateProp("投入位置マーカー", PrimitiveType.Cylinder, dropMarkerMaterial);
             dropMarker.transform.localScale = new Vector3(1.2f, 0.15f, 1.2f);
@@ -200,7 +172,46 @@ namespace Sealingwax.Prototype
             standardHandle.SetActive(spoonModel == null);
         }
 
-        private static GameObject TryInstantiateModel(WaxSpoonModelDefinition model, Transform parent)
+        internal static (GameObject bowl, GameObject handle) CreateStandardSpoonVisual(
+            Transform parent,
+            Mesh bowlMesh,
+            Material metalMaterial,
+            Material ferruleMaterial,
+            Material woodMaterial)
+        {
+            var bowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
+            bowl.transform.SetParent(parent, false);
+            bowl.GetComponent<MeshFilter>().sharedMesh = bowlMesh;
+            bowl.GetComponent<MeshRenderer>().sharedMaterial = metalMaterial;
+
+            var handle = new GameObject("スプーンの柄");
+            Transform spoonHandle = handle.transform;
+            spoonHandle.SetParent(parent, false);
+            spoonHandle.localPosition = new Vector3(WaxFluidSimulation.SpoonRadius, Floor(WaxFluidSimulation.SpoonRadius) - 0.3f, 0f);
+            spoonHandle.localRotation = Quaternion.Euler(0f, 0f, 14f);
+
+            GameObject neck = CreatePropOn(spoonHandle, "スプーンの首", PrimitiveType.Cube, metalMaterial);
+            neck.transform.localPosition = new Vector3(3.4f, 0f, 0f);
+            neck.transform.localScale = new Vector3(7.2f, 1.1f, 3.0f);
+
+            GameObject ferrule = CreatePropOn(spoonHandle, "スプーンの口金", PrimitiveType.Cylinder, ferruleMaterial);
+            ferrule.transform.localPosition = new Vector3(8.0f, 0f, 0f);
+            ferrule.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            ferrule.transform.localScale = new Vector3(4.2f, 1.3f, 4.2f);
+
+            GameObject grip = CreatePropOn(spoonHandle, "スプーンの木柄", PrimitiveType.Cylinder, woodMaterial);
+            grip.transform.localPosition = new Vector3(15.1f, 0f, 0f);
+            grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            grip.transform.localScale = new Vector3(5.4f, 6.0f, 5.4f);
+
+            GameObject pommel = CreatePropOn(spoonHandle, "スプーンの柄頭", PrimitiveType.Sphere, woodMaterial);
+            pommel.transform.localPosition = new Vector3(21.1f, 0f, 0f);
+            pommel.transform.localScale = new Vector3(5.4f, 5.4f, 5.4f);
+
+            return (bowl, handle);
+        }
+
+        internal static GameObject TryInstantiateModel(WaxSpoonModelDefinition model, Transform parent)
         {
             GameObject instance = null;
             try
@@ -716,10 +727,13 @@ namespace Sealingwax.Prototype
         }
 
         private GameObject CreateProp(string name, PrimitiveType primitive, Material material)
+            => CreatePropOn(root.transform, name, primitive, material);
+
+        private static GameObject CreatePropOn(Transform parent, string name, PrimitiveType primitive, Material material)
         {
             GameObject prop = GameObject.CreatePrimitive(primitive);
             prop.name = name;
-            prop.transform.SetParent(root.transform, false);
+            prop.transform.SetParent(parent, false);
             prop.GetComponent<Collider>().enabled = false;
             prop.GetComponent<MeshRenderer>().sharedMaterial = material;
             return prop;

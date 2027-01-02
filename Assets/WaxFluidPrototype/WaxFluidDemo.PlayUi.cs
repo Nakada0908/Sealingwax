@@ -9,10 +9,16 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private WaxPlayCanvasUi playCanvasUi;
+        private WaxSpoonLoadingOverlay spoonLoadingOverlay;
         private bool showProductionImGuiInRealPlay;
+        private bool spoonLoadingConfirmed;
         private readonly List<WaxLot> playUiBlendingLots = new();
         private readonly List<WaxPlayUiBlendingLotItem> playUiBlendingItems = new();
+        private readonly List<WaxPlayUiLoadLotItem> playUiLoadLots = new();
+        private readonly List<Color> playUiLoadedBeadColors = new();
         private readonly WaxPlayUiSnapshot playUiSnapshot = new();
+
+        internal WaxSpoonLoadingOverlay SpoonLoadingOverlay => spoonLoadingOverlay;
 
         internal bool IsTrialScene => WaxPlayCanvasUi.IsTrialSceneName(gameObject.scene.name);
 
@@ -33,18 +39,42 @@ namespace Sealingwax.Prototype
                 showProductionImGuiInRealPlay,
                 startupError != null);
 
+        // 項目367：実プレイの「入れる」工程では 1 粒ずつ複数回投入できるようにし、
+        // ［溶かすへ進む］を押すまで（または加熱・注ぎ・調合・F12切替を行うまで）LoadBeads に留める。
+        internal bool ShouldHoldLoadBeadsStep =>
+            ShouldShowPlayCanvas
+            && !spoonLoadingConfirmed
+            && workFlow.CurrentStep == WaxWorkStep.LoadBeads
+            && meltingMode
+            && !IsBlendingScreenOpen
+            && beadMelting != null && !beadMelting.Heating
+            && (productState == null || productState.CastSession == null)
+            && fluid != null && fluid.NormalPouredCount == 0;
+
+        internal bool ShouldShowSpoonLoadingOverlay =>
+            ShouldShowPlayCanvas
+            && !IsBlendingScreenOpen
+            && !IsEncyclopediaPreviewActive
+            && !inventoryOpen
+            && !IsScreenOverlayOpen
+            && workFlow.CurrentStep == WaxWorkStep.LoadBeads;
+
         internal void ToggleProductionImGui()
         {
             if (!IsAtelierRealPlayUiTarget) return;
             showProductionImGuiInRealPlay = !showProductionImGuiInRealPlay;
             if (showProductionImGuiInRealPlay)
                 SetFirstPersonCursorLock(false);
+            UpdateWorkFlow();
             SyncPlayCanvasUi();
         }
 
         private void InitializePlayCanvasUi()
         {
             showProductionImGuiInRealPlay = false;
+            spoonLoadingConfirmed = false;
+            spoonLoadingOverlay?.Dispose();
+            spoonLoadingOverlay = new WaxSpoonLoadingOverlay(transform, litShader);
             playCanvasUi?.Dispose();
             playCanvasUi = new WaxPlayCanvasUi(transform, BuildPlayUiActions());
             SyncPlayCanvasUi();
@@ -52,8 +82,9 @@ namespace Sealingwax.Prototype
 
         private WaxPlayUiActions BuildPlayUiActions() => new()
         {
-            LoadOneBead = () => PlayUiLoadFromTray(bulk: false),
-            LoadBulkBeads = () => PlayUiLoadFromTray(bulk: true),
+            LoadOneBead = PlayUiLoadFirstAvailableOneBead,
+            LoadOneBeadFromLot = lotId => PlayUiLoadLotOneBead(lotId),
+            ProceedToMelt = () => PlayUiProceedToMelt(),
             ToggleHeating = PlayUiToggleHeating,
             MoveSpoonToFurnace = PlayUiMoveSpoonToFurnace,
             MoveSpoonToWork = PlayUiMoveSpoonToWork,
@@ -75,6 +106,23 @@ namespace Sealingwax.Prototype
             ExitBlending = () => TryExitBlendingScreen(),
         };
 
+        internal void SyncSpoonLoadingOverlay()
+        {
+            if (spoonLoadingOverlay == null) return;
+            if (!ShouldShowSpoonLoadingOverlay || demoCamera == null || meltingStage == null || beadMelting == null)
+            {
+                spoonLoadingOverlay.Hide();
+                return;
+            }
+            if (meltingMode)
+                meltingStage.Update(true, beadMelting, dropPointXZ, selectingDropPosition);
+            spoonLoadingOverlay.ShowAndSync(
+                demoCamera,
+                WaxSpoonModelCatalog.EquippedModel(productState),
+                meltingStage,
+                beadMelting);
+        }
+
         internal void SyncPlayCanvasUi()
         {
             if (playCanvasUi == null || fluid == null || productState == null) return;
@@ -85,7 +133,14 @@ namespace Sealingwax.Prototype
             bool isBlending = IsBlendingScreenOpen;
             WaxWorkStep step = workFlow.CurrentStep;
             WaxAtelierGuideState activeState = WaxPlayCanvasUi.ResolveActivePanelState(step, isBlending);
-            bool hasLoadableTrayLot = CanLoadBeadFromPlayUi(out int firstLotBulkCount);
+            bool hasLoadableTrayLot = CanLoadBeadFromPlayUi();
+            int remainingParticleCapacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
+            bool hasParticleCapacity = remainingParticleCapacity >= Mathf.Max(1, fluid.PortionsPerBead);
+            bool isSpoonAtLimit = beadMelting.LoadedBeadCount >= WaxBeadMelting.MaximumBeads || !hasParticleCapacity;
+            bool canLoadMoreBeads = (!meltingMode
+                ? (!SheetReturnBlocked && productState.CastSession == null)
+                : fluid.SpoonActive)
+                && !isSpoonAtLimit;
             bool framePlaced = fluid.PressFrame.HasValue;
             bool canToggleFrame = meltingMode || (!pressed && !releasing && stampHeight >= RaisedStampHeight);
             bool canSwitchToStamp = meltingMode && !SheetReturnBlocked
@@ -102,6 +157,27 @@ namespace Sealingwax.Prototype
             bool canTiltSpoon = meltingMode && !spoonStationMotion.IsMoving
                 && spoonStationMotion.Station != WaxSpoonStation.Furnace;
 
+            playUiLoadLots.Clear();
+            for (int i = 0; i < productState.Lots.Count; i++)
+            {
+                WaxLot lot = productState.Lots[i];
+                decimal available = WaxWorkshopAdapter.AvailableBeads(lot);
+                if (available < 1m) continue;
+                int wholeBeads = (int)decimal.Truncate(available);
+                playUiLoadLots.Add(new WaxPlayUiLoadLotItem(
+                    lot.LotId,
+                    lot.MeanColor,
+                    MouldName(lot.ShapeId),
+                    FormatPlayUiLotKind(lot.KindRatios),
+                    wholeBeads,
+                    lot.AmountGrams));
+            }
+
+            playUiLoadedBeadColors.Clear();
+            int loadedCount = beadMelting.LoadedBeadCount;
+            for (int i = 0; i < loadedCount; i++)
+                playUiLoadedBeadColors.Add(WaxParticleColor.ToColor(beadMelting.ColorUnitsForBead(i)));
+
             playUiSnapshot.ActiveState = activeState;
             playUiSnapshot.WorkStep = step;
             playUiSnapshot.IsBlendingActive = isBlending;
@@ -110,10 +186,13 @@ namespace Sealingwax.Prototype
             playUiSnapshot.FramePlaced = framePlaced;
             playUiSnapshot.CanGoToShop = gameObject.scene.name == "Atelier";
             playUiSnapshot.IsMeltingMode = meltingMode;
-            playUiSnapshot.LoadedBeadCount = beadMelting.LoadedBeadCount;
+            playUiSnapshot.LoadedBeadCount = loadedCount;
             playUiSnapshot.MaxBeadCount = WaxBeadMelting.MaximumBeads;
             playUiSnapshot.HasLoadableTrayLot = hasLoadableTrayLot;
-            playUiSnapshot.FirstLotBulkCount = firstLotBulkCount;
+            playUiSnapshot.CanLoadMoreBeads = canLoadMoreBeads;
+            playUiSnapshot.IsSpoonAtLimit = isSpoonAtLimit;
+            playUiSnapshot.LoadableLots = playUiLoadLots;
+            playUiSnapshot.LoadedBeadColors = playUiLoadedBeadColors;
             playUiSnapshot.IsHeating = beadMelting.Heating;
             playUiSnapshot.CanToggleHeating = canToggleHeating;
             playUiSnapshot.IsSpoonMoving = spoonStationMotion.IsMoving;
@@ -164,6 +243,33 @@ namespace Sealingwax.Prototype
             playUiSnapshot.BlendingLots = playUiBlendingItems;
 
             playCanvasUi.Sync(playUiSnapshot);
+            SyncSpoonLoadingOverlay();
+        }
+
+        private string FormatPlayUiLotKind(IReadOnlyDictionary<WaxKind, decimal> ratios)
+        {
+            string kind = WaxKindLabel(fluid.Kind);
+            if (ratios != null)
+            {
+                int positiveCount = 0;
+                WaxKind dominantKind = default;
+                decimal dominantRatio = 0m;
+                foreach (var pair in ratios)
+                {
+                    if (pair.Value <= 0m) continue;
+                    positiveCount++;
+                    if (positiveCount == 1
+                        || pair.Value > dominantRatio
+                        || (pair.Value == dominantRatio && pair.Key < dominantKind))
+                    {
+                        dominantKind = pair.Key;
+                        dominantRatio = pair.Value;
+                    }
+                }
+                if (positiveCount > 0) kind = WaxKindLabel(dominantKind);
+                if (positiveCount > 1) kind = $"混合（{kind}）";
+            }
+            return kind;
         }
 
         private void ProcessPlayCanvasHoldInputs()
@@ -177,40 +283,31 @@ namespace Sealingwax.Prototype
                 HandleSpoonTilt(decrease, increase, level: false);
         }
 
-        private bool CanLoadBeadFromPlayUi(out int firstLotBulkCount)
+        private bool CanLoadBeadFromPlayUi()
         {
-            firstLotBulkCount = 0;
             if (fluid == null || productState == null || beadMelting == null) return false;
+            if (!meltingMode && (SheetReturnBlocked || productState.CastSession != null)) return false;
 
-            if (meltingMode)
-            {
-                if (!TryFindFirstLoadableTrayLot(out long lotId)) return false;
-                WaxLot lot = productState.FindLot(lotId);
-                if (lot != null)
-                {
-                    int bulk = WaxWorkshopAdapter.TrayLoadCount(lot, beadMelting, bulk: true);
-                    int capacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
-                    firstLotBulkCount = Mathf.Min(bulk, capacity / Mathf.Max(1, fluid.PortionsPerBead));
-                }
-                return true;
-            }
-
-            if (SheetReturnBlocked || productState.CastSession != null) return false;
-            int maxByCapacity = fluid.Capacity / Mathf.Max(1, fluid.PortionsPerBead);
-            if (maxByCapacity <= 0) return false;
             for (int i = 0; i < productState.Lots.Count; i++)
             {
-                WaxLot lot = productState.Lots[i];
-                decimal available = WaxWorkshopAdapter.AvailableBeads(lot);
-                if (available < 1m) continue;
-                int whole = (int)decimal.Truncate(available);
-                firstLotBulkCount = Mathf.Min(whole, Mathf.Min(WaxBeadMelting.MaximumBeads, maxByCapacity));
-                return true;
+                if (WaxWorkshopAdapter.AvailableBeads(productState.Lots[i]) >= 1m)
+                    return true;
             }
             return false;
         }
 
-        private void PlayUiLoadFromTray(bool bulk)
+        private bool CanLoadOneBeadFromLot(long lotId)
+        {
+            if (fluid == null || productState == null || beadMelting == null || lotId == 0) return false;
+            if (!meltingMode || !fluid.SpoonActive) return false;
+            if (beadMelting.LoadedBeadCount >= WaxBeadMelting.MaximumBeads) return false;
+            int capacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
+            if (capacity < Mathf.Max(1, fluid.PortionsPerBead)) return false;
+            WaxLot lot = productState.FindLot(lotId);
+            return lot != null && WaxWorkshopAdapter.TrayLoadCount(lot, beadMelting, bulk: false) > 0;
+        }
+
+        private void PlayUiLoadFirstAvailableOneBead()
         {
             if (!meltingMode)
             {
@@ -218,9 +315,33 @@ namespace Sealingwax.Prototype
                 SelectTrialMode(true);
             }
             if (!TryFindFirstLoadableTrayLot(out long lotId)) return;
-            LoadFromTray(lotId, bulk);
+            PlayUiLoadLotOneBead(lotId);
+        }
+
+        // 項目367：お着替え風パネルから1回押し＝ちょうど1粒だけ装填する（既存のトレイ装填経路を再利用）。
+        internal bool PlayUiLoadLotOneBead(long lotId)
+        {
+            if (!meltingMode)
+            {
+                if (SheetReturnBlocked || !CancelMouldCastIfActive()) return false;
+                SelectTrialMode(true);
+            }
+            if (!CanLoadOneBeadFromLot(lotId)) return false;
+            int beforeCount = beadMelting.LoadedBeadCount;
+            LoadFromTray(lotId, bulk: false);
+            bool loaded = beadMelting.LoadedBeadCount == beforeCount + 1;
             UpdateWorkFlow();
             SyncPlayCanvasUi();
+            return loaded;
+        }
+
+        internal bool PlayUiProceedToMelt()
+        {
+            if (beadMelting == null || beadMelting.LoadedBeadCount <= 0) return false;
+            spoonLoadingConfirmed = true;
+            UpdateWorkFlow();
+            SyncPlayCanvasUi();
+            return workFlow.CurrentStep != WaxWorkStep.LoadBeads;
         }
 
         private void PlayUiToggleHeating()

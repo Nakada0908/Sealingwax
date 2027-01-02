@@ -67,10 +67,37 @@ namespace Sealingwax.Prototype
         }
     }
 
+    internal readonly struct WaxPlayUiLoadLotItem
+    {
+        internal readonly long LotId;
+        internal readonly Color SwatchColor;
+        internal readonly string ShapeLabel;
+        internal readonly string KindLabel;
+        internal readonly int AvailableBeads;
+        internal readonly decimal AmountGrams;
+
+        internal WaxPlayUiLoadLotItem(
+            long lotId,
+            Color swatchColor,
+            string shapeLabel,
+            string kindLabel,
+            int availableBeads,
+            decimal amountGrams)
+        {
+            LotId = lotId;
+            SwatchColor = swatchColor;
+            ShapeLabel = shapeLabel ?? string.Empty;
+            KindLabel = kindLabel ?? string.Empty;
+            AvailableBeads = availableBeads;
+            AmountGrams = amountGrams;
+        }
+    }
+
     internal sealed class WaxPlayUiActions
     {
         internal Action LoadOneBead;
-        internal Action LoadBulkBeads;
+        internal Action<long> LoadOneBeadFromLot;
+        internal Action ProceedToMelt;
         internal Action ToggleHeating;
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
@@ -105,7 +132,10 @@ namespace Sealingwax.Prototype
         internal int LoadedBeadCount;
         internal int MaxBeadCount;
         internal bool HasLoadableTrayLot;
-        internal int FirstLotBulkCount;
+        internal bool CanLoadMoreBeads;
+        internal bool IsSpoonAtLimit;
+        internal IReadOnlyList<WaxPlayUiLoadLotItem> LoadableLots;
+        internal IReadOnlyList<Color> LoadedBeadColors;
         internal bool IsHeating;
         internal bool CanToggleHeating;
         internal bool IsSpoonMoving;
@@ -140,6 +170,7 @@ namespace Sealingwax.Prototype
         internal const string CanvasObjectName = "AtelierPlayCanvas";
         internal const string EventSystemObjectName = "PlayUiEventSystem";
         internal const int MaxBlendingLotRows = 6;
+        internal const string ProceedToMeltButtonLabel = "溶かすへ進む";
         private const int DefaultFontSize = 16;
 
         private static readonly string[] PreferredJapaneseFonts =
@@ -189,6 +220,25 @@ namespace Sealingwax.Prototype
         private static readonly Color MutedTextColor = new(0.80f, 0.78f, 0.73f, 1.00f);
         private static readonly Color AccentTextColor = new(0.95f, 0.78f, 0.42f, 1.00f);
 
+        private static readonly Color LimitNoticeBackgroundColor = new(0.36f, 0.22f, 0.08f, 0.94f);
+        private static readonly Color LimitNoticeBorderColor = new(0.96f, 0.68f, 0.26f, 0.95f);
+        private static readonly Color LotCardNormalColor = new(0.19f, 0.21f, 0.26f, 0.96f);
+        private static readonly Color LotCardHighlightColor = new(0.28f, 0.32f, 0.40f, 0.98f);
+        private static readonly Color LotCardPressedColor = new(0.15f, 0.17f, 0.21f, 0.98f);
+        private static readonly Color LotCardDisabledColor = new(0.14f, 0.14f, 0.16f, 0.65f);
+        private static readonly Color SlotEmptyColor = new(0.15f, 0.16f, 0.19f, 0.90f);
+
+        private sealed class LoadLotCardView
+        {
+            internal GameObject Root;
+            internal Button Button;
+            internal Image SwatchImage;
+            internal Text RemainingText;
+            internal Text DetailText;
+            internal Text ActionText;
+            internal long LotId;
+        }
+
         private readonly WaxPlayUiActions actions;
         private readonly GameObject[] stepPanels = new GameObject[WaxOperationGuide.AtelierStateCount];
         private readonly Text[] stepStatusTexts = new Text[WaxOperationGuide.AtelierStateCount];
@@ -213,10 +263,17 @@ namespace Sealingwax.Prototype
         private readonly Button shopNavButton;
         private readonly Button resetNavButton;
 
-        // ① 入れる
-        private readonly Button loadOneBeadButton;
-        private readonly Button loadBulkBeadsButton;
-        private readonly Text loadBulkBeadsLabel;
+        // ① 入れる（項目367：お着替え風の右側ドック選択パネル）
+        private readonly RectTransform loadBeadsPanelRect;
+        private readonly Image[] loadSpoonSlotImages = new Image[WaxBeadMelting.MaximumBeads];
+        private readonly GameObject loadLimitNoticeObject;
+        private readonly Text loadLimitNoticeText;
+        private readonly RectTransform loadLotGridContent;
+        private readonly Text loadEmptyStockText;
+        private readonly List<LoadLotCardView> loadLotCards = new();
+        private readonly Button loadProceedToMeltButton;
+        private readonly Text loadProceedToMeltLabel;
+        private int visibleLoadLotCardCount;
 
         // ② 溶かす
         private readonly Button meltHeatingButton;
@@ -277,6 +334,62 @@ namespace Sealingwax.Prototype
         internal string CurrentMoneyText => moneyText != null ? moneyText.text : string.Empty;
         internal string CurrentDayText => dayText != null ? dayText.text : string.Empty;
         internal string CurrentNextActionText => nextActionText != null ? nextActionText.text : string.Empty;
+        internal int VisibleLoadLotCardCount => visibleLoadLotCardCount;
+        internal bool IsLoadLimitNoticeVisible => loadLimitNoticeObject != null && loadLimitNoticeObject.activeSelf;
+        internal string CurrentLoadLimitNoticeText => loadLimitNoticeText != null ? loadLimitNoticeText.text : string.Empty;
+        internal Button LoadProceedToMeltButton => loadProceedToMeltButton;
+
+        internal bool TryGetLoadLotCard(
+            int index,
+            out long lotId,
+            out Button button,
+            out string remainingText,
+            out string detailText)
+        {
+            if (index >= 0 && index < visibleLoadLotCardCount && index < loadLotCards.Count)
+            {
+                LoadLotCardView card = loadLotCards[index];
+                lotId = card.LotId;
+                button = card.Button;
+                remainingText = card.RemainingText != null ? card.RemainingText.text : string.Empty;
+                detailText = card.DetailText != null ? card.DetailText.text : string.Empty;
+                return true;
+            }
+            lotId = 0;
+            button = null;
+            remainingText = string.Empty;
+            detailText = string.Empty;
+            return false;
+        }
+
+        internal bool ClickLoadLotCard(long lotId)
+        {
+            for (int i = 0; i < visibleLoadLotCardCount && i < loadLotCards.Count; i++)
+            {
+                LoadLotCardView card = loadLotCards[i];
+                if (card.LotId != lotId || card.Button == null || !card.Button.interactable || !card.Root.activeSelf)
+                    continue;
+                card.Button.onClick.Invoke();
+                return true;
+            }
+            return false;
+        }
+
+        internal bool HasAnyBulkLoadButtonInLoadPanel()
+        {
+            if (loadBeadsPanelRect == null) return false;
+            Button[] buttons = loadBeadsPanelRect.GetComponentsInChildren<Button>(includeInactive: true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Text[] texts = buttons[i].GetComponentsInChildren<Text>(includeInactive: true);
+                for (int t = 0; t < texts.Length; t++)
+                {
+                    if (texts[t].text != null && texts[t].text.Contains("まとめて"))
+                        return true;
+                }
+            }
+            return false;
+        }
 
         internal bool IsTiltIncreaseHeld =>
             IsVisible && (
@@ -341,13 +454,19 @@ namespace Sealingwax.Prototype
                 out shopNavButton,
                 out resetNavButton);
 
-            // 左下 工程パネル領域
+            // 左下 工程パネル領域（②溶かす以降・調合）
             stepPanelAreaRect = CreateStepPanelArea(canvasRoot.transform);
 
-            // ① 入れる
-            RectTransform loadBody = CreateStepPanel(WaxAtelierGuideState.LoadBeads, out stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads]);
-            loadOneBeadButton = CreateButton(loadBody, WaxOperationGuide.LoadSingleBeadButtonLabel, true, () => this.actions.LoadOneBead?.Invoke(), out _);
-            loadBulkBeadsButton = CreateButton(loadBody, "まとめて入れる", false, () => this.actions.LoadBulkBeads?.Invoke(), out loadBulkBeadsLabel);
+            // ① 入れる（項目367：右側ドックのお着替え風選択パネル）
+            loadBeadsPanelRect = CreateLoadBeadsDressUpPanel(
+                canvasRoot.transform,
+                out stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads],
+                out loadLimitNoticeObject,
+                out loadLimitNoticeText,
+                out loadLotGridContent,
+                out loadEmptyStockText,
+                out loadProceedToMeltButton,
+                out loadProceedToMeltLabel);
 
             // ② 溶かす
             RectTransform meltBody = CreateStepPanel(WaxAtelierGuideState.Melt, out stepStatusTexts[(int)WaxAtelierGuideState.Melt]);
@@ -437,7 +556,11 @@ namespace Sealingwax.Prototype
             if (!IsVisible) return false;
             if (topHudRect != null && RectTransformUtility.RectangleContainsScreenPoint(topHudRect, screenPosition, null))
                 return true;
-            if (stepPanelAreaRect != null && RectTransformUtility.RectangleContainsScreenPoint(stepPanelAreaRect, screenPosition, null))
+            if (loadBeadsPanelRect != null && loadBeadsPanelRect.gameObject.activeInHierarchy
+                && RectTransformUtility.RectangleContainsScreenPoint(loadBeadsPanelRect, screenPosition, null))
+                return true;
+            if (activePanelState != WaxAtelierGuideState.LoadBeads && stepPanelAreaRect != null
+                && RectTransformUtility.RectangleContainsScreenPoint(stepPanelAreaRect, screenPosition, null))
                 return true;
             return false;
         }
@@ -470,7 +593,11 @@ namespace Sealingwax.Prototype
 
             string nextLine = snapshot.IsBlendingActive
                 ? WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending)
-                : WaxOperationGuide.FormatAtelierNextAction(snapshot.WorkStep, snapshot.FramePlaced);
+                : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.IsSpoonAtLimit
+                    ? $"次の操作：上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました（［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む）"
+                    : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.LoadedBeadCount > 0
+                        ? $"次の操作：さらに1粒ずつ入れるか、［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む（現在 {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
+                        : WaxOperationGuide.FormatAtelierNextAction(snapshot.WorkStep, snapshot.FramePlaced);
             SetTextIfChanged(nextActionText, nextLine);
 
             SetTextIfChanged(blendingNavButtonLabel, snapshot.IsBlendingActive ? "作業場へ戻る" : "調合");
@@ -478,21 +605,9 @@ namespace Sealingwax.Prototype
             shopNavButton.gameObject.SetActive(snapshot.CanGoToShop);
             resetNavButton.interactable = snapshot.CanReset;
 
-            // ① 入れる
-            bool canLoadOne = snapshot.HasLoadableTrayLot && snapshot.LoadedBeadCount < snapshot.MaxBeadCount;
-            bool canLoadBulk = canLoadOne && snapshot.FirstLotBulkCount > 0;
-            SetTextIfChanged(
-                stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads],
-                snapshot.HasLoadableTrayLot
-                    ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒"
-                    : "投入できるワックス在庫がありません。");
-            loadOneBeadButton.interactable = canLoadOne;
-            loadBulkBeadsButton.interactable = canLoadBulk;
-            SetTextIfChanged(
-                loadBulkBeadsLabel,
-                snapshot.FirstLotBulkCount > 0
-                    ? $"まとめて入れる（{snapshot.FirstLotBulkCount}粒）"
-                    : "まとめて入れる");
+            // ① 入れる（項目367：お着替え風選択パネル・1回押し＝1粒）
+            bool canLoadOne = snapshot.HasLoadableTrayLot && snapshot.CanLoadMoreBeads && !snapshot.IsSpoonAtLimit;
+            SyncLoadBeadsPanel(snapshot, canLoadOne);
 
             // ② 溶かす
             SetTextIfChanged(
@@ -796,6 +911,329 @@ namespace Sealingwax.Prototype
             fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             return rect;
+        }
+
+        private RectTransform CreateLoadBeadsDressUpPanel(
+            Transform parent,
+            out Text statusText,
+            out GameObject limitNoticeObj,
+            out Text limitNoticeTextOut,
+            out RectTransform gridContentRect,
+            out Text emptyStockTextOut,
+            out Button proceedButton,
+            out Text proceedLabel)
+        {
+            int index = (int)WaxAtelierGuideState.LoadBeads;
+            var panelObj = new GameObject(
+                StepPanelObjectNames[index],
+                typeof(RectTransform),
+                typeof(Image),
+                typeof(Outline),
+                typeof(VerticalLayoutGroup));
+            panelObj.transform.SetParent(parent, worldPositionStays: false);
+
+            var rect = panelObj.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(1f, 0f);
+            rect.anchorMax = new Vector2(1f, 1f);
+            rect.pivot = new Vector2(1f, 0.5f);
+            rect.offsetMin = new Vector2(-520f, 24f);
+            rect.offsetMax = new Vector2(-24f, -126f);
+
+            var bg = panelObj.GetComponent<Image>();
+            bg.color = PanelBackgroundColor;
+            var outline = panelObj.GetComponent<Outline>();
+            outline.effectColor = PanelBorderColor;
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            var layout = panelObj.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(18, 18, 16, 16);
+            layout.spacing = 10f;
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            Text heading = CreateText(
+                panelObj.transform, "Heading", "① 入れる　ワックス選択", 24, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
+            heading.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
+
+            statusText = CreateText(
+                panelObj.transform, "Status", string.Empty, 16, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleLeft);
+            statusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
+
+            // スプーン内スロット（最大8粒の色チップ）
+            var slotRowObj = new GameObject("SpoonSlots", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            slotRowObj.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            slotRowObj.GetComponent<LayoutElement>().preferredHeight = 26f;
+            var slotRowLayout = slotRowObj.GetComponent<HorizontalLayoutGroup>();
+            slotRowLayout.spacing = 6f;
+            slotRowLayout.childAlignment = TextAnchor.MiddleLeft;
+            slotRowLayout.childControlWidth = false;
+            slotRowLayout.childControlHeight = false;
+            slotRowLayout.childForceExpandWidth = false;
+            slotRowLayout.childForceExpandHeight = false;
+            for (int i = 0; i < loadSpoonSlotImages.Length; i++)
+            {
+                var slotObj = new GameObject($"Slot_{i + 1}", typeof(RectTransform), typeof(Image), typeof(Outline));
+                slotObj.transform.SetParent(slotRowObj.transform, worldPositionStays: false);
+                var slotRect = slotObj.GetComponent<RectTransform>();
+                slotRect.sizeDelta = new Vector2(24f, 24f);
+                var slotImage = slotObj.GetComponent<Image>();
+                slotImage.color = SlotEmptyColor;
+                var slotOutline = slotObj.GetComponent<Outline>();
+                slotOutline.effectColor = PanelBorderColor;
+                slotOutline.effectDistance = new Vector2(1f, -1f);
+                loadSpoonSlotImages[i] = slotImage;
+            }
+
+            // 上限通知バナー
+            limitNoticeObj = new GameObject("LimitNotice", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            limitNoticeObj.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            limitNoticeObj.GetComponent<Image>().color = LimitNoticeBackgroundColor;
+            var noticeOutline = limitNoticeObj.GetComponent<Outline>();
+            noticeOutline.effectColor = LimitNoticeBorderColor;
+            noticeOutline.effectDistance = new Vector2(1.5f, -1.5f);
+            var noticeLayout = limitNoticeObj.GetComponent<VerticalLayoutGroup>();
+            noticeLayout.padding = new RectOffset(12, 12, 8, 8);
+            noticeLayout.childControlWidth = true;
+            noticeLayout.childControlHeight = true;
+            noticeLayout.childForceExpandWidth = true;
+            noticeLayout.childForceExpandHeight = false;
+            limitNoticeTextOut = CreateText(
+                limitNoticeObj.transform, "LimitNoticeText", string.Empty, 15, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
+            limitNoticeObj.SetActive(false);
+
+            // スクロール可能な2列お着替え風グリッド
+            var scrollObj = new GameObject("LotScrollView", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(LayoutElement));
+            scrollObj.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            var scrollElem = scrollObj.GetComponent<LayoutElement>();
+            scrollElem.flexibleHeight = 1f;
+            scrollElem.minHeight = 200f;
+            scrollObj.GetComponent<Image>().color = new Color(0.08f, 0.08f, 0.10f, 0.45f);
+
+            var viewportObj = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
+            viewportObj.transform.SetParent(scrollObj.transform, worldPositionStays: false);
+            var viewportRect = viewportObj.GetComponent<RectTransform>();
+            viewportRect.anchorMin = Vector2.zero;
+            viewportRect.anchorMax = Vector2.one;
+            viewportRect.offsetMin = Vector2.zero;
+            viewportRect.offsetMax = Vector2.zero;
+            viewportObj.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+
+            var contentObj = new GameObject("Content", typeof(RectTransform), typeof(GridLayoutGroup), typeof(ContentSizeFitter));
+            contentObj.transform.SetParent(viewportObj.transform, worldPositionStays: false);
+            gridContentRect = contentObj.GetComponent<RectTransform>();
+            gridContentRect.anchorMin = new Vector2(0f, 1f);
+            gridContentRect.anchorMax = new Vector2(1f, 1f);
+            gridContentRect.pivot = new Vector2(0.5f, 1f);
+            gridContentRect.anchoredPosition = Vector2.zero;
+            gridContentRect.sizeDelta = Vector2.zero;
+
+            var gridLayout = contentObj.GetComponent<GridLayoutGroup>();
+            gridLayout.padding = new RectOffset(10, 10, 10, 10);
+            gridLayout.cellSize = new Vector2(212f, 108f);
+            gridLayout.spacing = new Vector2(10f, 10f);
+            gridLayout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            gridLayout.constraintCount = 2;
+            gridLayout.childAlignment = TextAnchor.UpperLeft;
+
+            var contentFitter = contentObj.GetComponent<ContentSizeFitter>();
+            contentFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            contentFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scrollRect = scrollObj.GetComponent<ScrollRect>();
+            scrollRect.viewport = viewportRect;
+            scrollRect.content = gridContentRect;
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            scrollRect.scrollSensitivity = 28f;
+
+            emptyStockTextOut = CreateText(
+                scrollObj.transform, "EmptyStock", "投入できるワックス在庫がありません。", 16, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleCenter);
+            var emptyRect = emptyStockTextOut.GetComponent<RectTransform>();
+            emptyRect.anchorMin = Vector2.zero;
+            emptyRect.anchorMax = Vector2.one;
+            emptyRect.offsetMin = new Vector2(16f, 16f);
+            emptyRect.offsetMax = new Vector2(-16f, -16f);
+            emptyStockTextOut.gameObject.SetActive(false);
+
+            // フッタ：「溶かすへ進む」
+            proceedButton = CreateButton(
+                panelObj.transform,
+                ProceedToMeltButtonLabel,
+                true,
+                () => actions.ProceedToMelt?.Invoke(),
+                out proceedLabel,
+                height: 46f,
+                fontSize: 18);
+
+            stepPanels[index] = panelObj;
+            panelObj.SetActive(false);
+            return rect;
+        }
+
+        private LoadLotCardView CreateLoadLotCard()
+        {
+            var cardObj = new GameObject("LoadLotCard", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Outline));
+            cardObj.transform.SetParent(loadLotGridContent, worldPositionStays: false);
+
+            var bg = cardObj.GetComponent<Image>();
+            bg.color = Color.white;
+            var outline = cardObj.GetComponent<Outline>();
+            outline.effectColor = PanelBorderColor;
+            outline.effectDistance = new Vector2(1f, -1f);
+
+            var button = cardObj.GetComponent<Button>();
+            button.targetGraphic = bg;
+            var colors = button.colors;
+            colors.normalColor = LotCardNormalColor;
+            colors.highlightedColor = LotCardHighlightColor;
+            colors.pressedColor = LotCardPressedColor;
+            colors.selectedColor = LotCardHighlightColor;
+            colors.disabledColor = LotCardDisabledColor;
+            colors.fadeDuration = 0.06f;
+            button.colors = colors;
+
+            var card = new LoadLotCardView
+            {
+                Root = cardObj,
+                Button = button,
+            };
+            button.onClick.AddListener(() =>
+            {
+                if (card.LotId != 0)
+                    actions.LoadOneBeadFromLot?.Invoke(card.LotId);
+            });
+
+            // 色スウォッチ（お着替え風のタイル見本）
+            var swatchObj = new GameObject("Swatch", typeof(RectTransform), typeof(Image), typeof(Outline));
+            swatchObj.transform.SetParent(cardObj.transform, worldPositionStays: false);
+            var swatchRect = swatchObj.GetComponent<RectTransform>();
+            swatchRect.anchorMin = new Vector2(0f, 1f);
+            swatchRect.anchorMax = new Vector2(0f, 1f);
+            swatchRect.pivot = new Vector2(0f, 1f);
+            swatchRect.anchoredPosition = new Vector2(12f, -12f);
+            swatchRect.sizeDelta = new Vector2(38f, 38f);
+            var swatchImage = swatchObj.GetComponent<Image>();
+            swatchImage.raycastTarget = false;
+            var swatchOutline = swatchObj.GetComponent<Outline>();
+            swatchOutline.effectColor = new Color(1f, 1f, 1f, 0.35f);
+            swatchOutline.effectDistance = new Vector2(1f, -1f);
+            card.SwatchImage = swatchImage;
+
+            Text remainingText = CreateText(cardObj.transform, "Remaining", string.Empty, 17, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            var remRect = remainingText.GetComponent<RectTransform>();
+            remRect.anchorMin = new Vector2(0f, 1f);
+            remRect.anchorMax = new Vector2(1f, 1f);
+            remRect.pivot = new Vector2(0f, 1f);
+            remRect.offsetMin = new Vector2(60f, -44f);
+            remRect.offsetMax = new Vector2(-10f, -12f);
+            remainingText.raycastTarget = false;
+            card.RemainingText = remainingText;
+
+            Text detailText = CreateText(cardObj.transform, "Detail", string.Empty, 14, FontStyle.Normal, MutedTextColor, TextAnchor.UpperLeft);
+            var detailRect = detailText.GetComponent<RectTransform>();
+            detailRect.anchorMin = new Vector2(0f, 0f);
+            detailRect.anchorMax = new Vector2(1f, 1f);
+            detailRect.offsetMin = new Vector2(12f, 30f);
+            detailRect.offsetMax = new Vector2(-10f, -54f);
+            detailText.raycastTarget = false;
+            card.DetailText = detailText;
+
+            Text actionText = CreateText(cardObj.transform, "Action", "＋1粒入れる", 14, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleRight);
+            var actRect = actionText.GetComponent<RectTransform>();
+            actRect.anchorMin = new Vector2(0f, 0f);
+            actRect.anchorMax = new Vector2(1f, 0f);
+            actRect.pivot = new Vector2(0.5f, 0f);
+            actRect.offsetMin = new Vector2(12f, 6f);
+            actRect.offsetMax = new Vector2(-12f, 28f);
+            actionText.raycastTarget = false;
+            card.ActionText = actionText;
+
+            loadLotCards.Add(card);
+            return card;
+        }
+
+        private void SyncLoadBeadsPanel(WaxPlayUiSnapshot snapshot, bool canLoadOne)
+        {
+            string statusLine = snapshot.IsSpoonAtLimit
+                ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（上限）"
+                : snapshot.HasLoadableTrayLot
+                    ? $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（1回押し＝1粒）"
+                    : $"スプーン：{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒（在庫なし）";
+            SetTextIfChanged(stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads], statusLine);
+
+            // スプーン内スロット色チップ
+            int colorCount = snapshot.LoadedBeadColors != null ? snapshot.LoadedBeadColors.Count : 0;
+            for (int i = 0; i < loadSpoonSlotImages.Length; i++)
+            {
+                Image slot = loadSpoonSlotImages[i];
+                if (slot == null) continue;
+                Color targetColor = i < colorCount ? snapshot.LoadedBeadColors[i].gamma : SlotEmptyColor;
+                targetColor.a = i < colorCount ? 1f : SlotEmptyColor.a;
+                if (slot.color != targetColor)
+                    slot.color = targetColor;
+            }
+
+            // 上限通知バナー
+            bool showLimit = snapshot.IsSpoonAtLimit;
+            if (loadLimitNoticeObject.activeSelf != showLimit)
+                loadLimitNoticeObject.SetActive(showLimit);
+            if (showLimit)
+            {
+                SetTextIfChanged(
+                    loadLimitNoticeText,
+                    $"スプーン上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました。これ以上追加できません。下の［{ProceedToMeltButtonLabel}］で次の工程へ進んでください。");
+            }
+
+            // ロットカード一覧
+            int lotCount = snapshot.LoadableLots != null ? snapshot.LoadableLots.Count : 0;
+            visibleLoadLotCardCount = lotCount;
+            while (loadLotCards.Count < lotCount)
+                CreateLoadLotCard();
+
+            for (int i = 0; i < loadLotCards.Count; i++)
+            {
+                LoadLotCardView card = loadLotCards[i];
+                if (i < lotCount)
+                {
+                    WaxPlayUiLoadLotItem item = snapshot.LoadableLots[i];
+                    card.LotId = item.LotId;
+                    Color swatch = item.SwatchColor.gamma;
+                    swatch.a = 1f;
+                    if (card.SwatchImage.color != swatch)
+                        card.SwatchImage.color = swatch;
+                    SetTextIfChanged(card.RemainingText, $"残り {item.AvailableBeads}粒");
+                    SetTextIfChanged(card.DetailText, $"{item.ShapeLabel} / {item.KindLabel}");
+                    bool cardInteractable = canLoadOne && item.AvailableBeads >= 1;
+                    card.Button.interactable = cardInteractable;
+                    SetTextIfChanged(
+                        card.ActionText,
+                        snapshot.IsSpoonAtLimit ? "上限（追加不可）" : "＋1粒入れる");
+                    card.ActionText.color = cardInteractable ? AccentTextColor : MutedTextColor;
+                    if (!card.Root.activeSelf)
+                        card.Root.SetActive(true);
+                }
+                else
+                {
+                    card.LotId = 0;
+                    if (card.Root.activeSelf)
+                        card.Root.SetActive(false);
+                }
+            }
+
+            if (loadEmptyStockText.gameObject.activeSelf != (lotCount == 0))
+                loadEmptyStockText.gameObject.SetActive(lotCount == 0);
+
+            bool canProceed = snapshot.LoadedBeadCount > 0;
+            loadProceedToMeltButton.interactable = canProceed;
+            SetTextIfChanged(
+                loadProceedToMeltLabel,
+                canProceed
+                    ? $"{ProceedToMeltButtonLabel}（{snapshot.LoadedBeadCount}粒）"
+                    : $"{ProceedToMeltButtonLabel}（1粒以上入れる）");
         }
 
         private RectTransform CreateStepPanel(WaxAtelierGuideState state, out Text statusText)

@@ -38,7 +38,7 @@ namespace Sealingwax.Prototype
 
         private WaxWorkFlowSnapshot CaptureWorkFlowSnapshot(bool pieceFinished = false)
         {
-            int spoonBeadCount = meltingMode ? beadMelting.LoadedBeadCount : 0;
+            int spoonBeadCount = meltingMode && !ShouldHoldLoadBeadsStep ? beadMelting.LoadedBeadCount : 0;
             bool allSpoonWaxMelted = meltingMode
                 && beadMelting.HasBatch
                 && beadMelting.RemainingPortions == 0
@@ -281,6 +281,7 @@ namespace Sealingwax.Prototype
                     selectedInventoryWaxKind = fluid.Kind;
                 CancelActivePointerTools();
             }
+            SyncSpoonLoadingOverlay();
         }
 
         private void PlaceThinSheet()
@@ -1193,6 +1194,7 @@ namespace Sealingwax.Prototype
             }
             escapePit = pouredPit;
             beadMelting.Reset();
+            spoonLoadingConfirmed = false;
             if (!preserveSpoonFilm) ClearSpoonFilm();
             // Keep the first-pour measurement with captured wax through the stamping phase.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState

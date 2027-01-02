@@ -257,6 +257,7 @@ namespace Sealingwax.Prototype
             lastEncyclopediaPreviewBarRect = default;
             CancelActivePointerTools();
             SetFirstPersonCursorLock(false);
+            SyncSpoonLoadingOverlay();
         }
 
         private void UpdateEncyclopediaPreview()
@@ -296,6 +297,7 @@ namespace Sealingwax.Prototype
             draggingEncyclopediaPreview = false;
             lastEncyclopediaPreviewBarRect = default;
             encyclopediaPreview?.Close();
+            SyncSpoonLoadingOverlay();
         }
 
         private void CancelEncyclopediaPreviewImmediate()
@@ -305,6 +307,7 @@ namespace Sealingwax.Prototype
             lastEncyclopediaPreviewBarRect = default;
             if (encyclopediaPreview == null) return;
             encyclopediaPreview.CancelImmediate();
+            SyncSpoonLoadingOverlay();
         }
 
         private void DrawEncyclopediaPreviewBar()

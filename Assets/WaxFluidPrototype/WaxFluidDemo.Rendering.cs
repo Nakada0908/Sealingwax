@@ -74,6 +74,7 @@ namespace Sealingwax.Prototype
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
+            SyncSpoonLoadingOverlay();
             if (blendingOpen != cameraConfiguredForBlending)
             {
                 if (playMode.IsSeatedFirstPerson)
@@ -486,6 +487,8 @@ namespace Sealingwax.Prototype
 
         private void ReleaseResources()
         {
+            spoonLoadingOverlay?.Dispose();
+            spoonLoadingOverlay = null;
             playCanvasUi?.Dispose();
             playCanvasUi = null;
             workbenchStage?.Dispose();
