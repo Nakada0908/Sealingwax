@@ -342,12 +342,7 @@ namespace Sealingwax.Prototype
                 dropMarker.transform.localPosition = new Vector3(
                     markerXZ.x, Floor(markerXZ.x, markerXZ.y) + DropMarkerHeightOffset, markerXZ.y);
             }
-            Matrix4x4 pose = fluid.SpoonToWorld;
-            if (!displayedSpoonPose.HasValue || !displayedSpoonPose.Value.Equals(pose))
-            {
-                displayedSpoonPose = pose;
-                root.transform.SetLocalPositionAndRotation(pose.MultiplyPoint3x4(Vector3.zero), fluid.SpoonRotation);
-            }
+            SyncSpoonTransform();
             if (!displayedStirrerTip.HasValue || !displayedStirrerTip.Value.Equals(stirrerTip))
             {
                 displayedStirrerTip = stirrerTip;
@@ -550,8 +545,38 @@ namespace Sealingwax.Prototype
             fluid.SetStirrer(false, stirrerTip, Vector3.zero);
         }
 
+        internal void SyncSpoonTransform()
+        {
+            Matrix4x4 pose = fluid.SpoonToWorld;
+            if (!displayedSpoonPose.HasValue || !displayedSpoonPose.Value.Equals(pose))
+            {
+                displayedSpoonPose = pose;
+                root.transform.SetLocalPositionAndRotation(pose.MultiplyPoint3x4(Vector3.zero), fluid.SpoonRotation);
+            }
+        }
+
+        internal bool TryProjectLocalPointToScreen(Camera camera, Vector3 spoonLocalPosition, out Vector2 screenPosition)
+        {
+            if (camera == null)
+            {
+                screenPosition = default;
+                return false;
+            }
+            SyncSpoonTransform();
+            Vector3 worldPos = root.transform.TransformPoint(spoonLocalPosition);
+            Vector3 screen = camera.WorldToScreenPoint(worldPos);
+            if (screen.z <= 0f)
+            {
+                screenPosition = default;
+                return false;
+            }
+            screenPosition = new Vector2(screen.x, screen.y);
+            return true;
+        }
+
         internal bool TryProjectToStirrerPlane(Ray worldRay, out Vector2 localXZ)
         {
+            SyncSpoonTransform();
             Transform stage = root.transform;
             Vector3 origin = stage.InverseTransformPoint(worldRay.origin);
             Vector3 direction = stage.InverseTransformDirection(worldRay.direction);

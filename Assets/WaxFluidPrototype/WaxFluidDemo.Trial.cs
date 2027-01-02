@@ -69,7 +69,22 @@ namespace Sealingwax.Prototype
             blendingCameraStop);
 
         private WaxStepCameraStop ComputeStepCameraStop(WaxStepCameraStopId stopId)
-            => WaxStepCameras.ComputeStop(activeLayout, stopId, CurrentStepCameraConfig());
+            => ComputeStepCameraStop(stopId, useHeatingCloseup: stopId == WaxStepCameraStopId.Melt && IsHeatingCloseupCameraActive);
+
+        internal WaxStepCameraStop ComputeStepCameraStop(WaxStepCameraStopId stopId, bool useHeatingCloseup)
+        {
+            if (stopId == WaxStepCameraStopId.Melt && useHeatingCloseup)
+                return WaxStepCameras.ComputeMeltHeatingCloseupStop(
+                    CurrentSpoonBowlCenterLocal(), meltHeatingCameraStop);
+            return WaxStepCameras.ComputeStop(activeLayout, stopId, CurrentStepCameraConfig());
+        }
+
+        private Vector3 CurrentSpoonBowlCenterLocal()
+        {
+            if (fluid != null)
+                return fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(0f, WaxFluidSimulation.SpoonBaseHeight, 0f));
+            return WaxStepCameras.DefaultHeatingSpoonBowlCenter(activeLayout);
+        }
 
         private void SnapSeatedCameraToStop(WaxStepCameraStopId stopId)
         {
@@ -103,12 +118,14 @@ namespace Sealingwax.Prototype
         {
             if (!stepCameraInitialized) return;
             stopBeforeBlending = stepCamera.TargetStop;
+            lastObservedHeatingCloseupCamera = IsHeatingCloseupCameraActive;
             BeginSeatedStepCameraTransition(WaxStepCameraStopId.Blending);
         }
 
         private void ExitSeatedBlendingCamera()
         {
             if (!stepCameraInitialized) return;
+            lastObservedHeatingCloseupCamera = IsHeatingCloseupCameraActive;
             BeginSeatedStepCameraTransition(stopBeforeBlending);
         }
 
@@ -121,19 +138,29 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private void SyncSeatedStepCameraState()
+        {
+            if (!stepCameraInitialized) return;
+            WaxWorkStep nextStep = workFlow.CurrentStep;
+            bool heatingCloseup = IsHeatingCloseupCameraActive;
+            bool stepChanged = nextStep != lastObservedWorkStep;
+            bool closeupChanged = heatingCloseup != lastObservedHeatingCloseupCamera;
+            if (!stepChanged && !closeupChanged) return;
+
+            lastObservedWorkStep = nextStep;
+            lastObservedHeatingCloseupCamera = heatingCloseup;
+            if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
+            {
+                BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
+            }
+        }
+
         private void UpdateWorkFlow(bool pieceFinished = false)
         {
             if (fluid == null || beadMelting == null) return;
-            WaxWorkStep nextStep = workFlow.Observe(
+            workFlow.Observe(
                 CaptureWorkFlowSnapshot(pieceFinished), holdMeltStep: IsAtelierRealPlayUiTarget);
-            if (stepCameraInitialized && nextStep != lastObservedWorkStep)
-            {
-                lastObservedWorkStep = nextStep;
-                if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
-                {
-                    BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
-                }
-            }
+            SyncSeatedStepCameraState();
             SyncAutoHeating();
             SyncPlayCanvasUi();
         }
@@ -670,6 +697,8 @@ namespace Sealingwax.Prototype
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
                     spoonStationMotion.Offset);
+                if (stepCameraInitialized && playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen && IsHeatingCloseupCameraActive)
+                    BeginSeatedStepCameraTransition(WaxStepCameraStopId.Melt);
             }
         }
 
@@ -836,6 +865,7 @@ namespace Sealingwax.Prototype
             stepCamera.SetEnabled(true);
             SnapSeatedCameraToStop(WaxStepCameraStopId.Home);
             lastObservedWorkStep = workFlow.CurrentStep;
+            lastObservedHeatingCloseupCamera = IsHeatingCloseupCameraActive;
             stopBeforeBlending = WaxStepCameraStopId.Home;
             stepCameraInitialized = true;
             workbenchStage?.SetPlayerAvatarVisible(false);
@@ -866,7 +896,6 @@ namespace Sealingwax.Prototype
 
             bool wasFirstPerson = IsFirstPersonMode;
             bool wantMelting = mode == WaxPlayMode.MeltingTrial;
-            meltEnlargedViewOpen = false;
             playMode.TryTransitionTo(mode);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             if (wasFirstPerson)
@@ -899,9 +928,11 @@ namespace Sealingwax.Prototype
             {
                 stepCamera.SetEnabled(true);
                 WaxStepCameraStopId resumeStop = stepCamera.TargetStop;
-                if (workFlow.CurrentStep != lastObservedWorkStep)
+                bool heatingCloseup = IsHeatingCloseupCameraActive;
+                if (workFlow.CurrentStep != lastObservedWorkStep || heatingCloseup != lastObservedHeatingCloseupCamera)
                 {
                     lastObservedWorkStep = workFlow.CurrentStep;
+                    lastObservedHeatingCloseupCamera = heatingCloseup;
                     resumeStop = WaxStepCameras.StopForStep(workFlow.CurrentStep);
                 }
                 SnapSeatedCameraToStop(resumeStop);
@@ -1083,6 +1114,7 @@ namespace Sealingwax.Prototype
             pourScanElapsed = 0f;
             pourScanOffset = Vector2.zero;
             fluid.SetSpoonPose(0f, 0f, 0f, spoonStationMotion.Offset);
+            SyncSeatedStepCameraState();
             UpdateTrialPresentation();
             ResetMeasurements();
         }
@@ -1215,7 +1247,6 @@ namespace Sealingwax.Prototype
             escapePit = pouredPit;
             beadMelting.Reset();
             spoonLoadingConfirmed = false;
-            meltEnlargedViewOpen = false;
             if (!preserveSpoonFilm) ClearSpoonFilm();
             // Keep the first-pour measurement with captured wax through the stamping phase.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState
@@ -1267,14 +1298,7 @@ namespace Sealingwax.Prototype
             UpdateTrialPresentation();
             ResetMeasurements();
             workFlow.Reset();
-            if (stepCameraInitialized && lastObservedWorkStep != workFlow.CurrentStep)
-            {
-                lastObservedWorkStep = workFlow.CurrentStep;
-                if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
-                {
-                    BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(workFlow.CurrentStep));
-                }
-            }
+            SyncSeatedStepCameraState();
             SyncAutoHeating();
             SyncPlayCanvasUi();
             return true;

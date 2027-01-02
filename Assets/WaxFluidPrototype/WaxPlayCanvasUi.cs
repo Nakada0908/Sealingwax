@@ -103,7 +103,6 @@ namespace Sealingwax.Prototype
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
         internal Action ToggleStirring;
-        internal Action ToggleMeltEnlargedView;
         internal Action LevelSpoon;
         internal Action TogglePressFrame;
         internal Action RemovePressFrame;
@@ -149,7 +148,7 @@ namespace Sealingwax.Prototype
         internal bool IsSpoonOverFurnace;
         internal bool IsSpoonAtWork;
         internal bool IsStirring;
-        internal bool IsMeltEnlargedViewOpen;
+        internal bool IsHeatingCloseupActive;
         internal bool CanTiltSpoon;
         internal float SpoonTiltDegrees;
         internal bool IsAtMaxTilt;
@@ -190,8 +189,6 @@ namespace Sealingwax.Prototype
         internal const string EventSystemObjectName = "PlayUiEventSystem";
         internal const int MaxBlendingLotRows = 6;
         internal const string ProceedToMeltButtonLabel = "溶かすへ進む";
-        internal const string MeltEnlargedViewOpenLabel = "拡大表示を開く";
-        internal const string MeltEnlargedViewCloseLabel = "拡大表示を閉じる";
         private const int DefaultFontSize = 16;
 
         private static readonly string[] PreferredJapaneseFonts =
@@ -306,8 +303,6 @@ namespace Sealingwax.Prototype
         private readonly Button meltProceedToPourButton;
         private readonly Button meltStirButton;
         private readonly Text meltStirLabel;
-        private readonly Button meltEnlargedViewButton;
-        private readonly Text meltEnlargedViewLabel;
         private readonly GameObject meltDragHintObject;
 
         // ③ 注ぐ
@@ -368,10 +363,25 @@ namespace Sealingwax.Prototype
         internal Button MeltMoveToFurnaceButton => meltMoveToFurnaceButton;
         internal Button MeltProceedToPourButton => meltProceedToPourButton;
         internal Button MeltStirButton => meltStirButton;
-        internal Button MeltEnlargedViewButton => meltEnlargedViewButton;
-        internal string CurrentMeltEnlargedViewButtonLabel => meltEnlargedViewLabel != null ? meltEnlargedViewLabel.text : string.Empty;
         internal string CurrentMeltStirButtonLabel => meltStirLabel != null ? meltStirLabel.text : string.Empty;
         internal string CurrentMeltStatusText => stepStatusTexts[(int)WaxAtelierGuideState.Melt] != null ? stepStatusTexts[(int)WaxAtelierGuideState.Melt].text : string.Empty;
+
+        internal bool HasAnyEnlargedViewButtonInMeltPanel()
+        {
+            GameObject meltPanel = GetStepPanel(WaxAtelierGuideState.Melt);
+            if (meltPanel == null) return false;
+            Button[] buttons = meltPanel.GetComponentsInChildren<Button>(includeInactive: true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Text[] texts = buttons[i].GetComponentsInChildren<Text>(includeInactive: true);
+                for (int t = 0; t < texts.Length; t++)
+                {
+                    if (texts[t].text != null && texts[t].text.Contains("拡大表示"))
+                        return true;
+                }
+            }
+            return false;
+        }
 
         internal bool HasAnyHeatingButtonInPlayCanvas()
         {
@@ -527,8 +537,7 @@ namespace Sealingwax.Prototype
             RectTransform meltBody = CreateStepPanel(WaxAtelierGuideState.Melt, out stepStatusTexts[(int)WaxAtelierGuideState.Melt]);
             meltMoveToFurnaceButton = CreateButton(meltBody, WaxOperationGuide.MoveToFurnaceButtonLabel, false, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
             meltStirButton = CreateButton(meltBody, "混ぜる", false, () => this.actions.ToggleStirring?.Invoke(), out meltStirLabel);
-            meltEnlargedViewButton = CreateButton(meltBody, MeltEnlargedViewOpenLabel, false, () => this.actions.ToggleMeltEnlargedView?.Invoke(), out meltEnlargedViewLabel);
-            Text meltDragHint = CreateText(meltBody, "MeltDragHint", "拡大表示内をドラッグして混ぜられます",
+            Text meltDragHint = CreateText(meltBody, "MeltDragHint", "スプーン内をドラッグして混ぜられます",
                 15, FontStyle.Normal, AccentTextColor, TextAnchor.MiddleLeft);
             meltDragHintObject = meltDragHint.gameObject;
             meltDragHintObject.SetActive(false);
@@ -683,12 +692,8 @@ namespace Sealingwax.Prototype
                 && !snapshot.IsSpoonOverFurnace && snapshot.SpoonTiltDegrees <= 0f;
             meltStirButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving;
             SetTextIfChanged(meltStirLabel, snapshot.IsStirring ? "混ぜるのを止める" : "混ぜる");
-            meltEnlargedViewButton.interactable = snapshot.IsMeltingMode
-                && (!snapshot.IsSpoonMoving || snapshot.IsMeltEnlargedViewOpen);
-            SetTextIfChanged(meltEnlargedViewLabel,
-                snapshot.IsMeltEnlargedViewOpen ? MeltEnlargedViewCloseLabel : MeltEnlargedViewOpenLabel);
-            if (meltDragHintObject != null && meltDragHintObject.activeSelf != snapshot.IsMeltEnlargedViewOpen)
-                meltDragHintObject.SetActive(snapshot.IsMeltEnlargedViewOpen);
+            if (meltDragHintObject != null && meltDragHintObject.activeSelf != snapshot.IsHeatingCloseupActive)
+                meltDragHintObject.SetActive(snapshot.IsHeatingCloseupActive);
 
             // ③ 注ぐ
             if (state == WaxAtelierGuideState.Pour)

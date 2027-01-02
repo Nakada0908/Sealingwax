@@ -107,6 +107,8 @@ namespace Sealingwax.Prototype
         private WaxStepCameraStopParams loadBeadsCameraStop = WaxStepCameras.DefaultLoadBeadsStop;
         [SerializeField, Tooltip("②溶かす：炉の寄りストップ（距離・高さ・見下ろし角）")]
         private WaxStepCameraStopParams meltCameraStop = WaxStepCameras.DefaultMeltStop;
+        [SerializeField, Tooltip("②溶かす（炉上で加熱中）：スプーンを斜め上から覗く近接ストップ（距離・高さ・見下ろし角）")]
+        private WaxStepCameraStopParams meltHeatingCameraStop = WaxStepCameras.DefaultMeltHeatingCloseupStop;
         [SerializeField, Tooltip("③注ぐ：作業マット真上寄りストップ（距離・高さ・見下ろし角）")]
         private WaxStepCameraStopParams pourCameraStop = WaxStepCameras.DefaultPourStop;
         [SerializeField, Tooltip("④押す：ヘッドとマットの正面寄りストップ（距離・高さ・見下ろし角）")]
@@ -131,6 +133,7 @@ namespace Sealingwax.Prototype
         private readonly WaxWorkFlow workFlow = new();
         private readonly WaxStepCameraController stepCamera = new();
         private WaxWorkStep lastObservedWorkStep;
+        private bool lastObservedHeatingCloseupCamera;
         private bool stepCameraInitialized;
         private WaxStepCameraStopId stopBeforeBlending = WaxStepCameraStopId.Home;
         private WaxPlayModeState playMode = new();
@@ -203,7 +206,6 @@ namespace Sealingwax.Prototype
         private GraphicsBuffer sphereVertices;
         private GraphicsBuffer sphereIndices;
         private MaterialPropertyBlock particleProperties;
-        private MaterialPropertyBlock overlayParticleProperties;
         private Camera demoCamera;
         private GameObject stamp;
         private (float height, float tilt, float offset)? displayedStampPose;
@@ -445,7 +447,6 @@ namespace Sealingwax.Prototype
             {
                 DrawParticles();
             }
-            DrawOverlayWaxParticles();
             DrawBubbles();
         }
 
