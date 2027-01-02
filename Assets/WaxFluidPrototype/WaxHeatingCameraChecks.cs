@@ -220,7 +220,7 @@ namespace Sealingwax.Prototype
                 && Quaternion.Angle(demo.demoCamera.transform.rotation, normalMeltStop.Pose.Rotation) <= angTol,
                 "383 炉を離れた後に通常 Melt 視点へ戻りませんでした。");
 
-            // 再度炉上へ戻し、全溶融ホールド（382）中も近接視点が維持され、ドラッグ攪拌・トグル攪拌が効くこと。
+            // 再度炉上へ戻し、全溶融ホールド（382）中も近接視点が維持され、ヘラの出し入れ・ドラッグ攪拌が効くこと。
             Require(ui.MeltMoveToFurnaceButton.interactable,
                 "383 作業場所復帰後に［炉へ移動］ボタンが有効になっていません。");
             ui.MeltMoveToFurnaceButton.onClick.Invoke();
@@ -245,6 +245,9 @@ namespace Sealingwax.Prototype
             Require(projectedStart && projectedDrag,
                 "383 近接視点の画面座標投影に失敗しました。");
 
+            ClickMeltSpatula(demo);
+            Require(demo.spatulaInserted && !demo.stirring && !demo.fluid.IsStirrerActive,
+                "383 近接視点でヘラの挿入に失敗したか、挿入だけで攪拌が始まりました。");
             demo.ApplyMeltDragScreenInput(startScreen, true, true, false, false, WaxFluidSimulation.StepSeconds);
             Require(demo.manualStirring, "383 近接視点ドラッグで manualStirring が有効になりません。");
             demo.ApplyMeltDragScreenInput(dragScreen, false, true, false, false, WaxFluidSimulation.StepSeconds);
@@ -256,11 +259,13 @@ namespace Sealingwax.Prototype
             Require(!demo.manualStirring && !demo.fluid.IsStirrerActive,
                 "383 近接視点ドラッグ解放後に攪拌が停止しませんでした。");
 
-            ui.MeltStirButton.onClick.Invoke();
+            Require(demo.spatulaInserted && demo.meltingStage.StirrerVisible,
+                "383 ドラッグ解放でヘラが戻りました。");
+            ClickMeltSpatula(demo);
             demo.Advance();
-            Require(demo.stirring && demo.fluid.IsStirrerActive,
-                "383 近接視点で［混ぜる］トグル（368）が効きません。");
-            ui.MeltStirButton.onClick.Invoke();
+            Require(!demo.spatulaInserted && !demo.stirring && !demo.fluid.IsStirrerActive
+                && !demo.meltingStage.StirrerVisible && demo.IsHeatingCloseupCameraActive,
+                "383 近接視点を保ったままヘラを戻せません。");
 
             // ［注ぐへ進む］で Pour 工程と通常 Pour 視点へ戻る。
             ui.MeltProceedToPourButton.onClick.Invoke();
@@ -277,7 +282,7 @@ namespace Sealingwax.Prototype
                 && Quaternion.Angle(demo.demoCamera.transform.rotation, pourStop.Pose.Rotation) <= angTol,
                 "383 ［注ぐへ進む］後に通常 Pour 視点へ戻りませんでした。");
 
-            onJudgmentLine?.Invoke("PASS 383 Atelier 実プレイ：LoadBeads維持・拡大表示廃止・炉上近接遷移・調合往復・炉離脱復帰・382ホールド×ドラッグ/トグル攪拌・Pour復帰");
+            onJudgmentLine?.Invoke("PASS 383 Atelier 実プレイ：LoadBeads維持・拡大表示廃止・炉上近接遷移・調合往復・炉離脱復帰・382ホールド×ヘラの出し入れとドラッグ攪拌・Pour復帰");
         }
 
         private static void VerifyTrialModeCameraUnchanged(WaxFluidDemo demo, Action<string> onJudgmentLine)

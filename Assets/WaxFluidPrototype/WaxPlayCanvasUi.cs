@@ -190,7 +190,6 @@ namespace Sealingwax.Prototype
         internal Action ProceedToPour;
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
-        internal Action ToggleStirring;
         internal Action LevelSpoon;
         internal Action TogglePressFrame;
         internal Action RemovePressFrame;
@@ -239,7 +238,7 @@ namespace Sealingwax.Prototype
         internal bool IsSpoonMoving;
         internal bool IsSpoonOverFurnace;
         internal bool IsSpoonAtWork;
-        internal bool IsStirring;
+        internal bool IsSpatulaInserted;
         internal bool IsHeatingCloseupActive;
         internal bool CanTiltSpoon;
         internal float SpoonTiltDegrees;
@@ -409,9 +408,7 @@ namespace Sealingwax.Prototype
         private readonly Button meltLoadOneButton;
         private readonly Button meltMoveToFurnaceButton;
         private readonly Button meltProceedToPourButton;
-        private readonly Button meltStirButton;
-        private readonly Text meltStirLabel;
-        private readonly GameObject meltDragHintObject;
+        private readonly Text meltDragHint;
 
         // ③ 注ぐ
         private readonly Button pourMoveToWorkButton;
@@ -470,8 +467,6 @@ namespace Sealingwax.Prototype
         internal Button LoadRefillGoldButton => loadRefillGoldButton;
         internal Button MeltMoveToFurnaceButton => meltMoveToFurnaceButton;
         internal Button MeltProceedToPourButton => meltProceedToPourButton;
-        internal Button MeltStirButton => meltStirButton;
-        internal string CurrentMeltStirButtonLabel => meltStirLabel != null ? meltStirLabel.text : string.Empty;
         internal string CurrentMeltStatusText => stepStatusTexts[(int)WaxAtelierGuideState.Melt] != null ? stepStatusTexts[(int)WaxAtelierGuideState.Melt].text : string.Empty;
 
         internal bool HasAnyEnlargedViewButtonInMeltPanel()
@@ -694,11 +689,9 @@ namespace Sealingwax.Prototype
             // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
             RectTransform meltBody = CreateStepPanel(WaxAtelierGuideState.Melt, out stepStatusTexts[(int)WaxAtelierGuideState.Melt]);
             meltMoveToFurnaceButton = CreateButton(meltBody, WaxOperationGuide.MoveToFurnaceButtonLabel, false, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
-            meltStirButton = CreateButton(meltBody, "混ぜる", false, () => this.actions.ToggleStirring?.Invoke(), out meltStirLabel);
-            Text meltDragHint = CreateText(meltBody, "MeltDragHint", "スプーン内をドラッグして混ぜられます",
+            meltDragHint = CreateText(meltBody, "MeltDragHint", string.Empty,
                 15, FontStyle.Normal, AccentTextColor, TextAnchor.MiddleLeft);
-            meltDragHintObject = meltDragHint.gameObject;
-            meltDragHintObject.SetActive(false);
+            meltDragHint.gameObject.SetActive(false);
             meltLoadOneButton = CreateButton(meltBody, WaxOperationGuide.LoadSingleBeadButtonLabel, false, () => this.actions.LoadOneBead?.Invoke(), out _);
             meltProceedToPourButton = CreateButton(meltBody, WaxOperationGuide.ProceedToPourButtonLabel, true,
                 () => this.actions.ProceedToPour?.Invoke(), out _);
@@ -884,10 +877,11 @@ namespace Sealingwax.Prototype
             meltProceedToPourButton.interactable = snapshot.IsMeltingMode;
             meltMoveToFurnaceButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving
                 && !snapshot.IsSpoonOverFurnace && snapshot.SpoonTiltDegrees <= 0f;
-            meltStirButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving;
-            SetTextIfChanged(meltStirLabel, snapshot.IsStirring ? "混ぜるのを止める" : "混ぜる");
-            if (meltDragHintObject != null && meltDragHintObject.activeSelf != snapshot.IsHeatingCloseupActive)
-                meltDragHintObject.SetActive(snapshot.IsHeatingCloseupActive);
+            meltDragHint.gameObject.SetActive(snapshot.IsHeatingCloseupActive);
+            if (snapshot.IsHeatingCloseupActive)
+                SetTextIfChanged(meltDragHint, snapshot.IsSpatulaInserted
+                    ? "スプーン内をドラッグ。ヘラをクリックして戻す"
+                    : "右のヘラをクリックしてスプーンに入れる");
 
             // ③ 注ぐ
             if (state == WaxAtelierGuideState.Pour)

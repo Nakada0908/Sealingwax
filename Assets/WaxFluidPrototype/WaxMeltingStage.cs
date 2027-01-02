@@ -76,6 +76,11 @@ namespace Sealingwax.Prototype
         private readonly GameObject stirrerRod;
         private readonly GameObject stirrerSpatula;
         private GameObject spatulaModel;
+        private Transform playSpatula;
+        private bool playSpatulaInserted;
+        private Vector2 spatulaScreenTip;
+        private Vector2 spatulaScreenGrip;
+        private float spatulaHitRadius;
         // 仮: 棒の円運動半径 (mm)。液面の底付近を通す。
         private const float StirringOrbitRadius = 8f;
         private float stirringPhase;
@@ -97,7 +102,9 @@ namespace Sealingwax.Prototype
                 beadPositionsDirty = true;
             }
         }
-        internal bool StirrerVisible => stirrer.gameObject.activeSelf;
+        internal bool StirrerVisible => stirrer.gameObject.activeSelf || (PlaySpatulaVisible && playSpatulaInserted);
+        internal bool PlaySpatulaVisible => playSpatula != null && playSpatula.gameObject.activeInHierarchy;
+        internal Vector2 PlaySpatulaScreenCenter => (spatulaScreenTip + spatulaScreenGrip) * 0.5f;
         internal Vector3 StirrerTipLocal => stirrerTip;
         internal float StirrerPlaneLocalY => StirrerTipY(0f);
         internal Transform BeadTransform(int bead) => beads[bead].transform;
@@ -648,6 +655,71 @@ namespace Sealingwax.Prototype
             float dx = (Floor(x + step, z) - Floor(x - step, z)) / (2f * step);
             float dz = (Floor(x, z + step) - Floor(x, z - step)) / (2f * step);
             return new Vector3(-dx, 1f, -dz).normalized;
+        }
+
+        internal void SyncPlaySpatula(Camera camera, bool visible, bool inserted, Vector2 targetXZ)
+        {
+            if (!visible || camera == null)
+            {
+                if (playSpatula != null) playSpatula.gameObject.SetActive(false);
+                return;
+            }
+
+            // 012 の刃先から柄の端までの長さ。モデルの原点を刃先に合わせる。
+            const float modelLengthMm = 118f;
+            if (playSpatula == null)
+            {
+                playSpatula = new GameObject("実プレイのヘラ").transform;
+                playSpatula.SetParent(root.transform, false);
+                var model = TryInstantiateModel(WaxSpoonModelCatalog.Spatula, playSpatula);
+                if (model != null)
+                    model.transform.localPosition += Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
+                else
+                {
+                    var fallback = CreateProp("ヘラ", PrimitiveType.Cube, spoonMaterial);
+                    fallback.transform.SetParent(playSpatula, false);
+                    fallback.transform.localPosition = Vector3.up * (modelLengthMm * 0.5f);
+                    fallback.transform.localScale = new Vector3(4f, modelLengthMm, 12f);
+                }
+            }
+
+            stirrer.gameObject.SetActive(false);
+            playSpatula.gameObject.SetActive(true);
+            playSpatulaInserted = inserted;
+            // 幅広の面をカメラに向け、柄を右上に傾ける。
+            Quaternion rotation = camera.transform.rotation * Quaternion.Euler(0f, 90f, 0f);
+            rotation = Quaternion.AngleAxis(-20f, camera.transform.forward) * rotation;
+            Vector3 axis = rotation * Vector3.up;
+            float length;
+            Vector3 tip;
+            if (inserted)
+            {
+                SyncSpoonTransform();
+                var localTip = new Vector3(targetXZ.x, StirrerTipY(targetXZ.magnitude), targetXZ.y);
+                tip = root.transform.TransformPoint(localTip);
+                length = 30f;
+            }
+            else
+            {
+                float depth = camera.nearClipPlane + 10f;
+                Vector3 center = camera.ViewportToWorldPoint(new Vector3(0.86f, 0.5f, depth));
+                length = Vector3.Distance(center, camera.ViewportToWorldPoint(new Vector3(0.86f, 0.86f, depth)));
+                tip = center - axis * (length * 0.5f);
+            }
+            playSpatula.SetPositionAndRotation(tip, rotation);
+            playSpatula.localScale = Vector3.one * (length / modelLengthMm);
+            spatulaScreenTip = camera.WorldToScreenPoint(tip);
+            spatulaScreenGrip = camera.WorldToScreenPoint(tip + axis * length);
+            spatulaHitRadius = Mathf.Max(12f, Vector2.Distance(spatulaScreenTip, spatulaScreenGrip) * 0.08f);
+        }
+
+        internal bool HitsPlaySpatula(Vector2 screenPosition)
+        {
+            if (!PlaySpatulaVisible) return false;
+            Vector2 axis = spatulaScreenGrip - spatulaScreenTip;
+            if (axis.sqrMagnitude <= 0f) return false;
+            float fraction = Mathf.Clamp01(Vector2.Dot(screenPosition - spatulaScreenTip, axis) / axis.sqrMagnitude);
+            return Vector2.Distance(screenPosition, spatulaScreenTip + fraction * axis) <= spatulaHitRadius;
         }
 
         private void UpdateStirrerVisual()

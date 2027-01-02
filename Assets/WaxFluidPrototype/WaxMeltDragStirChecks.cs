@@ -10,7 +10,7 @@ using static Sealingwax.Prototype.WaxCheckHelpers;
 namespace Sealingwax.Prototype
 {
     // 項目375（項目383で読み替え）：加熱中の近接カメラ視点でのドラッグ攪拌
-    // （許可条件・ドラッグ→攪拌入力接続・非ドラッグ無攪拌・トグル共存・拡大表示不在・炉離脱/Pour解除・お試し維持）の検証。
+    // （許可条件・ドラッグ→攪拌入力接続・非ドラッグ無攪拌・ヘラの出し入れ・拡大表示不在・炉離脱/Pour解除・お試し維持）の検証。
     public sealed partial class WaxFluidDemo
     {
         internal static IEnumerable<object> RunMeltDragStirChecks(
@@ -77,10 +77,10 @@ namespace Sealingwax.Prototype
                     VerifyMeltDragConnectsToPhysics(demo, onJudgmentLine);
                     yield return null;
 
-                    if (reportProgress?.Invoke("トグル攪拌共存・炉離脱・工程離脱・お試し不変確認", 0.85f) == true)
+                    if (reportProgress?.Invoke("ヘラの出し入れ・炉離脱・工程離脱・お試し不変確認", 0.85f) == true)
                         yield break;
 
-                    VerifyMeltToggleCoexistenceAndExit(demo, onJudgmentLine);
+                    VerifyMeltSpatulaAndExit(demo, onJudgmentLine);
                 }
                 finally
                 {
@@ -265,6 +265,11 @@ namespace Sealingwax.Prototype
             int sampleCount = beforeDragPositions.Length;
             Require(sampleCount > 0, "375 液体粒子が生成されていません。");
 
+            ClickMeltSpatula(demo);
+            demo.Advance();
+            Require(demo.spatulaInserted && demo.meltingStage.StirrerVisible && !demo.fluid.IsStirrerActive
+                && demo.fluid.StirrerSpeedSquared == 0f, "375 ヘラを入れただけで攪拌が発生しました。");
+
             // 近接メインカメラ（demoCamera）のスクリーン座標経由で押下 → ドラッグ移動 → Advance()。
             Vector3 startLocal = new(0f, planeY, 0f);
             Vector3 dragLocal = new(6f, planeY, 0f);
@@ -311,55 +316,37 @@ namespace Sealingwax.Prototype
             Require(maxObservedDisplacement > 0.05f,
                 $"375 ドラッグ攪拌で液体粒子が十分に応答していません: maxDisp={maxObservedDisplacement:F4}mm");
 
-            // ボタンを離すと即停止し、次の Advance() で攪拌が無効・非表示になる。
+            // ボタンを離すと攪拌は停止し、ヘラはスプーン内に残る。
             demo.ApplyMeltDragScreenInput(
                 dragScreen, leftPressedThisFrame: false, leftHeld: false, leftReleasedThisFrame: true,
                 pointerOverUi: false, deltaTime: WaxFluidSimulation.StepSeconds);
             demo.Advance();
             demo.UpdateTrialPresentation();
             Require(!demo.manualStirring && !demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared == 0f
-                && !demo.meltingStage.StirrerVisible,
-                $"375 ドラッグ解放後に攪拌が停止または非表示になっていません: manual={demo.manualStirring}, active={demo.fluid.IsStirrerActive}, speedSq={demo.fluid.StirrerSpeedSquared}, visible={demo.meltingStage.StirrerVisible}");
+                && demo.spatulaInserted && demo.meltingStage.StirrerVisible
+                && demo.meltingStage.StirrerTipLocal == stirrerEnd,
+                $"375 ドラッグ解放後の攪拌停止またはヘラの位置保持に失敗しました: manual={demo.manualStirring}, active={demo.fluid.IsStirrerActive}, speedSq={demo.fluid.StirrerSpeedSquared}, visible={demo.meltingStage.StirrerVisible}");
 
             onJudgmentLine?.Invoke($"PASS 375（383読み替え）非ドラッグ無攪拌・近接カメラドラッグ→StepManualStirrer/SetStirrer接続・最大粒子変位 {maxObservedDisplacement:F3}mm・解放停止を確認");
         }
 
-        private static void VerifyMeltToggleCoexistenceAndExit(WaxFluidDemo demo, Action<string> onJudgmentLine)
+        private static void VerifyMeltSpatulaAndExit(WaxFluidDemo demo, Action<string> onJudgmentLine)
         {
             WaxSpoonLoadingOverlay overlay = demo.SpoonLoadingOverlay;
 
-            // トグル攪拌（368）が従来どおり動く。
-            demo.playCanvasUi.MeltStirButton.onClick.Invoke();
+            ClickMeltSpatula(demo);
             demo.Advance();
-            Require(demo.stirring && demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared > 0f
-                && demo.playCanvasUi.CurrentMeltStirButtonLabel == "混ぜるのを止める",
-                $"375 トグル攪拌 ON が正常に動作していません: stirring={demo.stirring}, active={demo.fluid.IsStirrerActive}");
+            Require(!demo.spatulaInserted && !demo.meltingStage.StirrerVisible && !demo.stirring
+                && !demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared == 0f,
+                "375 ドラッグ後のクリックでヘラが戻らないか攪拌が発生しています。");
 
-            // トグル ON 中にドラッグを開始するとドラッグが優先され（トグル OFF）、離すと止まる。
             Vector3 startLocal = new(0f, demo.meltingStage.StirrerPlaneLocalY, 0f);
             bool projectedStart = demo.meltingStage.TryProjectLocalPointToScreen(demo.demoCamera, startLocal, out Vector2 startScreen);
-            Require(projectedStart, "375 トグル共存確認用の座標変換に失敗しました。");
-            demo.ApplyMeltDragScreenInput(
-                startScreen, leftPressedThisFrame: true, leftHeld: true, leftReleasedThisFrame: false,
-                pointerOverUi: false, deltaTime: WaxFluidSimulation.StepSeconds);
-            demo.SyncPlayCanvasUi();
-            Require(demo.manualStirring && !demo.stirring
-                && demo.playCanvasUi.CurrentMeltStirButtonLabel == "混ぜる",
-                $"375 トグル ON 中のドラッグ開始で状態が矛盾しています: manual={demo.manualStirring}, stirring={demo.stirring}");
-
-            demo.ApplyMeltDragScreenInput(
-                startScreen, leftPressedThisFrame: false, leftHeld: false, leftReleasedThisFrame: true,
-                pointerOverUi: false, deltaTime: WaxFluidSimulation.StepSeconds);
+            Require(projectedStart, "375 ヘラの再挿入確認用の座標変換に失敗しました。");
+            ClickMeltSpatula(demo);
             demo.Advance();
-            Require(!demo.manualStirring && !demo.stirring && !demo.fluid.IsStirrerActive,
-                "375 トグル優先解除後のドラッグ解放で攪拌が停止しませんでした。");
-
-            // 再度トグル ON → OFF が可能。
-            demo.playCanvasUi.MeltStirButton.onClick.Invoke();
-            Require(demo.stirring, "375 ドラッグ後にトグル攪拌を再度 ON にできませんでした。");
-            demo.playCanvasUi.MeltStirButton.onClick.Invoke();
-            demo.Advance();
-            Require(!demo.stirring && !demo.fluid.IsStirrerActive, "375 トグル攪拌を再度 OFF にできませんでした。");
+            Require(demo.spatulaInserted && !demo.stirring && !demo.fluid.IsStirrerActive,
+                "375 ヘラの再挿入に失敗したか、自動攪拌が発生しました。");
 
             // 炉を離れると近接視点・ドラッグ攪拌が解除される。
             demo.ApplyMeltDragScreenInput(
@@ -368,7 +355,7 @@ namespace Sealingwax.Prototype
             Require(demo.manualStirring, "375 炉離脱前ドラッグ開始に失敗しました。");
             demo.MoveSpoonTo(WaxSpoonStation.Work);
             demo.SyncPlayCanvasUi();
-            Require(!demo.IsHeatingCloseupCameraActive && !demo.IsMeltDragStirTarget && !demo.manualStirring && !overlay.IsVisible,
+            Require(!demo.IsHeatingCloseupCameraActive && !demo.IsMeltDragStirTarget && !demo.manualStirring && !demo.spatulaInserted && !overlay.IsVisible,
                 "375 炉離脱後に近接視点またはドラッグ攪拌が解除されませんでした。");
 
             // Pour へ進むと近接視点・オーバーレイ・ドラッグ攪拌が解除されたまま。
@@ -382,11 +369,19 @@ namespace Sealingwax.Prototype
             demo.SelectPlayMode(WaxPlayMode.MeltingTrial);
             Require(!demo.IsHeatingCloseupCameraActive && !demo.IsMeltDragStirTarget && !overlay.IsVisible,
                 "375 MeltingTrial で近接視点または拡大表示が有効になってしまいました。");
+            Require(demo.ResetTrial(), "375 試作モードの攪拌確認前にリセットできません。");
+            demo.ToggleStirring();
+            demo.Advance();
+            Require(demo.stirring && demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared > 0f,
+                "375 試作モードのトグル攪拌が開始できません。");
+            demo.ToggleStirring();
+            demo.Advance();
+            Require(!demo.stirring && !demo.fluid.IsStirrerActive, "375 試作モードのトグル攪拌が停止しません。");
             demo.SelectPlayMode(WaxPlayMode.PressTrial);
             Require(!demo.IsHeatingCloseupCameraActive && !demo.IsMeltDragStirTarget && !overlay.IsVisible,
                 "375 PressTrial で近接視点または拡大表示が有効になってしまいました。");
 
-            onJudgmentLine?.Invoke("PASS 375（383読み替え）トグル攪拌（368）従来動作・ドラッグ優先と解放停止・炉離脱/Pour解除・お試し不変を確認");
+            onJudgmentLine?.Invoke("PASS 375（383読み替え）ヘラの収納と再挿入・試作のトグル攪拌・炉離脱/Pour解除・お試し不変を確認");
         }
     }
 }

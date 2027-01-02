@@ -100,14 +100,18 @@ namespace Sealingwax.Prototype
                 && demo.beadMelting.Heating && proceed.interactable
                 && ui.CurrentNextActionText.Contains("混ぜる") && ui.CurrentNextActionText.Contains("注ぐへ進む"),
                 "382 全溶融後の工程・自動加熱・ボタン・ガイドが不正です。");
-            ui.MeltStirButton.onClick.Invoke();
-            Require(demo.stirring, "382 全溶融後にトグル攪拌を開始できませんでした。");
+            ClickMeltSpatula(demo);
+            Require(demo.spatulaInserted && !demo.stirring && demo.workFlow.CurrentStep == WaxWorkStep.Melt,
+                "382 全溶融後に溶かす工程を維持してヘラを入れられませんでした。");
             demo.ApplyMeltDragInput(true, true, false, false, true, Vector2.zero, WaxFluidSimulation.StepSeconds);
+            demo.ApplyMeltDragInput(false, true, false, false, true, Vector2.right, WaxFluidSimulation.StepSeconds);
+            demo.Advance();
             demo.UpdateWorkFlow();
-            Require(demo.manualStirring && demo.IsHeatingCloseupCameraActive && !demo.SpoonLoadingOverlay.IsVisible
+            Require(demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared > 0f
+                && demo.manualStirring && demo.IsHeatingCloseupCameraActive && !demo.SpoonLoadingOverlay.IsVisible
                 && demo.workFlow.CurrentStep == WaxWorkStep.Melt,
                 "382 全溶融後のドラッグ攪拌で溶かす工程を維持できませんでした。");
-            onJudgmentLine?.Invoke("PASS 382 全溶融後も溶かす工程で自動加熱・トグル攪拌・ドラッグ攪拌を継続");
+            onJudgmentLine?.Invoke("PASS 382 全溶融後も溶かす工程で自動加熱・ヘラの挿入・ドラッグ攪拌を継続");
 
             proceed.onClick.Invoke();
             Require(demo.workFlow.CurrentStep == WaxWorkStep.Pour && ui.ActivePanelState == WaxAtelierGuideState.Pour
