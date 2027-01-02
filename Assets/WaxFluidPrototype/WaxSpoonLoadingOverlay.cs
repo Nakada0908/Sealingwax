@@ -14,9 +14,12 @@ namespace Sealingwax.Prototype
 
         internal const float OverlayOriginY = -5000f;
         internal static readonly Vector3 OverlayOrigin = new(0f, OverlayOriginY, 0f);
-        internal const float DefaultModelSizeMm = 360f;
-        internal static readonly Vector3 PivotLocalOffset = new(-190f, -15f, 0f);
-        internal static readonly Quaternion PivotLocalRotation = Quaternion.Euler(42f, -26f, 0f);
+        internal const float DefaultModelSizeMm = 280f;
+        private const float CameraDistanceMm = 510f;
+        private const float CameraFieldOfViewDegrees = 36f;
+        internal static readonly Vector3 PivotLocalOffset = new(-60f, 0f, 0f);
+        // カメラは -Z 側にある。内面の法線をカメラへ向け、柄を右奥に置く。
+        internal static readonly Quaternion PivotLocalRotation = Quaternion.Euler(-58f, -18f, 0f);
         internal const string StageObjectName = "拡大スプーンステージ";
         internal const string SpoonVisualObjectName = "拡大スプーン本体";
 
@@ -37,6 +40,10 @@ namespace Sealingwax.Prototype
         private readonly MaterialPropertyBlock[] beadProperties = new MaterialPropertyBlock[WaxBeadMelting.MaximumBeads];
         private readonly bool[] beadDisplayed = new bool[WaxBeadMelting.MaximumBeads];
         private readonly string[] beadShapeIds = new string[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3[][] beadVertices = new Vector3[WaxBeadMelting.MaximumBeads][];
+        private float beadFitScale;
+        private readonly Vector3[] sourcePositions = new Vector3[WaxBeadMelting.MaximumBeads];
+        private WaxSpoonSurface customFloor;
 
         private string equippedSpoonId;
         private int displayedBeadCount;
@@ -49,6 +56,7 @@ namespace Sealingwax.Prototype
         internal Transform PreviewPivot => overlay?.PreviewPivot;
         internal string EquippedSpoonId => equippedSpoonId;
         internal int DisplayedBeadCount => displayedBeadCount;
+        internal Transform DisplayedBeadTransform(int index) => beadObjects[index].transform;
 
         internal bool IsBeadDisplayed(int index)
             => index >= 0 && index < beadDisplayed.Length && beadDisplayed[index];
@@ -80,14 +88,17 @@ namespace Sealingwax.Prototype
             }
 
             EnsureMaterials();
-            overlay ??= new WaxPreviewOverlay(parent, OverlayOrigin);
+            overlay ??= new WaxPreviewOverlay(parent, OverlayOrigin, Color.black);
 
             bool needsShow = !overlay.IsVisible
                 || overlay.PreviewPivot == null
                 || spoonStageRoot == null
                 || overlay.AttachedBaseCamera != baseCamera;
             if (needsShow)
-                overlay.Show(baseCamera, DefaultModelSizeMm);
+            {
+                overlay.Show(baseCamera, DefaultModelSizeMm, CameraDistanceMm);
+                overlay.OverlayCamera.fieldOfView = CameraFieldOfViewDegrees;
+            }
 
             if (overlay.PreviewPivot == null || spoonStageRoot == null)
                 BuildPivotHierarchy();
@@ -204,6 +215,17 @@ namespace Sealingwax.Prototype
                     woodMaterial);
             }
 
+            // 小型のボウルにも8粒が収まるよう、投入表示では粒と配置半径を同じ比率で縮める。
+            beadFitScale = customModel == null ? 1f : model.Id switch
+            {
+                "008" => 0.85f,
+                "014" => 0.60f,
+                "033" or "045" => 0.95f,
+                _ => 1f,
+            };
+            customFloor = customModel == null ? null : WaxSpoonSurface.Measure(spoonStageRoot, customModel);
+            Array.Clear(beadShapeIds, 0, beadShapeIds.Length);
+
             WaxShopInspection.StripColliders(spoonVisualRoot);
 
             // ビーズの有無でスプーンがガタつかないよう、スプーン本体のみの境界から倍率・中心を決める。
@@ -212,6 +234,10 @@ namespace Sealingwax.Prototype
             spoonStageRoot.localScale = Vector3.one;
 
             Bounds bounds = WaxLayoutMarkers.MeasureLocalBounds(spoonVisualRoot.transform, overlay.PreviewPivot);
+            // 装備時の注ぎ口の向きにより、柄が Z 軸に沿うモデルもある。
+            overlay.PreviewPivot.localRotation = bounds.size.z > bounds.size.x
+                ? PivotLocalRotation * Quaternion.Euler(0f, -90f, 0f)
+                : PivotLocalRotation;
             float maxExtent = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
             float fitScale = maxExtent > 1e-4f ? DefaultModelSizeMm / maxExtent : 6f;
             spoonStageRoot.localScale = Vector3.one * fitScale;
@@ -244,12 +270,30 @@ namespace Sealingwax.Prototype
                 count++;
                 Transform source = meltingStage.BeadTransform(i);
                 Transform target = beadObject.transform;
-                target.SetLocalPositionAndRotation(source.localPosition, source.localRotation);
-                target.localScale = source.localScale;
-
                 Mesh sourceMesh = meltingStage.BeadMesh(i);
-                if (sourceMesh != null && beadFilters[i].sharedMesh != sourceMesh)
+                if (beadFilters[i].sharedMesh != sourceMesh || beadVertices[i] == null)
+                {
                     beadFilters[i].sharedMesh = sourceMesh;
+                    beadVertices[i] = sourceMesh.vertices;
+                }
+
+                Vector3 position = source.localPosition;
+                Vector3 scale = source.localScale * beadFitScale;
+                if (customFloor != null)
+                {
+                    // 装備モデルの小さい内径に合わせ、実スプーン上の粒の方位を保つ。
+                    Vector2 radial = Vector2.ClampMagnitude(new Vector2(position.x, position.z), 11f) * beadFitScale;
+                    position.x = radial.x;
+                    position.z = radial.y;
+                }
+                if (!sourcePositions[i].Equals(source.localPosition) || !target.localScale.Equals(scale)
+                    || !target.localRotation.Equals(source.localRotation) || beadShapeIds[i] != beadMelting.ShapeIdForBead(i))
+                {
+                    sourcePositions[i] = source.localPosition;
+                    target.localScale = scale;
+                    target.SetLocalPositionAndRotation(position, source.localRotation);
+                    SeatBead(target, beadVertices[i], source);
+                }
 
                 beadShapeIds[i] = beadMelting.ShapeIdForBead(i);
                 beadProperties[i].SetColor(BaseColorId, WaxParticleColor.ToColor(beadMelting.ColorUnitsForBead(i)));
@@ -261,16 +305,38 @@ namespace Sealingwax.Prototype
                 WaxPreviewOverlay.SetLayerRecursively(overlay.PreviewPivot, WaxPreviewOverlay.PreviewLayer);
         }
 
+        private void SeatBead(Transform target, Vector3[] vertices, Transform source)
+        {
+            // 実物の中心直下でなく、粒の輪郭全体で最も高い接地点を採用する。
+            Vector3 center = target.localPosition;
+            float seat = float.NegativeInfinity;
+            foreach (Vector3 vertex in vertices)
+            {
+                Vector3 offset = target.localRotation * Vector3.Scale(vertex, target.localScale);
+                float x = center.x + offset.x;
+                float z = center.z + offset.z;
+                float floor = customFloor?.TopAt(x, z) ?? WaxMeltingStage.Floor(x, z);
+                if (!float.IsFinite(floor)) floor = WaxMeltingStage.Floor(x, z);
+                seat = Mathf.Max(seat, floor - offset.y);
+            }
+            Vector3 original = source.localPosition;
+            float stack = original.y - WaxMeltingStage.Floor(original.x, original.z) - source.localScale.y * 0.5f;
+            center.y = seat + 0.04f + Mathf.Max(0f, stack) * beadFitScale;
+            target.localPosition = center;
+        }
+
         private void ClearCachedHierarchyReferences()
         {
             spoonStageRoot = null;
             spoonVisualRoot = null;
+            customFloor = null;
             equippedSpoonId = null;
             displayedBeadCount = 0;
             for (int i = 0; i < beadObjects.Length; i++)
             {
                 beadObjects[i] = null;
                 beadFilters[i] = null;
+                beadVertices[i] = null;
                 beadRenderers[i] = null;
                 beadDisplayed[i] = false;
                 beadShapeIds[i] = null;

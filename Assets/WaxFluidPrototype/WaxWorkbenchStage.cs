@@ -82,6 +82,9 @@ namespace Sealingwax.Prototype
         private string appliedFurnaceModelKey;
         private bool furnaceModelApplied;
         private GameObject loadedFurnaceModel;
+        private WaxSpoonSurface furnaceSurface;
+        private WaxSpoonSurface seatedBowl;
+        private float seatLiftMm;
         private GameObject loadedCandleModel;
 
         private readonly Material flameOuterMaterial;
@@ -118,6 +121,7 @@ namespace Sealingwax.Prototype
         internal Vector3 LoadedStampHeadLocalScale => loadedStampHeadModel != null ? loadedStampHeadModel.transform.localScale : Vector3.zero;
         internal float StampHandleMountLocalY => stampHandleRoot != null ? stampHandleRoot.localPosition.y : 0f;
         internal bool HasLoadedFurnaceModel => loadedFurnaceModel != null;
+        internal WaxSpoonSurface FurnaceSurface => furnaceSurface;
         internal bool ShowsPlaceholderFurnace => placeholderFurnaceRoot.gameObject.activeSelf;
         internal Vector3 FurnaceModelWrapperLocalScale => furnaceModelWrapper.localScale;
         internal Vector3 CandleModelWrapperLocalScale => candleModelWrapper.localScale;
@@ -726,10 +730,33 @@ namespace Sealingwax.Prototype
             return true;
         }
 
+        internal float SpoonSeatLift(WaxFurnaceModelDefinition model, WaxSpoonSurface bowl)
+        {
+            if (loadedFurnaceModel == null) return 0f;
+            if (furnaceSurface == null)
+            {
+                furnaceSurface = WaxSpoonSurface.Measure(root.transform, loadedFurnaceModel, furnaceRoot.localPosition);
+                if (loadedCandleModel != null)
+                    furnaceSurface.Add(root.transform, loadedCandleModel, furnaceRoot.localPosition);
+            }
+            if (seatedBowl != bowl)
+            {
+                // 支持高は内底の基準。表示倍率・箱フィット適用後の炉と外底が重なる分だけ持ち上げる。
+                float originY = WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model) * furnaceFitScale
+                    - WaxFluidSimulation.SpoonBaseHeight;
+                float overlap = bowl.MaximumOverlap(furnaceSurface, originY);
+                seatLiftMm = overlap > 0f ? overlap + 0.05f : 0f;
+                seatedBowl = bowl;
+            }
+            return seatLiftMm;
+        }
+
         internal void ApplyFurnaceModel(WaxFurnaceModelDefinition model)
         {
             model ??= WaxFurnaceModelCatalog.Default;
             if (furnaceModelApplied && appliedFurnaceModelKey == model.ModelKey) return;
+            furnaceSurface = null;
+            seatedBowl = null;
 
             if (loadedFurnaceModel != null)
             {
@@ -1374,6 +1401,7 @@ namespace Sealingwax.Prototype
         private Vector3 furnaceBasePosition = WaxWorkbenchStage.FurnaceSidePosition;
         private float furnaceFitScale = 1f;
         private WaxFurnaceModelDefinition lastFurnaceModel;
+        private float seatLiftMm;
         private Vector3 furnaceSpoonOffset = WaxWorkbenchStage.FurnaceSpoonOffset;
 
         internal WaxSpoonStation Station { get; private set; } = WaxSpoonStation.Work;
@@ -1398,7 +1426,7 @@ namespace Sealingwax.Prototype
             Vector3 nextFurnaceOffset = lastFurnaceModel != null
                 ? WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(
                     nextFurnaceBase,
-                    WaxFurnaceModelCatalog.EffectiveSupportHeightMm(lastFurnaceModel) * validScale)
+                    WaxFurnaceModelCatalog.EffectiveSupportHeightMm(lastFurnaceModel) * validScale + seatLiftMm)
                 : (resolved.Furnace.HasMarker
                     ? WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(
                         nextFurnaceBase,
@@ -1432,12 +1460,13 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        internal bool SetFurnaceSupportHeight(WaxFurnaceModelDefinition model)
+        internal bool SetFurnaceSupportHeight(WaxFurnaceModelDefinition model, float liftMm = 0f)
         {
             lastFurnaceModel = model;
+            seatLiftMm = liftMm;
             Vector3 nextOffset = WaxWorkbenchStage.FurnaceSpoonOffsetForSupportHeight(
                 furnaceBasePosition,
-                WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model) * furnaceFitScale);
+                WaxFurnaceModelCatalog.EffectiveSupportHeightMm(model) * furnaceFitScale + seatLiftMm);
             if (furnaceSpoonOffset == nextOffset) return false;
             furnaceSpoonOffset = nextOffset;
             if (Station != WaxSpoonStation.Furnace) return false;
