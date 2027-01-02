@@ -46,6 +46,7 @@ namespace Sealingwax.Prototype
         // 実在 UI ボタンの表示名（各描画コードからこの定数を参照し、表記ずれを防ぐ）。
         internal const string LoadSingleBeadButtonLabel = "1粒入れる";
         internal const string StartHeatingButtonLabel = "加熱する";
+        internal const string MoveToFurnaceButtonLabel = "炉へ移動";
         internal const string MoveToWorkButtonLabel = "作業場所へ移動";
         internal const string TiltIncreaseButtonLabel = "E 傾き＋（長押し）";
         internal const string PlaceFrameButtonLabel = "フレームを置く";
@@ -74,8 +75,8 @@ namespace Sealingwax.Prototype
                 WaxAtelierGuideState.Melt,
                 WaxWorkFlow.Label(WaxWorkStep.Melt),
                 "炉でワックスを溶かす",
-                $"［{StartHeatingButtonLabel}］を押す",
-                StartHeatingButtonLabel),
+                $"［{MoveToFurnaceButtonLabel}］を押す（炉の上で自動加熱）",
+                MoveToFurnaceButtonLabel),
             new(
                 WaxAtelierGuideState.Pour,
                 WaxWorkFlow.Label(WaxWorkStep.Pour),

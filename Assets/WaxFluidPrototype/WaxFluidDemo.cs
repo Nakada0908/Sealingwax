@@ -527,6 +527,7 @@ namespace Sealingwax.Prototype
         {
             // Furnace heat is available only after the spoon reaches its station.
             if (!SpoonOverFurnace) StopSpoonHeating();
+            SyncAutoHeating();
             beadMelting.Step(WaxFluidSimulation.StepSeconds, fluid.Kind, emitMeltedParticles);
             if (meltingMode) meltingStage.StepBeadDrop(beadMelting, WaxFluidSimulation.StepSeconds);
             if (meltingMode && spoonTiltDegrees > 0f && beadMelting.RemainingPortions > 0)

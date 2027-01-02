@@ -68,6 +68,7 @@ namespace Sealingwax.Prototype
             if (playMode.IsSeatedFirstPerson) EnterSeatedBlendingCamera();
             cameraConfiguredForBlending = true;
             PositionCamera();
+            SyncAutoHeating();
             SyncPlayCanvasUi();
             return true;
         }
@@ -80,6 +81,7 @@ namespace Sealingwax.Prototype
             if (playMode.IsSeatedFirstPerson) ExitSeatedBlendingCamera();
             cameraConfiguredForBlending = false;
             PositionCamera();
+            SyncAutoHeating();
             SyncPlayCanvasUi();
             return true;
         }

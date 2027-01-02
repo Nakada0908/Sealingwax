@@ -268,11 +268,11 @@ namespace Sealingwax.Prototype
                         if (context.CanLoadBead)
                         {
                             executable = binding.Action;
-                            text = "E：ワックスを1粒追加／加熱・位置はパネルで調整";
+                            text = "E：ワックスを1粒追加／炉への移動はパネルで調整（炉の上で自動加熱）";
                         }
                         else
                         {
-                            text = "炉で溶かす（加熱・移動はパネルで調整）";
+                            text = "炉で溶かす（移動はパネルで調整・炉の上で自動加熱）";
                         }
                     }
                     else if (context.WorkStep == WaxWorkStep.Pour)
@@ -355,7 +355,7 @@ namespace Sealingwax.Prototype
 
                 case WaxInteractTarget.Furnace:
                     text = context.WorkStep == WaxWorkStep.Melt
-                        ? "炉の加熱・温度はパネルで調整"
+                        ? "炉の切替・温度はパネルで調整（溶かす工程は自動加熱）"
                         : "炉の切替・温度はパネルで調整";
                     break;
 
