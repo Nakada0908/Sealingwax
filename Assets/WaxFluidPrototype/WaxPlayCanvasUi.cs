@@ -1741,11 +1741,12 @@ namespace Sealingwax.Prototype
                     if (card.SwatchImage.color != swatch)
                         card.SwatchImage.color = swatch;
 
+                    WaxBeadThumbnailRenderer.ThumbnailResult thumbnail = default;
                     bool hasModelPreview = beadThumbnailRenderer != null
                         && beadThumbnailRenderer.TryGetThumbnail(
                             item.ShapeId,
                             item.SwatchColor,
-                            out WaxBeadThumbnailRenderer.ThumbnailResult thumbnail,
+                            out thumbnail,
                             allowThumbnailRender);
                     if (hasModelPreview)
                     {
