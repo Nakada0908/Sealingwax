@@ -79,6 +79,37 @@ namespace Sealingwax.Prototype
             HandleSpoonTilt(decreaseHeld, trialTiltIncrease, levelPressed, deltaTime, frameCount);
         }
 
+        // 項目392：座り視点の注ぐ工程（項目372と同一条件）で WASD／矢印によるスプーン注ぎ位置（XZ）移動を有効化する判定。
+        internal static bool CanUseSeatedKeyboardSpoonMove(
+            bool isSeatedFirstPerson,
+            bool meltingMode,
+            WaxWorkStep workStep,
+            bool isSpoonMoving,
+            WaxSpoonStation spoonStation,
+            float spoonTiltDegrees)
+            => CanUseSeatedKeyboardSpoonTilt(
+                isSeatedFirstPerson,
+                meltingMode,
+                workStep,
+                isSpoonMoving,
+                spoonStation,
+                spoonTiltDegrees);
+
+        internal bool IsSeatedKeyboardSpoonMoveActive => IsSeatedKeyboardSpoonTiltActive;
+
+        internal void ApplySpoonMoveKeyboardInput(
+            bool leftHeld,
+            bool rightHeld,
+            bool forwardHeld,
+            bool backHeld,
+            float deltaTime,
+            int frameCount)
+        {
+            if (!meltingMode || spoonStationMotion.IsMoving) return;
+            if (!IsSeatedKeyboardSpoonMoveActive) return;
+            HandleSpoonMove(leftHeld, rightHeld, forwardHeld, backHeld, deltaTime, frameCount);
+        }
+
         internal readonly struct WaxMeltDragStirResult
         {
             internal readonly bool ManualStirring;
@@ -551,6 +582,13 @@ namespace Sealingwax.Prototype
                     interactPressed,
                     Time.unscaledDeltaTime,
                     Time.frameCount);
+                ApplySpoonMoveKeyboardInput(
+                    keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed,
+                    keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed,
+                    keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed,
+                    keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed,
+                    Time.unscaledDeltaTime,
+                    Time.frameCount);
             }
         }
 
@@ -589,6 +627,19 @@ namespace Sealingwax.Prototype
             if (increase ? spoonTiltDegrees >= MaxSpoonTiltDegrees : spoonTiltDegrees <= 0f) return;
             float angle = SpoonTiltDegreesPerSecond * deltaTime;
             AdjustSpoon(increase ? angle : -angle, 0f);
+        }
+
+        private void HandleSpoonMove(bool left, bool right, bool forward, bool back)
+            => HandleSpoonMove(left, right, forward, back, Time.unscaledDeltaTime, Time.frameCount);
+
+        internal void HandleSpoonMove(bool left, bool right, bool forward, bool back, float deltaTime, int frameCount)
+        {
+            float moveX = (right ? 1f : 0f) - (left ? 1f : 0f);
+            float moveZ = (forward ? 1f : 0f) - (back ? 1f : 0f);
+            if (!(deltaTime > 0f) || (moveX == 0f && moveZ == 0f) || lastSpoonMoveFrame == frameCount) return;
+            lastSpoonMoveFrame = frameCount;
+            float distance = SpoonMovePerSecond * deltaTime;
+            AdjustSpoon(0f, moveX * distance, moveZ * distance);
         }
 
         internal void ApplyFirstPersonLookDelta(Vector2 delta)

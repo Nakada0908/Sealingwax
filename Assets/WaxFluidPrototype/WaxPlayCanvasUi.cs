@@ -800,7 +800,7 @@ namespace Sealingwax.Prototype
 
             // ③ 注ぐ
             RectTransform pourBody = CreateStepPanel(WaxAtelierGuideState.Pour, out stepStatusTexts[(int)WaxAtelierGuideState.Pour]);
-            CreateText(pourBody, "KeyboardHint", "E 長押しで傾ける　Q 長押しで戻す\nZ で水平に戻す",
+            CreateText(pourBody, "KeyboardHint", "E 長押しで傾ける　Q 長押しで戻す\nZ で水平に戻す\nWASD／矢印で注ぎ位置を動かす",
                 16, FontStyle.Normal, MainTextColor, TextAnchor.MiddleLeft);
             pourMoveToWorkButton = CreateButton(pourBody, WaxOperationGuide.MoveToWorkButtonLabel, true, () => this.actions.MoveSpoonToWork?.Invoke(), out _);
             pourTiltIncreaseButton = CreateHoldButton(pourBody, WaxOperationGuide.TiltIncreaseButtonLabel, true, out pourTiltIncreaseHold);
