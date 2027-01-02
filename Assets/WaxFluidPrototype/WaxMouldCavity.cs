@@ -48,21 +48,16 @@ namespace Sealingwax.Prototype
                 outline = WaxBeadShapeMeshes.Outlines[shapeId];
             }
 
-            // 項目274の輪郭正規化（WaxBeadShapeMeshes.Extrude）と同じ基準で直径 DiameterMm に合わせる。
-            Vector2 min = outline[0];
-            Vector2 max = outline[0];
-            for (int i = 1; i < outline.Length; i++)
-            {
-                min = Vector2.Min(min, outline[i]);
-                max = Vector2.Max(max, outline[i]);
-            }
-            Vector2 origin = (min + max) * 0.5f;
-            float diameter = Mathf.Max(max.x - min.x, max.y - min.y);
-            float scale = diameter > 0f ? DiameterMm / diameter : 1f;
+            // WaxBeadShapeMeshes.Outlines は単位空間で最大半径 0.5 基準のため、
+            // 原点基準のまま直径 DiameterMm（= 2 * RadiusMm）へ拡大し、全頂点を RadiusMm 以内に収める。
+            float maxRadius = 0f;
+            for (int i = 0; i < outline.Length; i++)
+                maxRadius = Mathf.Max(maxRadius, outline[i].magnitude);
+            float scale = maxRadius > 0.5f ? RadiusMm / maxRadius : DiameterMm;
 
             var scaled = new Vector2[outline.Length];
             for (int i = 0; i < outline.Length; i++)
-                scaled[i] = (outline[i] - origin) * scale;
+                scaled[i] = outline[i] * scale;
 
             if (SignedArea(scaled) < 0f)
                 Array.Reverse(scaled);
