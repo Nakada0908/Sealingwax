@@ -139,11 +139,46 @@ namespace Sealingwax.Prototype
         internal readonly long LotId;
         internal readonly string Label;
         internal readonly bool Selected;
+        internal readonly Color SwatchColor;
+        internal readonly string ColorName;
+        internal readonly string ShapeLabel;
+        internal readonly string KindLabel;
+        internal readonly decimal SelectedGrams;
+        internal readonly decimal AvailableGrams;
 
-        internal WaxPlayUiBlendingLotItem(long lotId, string label, bool selected)
+        internal WaxPlayUiBlendingLotItem(
+            long lotId,
+            string label,
+            bool selected,
+            Color swatchColor,
+            string colorName,
+            string shapeLabel,
+            string kindLabel,
+            decimal selectedGrams,
+            decimal availableGrams)
         {
             LotId = lotId;
             Label = label;
+            Selected = selected;
+            SwatchColor = swatchColor;
+            ColorName = colorName ?? string.Empty;
+            ShapeLabel = shapeLabel ?? string.Empty;
+            KindLabel = kindLabel ?? string.Empty;
+            SelectedGrams = selectedGrams;
+            AvailableGrams = availableGrams;
+        }
+    }
+
+    internal readonly struct WaxPlayUiBlendingShapeItem
+    {
+        internal readonly string ShapeId;
+        internal readonly string Label;
+        internal readonly bool Selected;
+
+        internal WaxPlayUiBlendingShapeItem(string shapeId, string label, bool selected)
+        {
+            ShapeId = shapeId ?? WaxShopCatalog.ShapeId;
+            Label = label ?? string.Empty;
             Selected = selected;
         }
     }
@@ -204,7 +239,11 @@ namespace Sealingwax.Prototype
         internal Action GoToShop;
         internal Action ResetTrial;
         internal Action<long> ToggleBlendingLot;
+        internal Action<long, decimal> AdjustBlendingLotGrams;
+        internal Action<long> SelectFullBlendingLot;
+        internal Action UndoLastBlendingSelection;
         internal Action ClearBlendingSelection;
+        internal Action<string> SelectBlendingShape;
         internal Action ExecuteManualBlend;
         internal Action ExitBlending;
     }
@@ -264,11 +303,17 @@ namespace Sealingwax.Prototype
         internal string ReleaseSolidification;
         internal float? ReleaseTemperatureCeiling;
         internal float? PouredTemperature;
+        internal bool BlendingHasAvailableLots;
+        internal string BlendingNextActionLine;
         internal int BlendingSelectedLotCount;
         internal decimal BlendingSelectedGrams;
+        internal bool CanUndoBlendingSelection;
         internal bool CanExecuteManualBlend;
         internal string BlendingStatusMessage;
+        internal WaxBlendingResultPreview BlendingPreview;
         internal IReadOnlyList<WaxPlayUiBlendingLotItem> BlendingLots;
+        internal IReadOnlyList<WaxBlendingMaterialItem> BlendingSelectedMaterials;
+        internal IReadOnlyList<WaxPlayUiBlendingShapeItem> BlendingShapes;
     }
 
     // 項目366：アトリエ実プレイ用 Canvas UI の土台（実行時生成・工程連動パネル・常時表示最小HUD）。
@@ -331,6 +376,9 @@ namespace Sealingwax.Prototype
 
         private static readonly Color LimitNoticeBackgroundColor = new(0.36f, 0.22f, 0.08f, 0.94f);
         private static readonly Color LimitNoticeBorderColor = new(0.96f, 0.68f, 0.26f, 0.95f);
+        private static readonly Color OutOfGamutTextColor = new(1.00f, 0.68f, 0.34f, 1.00f);
+        private static readonly Color InGamutTextColor = new(0.72f, 0.90f, 0.72f, 1.00f);
+        private static readonly Color BlendingCardBackgroundColor = new(0.15f, 0.16f, 0.20f, 0.92f);
         private static readonly Color LotCardNormalColor = new(0.19f, 0.21f, 0.26f, 0.96f);
         private static readonly Color LotCardHighlightColor = new(0.28f, 0.32f, 0.40f, 0.98f);
         private static readonly Color LotCardPressedColor = new(0.15f, 0.17f, 0.21f, 0.98f);
@@ -437,11 +485,57 @@ namespace Sealingwax.Prototype
         private readonly Button releaseRemoveFrameButton;
         private readonly Button releaseFinishPieceButton;
 
-        // 調合
-        private readonly GameObject[] blendingLotRows = new GameObject[MaxBlendingLotRows];
-        private readonly Button[] blendingLotButtons = new Button[MaxBlendingLotRows];
-        private readonly Text[] blendingLotLabels = new Text[MaxBlendingLotRows];
-        private readonly long[] blendingLotIds = new long[MaxBlendingLotRows];
+        private sealed class BlendingLotRowView
+        {
+            internal GameObject Root;
+            internal Button ToggleButton;
+            internal Text ToggleLabel;
+            internal Image SwatchImage;
+            internal Text TitleText;
+            internal Text DetailText;
+            internal GameObject ControlsRow;
+            internal Button MinusButton;
+            internal Text SelectedGramsText;
+            internal Button PlusButton;
+            internal Button FullButton;
+            internal long LotId;
+        }
+
+        private sealed class BlendingSelectedRowView
+        {
+            internal GameObject Root;
+            internal Image SwatchImage;
+            internal Text Label;
+        }
+
+        private sealed class BlendingShapeButtonView
+        {
+            internal GameObject Root;
+            internal Button Button;
+            internal Text Label;
+            internal string ShapeId;
+        }
+
+        // 調合（項目389：現在の状態・リアルタイム予測色・一行案内・確定と取り消し）
+        private readonly RectTransform blendingPanelRect;
+        private readonly Text blendingNextActionText;
+        private readonly Text blendingStatusText;
+        private readonly RectTransform blendingLotListContent;
+        private readonly Text blendingEmptyLotsText;
+        private readonly List<BlendingLotRowView> blendingLotRowViews = new();
+        private readonly Text blendingStateHeaderText;
+        private readonly RectTransform blendingSelectedListContent;
+        private readonly Text blendingSelectedEmptyText;
+        private readonly List<BlendingSelectedRowView> blendingSelectedRowViews = new();
+        private readonly Image blendingPredictedSwatchImage;
+        private readonly Text blendingPredictedColorNameText;
+        private readonly Text blendingPredictedHexText;
+        private readonly Text blendingPredictedGamutText;
+        private readonly Text blendingPredictedDetailText;
+        private readonly RectTransform blendingShapeButtonRow;
+        private readonly List<BlendingShapeButtonView> blendingShapeButtonViews = new();
+        private readonly Text blendingConfirmResultText;
+        private readonly Button blendingUndoButton;
         private readonly Button blendingClearButton;
         private readonly Button blendingExecuteButton;
         private readonly Button blendingExitButton;
@@ -462,6 +556,14 @@ namespace Sealingwax.Prototype
         internal int VisibleLoadLotCardCount => visibleLoadLotCardCount;
         internal bool IsLoadLimitNoticeVisible => loadLimitNoticeObject != null && loadLimitNoticeObject.activeSelf;
         internal string CurrentLoadLimitNoticeText => loadLimitNoticeText != null ? loadLimitNoticeText.text : string.Empty;
+        internal string CurrentBlendingNextActionText => blendingNextActionText != null ? blendingNextActionText.text : string.Empty;
+        internal string CurrentBlendingStateHeaderText => blendingStateHeaderText != null ? blendingStateHeaderText.text : string.Empty;
+        internal string CurrentBlendingPredictedColorNameText => blendingPredictedColorNameText != null ? blendingPredictedColorNameText.text : string.Empty;
+        internal string CurrentBlendingPredictedGamutText => blendingPredictedGamutText != null ? blendingPredictedGamutText.text : string.Empty;
+        internal string CurrentBlendingConfirmResultText => blendingConfirmResultText != null ? blendingConfirmResultText.text : string.Empty;
+        internal Button BlendingUndoButton => blendingUndoButton;
+        internal Button BlendingClearButton => blendingClearButton;
+        internal Button BlendingExecuteButton => blendingExecuteButton;
         internal Button LoadProceedToMeltButton => loadProceedToMeltButton;
         internal Button LoadRefillRedButton => loadRefillRedButton;
         internal Button LoadRefillGoldButton => loadRefillGoldButton;
@@ -726,28 +828,27 @@ namespace Sealingwax.Prototype
             releaseRemoveFrameButton = CreateButton(releaseBody, WaxOperationGuide.RemoveFrameButtonLabel, false, () => this.actions.RemovePressFrame?.Invoke(), out _);
             releaseFinishPieceButton = CreateButton(releaseBody, WaxOperationGuide.FinishPieceButtonLabel, true, () => this.actions.FinishPiece?.Invoke(), out _);
 
-            // 調合
-            RectTransform blendingBody = CreateStepPanel(WaxAtelierGuideState.Blending, out stepStatusTexts[(int)WaxAtelierGuideState.Blending]);
-            for (int i = 0; i < MaxBlendingLotRows; i++)
-            {
-                int slotIndex = i;
-                Button lotButton = CreateButton(
-                    blendingBody,
-                    string.Empty,
-                    false,
-                    () => this.actions.ToggleBlendingLot?.Invoke(blendingLotIds[slotIndex]),
-                    out Text lotLabel,
-                    height: 36f,
-                    fontSize: 15);
-                lotLabel.alignment = TextAnchor.MiddleLeft;
-                blendingLotRows[i] = lotButton.gameObject;
-                blendingLotButtons[i] = lotButton;
-                blendingLotLabels[i] = lotLabel;
-                blendingLotRows[i].SetActive(false);
-            }
-            blendingClearButton = CreateButton(blendingBody, "選択クリア", false, () => this.actions.ClearBlendingSelection?.Invoke(), out _);
-            blendingExecuteButton = CreateButton(blendingBody, WaxOperationGuide.ExecuteBlendButtonLabel, true, () => this.actions.ExecuteManualBlend?.Invoke(), out _);
-            blendingExitButton = CreateButton(blendingBody, "作業場へ戻る", false, () => this.actions.ExitBlending?.Invoke(), out _);
+            // 調合（項目389：ワイド専用パネル）
+            blendingPanelRect = CreateBlendingPanel(
+                canvasRoot.transform,
+                out blendingNextActionText,
+                out blendingStatusText,
+                out blendingLotListContent,
+                out blendingEmptyLotsText,
+                out blendingStateHeaderText,
+                out blendingSelectedListContent,
+                out blendingSelectedEmptyText,
+                out blendingPredictedSwatchImage,
+                out blendingPredictedColorNameText,
+                out blendingPredictedHexText,
+                out blendingPredictedGamutText,
+                out blendingPredictedDetailText,
+                out blendingShapeButtonRow,
+                out blendingConfirmResultText,
+                out blendingUndoButton,
+                out blendingClearButton,
+                out blendingExecuteButton,
+                out blendingExitButton);
 
             // 項目384：ロットカードからのドラッグ中にカーソルへ追従する小型見本（レイキャスト無効）。
             loadDragGhostRoot = new GameObject("LoadDragGhost", typeof(RectTransform), typeof(Image), typeof(Outline));
@@ -793,7 +894,12 @@ namespace Sealingwax.Prototype
             if (loadBeadsPanelRect != null && loadBeadsPanelRect.gameObject.activeInHierarchy
                 && RectTransformUtility.RectangleContainsScreenPoint(loadBeadsPanelRect, screenPosition, null))
                 return true;
-            if (activePanelState != WaxAtelierGuideState.LoadBeads && stepPanelAreaRect != null
+            if (blendingPanelRect != null && blendingPanelRect.gameObject.activeInHierarchy
+                && RectTransformUtility.RectangleContainsScreenPoint(blendingPanelRect, screenPosition, null))
+                return true;
+            if (activePanelState != WaxAtelierGuideState.LoadBeads
+                && activePanelState != WaxAtelierGuideState.Blending
+                && stepPanelAreaRect != null
                 && RectTransformUtility.RectangleContainsScreenPoint(stepPanelAreaRect, screenPosition, null))
                 return true;
             return false;
@@ -838,7 +944,9 @@ namespace Sealingwax.Prototype
             string nextLine = snapshot.IsStandingWalk
                 ? $"{WaxRoomLayout.WorkshopDisplayName}内を歩行中：机に近づいて E / F で座る｜左壁の扉に近づいて F で{WaxRoomLayout.SalesFloorDisplayName}へ移動"
                 : snapshot.IsBlendingActive
-                ? WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending)
+                ? (!string.IsNullOrEmpty(snapshot.BlendingNextActionLine)
+                    ? snapshot.BlendingNextActionLine
+                    : WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending))
                 : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.IsSpoonAtLimit
                     ? $"次の操作：上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました（［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む）"
                     : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.LoadedBeadCount > 0
@@ -919,33 +1027,8 @@ namespace Sealingwax.Prototype
             releaseRemoveFrameButton.interactable = snapshot.FramePlaced && snapshot.CanToggleFrame;
             releaseFinishPieceButton.interactable = snapshot.CanFinishPiece;
 
-            // 調合
-            string blendStatus = $"選択中：{snapshot.BlendingSelectedLotCount}ロット / 合計 {snapshot.BlendingSelectedGrams:0.###}g";
-            if (!string.IsNullOrEmpty(snapshot.BlendingStatusMessage))
-                blendStatus = $"{blendStatus}\n{snapshot.BlendingStatusMessage}";
-            SetTextIfChanged(stepStatusTexts[(int)WaxAtelierGuideState.Blending], blendStatus);
-
-            int lotCount = snapshot.BlendingLots != null ? Mathf.Min(snapshot.BlendingLots.Count, MaxBlendingLotRows) : 0;
-            for (int i = 0; i < MaxBlendingLotRows; i++)
-            {
-                if (i < lotCount)
-                {
-                    WaxPlayUiBlendingLotItem item = snapshot.BlendingLots[i];
-                    blendingLotIds[i] = item.LotId;
-                    string prefix = item.Selected ? "[✓] " : "[ ] ";
-                    SetTextIfChanged(blendingLotLabels[i], prefix + item.Label);
-                    blendingLotButtons[i].interactable = true;
-                    blendingLotRows[i].SetActive(true);
-                }
-                else
-                {
-                    blendingLotIds[i] = 0;
-                    blendingLotRows[i].SetActive(false);
-                }
-            }
-            blendingClearButton.interactable = snapshot.BlendingSelectedLotCount > 0;
-            blendingExecuteButton.interactable = snapshot.CanExecuteManualBlend;
-            blendingExitButton.interactable = true;
+            // 調合（項目389）
+            SyncBlendingPanel(snapshot);
         }
 
         private static string MeltStatus(WaxPlayUiSnapshot snapshot)
@@ -1723,6 +1806,559 @@ namespace Sealingwax.Prototype
                 canProceed
                     ? $"{ProceedToMeltButtonLabel}（{snapshot.LoadedBeadCount}粒）"
                     : $"{ProceedToMeltButtonLabel}（1粒以上入れる）");
+        }
+
+        private RectTransform CreateBlendingPanel(
+            Transform parent,
+            out Text nextActionOut,
+            out Text statusOut,
+            out RectTransform lotListContentOut,
+            out Text emptyLotsOut,
+            out Text stateHeaderOut,
+            out RectTransform selectedListContentOut,
+            out Text selectedEmptyOut,
+            out Image predictedSwatchOut,
+            out Text predictedColorNameOut,
+            out Text predictedHexOut,
+            out Text predictedGamutOut,
+            out Text predictedDetailOut,
+            out RectTransform shapeRowOut,
+            out Text confirmResultOut,
+            out Button undoButtonOut,
+            out Button clearButtonOut,
+            out Button executeButtonOut,
+            out Button exitButtonOut)
+        {
+            int index = (int)WaxAtelierGuideState.Blending;
+            var panelObj = new GameObject(
+                StepPanelObjectNames[index],
+                typeof(RectTransform),
+                typeof(Image),
+                typeof(Outline),
+                typeof(VerticalLayoutGroup));
+            panelObj.transform.SetParent(parent, worldPositionStays: false);
+
+            var rect = panelObj.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = new Vector2(0f, -54f);
+            rect.sizeDelta = new Vector2(960f, 700f);
+
+            panelObj.GetComponent<Image>().color = PanelBackgroundColor;
+            var outline = panelObj.GetComponent<Outline>();
+            outline.effectColor = PanelBorderColor;
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            var layout = panelObj.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(20, 20, 16, 16);
+            layout.spacing = 10f;
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            // ヘッダー
+            var headerRow = new GameObject("Header", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            headerRow.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            headerRow.GetComponent<LayoutElement>().preferredHeight = 36f;
+            var headerLayout = headerRow.GetComponent<HorizontalLayoutGroup>();
+            headerLayout.spacing = 12f;
+            headerLayout.childAlignment = TextAnchor.MiddleLeft;
+            headerLayout.childControlWidth = true;
+            headerLayout.childControlHeight = true;
+            headerLayout.childForceExpandWidth = false;
+            headerLayout.childForceExpandHeight = false;
+
+            Text heading = CreateText(headerRow.transform, "Heading", "調合（材料を選んで色を混ぜる）",
+                24, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
+            heading.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            exitButtonOut = CreateCompactButton(headerRow.transform, "作業場へ戻る", 156f,
+                () => actions.ExitBlending?.Invoke(), out _);
+
+            // 一行案内（項目389-3）
+            var guideBox = CreateBlendingCard(panelObj.transform, "NextActionBox", spacing: 4f, padding: 10);
+            nextActionOut = CreateText(guideBox.transform, "BlendingNextAction",
+                WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending),
+                16, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
+            stepStatusTexts[index] = nextActionOut;
+            statusOut = CreateText(guideBox.transform, "BlendingStatus", string.Empty,
+                14, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleLeft);
+            statusOut.gameObject.SetActive(false);
+
+            // 2カラム本体
+            var columnsObj = new GameObject("Columns", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            columnsObj.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            columnsObj.GetComponent<LayoutElement>().flexibleHeight = 1f;
+            var columnsLayout = columnsObj.GetComponent<HorizontalLayoutGroup>();
+            columnsLayout.spacing = 14f;
+            columnsLayout.childAlignment = TextAnchor.UpperLeft;
+            columnsLayout.childControlWidth = true;
+            columnsLayout.childControlHeight = true;
+            columnsLayout.childForceExpandWidth = false;
+            columnsLayout.childForceExpandHeight = true;
+
+            // 左カラム：在庫ロット選択
+            var leftCol = CreateVerticalGroup(columnsObj.transform, "LotsColumn", spacing: 8f);
+            var leftElem = leftCol.AddComponent<LayoutElement>();
+            leftElem.preferredWidth = 430f;
+            leftElem.flexibleWidth = 0f;
+            leftElem.flexibleHeight = 1f;
+
+            Text lotsHeader = CreateText(leftCol.transform, "LotsHeader", "在庫ロットから材料を選択",
+                17, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            lotsHeader.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+
+            lotListContentOut = CreateVerticalScrollArea(leftCol.transform, "LotsScroll", 8f,
+                "調合できる在庫ロットがありません。", out emptyLotsOut);
+
+            // 右カラム：現在の状態／予測結果／確定・取り消し
+            var rightCol = CreateVerticalGroup(columnsObj.transform, "SummaryColumn", spacing: 10f);
+            var rightElem = rightCol.AddComponent<LayoutElement>();
+            rightElem.flexibleWidth = 1f;
+            rightElem.flexibleHeight = 1f;
+
+            // 1. 現在の状態（項目389-1）
+            var stateBox = CreateBlendingCard(rightCol.transform, "CurrentStateBox", spacing: 6f, padding: 12);
+            var stateBoxElem = stateBox.AddComponent<LayoutElement>();
+            stateBoxElem.flexibleHeight = 1f;
+            stateHeaderOut = CreateText(stateBox.transform, "StateHeader",
+                WaxBlendingPresentation.FormatSelectedStateHeader(0, 0m),
+                17, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            stateHeaderOut.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+            selectedListContentOut = CreateVerticalScrollArea(stateBox.transform, "SelectedScroll", 6f,
+                "まだ材料が選ばれていません。", out selectedEmptyOut);
+
+            // 2. 予測色（項目389-2）
+            var previewBox = CreateBlendingCard(rightCol.transform, "PreviewBox", spacing: 8f, padding: 12);
+            Text previewTitle = CreateText(previewBox.transform, "PreviewTitle", "仕上がり予測（リアルタイム）",
+                17, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            previewTitle.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
+
+            var swatchRow = new GameObject("SwatchRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            swatchRow.transform.SetParent(previewBox.transform, worldPositionStays: false);
+            swatchRow.GetComponent<LayoutElement>().preferredHeight = 76f;
+            var swatchRowLayout = swatchRow.GetComponent<HorizontalLayoutGroup>();
+            swatchRowLayout.spacing = 14f;
+            swatchRowLayout.childAlignment = TextAnchor.MiddleLeft;
+            swatchRowLayout.childControlWidth = true;
+            swatchRowLayout.childControlHeight = true;
+            swatchRowLayout.childForceExpandWidth = false;
+            swatchRowLayout.childForceExpandHeight = false;
+
+            var swatchObj = new GameObject("PredictedSwatch", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
+            swatchObj.transform.SetParent(swatchRow.transform, worldPositionStays: false);
+            var swatchElem = swatchObj.GetComponent<LayoutElement>();
+            swatchElem.preferredWidth = 72f;
+            swatchElem.preferredHeight = 72f;
+            swatchElem.minWidth = 72f;
+            swatchElem.minHeight = 72f;
+            predictedSwatchOut = swatchObj.GetComponent<Image>();
+            predictedSwatchOut.color = SlotEmptyColor;
+            predictedSwatchOut.raycastTarget = false;
+            var swatchOutline = swatchObj.GetComponent<Outline>();
+            swatchOutline.effectColor = PanelBorderColor;
+            swatchOutline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            var previewTextCol = CreateVerticalGroup(swatchRow.transform, "PreviewTexts", spacing: 4f);
+            previewTextCol.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            predictedColorNameOut = CreateText(previewTextCol.transform, "ColorName", "未選択",
+                22, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            predictedHexOut = CreateText(previewTextCol.transform, "HexCode", "—",
+                14, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleLeft);
+            predictedGamutOut = CreateText(previewTextCol.transform, "GamutStatus", "材料を選ぶと色域判定が表示されます",
+                14, FontStyle.Bold, MutedTextColor, TextAnchor.MiddleLeft);
+            predictedDetailOut = CreateText(previewBox.transform, "PreviewDetail", string.Empty,
+                14, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleLeft);
+
+            // 仕上がり形状選択
+            Text shapeTitle = CreateText(previewBox.transform, "ShapeTitle", "仕上がり形状",
+                15, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            shapeTitle.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
+            var shapeRowObj = new GameObject("ShapeRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            shapeRowObj.transform.SetParent(previewBox.transform, worldPositionStays: false);
+            shapeRowObj.GetComponent<LayoutElement>().preferredHeight = 34f;
+            var shapeLayout = shapeRowObj.GetComponent<HorizontalLayoutGroup>();
+            shapeLayout.spacing = 6f;
+            shapeLayout.childAlignment = TextAnchor.MiddleLeft;
+            shapeLayout.childControlWidth = true;
+            shapeLayout.childControlHeight = true;
+            shapeLayout.childForceExpandWidth = true;
+            shapeLayout.childForceExpandHeight = false;
+            shapeRowOut = shapeRowObj.GetComponent<RectTransform>();
+
+            // 3. 確定・取り消し（項目389-4）
+            var confirmBox = CreateBlendingCard(rightCol.transform, "ConfirmBox", spacing: 8f, padding: 12);
+            confirmResultOut = CreateText(confirmBox.transform, "ConfirmResult",
+                WaxBlendingPresentation.FormatEmptyResultLine(),
+                15, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
+            confirmResultOut.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+            executeButtonOut = CreateButton(confirmBox.transform, WaxOperationGuide.ExecuteBlendButtonLabel, true,
+                () => actions.ExecuteManualBlend?.Invoke(), out _, height: 42f, fontSize: 17);
+
+            var undoClearRow = new GameObject("UndoClearRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            undoClearRow.transform.SetParent(confirmBox.transform, worldPositionStays: false);
+            undoClearRow.GetComponent<LayoutElement>().preferredHeight = 36f;
+            var undoClearLayout = undoClearRow.GetComponent<HorizontalLayoutGroup>();
+            undoClearLayout.spacing = 8f;
+            undoClearLayout.childAlignment = TextAnchor.MiddleLeft;
+            undoClearLayout.childControlWidth = true;
+            undoClearLayout.childControlHeight = true;
+            undoClearLayout.childForceExpandWidth = true;
+            undoClearLayout.childForceExpandHeight = false;
+            undoButtonOut = CreateButton(undoClearRow.transform, WaxOperationGuide.UndoLastBlendButtonLabel, false,
+                () => actions.UndoLastBlendingSelection?.Invoke(), out _, height: 36f, fontSize: 15);
+            clearButtonOut = CreateButton(undoClearRow.transform, WaxOperationGuide.ClearBlendButtonLabel, false,
+                () => actions.ClearBlendingSelection?.Invoke(), out _, height: 36f, fontSize: 15);
+
+            stepPanels[index] = panelObj;
+            panelObj.SetActive(false);
+            return rect;
+        }
+
+        private static GameObject CreateBlendingCard(Transform parent, string name, float spacing, int padding)
+        {
+            var boxObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Outline), typeof(VerticalLayoutGroup));
+            boxObj.transform.SetParent(parent, worldPositionStays: false);
+            boxObj.GetComponent<Image>().color = BlendingCardBackgroundColor;
+            var outline = boxObj.GetComponent<Outline>();
+            outline.effectColor = new Color(PanelBorderColor.r, PanelBorderColor.g, PanelBorderColor.b, 0.45f);
+            outline.effectDistance = new Vector2(1f, -1f);
+            var layout = boxObj.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(padding, padding, padding, padding);
+            layout.spacing = spacing;
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            return boxObj;
+        }
+
+        private RectTransform CreateVerticalScrollArea(
+            Transform parent,
+            string name,
+            float spacing,
+            string emptyMessage,
+            out Text emptyTextOut)
+        {
+            var scrollObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(LayoutElement));
+            scrollObj.transform.SetParent(parent, worldPositionStays: false);
+            var scrollElem = scrollObj.GetComponent<LayoutElement>();
+            scrollElem.flexibleHeight = 1f;
+            scrollElem.minHeight = 96f;
+            scrollObj.GetComponent<Image>().color = new Color(0.08f, 0.08f, 0.10f, 0.45f);
+
+            var viewportObj = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
+            viewportObj.transform.SetParent(scrollObj.transform, worldPositionStays: false);
+            var viewportRect = viewportObj.GetComponent<RectTransform>();
+            viewportRect.anchorMin = Vector2.zero;
+            viewportRect.anchorMax = Vector2.one;
+            viewportRect.offsetMin = Vector2.zero;
+            viewportRect.offsetMax = Vector2.zero;
+            viewportObj.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+
+            var contentObj = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            contentObj.transform.SetParent(viewportObj.transform, worldPositionStays: false);
+            var contentRect = contentObj.GetComponent<RectTransform>();
+            contentRect.anchorMin = new Vector2(0f, 1f);
+            contentRect.anchorMax = new Vector2(1f, 1f);
+            contentRect.pivot = new Vector2(0.5f, 1f);
+            contentRect.anchoredPosition = Vector2.zero;
+            contentRect.sizeDelta = Vector2.zero;
+
+            var contentLayout = contentObj.GetComponent<VerticalLayoutGroup>();
+            contentLayout.padding = new RectOffset(8, 8, 8, 8);
+            contentLayout.spacing = spacing;
+            contentLayout.childAlignment = TextAnchor.UpperLeft;
+            contentLayout.childControlWidth = true;
+            contentLayout.childControlHeight = true;
+            contentLayout.childForceExpandWidth = true;
+            contentLayout.childForceExpandHeight = false;
+
+            var fitter = contentObj.GetComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scrollRect = scrollObj.GetComponent<ScrollRect>();
+            scrollRect.viewport = viewportRect;
+            scrollRect.content = contentRect;
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            scrollRect.scrollSensitivity = 28f;
+
+            emptyTextOut = CreateText(scrollObj.transform, "EmptyText", emptyMessage,
+                15, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleCenter);
+            var emptyRect = emptyTextOut.GetComponent<RectTransform>();
+            emptyRect.anchorMin = Vector2.zero;
+            emptyRect.anchorMax = Vector2.one;
+            emptyRect.offsetMin = new Vector2(12f, 12f);
+            emptyRect.offsetMax = new Vector2(-12f, -12f);
+            emptyTextOut.gameObject.SetActive(false);
+
+            return contentRect;
+        }
+
+        private BlendingLotRowView CreateBlendingLotRow()
+        {
+            var rowObj = new GameObject("BlendingLotRow", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(VerticalLayoutGroup));
+            rowObj.transform.SetParent(blendingLotListContent, worldPositionStays: false);
+            rowObj.GetComponent<Image>().color = LotCardNormalColor;
+            var outline = rowObj.GetComponent<Outline>();
+            outline.effectColor = new Color(PanelBorderColor.r, PanelBorderColor.g, PanelBorderColor.b, 0.35f);
+            outline.effectDistance = new Vector2(1f, -1f);
+            var rowLayout = rowObj.GetComponent<VerticalLayoutGroup>();
+            rowLayout.padding = new RectOffset(8, 8, 6, 6);
+            rowLayout.spacing = 6f;
+            rowLayout.childControlWidth = true;
+            rowLayout.childControlHeight = true;
+            rowLayout.childForceExpandWidth = true;
+            rowLayout.childForceExpandHeight = false;
+
+            var view = new BlendingLotRowView { Root = rowObj };
+
+            var topLine = new GameObject("TopLine", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            topLine.transform.SetParent(rowObj.transform, worldPositionStays: false);
+            topLine.GetComponent<LayoutElement>().preferredHeight = 36f;
+            var topLayout = topLine.GetComponent<HorizontalLayoutGroup>();
+            topLayout.spacing = 8f;
+            topLayout.childAlignment = TextAnchor.MiddleLeft;
+            topLayout.childControlWidth = true;
+            topLayout.childControlHeight = true;
+            topLayout.childForceExpandWidth = false;
+            topLayout.childForceExpandHeight = false;
+
+            view.ToggleButton = CreateCompactButton(topLine.transform, "[ ]", 46f,
+                () => { if (view.LotId != 0) actions.ToggleBlendingLot?.Invoke(view.LotId); },
+                out view.ToggleLabel);
+
+            var swatchObj = new GameObject("Swatch", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
+            swatchObj.transform.SetParent(topLine.transform, worldPositionStays: false);
+            var swatchElem = swatchObj.GetComponent<LayoutElement>();
+            swatchElem.preferredWidth = 26f;
+            swatchElem.preferredHeight = 26f;
+            swatchElem.minWidth = 26f;
+            swatchElem.minHeight = 26f;
+            view.SwatchImage = swatchObj.GetComponent<Image>();
+            view.SwatchImage.raycastTarget = false;
+            var swatchOutline = swatchObj.GetComponent<Outline>();
+            swatchOutline.effectColor = new Color(1f, 1f, 1f, 0.35f);
+            swatchOutline.effectDistance = new Vector2(1f, -1f);
+
+            var textCol = CreateVerticalGroup(topLine.transform, "Texts", spacing: 2f);
+            textCol.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.TitleText = CreateText(textCol.transform, "Title", string.Empty,
+                14, FontStyle.Bold, MainTextColor, TextAnchor.MiddleLeft);
+            view.DetailText = CreateText(textCol.transform, "Detail", string.Empty,
+                12, FontStyle.Normal, MutedTextColor, TextAnchor.MiddleLeft);
+
+            var controlsRow = new GameObject("Controls", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            controlsRow.transform.SetParent(rowObj.transform, worldPositionStays: false);
+            controlsRow.GetComponent<LayoutElement>().preferredHeight = 30f;
+            var controlsLayout = controlsRow.GetComponent<HorizontalLayoutGroup>();
+            controlsLayout.spacing = 6f;
+            controlsLayout.childAlignment = TextAnchor.MiddleLeft;
+            controlsLayout.childControlWidth = true;
+            controlsLayout.childControlHeight = true;
+            controlsLayout.childForceExpandWidth = false;
+            controlsLayout.childForceExpandHeight = false;
+
+            view.MinusButton = CreateCompactButton(controlsRow.transform, "-0.3g", 66f,
+                () => { if (view.LotId != 0) actions.AdjustBlendingLotGrams?.Invoke(view.LotId, -WaxBeadMelting.GramsPerBead); }, out _);
+            view.MinusButton.GetComponent<LayoutElement>().preferredHeight = 28f;
+            view.SelectedGramsText = CreateText(controlsRow.transform, "SelectedGrams", string.Empty,
+                13, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleCenter);
+            view.SelectedGramsText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlusButton = CreateCompactButton(controlsRow.transform, "+0.3g", 66f,
+                () => { if (view.LotId != 0) actions.AdjustBlendingLotGrams?.Invoke(view.LotId, WaxBeadMelting.GramsPerBead); }, out _);
+            view.PlusButton.GetComponent<LayoutElement>().preferredHeight = 28f;
+            view.FullButton = CreateCompactButton(controlsRow.transform, "全量", 58f,
+                () => { if (view.LotId != 0) actions.SelectFullBlendingLot?.Invoke(view.LotId); }, out _);
+            view.FullButton.GetComponent<LayoutElement>().preferredHeight = 28f;
+
+            view.ControlsRow = controlsRow;
+            blendingLotRowViews.Add(view);
+            return view;
+        }
+
+        private BlendingSelectedRowView CreateBlendingSelectedRow()
+        {
+            var rowObj = new GameObject("SelectedMaterialRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            rowObj.transform.SetParent(blendingSelectedListContent, worldPositionStays: false);
+            rowObj.GetComponent<LayoutElement>().preferredHeight = 26f;
+            var rowLayout = rowObj.GetComponent<HorizontalLayoutGroup>();
+            rowLayout.spacing = 8f;
+            rowLayout.childAlignment = TextAnchor.MiddleLeft;
+            rowLayout.childControlWidth = true;
+            rowLayout.childControlHeight = true;
+            rowLayout.childForceExpandWidth = false;
+            rowLayout.childForceExpandHeight = false;
+
+            var swatchObj = new GameObject("Swatch", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(LayoutElement));
+            swatchObj.transform.SetParent(rowObj.transform, worldPositionStays: false);
+            var elem = swatchObj.GetComponent<LayoutElement>();
+            elem.preferredWidth = 18f;
+            elem.preferredHeight = 18f;
+            elem.minWidth = 18f;
+            elem.minHeight = 18f;
+            var swatchImage = swatchObj.GetComponent<Image>();
+            swatchImage.raycastTarget = false;
+            var outline = swatchObj.GetComponent<Outline>();
+            outline.effectColor = new Color(1f, 1f, 1f, 0.35f);
+            outline.effectDistance = new Vector2(1f, -1f);
+
+            Text label = CreateText(rowObj.transform, "Label", string.Empty,
+                14, FontStyle.Normal, MainTextColor, TextAnchor.MiddleLeft);
+            label.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            var view = new BlendingSelectedRowView
+            {
+                Root = rowObj,
+                SwatchImage = swatchImage,
+                Label = label,
+            };
+            blendingSelectedRowViews.Add(view);
+            return view;
+        }
+
+        private BlendingShapeButtonView CreateBlendingShapeButton()
+        {
+            var view = new BlendingShapeButtonView();
+            Button button = CreateButton(blendingShapeButtonRow, string.Empty, false,
+                () => { if (!string.IsNullOrEmpty(view.ShapeId)) actions.SelectBlendingShape?.Invoke(view.ShapeId); },
+                out Text label, height: 32f, fontSize: 14);
+            view.Root = button.gameObject;
+            view.Button = button;
+            view.Label = label;
+            blendingShapeButtonViews.Add(view);
+            return view;
+        }
+
+        private void SyncBlendingPanel(WaxPlayUiSnapshot snapshot)
+        {
+            string nextAction = !string.IsNullOrEmpty(snapshot.BlendingNextActionLine)
+                ? snapshot.BlendingNextActionLine
+                : WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending);
+            SetTextIfChanged(blendingNextActionText, nextAction);
+
+            bool hasStatus = !string.IsNullOrEmpty(snapshot.BlendingStatusMessage);
+            if (blendingStatusText.gameObject.activeSelf != hasStatus)
+                blendingStatusText.gameObject.SetActive(hasStatus);
+            if (hasStatus)
+                SetTextIfChanged(blendingStatusText, snapshot.BlendingStatusMessage);
+
+            // 左カラム：在庫ロット一覧
+            int lotCount = snapshot.BlendingLots != null ? snapshot.BlendingLots.Count : 0;
+            while (blendingLotRowViews.Count < lotCount)
+                CreateBlendingLotRow();
+            for (int i = 0; i < blendingLotRowViews.Count; i++)
+            {
+                BlendingLotRowView view = blendingLotRowViews[i];
+                if (i < lotCount)
+                {
+                    WaxPlayUiBlendingLotItem item = snapshot.BlendingLots[i];
+                    view.LotId = item.LotId;
+                    Color swatch = item.SwatchColor.gamma;
+                    swatch.a = 1f;
+                    if (view.SwatchImage.color != swatch) view.SwatchImage.color = swatch;
+                    SetTextIfChanged(view.ToggleLabel, item.Selected ? "[✓]" : "[ ]");
+                    SetTextIfChanged(view.TitleText, $"#{item.LotId} {item.ColorName}（{item.ShapeLabel}）");
+                    SetTextIfChanged(view.DetailText, $"{item.KindLabel} / 残量 {item.AvailableGrams:0.###}g");
+                    if (view.ControlsRow.activeSelf != item.Selected)
+                        view.ControlsRow.SetActive(item.Selected);
+                    if (item.Selected)
+                        SetTextIfChanged(view.SelectedGramsText, $"使用 {item.SelectedGrams:0.###}g");
+                    if (!view.Root.activeSelf) view.Root.SetActive(true);
+                }
+                else
+                {
+                    view.LotId = 0;
+                    if (view.Root.activeSelf) view.Root.SetActive(false);
+                }
+            }
+            if (blendingEmptyLotsText.gameObject.activeSelf != (lotCount == 0))
+                blendingEmptyLotsText.gameObject.SetActive(lotCount == 0);
+
+            // 右カラム1：現在の状態
+            SetTextIfChanged(blendingStateHeaderText,
+                WaxBlendingPresentation.FormatSelectedStateHeader(snapshot.BlendingSelectedLotCount, snapshot.BlendingSelectedGrams));
+            int selectedCount = snapshot.BlendingSelectedMaterials != null ? snapshot.BlendingSelectedMaterials.Count : 0;
+            while (blendingSelectedRowViews.Count < selectedCount)
+                CreateBlendingSelectedRow();
+            for (int i = 0; i < blendingSelectedRowViews.Count; i++)
+            {
+                BlendingSelectedRowView view = blendingSelectedRowViews[i];
+                if (i < selectedCount)
+                {
+                    WaxBlendingMaterialItem item = snapshot.BlendingSelectedMaterials[i];
+                    Color swatch = item.Color.gamma;
+                    swatch.a = 1f;
+                    if (view.SwatchImage.color != swatch) view.SwatchImage.color = swatch;
+                    SetTextIfChanged(view.Label, item.FormatLine());
+                    if (!view.Root.activeSelf) view.Root.SetActive(true);
+                }
+                else
+                {
+                    if (view.Root.activeSelf) view.Root.SetActive(false);
+                }
+            }
+            if (blendingSelectedEmptyText.gameObject.activeSelf != (selectedCount == 0))
+                blendingSelectedEmptyText.gameObject.SetActive(selectedCount == 0);
+
+            // 右カラム2：予測色と形状
+            WaxBlendingResultPreview preview = snapshot.BlendingPreview;
+            if (preview != null)
+            {
+                Color predicted = preview.PredictedColor.gamma;
+                predicted.a = 1f;
+                if (blendingPredictedSwatchImage.color != predicted)
+                    blendingPredictedSwatchImage.color = predicted;
+                SetTextIfChanged(blendingPredictedColorNameText, preview.ColorName);
+                SetTextIfChanged(blendingPredictedHexText, $"{preview.HexCode} / 合計 {preview.TotalGrams:0.###}g");
+                SetTextIfChanged(blendingPredictedGamutText, preview.GamutLabel);
+                blendingPredictedGamutText.color = preview.IsOutOfGamut ? OutOfGamutTextColor : InGamutTextColor;
+                SetTextIfChanged(blendingPredictedDetailText, $"種類：{preview.KindLabel} / 形状：{preview.ShapeLabel}");
+                SetTextIfChanged(blendingConfirmResultText, preview.ConfirmResultLine);
+            }
+            else
+            {
+                if (blendingPredictedSwatchImage.color != SlotEmptyColor)
+                    blendingPredictedSwatchImage.color = SlotEmptyColor;
+                SetTextIfChanged(blendingPredictedColorNameText, "未選択");
+                SetTextIfChanged(blendingPredictedHexText, "—");
+                SetTextIfChanged(blendingPredictedGamutText, "材料を選ぶと色域判定が表示されます");
+                blendingPredictedGamutText.color = MutedTextColor;
+                SetTextIfChanged(blendingPredictedDetailText, string.Empty);
+                SetTextIfChanged(blendingConfirmResultText, WaxBlendingPresentation.FormatEmptyResultLine());
+            }
+
+            int shapeCount = snapshot.BlendingShapes != null ? snapshot.BlendingShapes.Count : 0;
+            while (blendingShapeButtonViews.Count < shapeCount)
+                CreateBlendingShapeButton();
+            for (int i = 0; i < blendingShapeButtonViews.Count; i++)
+            {
+                BlendingShapeButtonView view = blendingShapeButtonViews[i];
+                if (i < shapeCount)
+                {
+                    WaxPlayUiBlendingShapeItem shape = snapshot.BlendingShapes[i];
+                    view.ShapeId = shape.ShapeId;
+                    SetTextIfChanged(view.Label, shape.Selected ? $"【{shape.Label}】" : shape.Label);
+                    if (!view.Root.activeSelf) view.Root.SetActive(true);
+                }
+                else
+                {
+                    view.ShapeId = null;
+                    if (view.Root.activeSelf) view.Root.SetActive(false);
+                }
+            }
+
+            // 右カラム3：確定・取り消し
+            blendingUndoButton.interactable = snapshot.CanUndoBlendingSelection;
+            blendingClearButton.interactable = snapshot.BlendingSelectedLotCount > 0;
+            blendingExecuteButton.interactable = snapshot.CanExecuteManualBlend;
+            blendingExitButton.interactable = true;
         }
 
         private RectTransform CreateStepPanel(WaxAtelierGuideState state, out Text statusText)

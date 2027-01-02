@@ -27,10 +27,217 @@ namespace Sealingwax.Prototype
                 && WaxScreenFlow.TryGoTo(state, WaxScreenId.Workshop);
     }
 
+    // 調合画面の表示補助（現在の状態一覧・結果予測・色名・色域外判定）。
+    internal readonly struct WaxBlendingMaterialItem
+    {
+        internal readonly long LotId;
+        internal readonly Color Color;
+        internal readonly string ColorName;
+        internal readonly string ShapeId;
+        internal readonly string ShapeLabel;
+        internal readonly string KindLabel;
+        internal readonly decimal SelectedGrams;
+        internal readonly decimal AvailableGrams;
+        internal readonly WaxGlitterKind GlitterKind;
+        internal readonly long GlitterUnits;
+        internal readonly bool IsReuse;
+
+        internal WaxBlendingMaterialItem(
+            long lotId,
+            Color color,
+            string colorName,
+            string shapeId,
+            string shapeLabel,
+            string kindLabel,
+            decimal selectedGrams,
+            decimal availableGrams,
+            WaxGlitterKind glitterKind,
+            long glitterUnits,
+            bool isReuse)
+        {
+            LotId = lotId;
+            Color = color;
+            ColorName = colorName ?? string.Empty;
+            ShapeId = shapeId ?? WaxShopCatalog.ShapeId;
+            ShapeLabel = shapeLabel ?? string.Empty;
+            KindLabel = kindLabel ?? string.Empty;
+            SelectedGrams = selectedGrams;
+            AvailableGrams = availableGrams;
+            GlitterKind = glitterKind;
+            GlitterUnits = glitterUnits;
+            IsReuse = isReuse;
+        }
+
+        internal string FormatLine()
+        {
+            string tags = string.Empty;
+            if (GlitterUnits > 0 && GlitterKind != WaxGlitterKind.None) tags += " ラメ";
+            if (IsReuse) tags += " 再利用";
+            return $"#{LotId} {ColorName} / {ShapeLabel} / {KindLabel} / {SelectedGrams:0.###}g{tags}";
+        }
+    }
+
+    internal sealed class WaxBlendingResultPreview
+    {
+        internal WaxBlendPreview Blend;
+        internal Color PredictedColor;
+        internal decimal TotalGrams;
+        internal string ColorName;
+        internal string HexCode;
+        internal string ShapeId;
+        internal string ShapeLabel;
+        internal string KindLabel;
+        internal bool IsOutOfGamut;
+        internal string GamutLabel;
+        internal string ConfirmResultLine;
+    }
+
+    internal readonly struct WaxBlendingTargetColorStatus
+    {
+        internal readonly Color TargetColor;
+        internal readonly string ColorName;
+        internal readonly string HexCode;
+        internal readonly bool IsOutOfGamut;
+        internal readonly WaxGuideClass GuideClass;
+        internal readonly string GamutLabel;
+
+        internal WaxBlendingTargetColorStatus(
+            Color targetColor,
+            string colorName,
+            string hexCode,
+            bool isOutOfGamut,
+            WaxGuideClass guideClass,
+            string gamutLabel)
+        {
+            TargetColor = targetColor;
+            ColorName = colorName ?? string.Empty;
+            HexCode = hexCode ?? string.Empty;
+            IsOutOfGamut = isOutOfGamut;
+            GuideClass = guideClass;
+            GamutLabel = gamutLabel ?? string.Empty;
+        }
+    }
+
+    internal static class WaxBlendingPresentation
+    {
+        private const double ExactPaletteDistanceTolerance = 0.005;
+        private const int GamutCheckPieces = 3;
+
+        internal static string DescribeColorName(Color linearColor)
+        {
+            Vector3Int units = WaxParticleColor.ToUnits(linearColor);
+            int paletteCount = WaxParticleColor.PaletteCount;
+            int bestIndex = 0;
+            double bestDistance = double.PositiveInfinity;
+            for (int i = 0; i < paletteCount; i++)
+            {
+                WaxPaletteEntry entry = WaxParticleColor.Entry(i);
+                if (entry.Units == units) return entry.Name;
+
+                double dr = linearColor.r - entry.LinearRgb.r;
+                double dg = linearColor.g - entry.LinearRgb.g;
+                double db = linearColor.b - entry.LinearRgb.b;
+                double distance = Math.Sqrt(dr * dr + dg * dg + db * db);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestIndex = i;
+                }
+            }
+
+            string nearestName = WaxParticleColor.PaletteName(bestIndex);
+            return bestDistance <= ExactPaletteDistanceTolerance
+                ? nearestName
+                : $"{nearestName}系（混合色）";
+        }
+
+        internal static string FormatMouldName(string shapeId) => shapeId switch
+        {
+            null or "" or WaxShopCatalog.ShapeId => "八角形",
+            "heart" => "ハート",
+            "star" => "星",
+            "sphere" => "球体",
+            "sunflower" => "ひまわり",
+            "duck" => "アヒル",
+            "paw" => "肉球",
+            _ => shapeId
+        };
+
+        internal static string FormatWaxKindName(WaxKind kind) => kind switch
+        {
+            WaxKind.Runny => "サラサラな蝋",
+            WaxKind.Tenacious => "粘り強い蝋",
+            WaxKind.GlitterTenacious => "ラメ入りの粘り強い蝋",
+            WaxKind.Sunflower => "ヒマワリワックス",
+            WaxKind.GlueGun => "透明グルースティック",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        internal static string FormatKindRatios(IReadOnlyDictionary<WaxKind, decimal> ratios)
+        {
+            if (ratios == null || ratios.Count == 0) return "—";
+            int positiveCount = 0;
+            WaxKind dominantKind = default;
+            decimal dominantRatio = 0m;
+            foreach (var pair in ratios)
+            {
+                if (pair.Value <= 0m) continue;
+                positiveCount++;
+                if (positiveCount == 1
+                    || pair.Value > dominantRatio
+                    || (pair.Value == dominantRatio && pair.Key < dominantKind))
+                {
+                    dominantKind = pair.Key;
+                    dominantRatio = pair.Value;
+                }
+            }
+            if (positiveCount == 0) return "—";
+            string label = FormatWaxKindName(dominantKind);
+            return positiveCount > 1 ? $"混合（{label}）" : label;
+        }
+
+        internal static bool IsOutsideUnlockedGamut(WaxProductState state, Color linearColor)
+        {
+            var gamutState = new WaxProductState();
+            if (state != null)
+            {
+                foreach (string colourId in state.UnlockedColourIds)
+                    gamutState.UnlockedColourIds.Add(colourId);
+            }
+            bool ok = WaxBlendGuide.FindGuide(gamutState, linearColor, GamutCheckPieces, out WaxBlendGuideResult guide);
+            return !ok || guide.Class == WaxGuideClass.OutOfRange;
+        }
+
+        internal static string FormatSelectedStateHeader(int lotCount, decimal totalGrams)
+            => lotCount > 0
+                ? $"調合中の材料：{lotCount}件 / 合計 {totalGrams:0.###}g"
+                : "調合中の材料：なし / 合計 0g";
+
+        internal static string FormatEmptyResultLine()
+            => "材料を選ぶと、作成されるロット（色・グラム・形）がここに表示されます。";
+
+        internal static string FormatConfirmResultLine(
+            decimal totalGrams,
+            string colorName,
+            string shapeLabel,
+            WaxGlitterKind glitterKind,
+            long glitterUnits,
+            bool isReuse,
+            bool isOutOfGamut)
+        {
+            string line = $"{totalGrams:0.###}g の {colorName}（{shapeLabel}）ロットを作成";
+            if (glitterUnits > 0 && glitterKind != WaxGlitterKind.None) line += "・ラメあり";
+            if (isReuse) line += "・再利用";
+            if (isOutOfGamut) line += "【色域外・特注色扱い】";
+            return line;
+        }
+    }
+
     // 調合専用画面の一時 UI 状態と既存ドメインへの結線。WaxProductState には一時状態を混ぜない。
     internal sealed class WaxBlendingSession
     {
         private readonly Dictionary<long, decimal> selectedGramsByLotId = new();
+        private readonly List<long> selectionOrder = new();
 
         internal string SelectedShapeId { get; private set; } = WaxShopCatalog.ShapeId;
         internal Color TargetColor { get; private set; } = WaxParticleColor.Red;
@@ -40,6 +247,7 @@ namespace Sealingwax.Prototype
         internal string StatusMessage { get; set; } = "";
 
         internal int SelectedLotCount => selectedGramsByLotId.Count;
+        internal bool CanUndoLastSelection => selectionOrder.Count > 0;
 
         internal decimal SelectedTotalGrams
         {
@@ -95,19 +303,19 @@ namespace Sealingwax.Prototype
 
             if (grams <= 0m)
             {
-                selectedGramsByLotId.Remove(lotId);
+                RemoveSelectionKey(lotId);
                 return true;
             }
 
             decimal clamped = grams > lot.AmountGrams ? lot.AmountGrams : grams;
-            selectedGramsByLotId[lotId] = clamped;
+            SetSelectionKey(lotId, clamped);
             return true;
         }
 
         internal bool ToggleLot(WaxProductState state, long lotId)
         {
             if (state == null) return false;
-            if (selectedGramsByLotId.Remove(lotId)) return true;
+            if (RemoveSelectionKey(lotId)) return true;
 
             WaxLot lot = state.FindLot(lotId);
             if (lot == null || lot.AmountGrams <= 0m) return false;
@@ -115,7 +323,7 @@ namespace Sealingwax.Prototype
             decimal defaultGrams = lot.AmountGrams < WaxBeadMelting.GramsPerBead
                 ? lot.AmountGrams
                 : WaxBeadMelting.GramsPerBead;
-            selectedGramsByLotId[lotId] = defaultGrams;
+            SetSelectionKey(lotId, defaultGrams);
             return true;
         }
 
@@ -131,20 +339,47 @@ namespace Sealingwax.Prototype
             if (state == null) return false;
             WaxLot lot = state.FindLot(lotId);
             if (lot == null || lot.AmountGrams <= 0m) return false;
-            selectedGramsByLotId[lotId] = lot.AmountGrams;
+            SetSelectionKey(lotId, lot.AmountGrams);
             return true;
         }
 
-        internal void ClearSelection() => selectedGramsByLotId.Clear();
+        internal bool TryUndoLastSelection() => TryUndoLastSelection(out _);
+
+        internal bool TryUndoLastSelection(out long removedLotId)
+        {
+            removedLotId = 0;
+            while (selectionOrder.Count > 0)
+            {
+                int lastIndex = selectionOrder.Count - 1;
+                long candidate = selectionOrder[lastIndex];
+                selectionOrder.RemoveAt(lastIndex);
+                if (selectedGramsByLotId.Remove(candidate))
+                {
+                    removedLotId = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal void ClearSelection()
+        {
+            selectedGramsByLotId.Clear();
+            selectionOrder.Clear();
+        }
 
         internal void PruneSelection(WaxProductState state)
         {
             if (state == null)
             {
-                selectedGramsByLotId.Clear();
+                ClearSelection();
                 return;
             }
-            if (selectedGramsByLotId.Count == 0) return;
+            if (selectedGramsByLotId.Count == 0)
+            {
+                selectionOrder.Clear();
+                return;
+            }
 
             var toRemove = new List<long>();
             var toClamp = new List<KeyValuePair<long, decimal>>();
@@ -161,9 +396,142 @@ namespace Sealingwax.Prototype
                 }
             }
             for (int i = 0; i < toRemove.Count; i++)
-                selectedGramsByLotId.Remove(toRemove[i]);
+                RemoveSelectionKey(toRemove[i]);
             for (int i = 0; i < toClamp.Count; i++)
                 selectedGramsByLotId[toClamp[i].Key] = toClamp[i].Value;
+        }
+
+        private void SetSelectionKey(long lotId, decimal grams)
+        {
+            if (!selectedGramsByLotId.ContainsKey(lotId))
+                selectionOrder.Add(lotId);
+            selectedGramsByLotId[lotId] = grams;
+        }
+
+        private bool RemoveSelectionKey(long lotId)
+        {
+            bool removed = selectedGramsByLotId.Remove(lotId);
+            if (removed) selectionOrder.Remove(lotId);
+            return removed;
+        }
+
+        internal bool HasAvailableLots(WaxProductState state)
+        {
+            if (state == null) return false;
+            for (int i = 0; i < state.Lots.Count; i++)
+            {
+                if (state.Lots[i] != null && state.Lots[i].AmountGrams > 0m) return true;
+            }
+            return false;
+        }
+
+        internal string FormatNextAction(WaxProductState state)
+            => WaxOperationGuide.FormatBlendingNextAction(
+                HasAvailableLots(state),
+                SelectedLotCount,
+                CanExecuteManualBlend(state));
+
+        internal void CopySelectedMaterials(WaxProductState state, List<WaxBlendingMaterialItem> destination)
+        {
+            if (destination == null) return;
+            destination.Clear();
+            if (state == null || selectedGramsByLotId.Count == 0) return;
+
+            for (int i = 0; i < selectionOrder.Count; i++)
+            {
+                long lotId = selectionOrder[i];
+                if (!selectedGramsByLotId.TryGetValue(lotId, out decimal selectedGrams) || selectedGrams <= 0m)
+                    continue;
+                WaxLot lot = state.FindLot(lotId);
+                if (lot == null || lot.AmountGrams <= 0m) continue;
+
+                Color meanColor = lot.MeanColor;
+                destination.Add(new WaxBlendingMaterialItem(
+                    lot.LotId,
+                    meanColor,
+                    WaxBlendingPresentation.DescribeColorName(meanColor),
+                    lot.ShapeId,
+                    WaxBlendingPresentation.FormatMouldName(lot.ShapeId),
+                    WaxBlendingPresentation.FormatKindRatios(lot.KindRatios),
+                    selectedGrams,
+                    lot.AmountGrams,
+                    lot.GlitterKind,
+                    lot.GlitterUnits,
+                    lot.IsReuse));
+            }
+        }
+
+        internal bool TryBuildManualBlendPreview(WaxProductState state, out WaxBlendingResultPreview preview)
+        {
+            preview = null;
+            if (state == null || selectedGramsByLotId.Count == 0) return false;
+            if (!IsShapeOwned(state, SelectedShapeId)) return false;
+
+            var inputs = new List<WaxBlendInput>(selectedGramsByLotId.Count);
+            for (int i = 0; i < state.Lots.Count; i++)
+            {
+                WaxLot lot = state.Lots[i];
+                if (!selectedGramsByLotId.TryGetValue(lot.LotId, out decimal grams)) continue;
+                inputs.Add(new WaxBlendInput { LotId = lot.LotId, Grams = grams });
+            }
+            if (inputs.Count == 0) return false;
+            if (!WaxBlending.TryPreviewBlend(state, inputs, SelectedShapeId, out WaxBlendPreview blend))
+                return false;
+
+            string colorName = WaxBlendingPresentation.DescribeColorName(blend.PredictedColor);
+            string shapeLabel = WaxBlendingPresentation.FormatMouldName(blend.ShapeId);
+            bool isOutOfGamut = WaxBlendingPresentation.IsOutsideUnlockedGamut(state, blend.PredictedColor);
+            string gamutLabel = isOutOfGamut
+                ? "色域外（解放済みの基礎色のみでは再現不可・特注色扱い）"
+                : "色域内（解放済みの基礎色の組み合わせ範囲内）";
+            preview = new WaxBlendingResultPreview
+            {
+                Blend = blend,
+                PredictedColor = blend.PredictedColor,
+                TotalGrams = blend.TotalGrams,
+                ColorName = colorName,
+                HexCode = FormatHex(blend.PredictedColor),
+                ShapeId = blend.ShapeId,
+                ShapeLabel = shapeLabel,
+                KindLabel = WaxBlendingPresentation.FormatKindRatios(blend.KindRatios),
+                IsOutOfGamut = isOutOfGamut,
+                GamutLabel = gamutLabel,
+                ConfirmResultLine = WaxBlendingPresentation.FormatConfirmResultLine(
+                    blend.TotalGrams,
+                    colorName,
+                    shapeLabel,
+                    blend.GlitterKind,
+                    blend.GlitterUnits,
+                    blend.IsReuse,
+                    isOutOfGamut),
+            };
+            return true;
+        }
+
+        internal bool TryEvaluateTargetColorStatus(WaxProductState state, out WaxBlendingTargetColorStatus status)
+        {
+            status = default;
+            if (state == null) return false;
+            if (!WaxBlendGuide.FindGuide(state, TargetColor, GuidePieces, out WaxBlendGuideResult guide))
+                return false;
+
+            bool isOutOfGamut = guide.Class == WaxGuideClass.OutOfRange;
+            string gamutLabel = guide.Class switch
+            {
+                WaxGuideClass.OutOfRange => "色域外（特注色での購入が必要）",
+                WaxGuideClass.MakeableWithStock => "色域内（在庫のみで作成可能）",
+                WaxGuideClass.NeedsPurchase => "色域内（不足色の購入が必要）",
+                WaxGuideClass.IntegerInexact => "色域内（粒数丸めで色差あり）",
+                _ => string.Empty,
+            };
+            status = new WaxBlendingTargetColorStatus(
+                TargetColor,
+                WaxBlendingPresentation.DescribeColorName(TargetColor),
+                FormatHex(TargetColor),
+                isOutOfGamut,
+                guide.Class,
+                gamutLabel);
+            return true;
         }
 
         internal bool TrySetShape(WaxProductState state, string shapeId)

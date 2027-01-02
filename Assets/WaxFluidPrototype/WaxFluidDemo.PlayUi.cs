@@ -19,6 +19,8 @@ namespace Sealingwax.Prototype
         private int spoonDragBeadIndex = -1;
         private readonly List<WaxLot> playUiBlendingLots = new();
         private readonly List<WaxPlayUiBlendingLotItem> playUiBlendingItems = new();
+        private readonly List<WaxBlendingMaterialItem> playUiBlendingSelectedMaterials = new();
+        private readonly List<WaxPlayUiBlendingShapeItem> playUiBlendingShapes = new();
         private readonly List<WaxPlayUiLoadLotItem> playUiLoadLots = new();
         private readonly List<Color> playUiLoadedBeadColors = new();
         private readonly WaxPlayUiSnapshot playUiSnapshot = new();
@@ -249,7 +251,11 @@ namespace Sealingwax.Prototype
             GoToShop = PlayUiGoToShop,
             ResetTrial = PlayUiResetTrial,
             ToggleBlendingLot = PlayUiToggleBlendingLot,
+            AdjustBlendingLotGrams = PlayUiAdjustBlendingLotGrams,
+            SelectFullBlendingLot = PlayUiSelectFullBlendingLot,
+            UndoLastBlendingSelection = PlayUiUndoLastBlendingSelection,
             ClearBlendingSelection = PlayUiClearBlendingSelection,
+            SelectBlendingShape = PlayUiSelectBlendingShape,
             ExecuteManualBlend = () => TryExecuteManualBlendFromUi(),
             ExitBlending = () => TryExitBlendingScreen(),
         };
@@ -392,33 +398,70 @@ namespace Sealingwax.Prototype
             playUiSnapshot.PouredTemperature = fluid.ThermalPouredCount > 0 ? fluid.PouredTemperature : (float?)null;
 
             playUiBlendingItems.Clear();
+            playUiBlendingSelectedMaterials.Clear();
+            playUiBlendingShapes.Clear();
             if (isBlending)
             {
                 blendingSession.PruneSelection(productState);
+                blendingSession.EnsureValidShape(productState);
                 WaxInventoryQuery.SortInto(productState.Lots, blendingLotSort, playUiBlendingLots);
-                int count = Mathf.Min(playUiBlendingLots.Count, WaxPlayCanvasUi.MaxBlendingLotRows);
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < playUiBlendingLots.Count; i++)
                 {
                     WaxLot lot = playUiBlendingLots[i];
                     bool selected = blendingSession.TryGetSelectedGrams(lot.LotId, out decimal selectedGrams);
+                    Color meanColor = lot.MeanColor;
+                    string colorName = WaxBlendingPresentation.DescribeColorName(meanColor);
+                    string shapeLabel = MouldName(lot.ShapeId);
+                    string kindLabel = WaxBlendingPresentation.FormatKindRatios(lot.KindRatios);
                     string label = selected
-                        ? $"#{lot.LotId} {MouldName(lot.ShapeId)} {selectedGrams:0.###}/{lot.AmountGrams:0.###}g"
-                        : $"#{lot.LotId} {MouldName(lot.ShapeId)} {lot.AmountGrams:0.###}g";
-                    playUiBlendingItems.Add(new WaxPlayUiBlendingLotItem(lot.LotId, label, selected));
+                        ? $"#{lot.LotId} {colorName} {shapeLabel} {selectedGrams:0.###}/{lot.AmountGrams:0.###}g"
+                        : $"#{lot.LotId} {colorName} {shapeLabel} {lot.AmountGrams:0.###}g";
+                    playUiBlendingItems.Add(new WaxPlayUiBlendingLotItem(
+                        lot.LotId,
+                        label,
+                        selected,
+                        meanColor,
+                        colorName,
+                        shapeLabel,
+                        kindLabel,
+                        selected ? selectedGrams : 0m,
+                        lot.AmountGrams));
                 }
+                blendingSession.CopySelectedMaterials(productState, playUiBlendingSelectedMaterials);
+                for (int i = 0; i < WaxShopCatalog.AllMoulds.Count; i++)
+                {
+                    WaxMouldDefinition mould = WaxShopCatalog.AllMoulds[i];
+                    if (!mould.IsDefaultOwned && !productState.OwnedMouldIds.Contains(mould.MouldId)) continue;
+                    playUiBlendingShapes.Add(new WaxPlayUiBlendingShapeItem(
+                        mould.MouldId,
+                        MouldName(mould.MouldId),
+                        blendingSession.SelectedShapeId == mould.MouldId));
+                }
+                playUiSnapshot.BlendingHasAvailableLots = blendingSession.HasAvailableLots(productState);
+                playUiSnapshot.BlendingNextActionLine = blendingSession.FormatNextAction(productState);
                 playUiSnapshot.BlendingSelectedLotCount = blendingSession.SelectedLotCount;
                 playUiSnapshot.BlendingSelectedGrams = blendingSession.SelectedTotalGrams;
+                playUiSnapshot.CanUndoBlendingSelection = blendingSession.CanUndoLastSelection;
                 playUiSnapshot.CanExecuteManualBlend = blendingSession.CanExecuteManualBlend(productState);
                 playUiSnapshot.BlendingStatusMessage = blendingSession.StatusMessage;
+                playUiSnapshot.BlendingPreview = blendingSession.TryBuildManualBlendPreview(productState, out WaxBlendingResultPreview preview)
+                    ? preview
+                    : null;
             }
             else
             {
+                playUiSnapshot.BlendingHasAvailableLots = false;
+                playUiSnapshot.BlendingNextActionLine = string.Empty;
                 playUiSnapshot.BlendingSelectedLotCount = 0;
                 playUiSnapshot.BlendingSelectedGrams = 0m;
+                playUiSnapshot.CanUndoBlendingSelection = false;
                 playUiSnapshot.CanExecuteManualBlend = false;
                 playUiSnapshot.BlendingStatusMessage = string.Empty;
+                playUiSnapshot.BlendingPreview = null;
             }
             playUiSnapshot.BlendingLots = playUiBlendingItems;
+            playUiSnapshot.BlendingSelectedMaterials = playUiBlendingSelectedMaterials;
+            playUiSnapshot.BlendingShapes = playUiBlendingShapes;
 
             playCanvasUi.Sync(playUiSnapshot);
             SyncSpoonLoadingOverlay();
@@ -869,12 +912,50 @@ namespace Sealingwax.Prototype
             SyncPlayCanvasUi();
         }
 
+        private void PlayUiAdjustBlendingLotGrams(long lotId, decimal deltaGrams)
+        {
+            if (!IsBlendingScreenOpen || lotId == 0) return;
+            blendingSession.TryAdjustLotGrams(productState, lotId, deltaGrams);
+            if (blendingSession.TryGetSelectedGrams(lotId, out decimal grams))
+                blendingGramInputs[lotId] = grams.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            else
+                blendingGramInputs.Remove(lotId);
+            SyncPlayCanvasUi();
+        }
+
+        private void PlayUiSelectFullBlendingLot(long lotId)
+        {
+            if (!IsBlendingScreenOpen || lotId == 0) return;
+            blendingSession.TrySelectFullLot(productState, lotId);
+            if (blendingSession.TryGetSelectedGrams(lotId, out decimal grams))
+                blendingGramInputs[lotId] = grams.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            SyncPlayCanvasUi();
+        }
+
+        private void PlayUiUndoLastBlendingSelection()
+        {
+            if (!IsBlendingScreenOpen) return;
+            if (blendingSession.TryUndoLastSelection(out long removedLotId))
+            {
+                blendingGramInputs.Remove(removedLotId);
+                blendingSession.StatusMessage = $"直前の材料（#{removedLotId}）を取り消しました。";
+            }
+            SyncPlayCanvasUi();
+        }
+
+        private void PlayUiSelectBlendingShape(string shapeId)
+        {
+            if (!IsBlendingScreenOpen) return;
+            blendingSession.TrySetShape(productState, shapeId);
+            SyncPlayCanvasUi();
+        }
+
         private void PlayUiClearBlendingSelection()
         {
             if (!IsBlendingScreenOpen) return;
             blendingSession.ClearSelection();
             blendingGramInputs.Clear();
-            blendingSession.StatusMessage = "選択をクリアしました。";
+            blendingSession.StatusMessage = "選択を全部戻しました。";
             SyncPlayCanvasUi();
         }
     }

@@ -20,19 +20,19 @@ namespace Sealingwax.Prototype
 
         internal IReadOnlyDictionary<WaxKind, decimal> KindRatios => kindRatios;
         private decimal ParticleCount => AmountGrams / WaxBeadMelting.GramsPerParticle;
-        internal Color MeanColor
+        internal static Color ComputeMeanColor(decimal amountGrams, WaxColorTotals colourTotals)
         {
-            get
-            {
-                decimal count = ParticleCount;
-                if (count == Math.Truncate(count)) return ColourTotals.MeanColor((long)count);
+            if (amountGrams <= 0m) return Color.black;
+            decimal count = amountGrams / WaxBeadMelting.GramsPerParticle;
+            if (count == Math.Truncate(count)) return colourTotals.MeanColor((long)count);
 
-                // 分割で粒子換算量に端数が出た場合も、平均色の分母には実際の量を使う。
-                double scale = 1.0 / ((double)count * WaxParticleColor.Units);
-                return new Color((float)(ColourTotals.R * scale), (float)(ColourTotals.G * scale),
-                    (float)(ColourTotals.B * scale));
-            }
+            // 分割で粒子換算量に端数が出た場合も、平均色の分母には実際の量を使う。
+            double scale = 1.0 / ((double)count * WaxParticleColor.Units);
+            return new Color((float)(colourTotals.R * scale), (float)(colourTotals.G * scale),
+                (float)(colourTotals.B * scale));
         }
+
+        internal Color MeanColor => ComputeMeanColor(AmountGrams, ColourTotals);
 
         internal decimal GlitterConcentration => AmountGrams == 0m ? 0m : GlitterUnits / ParticleCount;
 
@@ -114,12 +114,17 @@ namespace Sealingwax.Prototype
             return CreateMixed(newLotId, ShapeId, amountGrams, colour, kindRatios, GlitterKind, glitter, IsReuse);
         }
 
-        // 取り分だけを整数に丸め、残りは差分で求めて色とラメの総量を保つ。
-        private bool Split(decimal amountGrams, out WaxColorTotals colour, out long glitter)
+        internal bool TryPreviewSplit(decimal amountGrams, out WaxColorTotals colour, out long glitter)
         {
             colour = default;
             glitter = 0;
             if (amountGrams <= 0m || amountGrams > AmountGrams) return false;
+            if (amountGrams == AmountGrams)
+            {
+                colour = ColourTotals;
+                glitter = GlitterUnits;
+                return true;
+            }
 
             decimal fraction = amountGrams / AmountGrams;
             colour = new WaxColorTotals(
@@ -127,6 +132,13 @@ namespace Sealingwax.Prototype
                 (long)Math.Round(ColourTotals.G * fraction),
                 (long)Math.Round(ColourTotals.B * fraction));
             glitter = (long)Math.Round(GlitterUnits * fraction);
+            return true;
+        }
+
+        // 取り分だけを整数に丸め、残りは差分で求めて色とラメの総量を保つ。
+        private bool Split(decimal amountGrams, out WaxColorTotals colour, out long glitter)
+        {
+            if (!TryPreviewSplit(amountGrams, out colour, out glitter)) return false;
             AmountGrams -= amountGrams;
             ColourTotals -= colour;
             GlitterUnits -= glitter;

@@ -11,12 +11,16 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] BlendingLeftColumnOptions = { GUILayout.Width(460f) };
         private static readonly GUILayoutOption[] BlendingExpandWidthOptions = { GUILayout.ExpandWidth(true) };
         private static readonly GUILayoutOption[] BlendingClearButtonOptions = { GUILayout.Width(84f) };
-        private static readonly GUILayoutOption[] BlendingLotsScrollOptions = { GUILayout.Height(380f) };
+        private static readonly GUILayoutOption[] BlendingLotsScrollOptions = { GUILayout.Height(210f) };
+        private static readonly GUILayoutOption[] BlendingSelectedScrollOptions = { GUILayout.Height(76f) };
         private static readonly GUILayoutOption[] BlendingRightScrollOptions = { GUILayout.Height(552f) };
         private static readonly GUILayoutOption[] BlendingCheckButtonOptions = { GUILayout.Width(38f) };
         private static readonly GUILayoutOption[] BlendingGramStepButtonOptions = { GUILayout.Width(46f) };
         private static readonly GUILayoutOption[] BlendingGramInputOptions = { GUILayout.Width(68f) };
         private static readonly GUILayoutOption[] BlendingExecuteButtonOptions = { GUILayout.Height(30f) };
+        private static readonly GUILayoutOption[] BlendingUndoClearButtonOptions = { GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] BlendingPreviewSwatchOptions = { GUILayout.Width(56f), GUILayout.Height(56f) };
+        private static readonly GUILayoutOption[] BlendingTargetSwatchOptions = { GUILayout.Width(40f), GUILayout.Height(40f) };
         private static readonly GUILayoutOption[] BlendingHexInputOptions = { GUILayout.Width(96f) };
         private static readonly GUILayoutOption[] BlendingActionButtonHeightOptions = { GUILayout.Height(26f) };
         private static readonly GUILayoutOption[] BlendingColorSliderLabelOptions = { GUILayout.Width(54f) };
@@ -29,6 +33,8 @@ namespace Sealingwax.Prototype
         private WaxInventorySort blendingLotSort = WaxInventorySort.Hue;
         private readonly List<WaxLot> blendingOrderedLots = new();
         private readonly List<string> blendingLotRowLabels = new();
+        private readonly List<WaxBlendingMaterialItem> blendingSelectedMaterials = new();
+        private readonly List<string> blendingSelectedRowLabels = new();
         private readonly Dictionary<long, string> blendingGramInputs = new();
         private readonly PanelText<long> blendingMoneyText = new();
         private readonly PanelText<(int count, decimal grams)> blendingSelectionSummaryText = new();
@@ -38,6 +44,14 @@ namespace Sealingwax.Prototype
         private readonly PanelText<long> blendingCustomTotalText = new();
         private readonly PanelText<int> blendingRecipeHeaderText = new();
         private readonly PanelText<float>[] blendingColorSliderTexts = { new(), new(), new() };
+        private WaxBlendingResultPreview cachedBlendingPreview;
+        private string cachedBlendingNextActionLine = "";
+        private Color cachedTargetStatusColor;
+        private int cachedTargetStatusPieces;
+        private int cachedTargetStatusUnlockedCount = -1;
+        private int cachedTargetStatusLotCount = -1;
+        private WaxBlendingTargetColorStatus cachedTargetColorStatus;
+        private bool hasCachedTargetColorStatus;
         private WaxBlendGuideResult cachedBlendingGuide;
         private string cachedBlendingGuideClassLabel;
         private string cachedBlendingGuideDiffLabel;
@@ -45,8 +59,8 @@ namespace Sealingwax.Prototype
         private string blendingTargetHexInput = "";
         private string blendingRecipeNameInput = "";
         private Vector2 blendingLotsScroll;
+        private Vector2 blendingSelectedScroll;
         private Vector2 blendingRightScroll;
-        private GUIContent blendingGuideContent;
 
         private bool IsBlendingScreenOpen => WaxBlendingMode.IsActive(productState);
 
@@ -63,6 +77,9 @@ namespace Sealingwax.Prototype
             CancelActivePointerTools();
             SetFirstPersonCursorLock(false);
             blendingGramInputs.Clear();
+            cachedBlendingPreview = null;
+            cachedBlendingNextActionLine = "";
+            hasCachedTargetColorStatus = false;
             SyncBlendingHexInputFromTarget();
             blendingTargetPickerState.SyncFromRgb(blendingSession.TargetColor);
             if (playMode.IsSeatedFirstPerson) EnterSeatedBlendingCamera();
@@ -129,8 +146,24 @@ namespace Sealingwax.Prototype
                 requestExit = true;
             GUILayout.EndHorizontal();
 
-            blendingGuideContent ??= new GUIContent(WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending));
-            GUILayout.Label(blendingGuideContent, wrappedLabelStyle);
+            if (Event.current.type == EventType.Layout)
+            {
+                blendingSession.PruneSelection(productState);
+                blendingSession.EnsureValidShape(productState);
+                cachedBlendingNextActionLine = blendingSession.FormatNextAction(productState);
+                blendingSession.CopySelectedMaterials(productState, blendingSelectedMaterials);
+                blendingSelectedRowLabels.Clear();
+                if (blendingSelectedRowLabels.Capacity < blendingSelectedMaterials.Count)
+                    blendingSelectedRowLabels.Capacity = blendingSelectedMaterials.Count;
+                for (int i = 0; i < blendingSelectedMaterials.Count; i++)
+                    blendingSelectedRowLabels.Add(blendingSelectedMaterials[i].FormatLine());
+                cachedBlendingPreview = blendingSession.TryBuildManualBlendPreview(productState, out WaxBlendingResultPreview preview)
+                    ? preview
+                    : null;
+            }
+            if (string.IsNullOrEmpty(cachedBlendingNextActionLine))
+                cachedBlendingNextActionLine = blendingSession.FormatNextAction(productState);
+            GUILayout.Label(cachedBlendingNextActionLine, wrappedLabelStyle);
             if (!string.IsNullOrEmpty(blendingSession.StatusMessage))
             {
                 GUILayout.Label(blendingSession.StatusMessage, wrappedLabelStyle);
@@ -165,18 +198,17 @@ namespace Sealingwax.Prototype
             DrawBlendingSortButton("量", "● 量", WaxInventorySort.Amount);
             DrawBlendingSortButton("最近", "● 最近", WaxInventorySort.Recent);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("選択クリア", BlendingClearButtonOptions))
+            if (GUILayout.Button(WaxOperationGuide.ClearBlendButtonLabel, BlendingClearButtonOptions))
             {
                 blendingSession.ClearSelection();
                 blendingGramInputs.Clear();
-                blendingSession.StatusMessage = "選択をクリアしました。";
+                blendingSession.StatusMessage = "選択を全部戻しました。";
             }
             GUILayout.EndHorizontal();
 
             // 同じフレームの Layout / Repaint 間で一覧の件数・順序を固定する。
             if (Event.current.type == EventType.Layout)
             {
-                blendingSession.PruneSelection(productState);
                 WaxInventoryQuery.SortInto(productState.Lots, blendingLotSort, blendingOrderedLots);
                 blendingLotRowLabels.Clear();
                 if (blendingLotRowLabels.Capacity < blendingOrderedLots.Count)
@@ -184,10 +216,12 @@ namespace Sealingwax.Prototype
                 for (int i = 0; i < blendingOrderedLots.Count; i++)
                 {
                     WaxLot lot = blendingOrderedLots[i];
+                    string colorName = WaxBlendingPresentation.DescribeColorName(lot.MeanColor);
+                    string kindLabel = WaxBlendingPresentation.FormatKindRatios(lot.KindRatios);
                     string tags = "";
                     if (lot.GlitterUnits > 0 && lot.GlitterKind != WaxGlitterKind.None) tags += " ラメ";
                     if (lot.IsReuse) tags += " 再利用";
-                    blendingLotRowLabels.Add($"#{lot.LotId} {MouldName(lot.ShapeId)} {lot.AmountGrams:0.###}g{tags}");
+                    blendingLotRowLabels.Add($"#{lot.LotId} {colorName} / {MouldName(lot.ShapeId)} / {kindLabel} / {lot.AmountGrams:0.###}g{tags}");
                 }
             }
 
@@ -297,10 +331,29 @@ namespace Sealingwax.Prototype
             }
 
             GUILayout.Space(4f);
+            // 現在の状態（項目389-1）
+            GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label(blendingSelectionSummaryText.Get(
                 (blendingSession.SelectedLotCount, blendingSession.SelectedTotalGrams),
-                static v => $"選択中：{v.count}ロット / 合計 {v.grams:0.###}g"),
+                static v => WaxBlendingPresentation.FormatSelectedStateHeader(v.count, v.grams)),
                 statusStyle);
+            if (blendingSelectedMaterials.Count == 0)
+            {
+                GUILayout.Label("まだ材料が選ばれていません。", wrappedLabelStyle);
+            }
+            else
+            {
+                blendingSelectedScroll = GUILayout.BeginScrollView(blendingSelectedScroll, BlendingSelectedScrollOptions);
+                for (int i = 0; i < blendingSelectedMaterials.Count; i++)
+                {
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label(GetLotChip(blendingSelectedMaterials[i].Color), InventoryChipOptions);
+                    GUILayout.Label(blendingSelectedRowLabels[i], wrappedLabelStyle);
+                    GUILayout.EndHorizontal();
+                }
+                GUILayout.EndScrollView();
+            }
+            GUILayout.EndVertical();
 
             GUILayout.Label("仕上がり形状", statusStyle);
             GUILayout.BeginHorizontal();
@@ -318,6 +371,27 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
             if (pendingShapeId != null) blendingSession.TrySetShape(productState, pendingShapeId);
 
+            // 仕上がり予測＋確定と取り消し（項目389-2 / 389-4）
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.BeginHorizontal();
+            Color previewSwatch = cachedBlendingPreview != null ? cachedBlendingPreview.PredictedColor : new Color(0.18f, 0.18f, 0.2f, 1f);
+            DrawBlendingLargeSwatch(previewSwatch, BlendingPreviewSwatchOptions);
+            GUILayout.Space(8f);
+            GUILayout.BeginVertical();
+            if (cachedBlendingPreview != null)
+            {
+                GUILayout.Label($"{cachedBlendingPreview.ColorName}（{cachedBlendingPreview.HexCode}）", inventoryDetailTitleStyle);
+                GUILayout.Label(cachedBlendingPreview.GamutLabel, wrappedLabelStyle);
+                GUILayout.Label(cachedBlendingPreview.ConfirmResultLine, wrappedLabelStyle);
+            }
+            else
+            {
+                GUILayout.Label("未選択", inventoryDetailTitleStyle);
+                GUILayout.Label(WaxBlendingPresentation.FormatEmptyResultLine(), wrappedLabelStyle);
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+
             GUILayout.Space(4f);
             bool previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && blendingSession.CanExecuteManualBlend(productState);
@@ -325,7 +399,26 @@ namespace Sealingwax.Prototype
             {
                 TryExecuteManualBlendFromUi();
             }
+            GUILayout.BeginHorizontal();
+            GUI.enabled = previousEnabled && blendingSession.CanUndoLastSelection;
+            if (GUILayout.Button(WaxOperationGuide.UndoLastBlendButtonLabel, BlendingUndoClearButtonOptions))
+            {
+                if (blendingSession.TryUndoLastSelection(out long removedLotId))
+                {
+                    blendingGramInputs.Remove(removedLotId);
+                    blendingSession.StatusMessage = $"直前の材料（#{removedLotId}）を取り消しました。";
+                }
+            }
+            GUI.enabled = previousEnabled && blendingSession.SelectedLotCount > 0;
+            if (GUILayout.Button(WaxOperationGuide.ClearBlendButtonLabel, BlendingUndoClearButtonOptions))
+            {
+                blendingSession.ClearSelection();
+                blendingGramInputs.Clear();
+                blendingSession.StatusMessage = "選択を全部戻しました。";
+            }
+            GUILayout.EndHorizontal();
             GUI.enabled = previousEnabled;
+            GUILayout.EndVertical();
         }
 
         private bool TryExecuteManualBlendFromUi()
@@ -374,8 +467,20 @@ namespace Sealingwax.Prototype
             GUILayout.Label("目標色とガイド", statusStyle);
 
             Color target = blendingSession.TargetColor;
+            EnsureBlendingTargetStatusCache(target);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(GetLotChip(target), InventoryChipOptions);
+            DrawBlendingLargeSwatch(target, BlendingTargetSwatchOptions);
+            GUILayout.Space(6f);
+            GUILayout.BeginVertical();
+            if (hasCachedTargetColorStatus)
+            {
+                GUILayout.Label($"{cachedTargetColorStatus.ColorName}（{cachedTargetColorStatus.HexCode}）", statusStyle);
+                GUILayout.Label(cachedTargetColorStatus.GamutLabel, wrappedLabelStyle);
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
             GUILayout.Label("色コード", InventoryChipLabelOptions);
             blendingTargetHexInput = GUILayout.TextField(blendingTargetHexInput, 10, BlendingHexInputOptions);
             if (GUILayout.Button("色コード適用", BlendingHexInputOptions))
@@ -476,6 +581,35 @@ namespace Sealingwax.Prototype
                 GUILayout.EndHorizontal();
             }
             GUILayout.EndVertical();
+        }
+
+        private void DrawBlendingLargeSwatch(Color linearColor, GUILayoutOption[] options)
+        {
+            Rect swatchRect = GUILayoutUtility.GetRect(GUIContent.none, GUIStyle.none, options);
+            DrawSolidRect(swatchRect, new Color(0.85f, 0.78f, 0.62f, 0.85f));
+            Rect inner = new(swatchRect.x + 2f, swatchRect.y + 2f, swatchRect.width - 4f, swatchRect.height - 4f);
+            Color srgb = linearColor.gamma;
+            srgb.a = 1f;
+            DrawSolidRect(inner, srgb);
+        }
+
+        private void EnsureBlendingTargetStatusCache(Color target)
+        {
+            int unlockedCount = productState != null ? productState.UnlockedColourIds.Count : 0;
+            int lotCount = productState != null ? productState.Lots.Count : 0;
+            if (hasCachedTargetColorStatus
+                && cachedTargetStatusColor == target
+                && cachedTargetStatusPieces == blendingSession.GuidePieces
+                && cachedTargetStatusUnlockedCount == unlockedCount
+                && cachedTargetStatusLotCount == lotCount)
+            {
+                return;
+            }
+            cachedTargetStatusColor = target;
+            cachedTargetStatusPieces = blendingSession.GuidePieces;
+            cachedTargetStatusUnlockedCount = unlockedCount;
+            cachedTargetStatusLotCount = lotCount;
+            hasCachedTargetColorStatus = blendingSession.TryEvaluateTargetColorStatus(productState, out cachedTargetColorStatus);
         }
 
         private void EnsureBlendingGuideCache(WaxBlendGuideResult guide)
