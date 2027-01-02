@@ -12,7 +12,6 @@ namespace Sealingwax.Prototype
         private WaxSpoonLoadingOverlay spoonLoadingOverlay;
         private bool showProductionImGuiInRealPlay;
         private bool spoonLoadingConfirmed;
-        private bool meltEnlargedViewOpen;
         private readonly List<WaxLot> playUiBlendingLots = new();
         private readonly List<WaxPlayUiBlendingLotItem> playUiBlendingItems = new();
         private readonly List<WaxPlayUiLoadLotItem> playUiLoadLots = new();
@@ -82,43 +81,52 @@ namespace Sealingwax.Prototype
             && (productState == null || productState.CastSession == null)
             && fluid != null && fluid.NormalPouredCount == 0;
 
-        internal static bool ShouldShowMeltEnlargedOverlay(
-            bool shouldShowPlayCanvas,
+        // 項目383：実プレイの溶かす工程でスプーンが炉上にある間（項目371の自動加熱条件と同一）は近接カメラ視点を使う。
+        internal static bool ShouldUseHeatingCloseupCamera(
+            bool isRealPlayAutoHeatingTarget,
             bool isBlendingScreenOpen,
+            WaxWorkStep workStep,
+            bool spoonOverFurnace)
+            => ShouldAutoHeat(isRealPlayAutoHeatingTarget, isBlendingScreenOpen, workStep, spoonOverFurnace);
+
+        internal bool IsHeatingCloseupCameraActive =>
+            beadMelting != null
+            && ShouldUseHeatingCloseupCamera(
+                IsRealPlayAutoHeatingTarget,
+                IsBlendingScreenOpen,
+                workFlow.CurrentStep,
+                SpoonOverFurnace);
+
+        internal static bool ShouldAllowMeltHeatingDragStir(
+            bool shouldShowPlayCanvas,
+            bool isSeatedFirstPerson,
+            bool isHeatingCloseupCameraActive,
             bool isEncyclopediaPreviewActive,
             bool inventoryOpen,
-            bool isScreenOverlayOpen,
-            bool meltingMode,
-            WaxWorkStep workStep,
-            bool meltEnlargedViewOpen)
+            bool isScreenOverlayOpen)
             => shouldShowPlayCanvas
-                && !isBlendingScreenOpen
+                && isSeatedFirstPerson
+                && isHeatingCloseupCameraActive
                 && !isEncyclopediaPreviewActive
                 && !inventoryOpen
-                && !isScreenOverlayOpen
-                && meltingMode
-                && workStep == WaxWorkStep.Melt
-                && meltEnlargedViewOpen;
+                && !isScreenOverlayOpen;
 
-        internal bool IsMeltEnlargedViewActive =>
-            ShouldShowMeltEnlargedOverlay(
+        internal bool IsMeltDragStirTarget =>
+            ShouldAllowMeltHeatingDragStir(
                 ShouldShowPlayCanvas,
-                IsBlendingScreenOpen,
+                playMode.IsSeatedFirstPerson,
+                IsHeatingCloseupCameraActive,
                 IsEncyclopediaPreviewActive,
                 inventoryOpen,
-                IsScreenOverlayOpen,
-                meltingMode,
-                workFlow.CurrentStep,
-                meltEnlargedViewOpen);
+                IsScreenOverlayOpen);
 
         internal bool ShouldShowSpoonLoadingOverlay =>
-            (ShouldShowPlayCanvas
-                && !IsBlendingScreenOpen
-                && !IsEncyclopediaPreviewActive
-                && !inventoryOpen
-                && !IsScreenOverlayOpen
-                && workFlow.CurrentStep == WaxWorkStep.LoadBeads)
-            || IsMeltEnlargedViewActive;
+            ShouldShowPlayCanvas
+            && !IsBlendingScreenOpen
+            && !IsEncyclopediaPreviewActive
+            && !inventoryOpen
+            && !IsScreenOverlayOpen
+            && workFlow.CurrentStep == WaxWorkStep.LoadBeads;
 
         internal void ToggleProductionImGui()
         {
@@ -127,7 +135,6 @@ namespace Sealingwax.Prototype
             if (!showProductionImGuiInRealPlay && focusFinishedTray) SetFinishedTrayFocus(false);
             if (showProductionImGuiInRealPlay)
             {
-                meltEnlargedViewOpen = false;
                 CancelActivePointerTools();
                 SetFirstPersonCursorLock(false);
             }
@@ -139,7 +146,6 @@ namespace Sealingwax.Prototype
         {
             showProductionImGuiInRealPlay = false;
             spoonLoadingConfirmed = false;
-            meltEnlargedViewOpen = false;
             spoonLoadingOverlay?.Dispose();
             spoonLoadingOverlay = new WaxSpoonLoadingOverlay(transform, litShader);
             playCanvasUi?.Dispose();
@@ -157,7 +163,6 @@ namespace Sealingwax.Prototype
             MoveSpoonToFurnace = PlayUiMoveSpoonToFurnace,
             MoveSpoonToWork = PlayUiMoveSpoonToWork,
             ToggleStirring = PlayUiToggleStirring,
-            ToggleMeltEnlargedView = () => PlayUiToggleMeltEnlargedView(),
             LevelSpoon = PlayUiLevelSpoon,
             TogglePressFrame = PlayUiTogglePressFrame,
             RemovePressFrame = PlayUiRemovePressFrame,
@@ -179,8 +184,7 @@ namespace Sealingwax.Prototype
         internal void SyncSpoonLoadingOverlay()
         {
             if (spoonLoadingOverlay == null) return;
-            bool meltView = IsMeltEnlargedViewActive;
-            if (!meltView && IsFirstPersonMode && manualStirring)
+            if (IsFirstPersonMode && manualStirring && (!IsMeltDragStirTarget || !meltingMode || spoonStationMotion.IsMoving))
             {
                 manualStirring = false;
                 manualStirVelocity = Vector3.zero;
@@ -196,24 +200,18 @@ namespace Sealingwax.Prototype
                 demoCamera,
                 WaxSpoonModelCatalog.EquippedModel(productState),
                 meltingStage,
-                beadMelting,
-                showStirrer: meltView,
-                stirrerShape: fluid != null ? fluid.StirrerShape : WaxStirrerShape.Rod,
-                meltViewLayout: meltView);
+                beadMelting);
         }
 
         internal void SyncPlayCanvasUi()
         {
             if (playCanvasUi == null || fluid == null || productState == null) return;
             SyncAutoHeating();
-            if (meltEnlargedViewOpen && (!ShouldShowPlayCanvas || !meltingMode || workFlow.CurrentStep != WaxWorkStep.Melt))
+            SyncSeatedStepCameraState();
+            if (IsFirstPersonMode && manualStirring && (!IsMeltDragStirTarget || !meltingMode || spoonStationMotion.IsMoving))
             {
-                meltEnlargedViewOpen = false;
-                if (manualStirring)
-                {
-                    manualStirring = false;
-                    manualStirVelocity = Vector3.zero;
-                }
+                manualStirring = false;
+                manualStirVelocity = Vector3.zero;
             }
 
             bool visible = ShouldShowPlayCanvas;
@@ -294,7 +292,7 @@ namespace Sealingwax.Prototype
             playUiSnapshot.IsSpoonOverFurnace = spoonStationMotion.Station == WaxSpoonStation.Furnace;
             playUiSnapshot.IsSpoonAtWork = spoonStationMotion.Station == WaxSpoonStation.Work;
             playUiSnapshot.IsStirring = stirring;
-            playUiSnapshot.IsMeltEnlargedViewOpen = IsMeltEnlargedViewActive;
+            playUiSnapshot.IsHeatingCloseupActive = IsMeltDragStirTarget;
             playUiSnapshot.CanTiltSpoon = canTiltSpoon;
             playUiSnapshot.SpoonTiltDegrees = spoonTiltDegrees;
             playUiSnapshot.IsAtMaxTilt = spoonTiltDegrees >= MaxSpoonTiltDegrees;
@@ -511,28 +509,6 @@ namespace Sealingwax.Prototype
             manualStirVelocity = Vector3.zero;
             ToggleStirring();
             SyncPlayCanvasUi();
-        }
-
-        internal bool PlayUiToggleMeltEnlargedView()
-        {
-            if (!ShouldShowPlayCanvas || !meltingMode || workFlow.CurrentStep != WaxWorkStep.Melt)
-            {
-                meltEnlargedViewOpen = false;
-                manualStirring = false;
-                manualStirVelocity = Vector3.zero;
-                SyncPlayCanvasUi();
-                return false;
-            }
-            if (!meltEnlargedViewOpen && spoonStationMotion.IsMoving)
-                return false;
-            meltEnlargedViewOpen = !meltEnlargedViewOpen;
-            if (!meltEnlargedViewOpen)
-            {
-                manualStirring = false;
-                manualStirVelocity = Vector3.zero;
-            }
-            SyncPlayCanvasUi();
-            return meltEnlargedViewOpen;
         }
 
         private void PlayUiLevelSpoon()

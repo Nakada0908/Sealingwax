@@ -99,13 +99,13 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal static bool CanUseMeltEnlargedDragStir(
-            bool isMeltEnlargedViewActive,
+        internal static bool CanUseMeltDragStir(
+            bool isMeltDragStirTarget,
             bool meltingMode,
             bool isSpoonMoving)
-            => isMeltEnlargedViewActive && meltingMode && !isSpoonMoving;
+            => isMeltDragStirTarget && meltingMode && !isSpoonMoving;
 
-        internal static WaxMeltDragStirResult EvaluateMeltEnlargedDragStir(
+        internal static WaxMeltDragStirResult EvaluateMeltDragStir(
             bool canDragStir,
             bool currentlyManualStirring,
             Vector2 currentTargetXZ,
@@ -150,7 +150,7 @@ namespace Sealingwax.Prototype
             return new WaxMeltDragStirResult(true, nextTarget, velocity, false);
         }
 
-        internal void ApplyMeltEnlargedDragScreenInput(
+        internal void ApplyMeltDragScreenInput(
             Vector2 screenPosition,
             bool leftPressedThisFrame,
             bool leftHeld,
@@ -160,16 +160,16 @@ namespace Sealingwax.Prototype
         {
             bool hasHit = false;
             Vector2 hitXZ = default;
-            if (leftHeld && !leftReleasedThisFrame && spoonLoadingOverlay != null && meltingStage != null)
+            if (leftHeld && !leftReleasedThisFrame && demoCamera != null && meltingStage != null)
             {
-                hasHit = spoonLoadingOverlay.TryProjectScreenPointToStirrerPlane(
-                    screenPosition, meltingStage.StirrerPlaneLocalY, out hitXZ);
+                Ray ray = demoCamera.ScreenPointToRay(screenPosition);
+                hasHit = meltingStage.TryProjectToStirrerPlane(ray, out hitXZ);
             }
-            ApplyMeltEnlargedDragInput(
+            ApplyMeltDragInput(
                 leftPressedThisFrame, leftHeld, leftReleasedThisFrame, pointerOverUi, hasHit, hitXZ, deltaTime);
         }
 
-        internal void ApplyMeltEnlargedDragInput(
+        internal void ApplyMeltDragInput(
             bool leftPressedThisFrame,
             bool leftHeld,
             bool leftReleasedThisFrame,
@@ -178,10 +178,10 @@ namespace Sealingwax.Prototype
             Vector2 hitXZ,
             float deltaTime)
         {
-            bool canDrag = CanUseMeltEnlargedDragStir(
-                IsMeltEnlargedViewActive, meltingMode, spoonStationMotion.IsMoving);
+            bool canDrag = CanUseMeltDragStir(
+                IsMeltDragStirTarget, meltingMode, spoonStationMotion.IsMoving);
             float maxRadius = fluid != null ? MaxManualStirRadius : WaxFluidSimulation.SpoonRadius;
-            WaxMeltDragStirResult result = EvaluateMeltEnlargedDragStir(
+            WaxMeltDragStirResult result = EvaluateMeltDragStir(
                 canDrag,
                 manualStirring,
                 manualStirTarget,
@@ -283,7 +283,7 @@ namespace Sealingwax.Prototype
             if (!hasFocus)
             {
                 draggingFreeWalkLook = false;
-                if (IsMeltEnlargedViewActive) CancelActivePointerTools();
+                if (IsMeltDragStirTarget || manualStirring) CancelActivePointerTools();
             }
             if (playMode != null) EnsureAtelierRealPlayCursorVisible();
         }
@@ -639,11 +639,11 @@ namespace Sealingwax.Prototype
                 bool leftReleased = fpMouse.leftButton.wasReleasedThisFrame;
                 Vector2 mousePosition = fpMouse.position.ReadValue();
                 bool pointerOverUi = leftPressed && IsPointerOverGuiPanel(mousePosition);
-                if (IsMeltEnlargedViewActive)
+                if (IsMeltDragStirTarget)
                 {
                     EnsureAtelierRealPlayCursorVisible();
                     draggingFreeWalkLook = false;
-                    ApplyMeltEnlargedDragScreenInput(
+                    ApplyMeltDragScreenInput(
                         mousePosition, leftPressed, leftHeld, leftReleased, pointerOverUi, Time.unscaledDeltaTime);
                     return;
                 }

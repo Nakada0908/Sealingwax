@@ -144,6 +144,10 @@ namespace Sealingwax.Prototype
 
         internal static readonly WaxStepCameraStopParams DefaultLoadBeadsStop = new(130f, 55f, 20f);
         internal static readonly WaxStepCameraStopParams DefaultMeltStop = new(110f, 45f, 18f);
+        // 項目383：炉上で加熱中のスプーンを斜め上から覗く近接視点。
+        // スプーン半径18mm・リム深さ8.1mm（中心からの縁越え仰角24.2°、手前側約34.1°）に対し、
+        // atan2(54, 42)≈52.1° で内面全体を見渡し、直線距離約68.4mm（FOV58°で画面縦幅約75.8mm）で内径36mmを大きく映す。
+        internal static readonly WaxStepCameraStopParams DefaultMeltHeatingCloseupStop = new(42f, 54f, 52f);
         internal static readonly WaxStepCameraStopParams DefaultPourStop = new(95f, 70f, 32f);
         internal static readonly WaxStepCameraStopParams DefaultPressStop = new(85f, 40f, 20f);
         internal static readonly WaxStepCameraStopParams DefaultCoolStop = new(120f, 55f, 22f);
@@ -196,6 +200,34 @@ namespace Sealingwax.Prototype
                 _ => throw new ArgumentOutOfRangeException(nameof(stopId), stopId, "未知のカメラストップIDです。"),
             };
         }
+
+        internal static Vector3 DefaultHeatingSpoonBowlCenter(WaxLayoutSnapshot layout)
+        {
+            WaxLayoutSnapshot resolved = layout ?? WaxLayoutSnapshot.Default;
+            return resolved.FurnacePosition
+                + Vector3.up * WaxFurnaceModelCatalog.EffectiveSupportHeightMm(WaxFurnaceModelCatalog.Default);
+        }
+
+        internal static WaxStepCameraStop ComputeMeltHeatingCloseupStop(
+            Vector3 spoonBowlCenter,
+            WaxStepCameraStopParams parameters)
+        {
+            Vector3 position = new(
+                spoonBowlCenter.x,
+                spoonBowlCenter.y + parameters.HeightMm,
+                spoonBowlCenter.z - parameters.DistanceMm);
+            (float yaw, _) = WaxFirstPersonInteractions.LookAtAngles(position, spoonBowlCenter);
+            float pitch = parameters.LookDownDegrees;
+            return new WaxStepCameraStop(WaxStepCameraStopId.Melt, position, spoonBowlCenter, yaw, pitch);
+        }
+
+        internal static WaxStepCameraStop ComputeMeltHeatingCloseupStop(
+            WaxLayoutSnapshot layout,
+            WaxStepCameraStopParams parameters)
+            => ComputeMeltHeatingCloseupStop(DefaultHeatingSpoonBowlCenter(layout), parameters);
+
+        internal static WaxStepCameraStop ComputeMeltHeatingCloseupStop(WaxLayoutSnapshot layout)
+            => ComputeMeltHeatingCloseupStop(layout, DefaultMeltHeatingCloseupStop);
 
         internal static WaxStepCameraStop ComputeStop(WaxLayoutSnapshot layout, WaxStepCameraStopId stopId)
             => ComputeStop(layout, stopId, WaxStepCameraConfig.Default);
@@ -251,6 +283,7 @@ namespace Sealingwax.Prototype
         internal bool Enabled { get; private set; }
         internal WaxStepCameraStopId CurrentStop { get; private set; } = WaxStepCameraStopId.Home;
         internal WaxStepCameraStopId TargetStop { get; private set; } = WaxStepCameraStopId.Home;
+        internal WaxStepCameraStop TargetStopSnapshot => targetStopSnapshot;
         internal WaxStepCameraPose CurrentPose { get; private set; }
         internal float ActiveBaseYawDegrees { get; private set; }
         internal float ActiveBasePitchDegrees { get; private set; }

@@ -102,18 +102,19 @@ namespace Sealingwax.Prototype
                 "382 全溶融後の工程・自動加熱・ボタン・ガイドが不正です。");
             ui.MeltStirButton.onClick.Invoke();
             Require(demo.stirring, "382 全溶融後にトグル攪拌を開始できませんでした。");
-            ui.MeltEnlargedViewButton.onClick.Invoke();
-            demo.ApplyMeltEnlargedDragInput(true, true, false, false, true, Vector2.zero, WaxFluidSimulation.StepSeconds);
+            demo.ApplyMeltDragInput(true, true, false, false, true, Vector2.zero, WaxFluidSimulation.StepSeconds);
             demo.UpdateWorkFlow();
-            Require(demo.manualStirring && demo.IsMeltEnlargedViewActive && demo.workFlow.CurrentStep == WaxWorkStep.Melt,
+            Require(demo.manualStirring && demo.IsHeatingCloseupCameraActive && !demo.SpoonLoadingOverlay.IsVisible
+                && demo.workFlow.CurrentStep == WaxWorkStep.Melt,
                 "382 全溶融後のドラッグ攪拌で溶かす工程を維持できませんでした。");
             onJudgmentLine?.Invoke("PASS 382 全溶融後も溶かす工程で自動加熱・トグル攪拌・ドラッグ攪拌を継続");
 
             proceed.onClick.Invoke();
             Require(demo.workFlow.CurrentStep == WaxWorkStep.Pour && ui.ActivePanelState == WaxAtelierGuideState.Pour
-                && !demo.beadMelting.Heating && !demo.IsMeltEnlargedViewActive,
-                "382 全溶融後のボタン押下で注ぐ工程へ進むか、加熱と拡大表示を終了する処理に失敗しました。");
-            onJudgmentLine?.Invoke("PASS 382 全溶融後の［注ぐへ進む］で注ぐ工程へ進み、自動加熱と拡大表示を終了");
+                && !demo.beadMelting.Heating && !demo.IsHeatingCloseupCameraActive && !demo.manualStirring
+                && !demo.SpoonLoadingOverlay.IsVisible,
+                "382 全溶融後のボタン押下で注ぐ工程へ進むか、加熱・近接視点・ドラッグ攪拌を終了する処理に失敗しました。");
+            onJudgmentLine?.Invoke("PASS 382 全溶融後の［注ぐへ進む］で注ぐ工程へ進み、自動加熱・近接視点・ドラッグ攪拌を終了");
         }
 
         private static void SetFullyMeltedForStepCheck(WaxFluidDemo demo)
