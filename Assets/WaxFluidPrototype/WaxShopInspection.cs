@@ -395,6 +395,8 @@ namespace Sealingwax.Prototype
                 if (clone != null)
                 {
                     clone.name = target.Tool.Number.ToString("D3");
+                    if (target.Tool.Category == WaxModelCategory.Handle)
+                        WaxShopHandleDisplay.HideAttachedHeadForDisplay(clone);
                     StripColliders(clone);
                     var item = clone.transform;
                     item.localScale *= WaxFurnaceModelCatalog.ModelScale;

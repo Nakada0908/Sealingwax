@@ -53,7 +53,7 @@ MonoBehaviour:
   EvaluationPricePerMatchYen: 100
   ReuseRetentionRatio: 0.8
   ReuseStockCapGrams: 100
-  RandomShopWaxSlotCount: 6
+  RandomShopWaxSlotCount: 9
   RandomShopMinFactor: 0.8
   RandomShopMaxFactor: 1.3
   BeadVisualWidthMultiplier: 1.25

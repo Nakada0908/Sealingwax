@@ -205,10 +205,10 @@ namespace Sealingwax.Prototype
                 Box(shelf, $"段{tier}", WaxTierBoxCenter(tier), WaxTierBoxSize(tier), wood);
 
             var assets = await LoadAndPrepareWaxBagAssetsAsync(scene, wood, persistAssets);
-            var colours = WaxShopCatalog.Colours;
-            for (int i = 0; i < colours.Count; i++)
+            for (int i = 0; i < WaxShelfSlots; i++)
             {
-                var sku = colours[i];
+                var sku = WaxShopCatalog.Find(WaxShelfSlotColourId(i));
+                if (sku == null) continue;
                 var waxFillMaterial = GetOrCreateWaxFillMaterial(sku, wood, assets.FillMetallic, assets.FillSmoothness, persistAssets);
                 var slot = WaxShelfSlot(i);
                 BuildWaxBag(shelf, sku.ColourId, slot, WaxShelfBagRotation, assets, waxFillMaterial);

@@ -74,6 +74,7 @@ namespace Sealingwax.Prototype
 
         // ワックスひな壇（右壁下段側・旧予備跡地・1台・526実寸2基連結・3段×6スロット）。全SKUの袋モデル（496）を事前配置する（最大18枠）。
         internal const string WaxShelfName = "ワックス棚";
+        internal const string WaxShelfExtraColourId = "red";
         internal const int WaxShelfUnitCount = 2;
         internal const int WaxSlotsPerUnitTier = 3;
         internal const int WaxTierCount = 3;
@@ -133,9 +134,9 @@ namespace Sealingwax.Prototype
         };
 
         internal const int TableRows = 3;
-        internal const int TableColumns = 2;
+        internal const int TableColumns = 3;
         internal const int TableSlots = TableRows * TableColumns;
-        internal const float TableWidth = 1000f;
+        internal const float TableWidth = 1500f;
         internal const float TableDepth = 1500f;
         internal const float TableHeight = 800f;
         internal const float TableZ = -1100f;
@@ -329,6 +330,14 @@ namespace Sealingwax.Prototype
                 if (name == $"段{tier}") return true;
             }
             return false;
+        }
+
+        internal static string WaxShelfSlotColourId(int slotIndex)
+        {
+            var colours = WaxShopCatalog.Colours;
+            if (slotIndex >= 0 && slotIndex < colours.Count)
+                return colours[slotIndex].ColourId;
+            return WaxShelfExtraColourId;
         }
 
         internal static WaxLayoutMarkerBox WaxShelfSlot(int index) => WaxShelfSlot(index, null);
