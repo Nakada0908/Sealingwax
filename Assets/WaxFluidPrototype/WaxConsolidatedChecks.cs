@@ -256,6 +256,7 @@ namespace Sealingwax.Prototype
             new CheckStep("368", "368 実プレイUI（溶かす・注ぐ・押す・冷やす・外すの状態表示と操作）", WaxFluidDemo.RunStepPanelChecks),
             new CheckStep("371", "371 加熱の自動化（実プレイ加熱ボタン廃止・溶かす工程×炉上で自動ON・工程離脱でOFF・お試し維持）", WaxFluidDemo.RunAutoHeatingChecks),
             new CheckStep("372", "372 実プレイ（座り視点）注ぐ工程のE/Q/Z傾けとインタラクト競合優先・お試し維持", WaxFluidDemo.RunSeatedPourInputChecks),
+            new CheckStep("373", "373 実プレイの初期付与と投入パネルの無料補充", WaxFluidDemo.RunNewGameRefillChecks),
         };
 
         private static IEnumerator<object> activeRun;

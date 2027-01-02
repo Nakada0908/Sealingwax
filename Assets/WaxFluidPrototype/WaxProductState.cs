@@ -315,6 +315,19 @@ namespace Sealingwax.Prototype
         [JsonProperty("Recipes")] private List<WaxRecipe> recipes = new();
         internal IReadOnlyList<WaxRecipe> Recipes => recipes;
 
+        internal bool TryInitializeNewGame(WaxProductTransactions transactions)
+        {
+            if (UnlockedColourIds.Contains("red")) return false;
+            return transactions.TryCommitNextWithGrant(
+                (transaction, id) => WaxTutorial.TryInitializeNewGame(this, transaction, id),
+                () =>
+                {
+                    foreach (string colourId in WaxTutorial.InitialColourIds)
+                        WaxShopPurchase.AddColourLot(this, colourId, WaxShopCatalog.ShapeId,
+                            WaxShopCatalog.Kind, WaxFreeRefill.WorkPieces);
+                });
+        }
+
         internal bool TryAddRecipe(WaxRecipe recipe)
         {
             if (recipes.Count >= WaxRecipeBook.MaxRecipes) return false;

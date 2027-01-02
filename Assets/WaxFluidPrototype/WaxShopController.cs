@@ -322,6 +322,7 @@ namespace Sealingwax.Prototype
             save = new WaxProductSave();
             state = save.Load();
             transactions = new WaxProductTransactions(state, save);
+            state.TryInitializeNewGame(transactions);
             _ = PopulateAsync(state, lifecycleCts.Token);
         }
 
