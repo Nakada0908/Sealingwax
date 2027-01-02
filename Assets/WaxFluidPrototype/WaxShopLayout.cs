@@ -60,6 +60,8 @@ namespace Sealingwax.Prototype
         internal const string WaxBagIvoryPaperLabelMaterialName = "IvoryPaperLabel";
         internal const int WaxBagExpectedMeshCount = 5;
         internal const int WaxBagExpectedTotalTriangles = 23224;
+        /// <summary>袋の底面と棚／天板上面の重なりによるチラつき（Zファイティング）防止の浮かせ量（m）。</summary>
+        internal const float WaxBagGroundClearance = 0.0001f;
         internal static readonly Vector3 WaxBagModelSizeMm = new(75f, 100f, 35f);
         // GLB の正面ラベル（+Z）を袋ローカル正面（-Z）へ向ける。
         internal static readonly Quaternion WaxBagModelLocalRotation = Quaternion.Euler(0f, 180f, 0f);
@@ -96,6 +98,11 @@ namespace Sealingwax.Prototype
         internal const float SlotPadding = 15f;
         internal const float WaxDiameter = 220f;
         internal const float WaxHeight = 140f;
+        internal const float TableBagSlotWidth = 300f;
+        internal const float TableBagSlotDepth = 300f;
+        internal const float TableBagSlotHeight = WaxSlotHeight;
+        // 袋ローカル正面 -Z（WaxBagModelLocalRotation で回転済み）を入口側プレイヤー向きに揃える。
+        internal static readonly Quaternion TableBagRotation = Quaternion.identity;
         internal const float SpawnZ = -RoomDepth / 2f + 800f;
         internal const float InitialPitch = 15f;
         internal const string TableName = "平台";
@@ -235,5 +242,13 @@ namespace Sealingwax.Prototype
         internal static Vector3 TableSlot(int index)
             => new((index % TableColumns - (TableColumns - 1) / 2f) * TableWidth / TableColumns, TableHeight,
                 ((TableRows - 1) / 2f - index / TableColumns) * TableDepth / TableRows);
+
+        internal static WaxLayoutMarkerBox TableOfferSlotBox(int index)
+        {
+            Vector3 bottom = TableSlot(index);
+            Vector3 center = bottom + Vector3.up * (TableBagSlotHeight / 2f);
+            Vector3 size = new(TableBagSlotWidth, TableBagSlotHeight, TableBagSlotDepth);
+            return new WaxLayoutMarkerBox(center, size);
+        }
     }
 }

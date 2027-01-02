@@ -116,15 +116,17 @@ namespace Sealingwax.Prototype
             Transform displayTransform)
         {
             if (offer == null || sku == null) return default;
+            int bags = offer.Bags > 0 ? offer.Bags : 1;
             string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
-            string description = $"日替わりオファー（{WaxShopInspection.FormatWaxKind(offer.Kind)}・{WaxShopInspection.FormatShapeId(offer.ShapeId)}・{offer.Pieces}粒）";
+            string shapeLabel = WaxShopInspection.FormatShapeId(offer.ShapeId);
+            string description = $"日替わりオファー（{WaxShopInspection.FormatWaxKind(offer.Kind)}・{shapeLabel}・{bags}袋{WaxShopCatalog.BagGrams * bags:0}g／約{WaxShopCatalog.BagBeadEquivalent * bags}粒）";
             return new WaxShopInspectTarget(
                 WaxShopInspectKind.Offer,
                 null,
                 sku,
                 offer,
                 displayTransform,
-                $"平台 {name}（{offer.Pieces}粒）",
+                $"平台 {name}（{shapeLabel}・{bags}袋）",
                 offer.PriceYen,
                 $"{offer.PriceYen:N0}円",
                 description);
@@ -430,6 +432,44 @@ namespace Sealingwax.Prototype
                     return pivot;
                 }
 
+                if (target.Kind == WaxShopInspectKind.Offer)
+                {
+                    if (target.DisplayTransform != null
+                        && target.DisplayTransform.GetComponentInChildren<Renderer>(true) != null)
+                    {
+                        var clone = UnityEngine.Object.Instantiate(target.DisplayTransform.gameObject, pivot, false);
+                        clone.name = target.ColourSku.ColourId;
+                        StripColliders(clone);
+                        FitPreviewItem(clone.transform, pivot, clampedSize);
+                        WaxPreviewOverlay.SetLayerRecursively(pivot, WaxPreviewOverlay.PreviewLayer);
+                        return pivot;
+                    }
+
+                    if (target.Offer != null)
+                    {
+                        var bagModel = await WaxShopBagModels.InstantiateBagModelAsync(
+                            target.Offer.ShapeId, pivot, cancellationToken);
+                        if (cancellationToken.IsCancellationRequested || overlayRigRoot == null || pivot == null)
+                        {
+                            if (bagModel != null) DestroyObject(bagModel);
+                            if (pivot != null) DestroyObject(pivot.gameObject);
+                            return null;
+                        }
+                        if (bagModel != null)
+                        {
+                            var item = bagModel.transform;
+                            item.localPosition = Vector3.zero;
+                            item.localRotation = WaxBagModelLocalRotation;
+                            item.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+                            WaxShopBagModels.ApplyBagMaterials(bagModel, target.ColourSku, waxShelf);
+                            StripColliders(bagModel);
+                            FitPreviewItem(item, pivot, clampedSize, resetLocalTransform: false);
+                            WaxPreviewOverlay.SetLayerRecursively(pivot, WaxPreviewOverlay.PreviewLayer);
+                            return pivot;
+                        }
+                    }
+                }
+
                 var cylinder = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 cylinder.name = target.ColourSku.ColourId;
                 StripColliders(cylinder);
@@ -475,7 +515,22 @@ namespace Sealingwax.Prototype
             return placeholder;
         }
 
-        private static Material FindWaxMaterialInBag(Transform bag, string colourId)
+        private static void FitPreviewItem(Transform item, Transform pivot, float clampedSize, bool resetLocalTransform = true)
+        {
+            if (resetLocalTransform)
+            {
+                item.localPosition = Vector3.zero;
+                item.localRotation = Quaternion.identity;
+                item.localScale = Vector3.one;
+            }
+            var bounds = WaxLayoutMarkers.MeasureLocalBounds(item, pivot);
+            float maxExtent = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+            float scale = maxExtent > 1e-5f ? clampedSize / maxExtent : 1f;
+            item.localScale *= scale;
+            item.localPosition = item.localPosition * scale - bounds.center * scale;
+        }
+
+        internal static Material FindWaxMaterialInBag(Transform bag, string colourId)
         {
             if (bag == null || string.IsNullOrEmpty(colourId)) return null;
             string fillName = $"ShopWaxFill_{colourId}";

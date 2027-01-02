@@ -10,6 +10,7 @@ namespace Sealingwax.Prototype
         internal string ColourId;
         internal string ShapeId;
         internal WaxKind Kind;
+        internal int Bags = 1;
         internal int Pieces;
         internal long PriceYen;
         internal bool Sold;
@@ -19,6 +20,7 @@ namespace Sealingwax.Prototype
     {
         internal const string CategoryId = "wax";
         internal static int SlotCount => Math.Max(0, WaxBalance.Current.RandomShopWaxSlotCount);
+        internal static IReadOnlyList<string> CandidateShapeIds => WaxShopBagModels.ShapeIds;
 
         // WaxShopCatalog.Colours は WaxBalance（Resources.Load）へ連鎖するため、初回アクセス時に遅延構築する。
         private static IReadOnlyList<string> candidateColourIds;
@@ -81,21 +83,22 @@ namespace Sealingwax.Prototype
                 return (int)(hash % (ulong)count);
             }
 
-            var mould = WaxShopCatalog.AllMoulds[Next(WaxShopCatalog.AllMoulds.Count)];
+            string shapeId = CandidateShapeIds[Next(CandidateShapeIds.Count)];
             var kind = WaxShopPurchase.OrderableKinds[Next(WaxShopPurchase.OrderableKinds.Length)];
-            int pieces = 1 + Next(10);
+            const int bags = 1;
             decimal min = (decimal)WaxBalance.Current.RandomShopMinFactor;
             decimal max = (decimal)WaxBalance.Current.RandomShopMaxFactor;
             decimal multiplier = min + (max - min) / 10 * Next(11);
-            long price = (long)Math.Round(sku.YenPerPiece * pieces * multiplier, MidpointRounding.AwayFromZero);
+            long price = (long)Math.Round(sku.YenPerBag * bags * multiplier, MidpointRounding.AwayFromZero);
             return new WaxRandomShopOffer
             {
                 DayIndex = day,
                 SlotIndex = slot,
                 ColourId = sku.ColourId,
-                ShapeId = mould.MouldId,
+                ShapeId = shapeId,
                 Kind = kind,
-                Pieces = pieces,
+                Bags = bags,
+                Pieces = WaxShopCatalog.BagBeadEquivalent * bags,
                 PriceYen = Math.Max(1, price),
                 Sold = IsSlotSold(state.RandomShopState.Slots, day, slot),
             };
@@ -147,7 +150,8 @@ namespace Sealingwax.Prototype
             if (offer.DayIndex != WaxGameClock.DayIndex(state) || IsSlotSold(slots, offer.DayIndex, offer.SlotIndex))
                 return false;
 
-            WaxShopPurchase.AddColourLot(state, offer.ColourId, offer.ShapeId, offer.Kind, offer.Pieces);
+            int bags = offer.Bags > 0 ? offer.Bags : 1;
+            WaxShopPurchase.AddColourBagLot(state, offer.ColourId, offer.ShapeId, offer.Kind, bags);
             slots.RemoveAll(entry => entry.DayIndex != offer.DayIndex);
             slots.Add(new WaxRandomShopSlotState { DayIndex = offer.DayIndex, SlotIndex = offer.SlotIndex, Sold = true });
             return true;

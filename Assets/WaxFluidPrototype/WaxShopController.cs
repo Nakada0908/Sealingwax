@@ -739,11 +739,16 @@ namespace Sealingwax.Prototype
 
             var properties = new MaterialPropertyBlock();
             var table = transform.Find(TableName);
+            var pendingOffers = new List<(Transform bag, WaxShopCatalog.Sku sku, WaxRandomShopOffer offer, WaxLayoutMarkerBox slotBox)>();
+            var distinctOfferShapeIds = new List<string>();
+            var seenOfferShapeIds = new HashSet<string>(StringComparer.Ordinal);
+            Renderer tableRenderer = null;
+            Material tableMaterial = null;
             if (table != null)
             {
                 ClearTableOffers(table);
-                var tableRenderer = table.GetComponentInChildren<Renderer>();
-                var tableMaterial = tableRenderer != null ? tableRenderer.sharedMaterial : null;
+                tableRenderer = table.GetComponentInChildren<Renderer>();
+                tableMaterial = tableRenderer != null ? tableRenderer.sharedMaterial : null;
                 var offers = WaxRandomShop.OffersFor(state);
                 for (int i = 0; i < offers.Count; i++)
                 {
@@ -755,14 +760,24 @@ namespace Sealingwax.Prototype
                     displayedOffers.Add(new DisplayedOfferRow(offer, stockLabel, cartLabel));
                     displayedOfferEntries.Add(offer);
                     displayedOfferCartLabels[offer.SlotIndex] = cartLabel;
-                    PlaceWax(table, tableMaterial, properties, sku, TableSlot(offer.SlotIndex));
+
+                    var bag = new GameObject(offer.ColourId).transform;
+                    bag.SetParent(table, false);
+                    bag.localPosition = TableSlot(offer.SlotIndex);
+                    bag.localRotation = TableBagRotation;
+                    pendingOffers.Add((bag, sku, offer, TableOfferSlotBox(offer.SlotIndex)));
+                    if (!string.IsNullOrEmpty(offer.ShapeId) && seenOfferShapeIds.Add(offer.ShapeId))
+                        distinctOfferShapeIds.Add(offer.ShapeId);
                 }
             }
 
-            // 全陳列モデルの読み込みを先行起動してキャッシュを温め、配置はひな壇順・スロット順を厳守する。
+            // 全陳列モデル・平台袋モデルの読み込みを先行起動してキャッシュを温め、配置はひな壇順・スロット順を厳守する。
             var preloadTasks = new Task[pendingTools.Count];
             for (int i = 0; i < pendingTools.Count; i++)
                 preloadTasks[i] = WaxModelCatalog.LoadModelAsync(pendingTools[i].tool.Number, cancellationToken);
+            var bagPreloadTasks = new Task[distinctOfferShapeIds.Count];
+            for (int i = 0; i < distinctOfferShapeIds.Count; i++)
+                bagPreloadTasks[i] = WaxShopBagModels.LoadModelAsync(distinctOfferShapeIds[i], cancellationToken);
 
             for (int i = 0; i < pendingTools.Count; i++)
             {
@@ -772,8 +787,19 @@ namespace Sealingwax.Prototype
                 await PlaceToolAsync(entry.shelf, entry.tool, entry.slot, cancellationToken);
             }
 
+            for (int i = 0; i < pendingOffers.Count; i++)
+            {
+                if (this == null || generation != populateGeneration || cancellationToken.IsCancellationRequested)
+                    return;
+                var entry = pendingOffers[i];
+                await PlaceOfferBagAsync(table, waxShelf, entry.bag, entry.sku, entry.offer, entry.slotBox,
+                    tableMaterial, properties, cancellationToken);
+            }
+
             if (!cancellationToken.IsCancellationRequested && preloadTasks.Length > 0)
                 await Task.WhenAll(preloadTasks);
+            if (!cancellationToken.IsCancellationRequested && bagPreloadTasks.Length > 0)
+                await Task.WhenAll(bagPreloadTasks);
         }
 
         private void OnGUI()
@@ -1130,7 +1156,10 @@ namespace Sealingwax.Prototype
         }
 
         private static string FormatOfferLabel(WaxShopCatalog.Sku sku, WaxRandomShopOffer offer)
-            => $"平台 {WaxParticleColor.Palette[sku.PaletteIndex].Name} {offer.Kind} {offer.ShapeId} × {offer.Pieces}粒";
+        {
+            int bags = offer.Bags > 0 ? offer.Bags : 1;
+            return $"平台 {WaxParticleColor.Palette[sku.PaletteIndex].Name} {WaxShopInspection.FormatWaxKind(offer.Kind)} {WaxShopInspection.FormatShapeId(offer.ShapeId)} × {bags}袋";
+        }
 
         private static bool DrawStockRow(string label, string unavailable)
         {
@@ -1566,19 +1595,67 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void PlaceWax(Transform parent, Material material, MaterialPropertyBlock properties,
-            WaxShopCatalog.Sku sku, Vector3 bottom)
+        internal async Task<Transform> PlaceOfferBagAsync(
+            Transform table,
+            Transform waxShelf,
+            Transform bag,
+            WaxShopCatalog.Sku sku,
+            WaxRandomShopOffer offer,
+            WaxLayoutMarkerBox slotBox,
+            Material fallbackMaterial,
+            MaterialPropertyBlock properties,
+            CancellationToken cancellationToken = default)
+        {
+            if (table == null || bag == null || sku == null || offer == null || cancellationToken.IsCancellationRequested)
+                return null;
+
+            var modelRoot = await WaxShopBagModels.InstantiateBagModelAsync(offer.ShapeId, bag, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || bag == null)
+            {
+                if (modelRoot != null) WaxShopInspection.DestroyObject(modelRoot);
+                return null;
+            }
+
+            if (modelRoot == null)
+            {
+                var fallback = PlaceWaxFallback(bag, fallbackMaterial, properties, sku);
+                EnsureWaxBagCollider(bag.gameObject);
+                return fallback;
+            }
+
+            var item = modelRoot.transform;
+            item.localPosition = Vector3.zero;
+            item.localRotation = WaxBagModelLocalRotation;
+            item.localScale = Vector3.one * WaxFurnaceModelCatalog.ModelScale;
+            WaxShopBagModels.ApplyBagMaterials(modelRoot, sku, waxShelf);
+
+            var rawBounds = WaxLayoutMarkers.MeasureLocalBounds(item, table);
+            var fit = WaxLayoutBoxFit.Compute(rawBounds, slotBox);
+            item.localScale *= fit.Scale;
+            var scaledBounds = WaxLayoutMarkers.MeasureLocalBounds(item, table);
+            Vector3 tableDelta = new(
+                slotBox.Center.x - scaledBounds.center.x,
+                slotBox.BottomY - scaledBounds.min.y + WaxBagGroundClearance,
+                slotBox.Center.z - scaledBounds.center.z);
+            item.localPosition += Quaternion.Inverse(bag.localRotation) * tableDelta;
+            EnsureWaxBagCollider(bag.gameObject);
+            return item;
+        }
+
+        private static Transform PlaceWaxFallback(Transform bag, Material material, MaterialPropertyBlock properties,
+            WaxShopCatalog.Sku sku)
         {
             var wax = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            wax.name = sku.ColourId;
-            wax.transform.SetParent(parent, false);
-            wax.transform.localPosition = bottom + Vector3.up * (WaxHeight / 2);
-            wax.transform.localScale = new(WaxDiameter, WaxHeight / 2, WaxDiameter);
+            wax.name = "FallbackCylinder";
+            wax.transform.SetParent(bag, false);
+            wax.transform.localPosition = Vector3.up * (WaxHeight / 2f);
+            wax.transform.localScale = new(WaxDiameter, WaxHeight / 2f, WaxDiameter);
             var renderer = wax.GetComponent<Renderer>();
             renderer.sharedMaterial = material;
             properties.Clear();
             properties.SetVector(BaseColorId, WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb);
             renderer.SetPropertyBlock(properties);
+            return wax.transform;
         }
     }
 }
