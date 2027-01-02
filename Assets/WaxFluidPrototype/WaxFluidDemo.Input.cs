@@ -18,6 +18,67 @@ namespace Sealingwax.Prototype
         }
         private bool IsScreenOverlayOpen => productState != null && productState.CurrentScreen != WaxScreenId.Workshop;
 
+        // 項目372：座り視点の注ぐ工程（および傾け中のPress継続注ぎ）で E/Q/Z スプーン傾けを有効化する判定。
+        internal static bool CanUseSeatedKeyboardSpoonTilt(
+            bool isSeatedFirstPerson,
+            bool meltingMode,
+            WaxWorkStep workStep,
+            bool isSpoonMoving,
+            WaxSpoonStation spoonStation,
+            float spoonTiltDegrees)
+            => isSeatedFirstPerson
+                && meltingMode
+                && !isSpoonMoving
+                && spoonStation != WaxSpoonStation.Furnace
+                && (workStep == WaxWorkStep.Pour
+                    || (workStep == WaxWorkStep.Press && spoonTiltDegrees > 0f));
+
+        internal bool IsSeatedKeyboardSpoonTiltActive =>
+            !closeView
+            && !IsBlendingScreenOpen
+            && !encyclopediaOpen
+            && !inventoryOpen
+            && !IsScreenOverlayOpen
+            && CanUseSeatedKeyboardSpoonTilt(
+                playMode.IsSeatedFirstPerson,
+                meltingMode,
+                workFlow.CurrentStep,
+                spoonStationMotion.IsMoving,
+                spoonStationMotion.Station,
+                spoonTiltDegrees);
+
+        internal bool TryHandleFirstPersonInteractKey()
+        {
+            if (!IsFirstPersonMode || IsSeatedKeyboardSpoonTiltActive) return false;
+            UpdateFirstPersonTargetPrompt();
+            if (firstPersonTargetPrompt.ExecutableAction != WaxInteractAction.None)
+            {
+                TryExecuteFirstPersonAction(firstPersonTargetPrompt.ExecutableAction);
+            }
+            return true;
+        }
+
+        internal void ApplySpoonTiltKeyboardInput(
+            bool decreaseHeld,
+            bool increaseHeld,
+            bool levelPressed,
+            WaxScreenId zoneScreen,
+            bool interactPressed,
+            float deltaTime,
+            int frameCount)
+        {
+            if (!meltingMode || spoonStationMotion.IsMoving) return;
+            if (IsFirstPersonMode)
+            {
+                if (!IsSeatedKeyboardSpoonTiltActive) return;
+                HandleSpoonTilt(decreaseHeld, increaseHeld, levelPressed, deltaTime, frameCount);
+                return;
+            }
+
+            bool trialTiltIncrease = zoneScreen == WaxScreenId.Workshop && !interactPressed && increaseHeld;
+            HandleSpoonTilt(decreaseHeld, trialTiltIncrease, levelPressed, deltaTime, frameCount);
+        }
+
         private void CancelActivePointerTools()
         {
             manualStirring = false;
@@ -124,21 +185,20 @@ namespace Sealingwax.Prototype
                 {
                     if (IsFirstPersonMode)
                     {
-                        UpdateFirstPersonTargetPrompt();
-                        if (firstPersonTargetPrompt.ExecutableAction != WaxInteractAction.None)
-                        {
-                            TryExecuteFirstPersonAction(firstPersonTargetPrompt.ExecutableAction);
-                        }
-                        return;
+                        if (TryHandleFirstPersonInteractKey())
+                            return;
                     }
-                    bool enteredScreen = zoneScreen == WaxScreenId.Blending
-                        ? TryEnterBlendingScreen()
-                        : WaxScreenFlow.TryGoTo(productState, zoneScreen);
-                    if (enteredScreen)
+                    else
                     {
-                        CancelActivePointerTools();
-                        SetFirstPersonCursorLock(false);
-                        return;
+                        bool enteredScreen = zoneScreen == WaxScreenId.Blending
+                            ? TryEnterBlendingScreen()
+                            : WaxScreenFlow.TryGoTo(productState, zoneScreen);
+                        if (enteredScreen)
+                        {
+                            CancelActivePointerTools();
+                            SetFirstPersonCursorLock(false);
+                            return;
+                        }
                     }
                 }
             }
@@ -211,7 +271,14 @@ namespace Sealingwax.Prototype
                 {
                     ToggleStirring();
                 }
-                HandleSpoonTilt(keyboard.qKey.isPressed, tiltIncrease, keyboard.zKey.wasPressedThisFrame);
+                ApplySpoonTiltKeyboardInput(
+                    keyboard.qKey.isPressed,
+                    keyboard.eKey.isPressed,
+                    keyboard.zKey.wasPressedThisFrame,
+                    zoneScreen,
+                    interactPressed,
+                    Time.unscaledDeltaTime,
+                    Time.frameCount);
             }
         }
 
@@ -234,10 +301,13 @@ namespace Sealingwax.Prototype
         }
 
         private void HandleSpoonTilt(bool decrease, bool increase, bool level)
+            => HandleSpoonTilt(decrease, increase, level, Time.unscaledDeltaTime, Time.frameCount);
+
+        internal void HandleSpoonTilt(bool decrease, bool increase, bool level, float deltaTime, int frameCount)
         {
             // キーとボタンを併用しても1フレーム分だけ傾ける。水平に戻す操作を優先する。
-            if (!level && (decrease == increase || lastSpoonTiltFrame == Time.frameCount)) return;
-            lastSpoonTiltFrame = Time.frameCount;
+            if (!level && (decrease == increase || lastSpoonTiltFrame == frameCount)) return;
+            lastSpoonTiltFrame = frameCount;
             if (level)
             {
                 AdjustSpoon(-spoonTiltDegrees, 0f);
@@ -245,7 +315,7 @@ namespace Sealingwax.Prototype
             }
 
             if (increase ? spoonTiltDegrees >= MaxSpoonTiltDegrees : spoonTiltDegrees <= 0f) return;
-            float angle = SpoonTiltDegreesPerSecond * Time.unscaledDeltaTime;
+            float angle = SpoonTiltDegreesPerSecond * deltaTime;
             AdjustSpoon(increase ? angle : -angle, 0f);
         }
 
