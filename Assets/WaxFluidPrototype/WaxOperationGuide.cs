@@ -58,6 +58,8 @@ namespace Sealingwax.Prototype
         internal const string ExecuteBlendButtonLabel = "選択した材料で調合を実行";
         internal const string ShopCartButtonPrefix = "カート";
         internal const string ShopCheckoutButtonLabel = "会計する";
+        internal const string ShopBuybackButtonLabel = "買い取り";
+        internal const string ShopWaxOrderButtonLabel = "ワックス注文";
         internal const string ShopForgeButtonLabel = "鍛冶屋";
 
         internal static readonly WaxAtelierGuideEntry[] AtelierEntries =
@@ -152,7 +154,7 @@ namespace Sealingwax.Prototype
         // ショップ操作ヒント。
         internal const string ShopReticleInspectActionText = "左クリックで詳しく見る";
         internal const string ShopPersistentHint = "WASD：移動｜Shift：ダッシュ｜左クリック：詳しく見る｜上部［カート］：カート";
-        internal const string ShopCheckoutCounterHint = "会計はこちら（上部の［カート］から［会計する］を押す）";
+        internal const string ShopCheckoutCounterHint = "会計はこちら（上部の［カート］から［会計する］／［買い取り］／［ワックス注文］を押す）";
         internal const string ShopForgeCounterHint = "鍛冶はこちら（上部の［鍛冶屋］を押す）";
 
         internal static string FormatShopReticleHint(string displayName, string priceLabel)
