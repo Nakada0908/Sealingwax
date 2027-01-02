@@ -24,6 +24,8 @@ Shader "Sealingwax/Prototype Particles"
             StructuredBuffer<float3> _SphereVertices;
             float _VisualRadius;
             float _WaxColorUnitInverse;
+            float4x4 _ParticleTransform;
+            float _UseParticleTransform;
 
             struct Varyings
             {
@@ -37,16 +39,26 @@ Shader "Sealingwax/Prototype Particles"
             {
                 Varyings output;
                 float4 particle = _WaxPositions[instanceID];
-                if (particle.w >= WaxDiscarded)
+                bool useTransform = _UseParticleTransform > 0.5;
+                if (particle.w >= WaxDiscarded || (useTransform && particle.w >= 0.5))
                 {
                     output = (Varyings)0;
                     output.positionCS = float4(2.0, 2.0, 2.0, 1.0);
                     return output;
                 }
                 float3 normal = normalize(_SphereVertices[vertexID]);
-                output.worldPosition = particle.xyz + normal * _VisualRadius;
+                if (useTransform)
+                {
+                    float3 localPoint = particle.xyz + normal * _VisualRadius;
+                    output.worldPosition = mul(_ParticleTransform, float4(localPoint, 1.0)).xyz;
+                    output.normal = normalize(mul((float3x3)_ParticleTransform, normal));
+                }
+                else
+                {
+                    output.worldPosition = particle.xyz + normal * _VisualRadius;
+                    output.normal = normal;
+                }
                 output.positionCS = TransformWorldToHClip(output.worldPosition);
-                output.normal = normal;
                 int4 color = _WaxColorUnits[instanceID];
                 output.color = WaxApplyGlueOptics(saturate(color.xyz * _WaxColorUnitInverse), WaxGlueOptics(color.w));
                 return output;

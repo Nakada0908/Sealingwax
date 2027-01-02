@@ -865,6 +865,7 @@ namespace Sealingwax.Prototype
 
             bool wasFirstPerson = IsFirstPersonMode;
             bool wantMelting = mode == WaxPlayMode.MeltingTrial;
+            meltEnlargedViewOpen = false;
             playMode.TryTransitionTo(mode);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             if (wasFirstPerson)
@@ -1213,6 +1214,7 @@ namespace Sealingwax.Prototype
             escapePit = pouredPit;
             beadMelting.Reset();
             spoonLoadingConfirmed = false;
+            meltEnlargedViewOpen = false;
             if (!preserveSpoonFilm) ClearSpoonFilm();
             // Keep the first-pour measurement with captured wax through the stamping phase.
             if (meltingMode || usePresetAmount || !fluid.HasPouredInitialState

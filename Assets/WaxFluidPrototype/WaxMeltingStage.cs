@@ -80,6 +80,8 @@ namespace Sealingwax.Prototype
         internal Mesh SpoonMesh => spoonMesh;
         internal WaxSpoonSurface BowlSurface => bowlSurface ??= WaxSpoonSurface.Measure(root.transform, spoonModel ?? standardBowl);
         internal bool StirrerVisible => stirrer.gameObject.activeSelf;
+        internal Vector3 StirrerTipLocal => stirrerTip;
+        internal float StirrerPlaneLocalY => StirrerTipY(0f);
         internal Transform BeadTransform(int bead) => beads[bead].transform;
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
         internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;

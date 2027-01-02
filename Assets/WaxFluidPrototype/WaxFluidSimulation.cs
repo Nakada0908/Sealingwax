@@ -481,6 +481,8 @@ namespace Sealingwax.Prototype
         private bool colorUnitsDirty;
         private bool stirrerActive;
         private float stirrerSpeedSq;
+        internal bool IsStirrerActive => stirrerActive;
+        internal float StirrerSpeedSquared => stirrerSpeedSq;
         // S-4（項目49）前後比較用。通常プレイでは false（最適化有効）。
         internal bool DisableS4Optimizations { get; set; }
 #if UNITY_EDITOR
