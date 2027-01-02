@@ -28,7 +28,6 @@ namespace Sealingwax.Prototype
         private readonly GameObject root;
         private readonly MeshRenderer[] beads = new MeshRenderer[WaxBeadMelting.MaximumBeads];
         private readonly MeshFilter[] beadFilters = new MeshFilter[WaxBeadMelting.MaximumBeads];
-        private readonly string[] displayedBeadShapes = new string[WaxBeadMelting.MaximumBeads];
         private readonly WaxBeadShapeMeshes beadShapes;
         private readonly int[] displayedRemaining = new int[WaxBeadMelting.MaximumBeads];
         private int displayedContained;
@@ -85,11 +84,14 @@ namespace Sealingwax.Prototype
         internal Transform BeadTransform(int bead) => beads[bead].transform;
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
         internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;
+        internal WaxBeadModels BeadModels { get; }
+        internal void ApplyBeadProperties(int bead, MeshRenderer renderer) => renderer.SetPropertyBlock(beadProperties[bead]);
         internal bool BeadActive(int bead) => beads[bead].gameObject.activeSelf;
 
-        internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid)
+        internal WaxMeltingStage(Transform parent, Shader litShader, WaxFluidSimulation fluid, WaxBeadModels beadModels = null)
         {
             this.fluid = fluid;
+            BeadModels = beadModels ?? new WaxBeadModels();
             root = new GameObject("溶かす試験");
             root.transform.SetParent(parent, false);
             spoonMaterial = new Material(litShader);
@@ -352,21 +354,21 @@ namespace Sealingwax.Prototype
                 stirrer.localPosition = stirrerTip + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
             }
             UpdateStirrerVisual();
-            for (int bead = 0; bead < beads.Length; bead++)
+            for (int bead = 0; bead < melting.LoadedBeadCount; bead++)
             {
                 string shapeId = melting.ShapeIdForBead(bead);
-                if (displayedBeadShapes[bead] != shapeId)
-                {
-                    beadFilters[bead].sharedMesh = beadShapes.Get(shapeId);
-                    displayedBeadShapes[bead] = shapeId;
-                }
+                var master = BeadModels.Get(shapeId);
+                Mesh mesh = master.Mesh != null ? master.Mesh : beadShapes.Get(shapeId);
                 Vector3Int beadColorUnits = melting.ColorUnitsForBead(bead);
-                if (!displayedBeadColorSet[bead] || displayedBeadColors[bead] != beadColorUnits)
+                if (beadFilters[bead].sharedMesh != mesh || !displayedBeadColorSet[bead]
+                    || displayedBeadColors[bead] != beadColorUnits)
                 {
+                    beadFilters[bead].sharedMesh = mesh;
                     displayedBeadColorSet[bead] = true;
                     displayedBeadColors[bead] = beadColorUnits;
                     beadProperties[bead].SetColor(BaseColorId, WaxParticleColor.ToColor(beadColorUnits));
-                    beads[bead].SetPropertyBlock(beadProperties[bead]);
+                    beadProperties[bead].SetFloat(SmoothnessId, master.Mesh != null ? master.Smoothness : 0.3f);
+                    ApplyBeadProperties(bead, beads[bead]);
                 }
             }
             int contained = fluid.SpoonParticleCount;
@@ -724,6 +726,7 @@ namespace Sealingwax.Prototype
             if (filmMesh != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMesh);
             if (filmMaterial != null) UnityEngine.Rendering.CoreUtils.Destroy(filmMaterial);
             UnityEngine.Rendering.CoreUtils.Destroy(root);
+            BeadModels.Dispose();
             beadShapes.Dispose();
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMesh);
             UnityEngine.Rendering.CoreUtils.Destroy(spoonMaterial);
