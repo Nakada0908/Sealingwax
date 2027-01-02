@@ -18,6 +18,8 @@ namespace Sealingwax.Prototype
     {
         internal const string ScenePath = "Assets/_Sealingwax/Scenes/Shop.unity";
         internal const string WaxMaterialsFolder = "Assets/WaxFluidPrototype/ShopMaterials";
+        /// <summary>袋の底面と棚上面の重なりによるチラつき（Zファイティング）防止の浮かせ量（m）。</summary>
+        internal const float WaxBagGroundClearance = 0.0001f;
         internal const string WaxBagMeshesFolder = WaxMaterialsFolder + "/WaxBag496";
         internal const string WaxBagPaperLabelTexturePath = WaxBagMeshesFolder + "/PaperLabel.png";
         internal const string InspectionBackdropMaterialPath = WaxMaterialsFolder + "/ShopInspection_Backdrop.mat";
@@ -331,7 +333,7 @@ namespace Sealingwax.Prototype
             var scaledBounds = WaxLayoutMarkers.MeasureLocalBounds(modelRoot, parent);
             Vector3 shelfDelta = new(
                 slot.Center.x - scaledBounds.center.x,
-                slot.BottomY - scaledBounds.min.y,
+                slot.BottomY - scaledBounds.min.y + WaxBagGroundClearance,
                 slot.Center.z - scaledBounds.center.z);
             modelRoot.localPosition += Quaternion.Inverse(rotation) * shelfDelta;
 
