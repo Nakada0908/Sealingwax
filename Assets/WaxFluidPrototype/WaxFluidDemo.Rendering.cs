@@ -486,6 +486,8 @@ namespace Sealingwax.Prototype
 
         private void ReleaseResources()
         {
+            playCanvasUi?.Dispose();
+            playCanvasUi = null;
             workbenchStage?.Dispose();
             workbenchStage = null;
             meltingStage?.Dispose();

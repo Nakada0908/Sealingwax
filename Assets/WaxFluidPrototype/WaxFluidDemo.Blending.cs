@@ -68,6 +68,7 @@ namespace Sealingwax.Prototype
             if (playMode.IsSeatedFirstPerson) EnterSeatedBlendingCamera();
             cameraConfiguredForBlending = true;
             PositionCamera();
+            SyncPlayCanvasUi();
             return true;
         }
 
@@ -79,6 +80,7 @@ namespace Sealingwax.Prototype
             if (playMode.IsSeatedFirstPerson) ExitSeatedBlendingCamera();
             cameraConfiguredForBlending = false;
             PositionCamera();
+            SyncPlayCanvasUi();
             return true;
         }
 
@@ -319,22 +321,30 @@ namespace Sealingwax.Prototype
             GUI.enabled = previousEnabled && blendingSession.CanExecuteManualBlend(productState);
             if (GUILayout.Button(WaxOperationGuide.ExecuteBlendButtonLabel, BlendingExecuteButtonOptions))
             {
-                long startId = productState.NextTransactionId;
-                if (blendingSession.TryExecuteManualBlend(productState, productTransactions, out long resultLotId))
-                {
-                    SyncFinishTransactionId(startId);
-                    blendingGramInputs.Clear();
-                    WaxLot created = productState.FindLot(resultLotId);
-                    blendingSession.StatusMessage = created != null
-                        ? $"調合完了：ロット #{resultLotId}（{created.AmountGrams:0.###}g / {MouldName(created.ShapeId)}）"
-                        : $"調合完了：ロット #{resultLotId}";
-                }
-                else
-                {
-                    blendingSession.StatusMessage = "調合を実行できませんでした。選択内容と残量を確認してください。";
-                }
+                TryExecuteManualBlendFromUi();
             }
             GUI.enabled = previousEnabled;
+        }
+
+        private bool TryExecuteManualBlendFromUi()
+        {
+            if (productState == null || !blendingSession.CanExecuteManualBlend(productState))
+                return false;
+            long startId = productState.NextTransactionId;
+            if (blendingSession.TryExecuteManualBlend(productState, productTransactions, out long resultLotId))
+            {
+                SyncFinishTransactionId(startId);
+                blendingGramInputs.Clear();
+                WaxLot created = productState.FindLot(resultLotId);
+                blendingSession.StatusMessage = created != null
+                    ? $"調合完了：ロット #{resultLotId}（{created.AmountGrams:0.###}g / {MouldName(created.ShapeId)}）"
+                    : $"調合完了：ロット #{resultLotId}";
+                SyncPlayCanvasUi();
+                return true;
+            }
+            blendingSession.StatusMessage = "調合を実行できませんでした。選択内容と残量を確認してください。";
+            SyncPlayCanvasUi();
+            return false;
         }
 
         private void DrawBlendingSortButton(string label, string selectedLabel, WaxInventorySort mode)

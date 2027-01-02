@@ -250,6 +250,7 @@ namespace Sealingwax.Prototype
             new CheckStep("349", "349 形つき粒の拡充（全7形の型鋳造・肉球見た目・形混ぜ溶かし・保存復元）", WaxBeadShapeExpansionChecks.RunCore),
             new CheckStep("351", "351 円形押印フレーム（不足・適量・越流・無枠回帰）", WaxPressFrameChecks.RunCore),
             new CheckStep("353", "353 ショップの買い取り・ワックス注文・右カウンター近接", WaxShopFunctionsChecks.RunCore),
+            new CheckStep("366", "366 実プレイUI土台（F12製作用UI切替・Canvas生成・工程連動パネル・お試しモード維持）", WaxFluidDemo.RunPlayUiFoundationChecks),
         };
 
         private static IEnumerator<object> activeRun;

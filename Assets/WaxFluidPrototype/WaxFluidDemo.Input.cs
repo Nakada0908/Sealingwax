@@ -41,6 +41,12 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            if (IsAtelierRealPlayUiTarget && keyboard.f12Key.wasPressedThisFrame)
+            {
+                ToggleProductionImGui();
+                return;
+            }
+
             if (IsBlendingScreenOpen)
             {
                 if (keyboard.escapeKey.wasPressedThisFrame) TryExitBlendingScreen();

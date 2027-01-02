@@ -323,6 +323,7 @@ namespace Sealingwax.Prototype
             workFlow.Reset();
             UpdateWorkFlow();
             InitializeStartupPlayMode();
+            InitializePlayCanvasUi();
         }
 
         private void Update()
@@ -354,6 +355,7 @@ namespace Sealingwax.Prototype
                 HandleKeyboard();
                 HandlePointer();
                 UpdateTrialPresentation();
+                SyncPlayCanvasUi();
                 if (!surfaceMode)
                 {
                     DrawParticles();
@@ -364,6 +366,7 @@ namespace Sealingwax.Prototype
             ApplyFurnaceSelection(); // Reflect Inspector edits before the next step or measurement dump.
             ApplyEquippedFurnace();
             ApplySpoonSelection();
+            ProcessPlayCanvasHoldInputs();
             HandleKeyboard();
             HandlePointer();
             bool advanced = false;
@@ -426,6 +429,7 @@ namespace Sealingwax.Prototype
                 stamp.transform.SetLocalPositionAndRotation(position, stampRotation);
             }
             UpdateTrialPresentation();
+            SyncPlayCanvasUi();
             if (!surfaceMode)
             {
                 DrawParticles();

@@ -326,6 +326,26 @@ namespace Sealingwax.Prototype
             bool encyclopediaWasOpen = encyclopediaOpen;
             bool screenOverlayWasOpen = IsScreenOverlayOpen;
             if (!overlayWasOpen) listedHeads = null;
+            if (!ShouldDrawProductionImGui)
+            {
+                activeGuiPanelCount = 0;
+                if (IsEncyclopediaPreviewActive && startupError == null && fluid != null)
+                {
+                    DrawEncyclopediaPreviewBar();
+                    return;
+                }
+                if (overlayWasOpen && inventoryOpen && startupError == null && fluid != null)
+                {
+                    DrawInventoryOverlay();
+                    return;
+                }
+                if (screenOverlayWasOpen && !IsBlendingScreenOpen && !inventoryOpen && startupError == null && fluid != null)
+                {
+                    DrawScreenOverlay();
+                    return;
+                }
+                return;
+            }
             UpdateFpsReadout();
             if (IsEncyclopediaPreviewActive && startupError == null && fluid != null)
             {
