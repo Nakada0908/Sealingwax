@@ -123,7 +123,8 @@ namespace Sealingwax.Prototype
             RemovePressFrame = PlayUiRemovePressFrame,
             SwitchToStampForPress = PlayUiSwitchToStampForPress,
             StartPress = PlayUiStartPress,
-            KeepPressedCooling = PlayUiKeepPressedCooling,
+            CyclePressSpeed = CyclePressSpeed,
+            CycleGap = CycleGap,
             RaiseHead = PlayUiRaiseHead,
             FinishPiece = PlayUiFinishPiece,
             ToggleBlending = PlayUiToggleBlending,
@@ -164,7 +165,8 @@ namespace Sealingwax.Prototype
             WaxWorkStep step = workFlow.CurrentStep;
             WaxAtelierGuideState activeState = WaxPlayCanvasUi.ResolveActivePanelState(step, isBlending);
             bool hasLoadableTrayLot = CanLoadBeadFromPlayUi();
-            int remainingParticleCapacity = fluid.Capacity - fluid.Count - beadMelting.RemainingPortions;
+            int remainingPortions = beadMelting.RemainingPortions;
+            int remainingParticleCapacity = fluid.Capacity - fluid.Count - remainingPortions;
             bool hasParticleCapacity = remainingParticleCapacity >= Mathf.Max(1, fluid.PortionsPerBead);
             bool isSpoonAtLimit = beadMelting.LoadedBeadCount >= WaxBeadMelting.MaximumBeads || !hasParticleCapacity;
             bool canLoadMoreBeads = (!meltingMode
@@ -222,23 +224,38 @@ namespace Sealingwax.Prototype
             playUiSnapshot.LoadableLots = playUiLoadLots;
             playUiSnapshot.LoadedBeadColors = playUiLoadedBeadColors;
             playUiSnapshot.IsHeating = beadMelting.Heating;
+            playUiSnapshot.SpoonTemperature = beadMelting.SpoonTemperature;
+            int spoonPortions = fluid.SpoonParticleCount + remainingPortions;
+            playUiSnapshot.MeltFraction = spoonPortions > 0 ? Mathf.Clamp01(fluid.SpoonLiquidCount / (float)spoonPortions) : 0f;
+            playUiSnapshot.AllSpoonWaxMelted = (step == WaxWorkStep.Melt || step == WaxWorkStep.Pour)
+                && CaptureWorkFlowSnapshot().AllSpoonWaxMelted;
             playUiSnapshot.IsSpoonMoving = spoonStationMotion.IsMoving;
             playUiSnapshot.IsSpoonOverFurnace = spoonStationMotion.Station == WaxSpoonStation.Furnace;
             playUiSnapshot.IsSpoonAtWork = spoonStationMotion.Station == WaxSpoonStation.Work;
             playUiSnapshot.IsStirring = stirring;
             playUiSnapshot.CanTiltSpoon = canTiltSpoon;
             playUiSnapshot.SpoonTiltDegrees = spoonTiltDegrees;
+            playUiSnapshot.IsAtMaxTilt = spoonTiltDegrees >= MaxSpoonTiltDegrees;
             playUiSnapshot.NormalPouredCount = fluid.NormalPouredCount;
             playUiSnapshot.CanToggleFrame = canToggleFrame;
             playUiSnapshot.CanSwitchToStamp = canSwitchToStamp;
             playUiSnapshot.CanStartPress = canStartPress;
+            playUiSnapshot.HeadName = WaxHeadCatalog.EquippedDefinition(productState).DisplayName;
+            playUiSnapshot.PressSpeed = PressSpeeds[pressSpeedIndex];
+            playUiSnapshot.MinimumGap = LoweredStampHeights[gapIndex];
+            playUiSnapshot.CanCycleGap = !meltingMode && canStartPress && !SheetReturnBlocked;
+            playUiSnapshot.SheetReturnBlocked = SheetReturnBlocked;
+            playUiSnapshot.HasCastSession = productState.CastSession != null;
+            playUiSnapshot.IsReleasing = releasing;
             playUiSnapshot.IsPressed = !meltingMode && pressed;
-            playUiSnapshot.CanKeepPressedCooling = !meltingMode && pressed && fullPressAt >= 0f;
+            playUiSnapshot.HasReleasedImprint = HasReleasedImprint;
+            playUiSnapshot.CanReleaseHead = fluid.CanReleaseHead;
             playUiSnapshot.CanRaiseHead = canRaiseHead;
             playUiSnapshot.CanFinishPiece = CanFinishPiece && !SheetReturnBlocked;
             playUiSnapshot.CanReset = !SheetReturnBlocked;
-            playUiSnapshot.SolidFraction = fluid.SolidFraction;
-            playUiSnapshot.PouredTemperature = fluid.PouredTemperature;
+            playUiSnapshot.ReleaseSolidification = ReleaseSolidification;
+            playUiSnapshot.ReleaseTemperatureCeiling = ReleaseThreshold < 1f ? WaxFluidSimulation.HeadReleaseTemperatureCeiling : (float?)null;
+            playUiSnapshot.PouredTemperature = fluid.ThermalPouredCount > 0 ? fluid.PouredTemperature : (float?)null;
 
             playUiBlendingItems.Clear();
             if (isBlending)
@@ -432,20 +449,9 @@ namespace Sealingwax.Prototype
             SyncPlayCanvasUi();
         }
 
-        private void PlayUiKeepPressedCooling()
-        {
-            if (meltingMode || !pressed || fullPressAt < 0f) return;
-            paused = false;
-            accumulator = 0f;
-            showHead = true;
-            ResetMeasurements();
-            SyncPlayCanvasUi();
-        }
-
         private void PlayUiRaiseHead()
         {
-            if (meltingMode || !pressed) return;
-            TogglePress();
+            TryExecuteFirstPersonAction(WaxInteractAction.ReleaseHead);
             SyncPlayCanvasUi();
         }
 

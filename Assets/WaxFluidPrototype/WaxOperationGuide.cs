@@ -93,8 +93,8 @@ namespace Sealingwax.Prototype
                 WaxAtelierGuideState.Cool,
                 WaxWorkFlow.Label(WaxWorkStep.Cool),
                 "ヘッドを下げたまま外せるまで冷やす",
-                $"［{CoolKeepPressedButtonLabel}］を押す",
-                CoolKeepPressedButtonLabel),
+                $"「外す」に進んだら［{HeadRaiseButtonLabel}］を押す",
+                HeadRaiseButtonLabel),
             new(
                 WaxAtelierGuideState.Release,
                 WaxWorkFlow.Label(WaxWorkStep.Release),
@@ -150,6 +150,50 @@ namespace Sealingwax.Prototype
             if (step == WaxWorkStep.Release && framePlaced)
                 return $"次の操作：ヘッドを上げて枠を外す（［{HeadRaiseButtonLabel}］→［{RemoveFrameButtonLabel}］→［{FinishPieceButtonLabel}］を押す）";
             return line;
+        }
+
+        // 実プレイでは、工程内で操作が済んだら次に使える操作を案内する。
+        internal static string FormatPlayNextAction(WaxPlayUiSnapshot snapshot)
+        {
+            switch (snapshot.WorkStep)
+            {
+                case WaxWorkStep.Melt:
+                    if (snapshot.AllSpoonWaxMelted) return "次の操作：注ぐ工程へ進む";
+                    if (snapshot.IsSpoonMoving) return "次の操作：スプーンの移動を待つ";
+                    if (snapshot.IsSpoonOverFurnace) return "次の操作：自動加熱でワックスが溶けるまで待つ";
+                    if (snapshot.SpoonTiltDegrees > 0f) return "次の操作：スプーンを水平に戻してから炉へ移動する";
+                    break;
+                case WaxWorkStep.Pour:
+                    if (snapshot.IsSpoonMoving) return "次の操作：スプーンの移動を待つ";
+                    if (snapshot.IsAtMaxTilt) return "次の操作：Q で傾きを戻すか、Z で水平に戻す";
+                    if (snapshot.CanTiltSpoon && snapshot.LoadedBeadCount > 0)
+                    {
+                        string line = $"次の操作：［{TiltIncreaseButtonLabel}］で注ぐ";
+                        return snapshot.FramePlaced ? line : $"{line}\n枠を使う場合は注ぐ前に［{PlaceFrameButtonLabel}］を押す";
+                    }
+                    break;
+                case WaxWorkStep.Press:
+                    if (snapshot.IsPressed) return "次の操作：押印が終わるまで待つ";
+                    if (snapshot.CanStartPress && !snapshot.IsMeltingMode)
+                        return $"次の操作：［{HeadPressButtonLabel}］を押す";
+                    if (snapshot.CanStartPress && snapshot.IsMeltingMode)
+                        return $"次の操作：［{HeadPressButtonLabel}］を押すか、［{PressTrialButtonLabel}］で押し深さを選ぶ";
+                    break;
+                case WaxWorkStep.Cool:
+                    if (snapshot.CanReleaseHead) return "次の操作：「外す」へ進む";
+                    break;
+                case WaxWorkStep.Release:
+                    if (snapshot.IsPressed && (!snapshot.CanReleaseHead || !snapshot.CanRaiseHead))
+                        return "次の操作：ヘッドを外せるまで待つ";
+                    if (snapshot.IsReleasing) return "次の操作：ヘッドが上がるまで待つ";
+                    if (!snapshot.IsPressed && snapshot.FramePlaced && snapshot.CanToggleFrame)
+                        return $"次の操作：［{RemoveFrameButtonLabel}］を押す";
+                    if (!snapshot.IsPressed && snapshot.CanFinishPiece)
+                        return $"次の操作：［{FinishPieceButtonLabel}］を押す";
+                    if (snapshot.HasReleasedImprint) return "次の操作：完成品を確定できる状態か確認する";
+                    break;
+            }
+            return FormatAtelierNextAction(snapshot.WorkStep, snapshot.FramePlaced);
         }
 
         // ショップ操作ヒント。

@@ -253,6 +253,7 @@ namespace Sealingwax.Prototype
             new CheckStep("366", "366 実プレイUI土台（F12製作用UI切替・Canvas生成・工程連動パネル・お試しモード維持）", WaxFluidDemo.RunPlayUiFoundationChecks),
             new CheckStep("370", "370 アトリエ起動直後の開始工程LoadBeads保証（新規開始・ショップ復帰・Canvas初期パネル・試作シーン維持）", WaxFluidDemo.RunAtelierBootWorkStepChecks),
             new CheckStep("367", "367 ワックス投入UI（スプーン拡大表示・お着替え風選択パネル・1回押し1粒・上限制御）", WaxFluidDemo.RunSpoonLoadingUiChecks),
+            new CheckStep("368", "368 実プレイUI（溶かす・注ぐ・押す・冷やす・外すの状態表示と操作）", WaxFluidDemo.RunStepPanelChecks),
             new CheckStep("371", "371 加熱の自動化（実プレイ加熱ボタン廃止・溶かす工程×炉上で自動ON・工程離脱でOFF・お試し維持）", WaxFluidDemo.RunAutoHeatingChecks),
             new CheckStep("372", "372 実プレイ（座り視点）注ぐ工程のE/Q/Z傾けとインタラクト競合優先・お試し維持", WaxFluidDemo.RunSeatedPourInputChecks),
         };
