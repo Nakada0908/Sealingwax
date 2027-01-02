@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private WaxPlayCanvasUi playCanvasUi;
+        private WaxBeadThumbnailRenderer beadThumbnailRenderer;
         private WaxSpoonLoadingOverlay spoonLoadingOverlay;
         private bool showProductionImGuiInRealPlay;
         private bool spoonLoadingConfirmed;
@@ -23,6 +24,7 @@ namespace Sealingwax.Prototype
         private readonly WaxPlayUiSnapshot playUiSnapshot = new();
 
         internal WaxSpoonLoadingOverlay SpoonLoadingOverlay => spoonLoadingOverlay;
+        internal WaxBeadThumbnailRenderer BeadThumbnailRenderer => beadThumbnailRenderer;
 
         internal bool IsTrialScene => WaxPlayCanvasUi.IsTrialSceneName(gameObject.scene.name);
 
@@ -192,8 +194,10 @@ namespace Sealingwax.Prototype
             spoonLoadingConfirmed = false;
             spoonLoadingOverlay?.Dispose();
             spoonLoadingOverlay = new WaxSpoonLoadingOverlay(transform, litShader);
+            beadThumbnailRenderer?.Dispose();
+            beadThumbnailRenderer = new WaxBeadThumbnailRenderer(transform, litShader, meltingStage?.BeadModels);
             playCanvasUi?.Dispose();
-            playCanvasUi = new WaxPlayCanvasUi(transform, BuildPlayUiActions());
+            playCanvasUi = new WaxPlayCanvasUi(transform, BuildPlayUiActions(), beadThumbnailRenderer);
             SyncPlayCanvasUi();
         }
 
@@ -309,7 +313,8 @@ namespace Sealingwax.Prototype
                     MouldName(lot.ShapeId),
                     FormatPlayUiLotKind(lot.KindRatios),
                     wholeBeads,
-                    lot.AmountGrams));
+                    lot.AmountGrams,
+                    lot.ShapeId));
             }
 
             playUiLoadedBeadColors.Clear();
