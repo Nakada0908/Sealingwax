@@ -36,7 +36,7 @@ namespace Sealingwax.Prototype
                 while (!populateTask.IsCompleted) yield return null;
                 populateTask.GetAwaiter().GetResult();
                 CheckTargetResolution(room, controller, state);
-                onJudgmentLine?.Invoke("PASS 339 レイ対象解決（道具モデル・子孫・ワックス棚全色袋と子孫・平台オファー6件・非対象拒否）");
+                onJudgmentLine?.Invoke("PASS 339 レイ対象解決（道具モデル・型18/27番・子孫・ワックス棚全色袋と子孫・平台オファー6件・非対象拒否）");
                 yield return null;
 
                 if (reportProgress?.Invoke("状態遷移とカメラ復元・複製破棄", 0.4f) == true) yield break;
@@ -91,7 +91,7 @@ namespace Sealingwax.Prototype
             {
                 var shelf = room.Find(ToolShelves[i]);
                 Require(shelf != null, $"339 ひな壇 {ToolShelves[i]} がありません。");
-                int checkedTools = 0;
+                var checkedTools = new HashSet<int>();
                 foreach (Transform item in shelf)
                 {
                     if (!int.TryParse(item.name, out int number)) continue;
@@ -129,9 +129,12 @@ namespace Sealingwax.Prototype
                     {
                         UnityEngine.Object.DestroyImmediate(probeChild.gameObject);
                     }
-                    checkedTools++;
+                    Require(checkedTools.Add(number), $"339 {number}番が重複しています。");
                 }
-                Require(checkedTools == ToolsPerShelf, $"339 ひな壇 {ToolShelves[i]} の道具件数が不正です: {checkedTools}");
+                if (i == MouldShelfIndex)
+                    Require(checkedTools.SetEquals(new[] { 18, 27 }), "339 型18番・27番の検査対象が不正です。");
+                else
+                    Require(checkedTools.Count == ToolsPerShelf, $"339 ひな壇 {ToolShelves[i]} の道具件数が不正です: {checkedTools.Count}");
             }
 
             // ワックス棚の全色袋（ルート・WaxBag496・PaperLabel・WaxBeads と WaxFill 色一致）。
@@ -206,6 +209,7 @@ namespace Sealingwax.Prototype
                 room.Find("左壁"),
                 room.Find(Counters[0]),
                 room.Find(ToolShelves[0]).Find("段0"),
+                room.Find(SpareStandName).Find("段0"),
                 waxShelf.Find("段0"),
                 waxShelf.Find("段1"),
                 table.Find("台"),
