@@ -192,10 +192,8 @@ namespace Sealingwax.Prototype
                     break;
                 case WaxWorkStep.Press:
                     if (snapshot.IsPressed) return "次の操作：押印が終わるまで待つ";
-                    if (snapshot.CanStartPress && !snapshot.IsMeltingMode)
+                    if (snapshot.CanStartPress)
                         return $"次の操作：［{HeadPressButtonLabel}］を押す";
-                    if (snapshot.CanStartPress && snapshot.IsMeltingMode)
-                        return $"次の操作：［{HeadPressButtonLabel}］を押すか、［{PressTrialButtonLabel}］で押し深さを選ぶ";
                     break;
                 case WaxWorkStep.Cool:
                     if (snapshot.CanReleaseHead) return "次の操作：「外す」へ進む";
