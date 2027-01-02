@@ -99,6 +99,7 @@ namespace Sealingwax.Prototype
         internal Action<long> LoadOneBeadFromLot;
         internal Action<string> FreeRefill;
         internal Action ProceedToMelt;
+        internal Action ProceedToPour;
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
         internal Action ToggleStirring;
@@ -300,6 +301,7 @@ namespace Sealingwax.Prototype
         // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
         private readonly Button meltLoadOneButton;
         private readonly Button meltMoveToFurnaceButton;
+        private readonly Button meltProceedToPourButton;
         private readonly Button meltStirButton;
         private readonly Text meltStirLabel;
         private readonly Button meltEnlargedViewButton;
@@ -362,6 +364,7 @@ namespace Sealingwax.Prototype
         internal Button LoadRefillRedButton => loadRefillRedButton;
         internal Button LoadRefillGoldButton => loadRefillGoldButton;
         internal Button MeltMoveToFurnaceButton => meltMoveToFurnaceButton;
+        internal Button MeltProceedToPourButton => meltProceedToPourButton;
         internal Button MeltStirButton => meltStirButton;
         internal Button MeltEnlargedViewButton => meltEnlargedViewButton;
         internal string CurrentMeltEnlargedViewButtonLabel => meltEnlargedViewLabel != null ? meltEnlargedViewLabel.text : string.Empty;
@@ -519,7 +522,7 @@ namespace Sealingwax.Prototype
 
             // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
             RectTransform meltBody = CreateStepPanel(WaxAtelierGuideState.Melt, out stepStatusTexts[(int)WaxAtelierGuideState.Melt]);
-            meltMoveToFurnaceButton = CreateButton(meltBody, WaxOperationGuide.MoveToFurnaceButtonLabel, true, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
+            meltMoveToFurnaceButton = CreateButton(meltBody, WaxOperationGuide.MoveToFurnaceButtonLabel, false, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
             meltStirButton = CreateButton(meltBody, "混ぜる", false, () => this.actions.ToggleStirring?.Invoke(), out meltStirLabel);
             meltEnlargedViewButton = CreateButton(meltBody, MeltEnlargedViewOpenLabel, false, () => this.actions.ToggleMeltEnlargedView?.Invoke(), out meltEnlargedViewLabel);
             Text meltDragHint = CreateText(meltBody, "MeltDragHint", "拡大表示内をドラッグして混ぜられます",
@@ -527,6 +530,8 @@ namespace Sealingwax.Prototype
             meltDragHintObject = meltDragHint.gameObject;
             meltDragHintObject.SetActive(false);
             meltLoadOneButton = CreateButton(meltBody, WaxOperationGuide.LoadSingleBeadButtonLabel, false, () => this.actions.LoadOneBead?.Invoke(), out _);
+            meltProceedToPourButton = CreateButton(meltBody, WaxOperationGuide.ProceedToPourButtonLabel, true,
+                () => this.actions.ProceedToPour?.Invoke(), out _);
 
             // ③ 注ぐ
             RectTransform pourBody = CreateStepPanel(WaxAtelierGuideState.Pour, out stepStatusTexts[(int)WaxAtelierGuideState.Pour]);
@@ -668,6 +673,7 @@ namespace Sealingwax.Prototype
             if (state == WaxAtelierGuideState.Melt)
                 SetTextIfChanged(stepStatusTexts[(int)state], MeltStatus(snapshot));
             meltLoadOneButton.interactable = canLoadOne;
+            meltProceedToPourButton.interactable = snapshot.IsMeltingMode;
             meltMoveToFurnaceButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving
                 && !snapshot.IsSpoonOverFurnace && snapshot.SpoonTiltDegrees <= 0f;
             meltStirButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving;
@@ -749,7 +755,7 @@ namespace Sealingwax.Prototype
             string state;
             if (!snapshot.IsMeltingMode) state = "スプーンを使う工程で炉へ移動できます。";
             else if (snapshot.IsSpoonMoving) state = "スプーン移動中…";
-            else if (snapshot.AllSpoonWaxMelted) state = "全て溶けました。注ぐ工程へ進みます。";
+            else if (snapshot.AllSpoonWaxMelted) state = "全て溶けました。引き続き混ぜられます。";
             else if (snapshot.IsHeating) state = "自動加熱中（炉の上）";
             else if (snapshot.IsSpoonOverFurnace) state = "炉の上で自動加熱を待っています。";
             else if (snapshot.SpoonTiltDegrees > 0f) state = "炉へ移動するにはスプーンを水平に戻してください。";

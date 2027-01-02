@@ -47,6 +47,7 @@ namespace Sealingwax.Prototype
         internal const string LoadSingleBeadButtonLabel = "1粒入れる";
         internal const string StartHeatingButtonLabel = "加熱する";
         internal const string MoveToFurnaceButtonLabel = "炉へ移動";
+        internal const string ProceedToPourButtonLabel = "注ぐへ進む";
         internal const string MoveToWorkButtonLabel = "作業場所へ移動";
         internal const string TiltIncreaseButtonLabel = "E 傾き＋（長押し）";
         internal const string PlaceFrameButtonLabel = "フレームを置く";
@@ -158,9 +159,12 @@ namespace Sealingwax.Prototype
             switch (snapshot.WorkStep)
             {
                 case WaxWorkStep.Melt:
-                    if (snapshot.AllSpoonWaxMelted) return "次の操作：注ぐ工程へ進む";
                     if (snapshot.IsSpoonMoving) return "次の操作：スプーンの移動を待つ";
-                    if (snapshot.IsSpoonOverFurnace) return "次の操作：自動加熱でワックスが溶けるまで待つ";
+                    if (snapshot.AllSpoonWaxMelted || snapshot.IsSpoonOverFurnace)
+                    {
+                        string stirButton = snapshot.IsStirring ? "混ぜるのを止める" : "混ぜる";
+                        return $"次の操作：［{stirButton}］か［{ProceedToPourButtonLabel}］を押す";
+                    }
                     if (snapshot.SpoonTiltDegrees > 0f) return "次の操作：スプーンを水平に戻してから炉へ移動する";
                     break;
                 case WaxWorkStep.Pour:
