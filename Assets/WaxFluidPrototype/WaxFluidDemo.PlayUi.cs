@@ -50,6 +50,45 @@ namespace Sealingwax.Prototype
         internal float EffectiveMinimumGap =>
             IsPressParametersFixed ? LoweredStampHeights[DefaultGapIndex] : LoweredStampHeights[gapIndex];
 
+        // 項目395：実プレイで押す工程完了後（冷やす工程の間）だけ、冷却速度に専用倍率を掛ける。
+        // 試作モード（PressTrial / MeltingTrial または WaxFluidTrial シーン）では倍率 1.0 を維持する。
+        internal static bool ShouldAcceleratePostPressCooling(
+            WaxPlayMode mode,
+            string sceneName,
+            bool meltingMode,
+            bool pressed,
+            bool releasing,
+            bool pressCompleted,
+            bool blockedBySolid,
+            bool canReleaseHead,
+            bool doublePressActive)
+            => WaxPlayCanvasUi.IsRealPlayUiTarget(mode, sceneName)
+                && !meltingMode
+                && pressed
+                && !releasing
+                && pressCompleted
+                && !blockedBySolid
+                && !canReleaseHead
+                && !doublePressActive;
+
+        internal bool IsPostPressCoolingAccelerated =>
+            fluid != null
+            && ShouldAcceleratePostPressCooling(
+                playMode.Current,
+                gameObject.scene.name,
+                meltingMode,
+                pressed,
+                releasing,
+                fullPressAt >= 0f,
+                blockedBySolid,
+                fluid.CanReleaseHead,
+                DoublePressActive);
+
+        internal float ResolvePostPressCoolingScaleForStep()
+            => IsPostPressCoolingAccelerated
+                ? WaxBalance.Current.ResolvePostPressCoolingSpeedMultiplier()
+                : 1f;
+
         internal static bool ShouldAutoHeat(
             bool isRealPlayAutoHeatingTarget,
             bool isBlendingScreenOpen,

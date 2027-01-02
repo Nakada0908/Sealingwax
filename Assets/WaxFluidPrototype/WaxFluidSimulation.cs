@@ -209,6 +209,7 @@ namespace Sealingwax.Prototype
             internal static readonly int ViscosityCorrectionFloor = Shader.PropertyToID("_ViscosityCorrectionFloor");
             internal static readonly int WettingSpread = Shader.PropertyToID("_WettingSpread");
             internal static readonly int CoolingScale = Shader.PropertyToID("_CoolingScale");
+            internal static readonly int CoolingTailSpeed = Shader.PropertyToID("_CoolingTailSpeed");
             internal static readonly int BubbleStep = Shader.PropertyToID("_BubbleStep");
             internal static readonly int TrappedAirStrength = Shader.PropertyToID("_TrappedAirStrength");
             internal static readonly int TrappedAirSections = Shader.PropertyToID("_TrappedAirSections");
@@ -635,6 +636,8 @@ namespace Sealingwax.Prototype
         private bool pressCoolingHoldCompleted;
         private bool embossHeatingActive;
         internal float LastStepCoolingScale { get; private set; } = 1f;
+        private float lastShaderCoolingTailSpeed = float.NaN;
+        internal float LastStepCoolingTailSpeed { get; private set; } = WaxThermalModel.CoolingTailSpeed;
         internal float ViscosityCorrectionReference { get; private set; } = DefaultViscosityCorrectionReference;
         internal float ViscosityCorrectionFloor { get; private set; } = DefaultViscosityCorrectionFloor;
         private float lastShaderViscosityCorrectionFloor = float.NaN;
@@ -862,12 +865,21 @@ namespace Sealingwax.Prototype
             solver.SetFloat(ShaderId.CoolingScale, effectiveScale);
         }
 
+        private void ApplyEffectiveCoolingTailSpeed(float effectiveSpeed)
+        {
+            if (solver == null || lastShaderCoolingTailSpeed == effectiveSpeed) return;
+            lastShaderCoolingTailSpeed = effectiveSpeed;
+            solver.SetFloat(ShaderId.CoolingTailSpeed, effectiveSpeed);
+        }
+
         private void ResetCoolingHoldState()
         {
             pressCoolingHoldStartedPress = false;
             pressCoolingHoldCompleted = false;
             LastStepCoolingScale = 1f;
+            LastStepCoolingTailSpeed = WaxThermalModel.CoolingTailSpeed;
             ApplyEffectiveCoolingScale(1f);
+            ApplyEffectiveCoolingTailSpeed(WaxThermalModel.CoolingTailSpeed);
         }
 
         internal void SetPressWindowBoostEnabled(bool enabled)
@@ -1122,7 +1134,7 @@ namespace Sealingwax.Prototype
         }
 
         internal float Step(bool stampActive, float stampHeight, float stampTiltRadians, float stampOffset = 0f,
-            bool releasing = false)
+            bool releasing = false, float postPressCoolingScale = 1f)
         {
             using var stepScope = StepMarker.Auto();
             RefreshProductHeightfield();
@@ -1191,9 +1203,28 @@ namespace Sealingwax.Prototype
                     && ReheatSide == 0
                     && !embossHeatingActive
                     && !RimEmbossHeaterActive;
-                float effectiveCoolingScale = coolingHoldActive ? PressWindowCoolingScale : 1f;
+                // 項目395: 実プレイで押印完了後（冷やす工程）の冷却速度だけ専用倍率で加速する。
+                bool postPressCoolingActive = !coolingHoldActive
+                    && !spoonActive
+                    && MountedPartCount == 0
+                    && pressCoolingHoldCompleted
+                    && active
+                    && !releasing
+                    && ReheatSide == 0
+                    && !embossHeatingActive
+                    && !RimEmbossHeaterActive
+                    && float.IsFinite(postPressCoolingScale)
+                    && postPressCoolingScale > 1f;
+                float effectiveCoolingScale = coolingHoldActive
+                    ? PressWindowCoolingScale
+                    : (postPressCoolingActive ? postPressCoolingScale : 1f);
+                float effectiveCoolingTailSpeed = postPressCoolingActive
+                    ? WaxThermalModel.CoolingTailSpeed * postPressCoolingScale
+                    : WaxThermalModel.CoolingTailSpeed;
                 LastStepCoolingScale = effectiveCoolingScale;
+                LastStepCoolingTailSpeed = effectiveCoolingTailSpeed;
                 ApplyEffectiveCoolingScale(effectiveCoolingScale);
+                ApplyEffectiveCoolingTailSpeed(effectiveCoolingTailSpeed);
 #if UNITY_EDITOR
                 if (!freezeThermalForMeasurement)
 #endif

@@ -571,7 +571,8 @@ namespace Sealingwax.Prototype
             float candidate = Mathf.MoveTowards(stampHeight, destination, speed * WaxFluidSimulation.StepSeconds);
             // A tilt change while pressed must not push the underside through the floor.
             candidate = Mathf.Max(candidate, minimumStampHeight);
-            stampHeight = fluid.Step(pressed || candidate < RaisedStampHeight, candidate, stampTiltRadians, stampOffset, releasing);
+            stampHeight = fluid.Step(pressed || candidate < RaisedStampHeight, candidate, stampTiltRadians, stampOffset, releasing,
+                ResolvePostPressCoolingScaleForStep());
             if (pressed && patternFormingHeights is { } heights)
                 patternFormingHeights = (minimumStampHeight, Mathf.Min(heights.reached, stampHeight));
             bool stopped = pressed && stampHeight > candidate;
