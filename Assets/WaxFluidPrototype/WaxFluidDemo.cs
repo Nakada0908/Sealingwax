@@ -138,6 +138,7 @@ namespace Sealingwax.Prototype
         private float firstPersonYaw;
         private float firstPersonPitch;
         private bool firstPersonCursorLocked;
+        private bool draggingFreeWalkLook;
         private WaxTargetPrompt firstPersonTargetPrompt;
         private WaxBeadMelting beadMelting;
         private bool[] trayLooseParticles;
@@ -341,6 +342,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
+            EnsureAtelierRealPlayCursorVisible();
             FlushRimObservation();
 
             // Record completed frame intervals before applying this frame's inputs.
