@@ -330,6 +330,7 @@ namespace Sealingwax.Prototype
             {
                 return;
             }
+            if (IsViewingFinishedTrayInRealPlay) return;
             if (IsFirstPersonMode && keyboard.escapeKey.wasPressedThisFrame
                 && (firstPersonCursorLocked || Cursor.lockState == CursorLockMode.Locked))
             {
@@ -608,6 +609,12 @@ namespace Sealingwax.Prototype
 
         private void HandlePointer()
         {
+            if (IsViewingFinishedTrayInRealPlay)
+            {
+                if (inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen) CancelActivePointerTools();
+                else HandleFreehandPenPointer();
+                return;
+            }
             if (IsFirstPersonMode)
             {
                 bool overlayOpen = inventoryOpen || encyclopediaOpen || IsScreenOverlayOpen || IsBlendingScreenOpen;

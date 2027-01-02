@@ -124,6 +124,7 @@ namespace Sealingwax.Prototype
         {
             if (!IsAtelierRealPlayUiTarget) return;
             showProductionImGuiInRealPlay = !showProductionImGuiInRealPlay;
+            if (!showProductionImGuiInRealPlay && focusFinishedTray) SetFinishedTrayFocus(false);
             if (showProductionImGuiInRealPlay)
             {
                 meltEnlargedViewOpen = false;
@@ -313,6 +314,7 @@ namespace Sealingwax.Prototype
             playUiSnapshot.CanReleaseHead = fluid.CanReleaseHead;
             playUiSnapshot.CanRaiseHead = canRaiseHead;
             playUiSnapshot.CanFinishPiece = CanFinishPiece && !SheetReturnBlocked;
+            playUiSnapshot.CanPaintFinishedPiece = CanPaintFinishedPieceOnTray;
             playUiSnapshot.CanReset = !SheetReturnBlocked;
             playUiSnapshot.ReleaseSolidification = ReleaseSolidification;
             playUiSnapshot.ReleaseTemperatureCeiling = ReleaseThreshold < 1f ? WaxFluidSimulation.HeadReleaseTemperatureCeiling : (float?)null;

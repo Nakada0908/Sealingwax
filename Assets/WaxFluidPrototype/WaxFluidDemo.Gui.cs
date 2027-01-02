@@ -21,9 +21,13 @@ namespace Sealingwax.Prototype
             Tools
         }
 
-        private static readonly GUIContent[] StampTabs =
+        private static readonly GUIContent[] StampTabs = CreateControlTabs("押す・離す");
+        private static readonly GUIContent[] MeltingTabs = CreateControlTabs("溶かす・注ぐ");
+
+        private static GUIContent[] CreateControlTabs(string workLabel) =>
+            new GUIContent[]
             {
-                new("押す・離す"), new("蝋と温度"), new("表示"),
+                new(workLabel), new("蝋と温度"), new("表示"),
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 new("デバッグ"),
 #endif
@@ -31,16 +35,6 @@ namespace Sealingwax.Prototype
                 new("検証"),
 #endif
                 new("道具・装飾")
-            };
-        private static readonly GUIContent[] MeltingTabs =
-            {
-                new("溶かす・注ぐ"), new("蝋と温度"), new("表示"),
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-                new("デバッグ"),
-#endif
-#if UNITY_EDITOR
-                new("検証"),
-#endif
             };
         private static readonly GUIContent[] RaymarchDebugModeLabels =
             { new("通常色"), new("無照明マスク"), new("実ヒット深度"), new("形状法線"), new("照明法線") };
@@ -381,7 +375,7 @@ namespace Sealingwax.Prototype
                 float leftBound = (margin + controlPanelWidth + 8f) * panelScale;
                 float rightBound = Screen.width - (margin + measurementPanelWidth + 8f) * panelScale;
                 if (showWorkbenchLabels) DrawWorkbenchLabels(leftBound, rightBound);
-                if (!inventoryOpen && !screenOverlayWasOpen)
+                if (!inventoryOpen && !screenOverlayWasOpen && !IsViewingFinishedTrayInRealPlay)
                 {
                     if (IsFirstPersonMode) DrawFirstPersonHud(leftBound, rightBound);
                     else DrawPlayerZonePrompt(leftBound, rightBound);
@@ -545,21 +539,26 @@ namespace Sealingwax.Prototype
                 GUILayout.EndHorizontal();
             }
 
-            // 固化試験や封蝋の再利用など、切替ボタン以外からも試験モードが変わる。
-            if (showingMeltingTabs != meltingMode)
-            {
-                showingMeltingTabs = meltingMode;
-                controlTab = ControlTab.Work;
-                controlsScroll = Vector2.zero;
-            }
-            var tab = (ControlTab)GUILayout.Toolbar((int)controlTab, meltingMode ? MeltingTabs : StampTabs,
-                panelSkin.button);
+            GUIContent[] tabs = GetControlTabs();
+            var tab = (ControlTab)GUILayout.Toolbar((int)controlTab, tabs, panelSkin.button);
             if (tab != controlTab)
             {
                 controlTab = tab;
                 controlsScroll = Vector2.zero;
             }
             GUILayout.Space(4f);
+        }
+
+        private GUIContent[] GetControlTabs()
+        {
+            // 固化試験や封蝋の再利用など、切替ボタン以外からも試験モードが変わる。
+            if (showingMeltingTabs != meltingMode)
+            {
+                showingMeltingTabs = meltingMode;
+                if (controlTab != ControlTab.Tools) controlTab = ControlTab.Work;
+                controlsScroll = Vector2.zero;
+            }
+            return meltingMode ? MeltingTabs : StampTabs;
         }
 
         private void DrawWorkFlowGuide()

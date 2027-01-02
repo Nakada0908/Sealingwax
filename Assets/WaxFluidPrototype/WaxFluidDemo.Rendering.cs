@@ -318,7 +318,7 @@ namespace Sealingwax.Prototype
                 demoCamera.transform.LookAt(blendFocus + new Vector3(0f, 4f, 0f));
                 return;
             }
-            if (IsFirstPersonMode)
+            if (IsFirstPersonMode && !IsViewingFinishedTrayInRealPlay)
             {
                 demoCamera.orthographic = false;
                 demoCamera.fieldOfView = WaxFirstPersonInteractions.FirstPersonFovDegrees;
@@ -384,7 +384,8 @@ namespace Sealingwax.Prototype
 
         private void UpdateFirstPersonTargetPrompt()
         {
-            if (!IsFirstPersonMode || demoCamera == null || workbenchStage == null || fluid == null)
+            if (!IsFirstPersonMode || IsViewingFinishedTrayInRealPlay
+                || demoCamera == null || workbenchStage == null || fluid == null)
             {
                 firstPersonTargetPrompt = default;
                 return;
