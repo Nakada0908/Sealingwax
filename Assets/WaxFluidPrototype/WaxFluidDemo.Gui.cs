@@ -329,7 +329,7 @@ namespace Sealingwax.Prototype
             UpdateFpsReadout();
             if (IsEncyclopediaPreviewActive && startupError == null && fluid != null)
             {
-                if (encyclopediaPreview.IsInspecting) DrawEncyclopediaPreviewBar();
+                DrawEncyclopediaPreviewBar();
                 return;
             }
             if (IsBlendingScreenOpen && startupError == null && fluid != null)

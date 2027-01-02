@@ -141,8 +141,8 @@ namespace Sealingwax.Prototype
         internal const float DefaultWalkSpeedMmPerSecond = 2400f;
         internal const float DefaultDashSpeedMmPerSecond = 4800f;
         internal const float DefaultInspectRayMaxDistanceMm = 3000f;
-        internal const float DefaultInspectTransitionSeconds = 0.8f;
         internal const float DefaultInspectModelSizeMm = 320f;
+        internal static readonly Vector3 ShopOverlayOrigin = new(0f, -6000f, 0f);
         internal const float DefaultFurnaceDisplayYawOffsetDegrees = 30f;
         internal const float DefaultSpoonDisplayYawOffsetDegrees = 0f;
         internal const float DefaultSpatulaDisplayYawOffsetDegrees = 0f;
@@ -159,10 +159,7 @@ namespace Sealingwax.Prototype
         [SerializeField, Tooltip("商品を指し示すレイの最大距離（mm）")]
         private float inspectRayMaxDistanceMm = DefaultInspectRayMaxDistanceMm;
 
-        [SerializeField, Tooltip("検査ビューへのカメラ移動時間（秒）")]
-        private float inspectTransitionSeconds = DefaultInspectTransitionSeconds;
-
-        [SerializeField, Tooltip("検査ステージ上の商品モデル表示サイズ（mm）")]
+        [SerializeField, Tooltip("プレビューオーバーレイ上の商品モデル表示サイズ（mm）")]
         private float inspectModelSizeMm = DefaultInspectModelSizeMm;
 
         [SerializeField, Tooltip("炉の陳列ヨー角オフセット（度）")]
@@ -182,8 +179,7 @@ namespace Sealingwax.Prototype
 
         private Transform view;
         private Camera viewCamera;
-        private Transform inspectionStageRoot;
-        private Transform inspectionPreviewPivot;
+        private WaxPreviewOverlay previewOverlay;
         private float yaw;
         private float pitch;
         private readonly WaxShopCart cart = new();
@@ -202,7 +198,10 @@ namespace Sealingwax.Prototype
         internal WaxShopInspectionPhase InspectionPhase => inspection.Phase;
         internal bool IsInspecting => inspection.IsInspecting;
         internal WaxShopInspectTarget ActiveInspectTarget => inspection.Target;
-        internal Transform InspectionPreviewPivot => inspectionPreviewPivot;
+        internal Transform InspectionPreviewPivot => previewOverlay?.PreviewPivot;
+        internal Camera InspectionOverlayCamera => previewOverlay?.OverlayCamera;
+        internal Renderer InspectionBackdropRenderer => previewOverlay?.BackdropRenderer;
+        internal WaxPreviewOverlay PreviewOverlay => previewOverlay;
         internal WaxShopCart Cart => cart;
         internal bool CartOpen { get => cartOpen; set => cartOpen = value; }
         internal bool ForgeOpen { get => forgeOpen; set => forgeOpen = value; }
@@ -335,7 +334,8 @@ namespace Sealingwax.Prototype
             lifecycleCts?.Cancel();
             lifecycleCts?.Dispose();
             lifecycleCts = null;
-            DestroyInspectionPreview();
+            previewOverlay?.Dispose();
+            previewOverlay = null;
             if (reticleTexture != null)
             {
                 WaxShopInspection.DestroyObject(reticleTexture);
@@ -347,29 +347,19 @@ namespace Sealingwax.Prototype
         {
             if (view == null) view = transform.Find(CameraName);
             if (viewCamera == null && view != null) viewCamera = view.GetComponent<Camera>();
-            if (inspectionStageRoot == null) inspectionStageRoot = transform.Find(InspectionStageName);
         }
 
         private void Update()
         {
             if (inspection.IsActive)
             {
-                StepInspection(Time.deltaTime);
                 var keys = Keyboard.current;
-                if (inspection.IsInspecting)
-                {
-                    if (keys != null && keys.escapeKey.wasPressedThisFrame)
-                    {
-                        ExitInspection();
-                        return;
-                    }
-                    UpdateInspectionDrag();
-                }
-                else if (inspection.Phase == WaxShopInspectionPhase.Entering
-                    && keys != null && keys.escapeKey.wasPressedThisFrame)
+                if (keys != null && keys.escapeKey.wasPressedThisFrame)
                 {
                     ExitInspection();
+                    return;
                 }
+                UpdateInspectionDrag();
                 return;
             }
 
@@ -553,17 +543,13 @@ namespace Sealingwax.Prototype
             lastHoveredHitGeneration = -1;
             draggingInspectionModel = false;
 
-            DestroyInspectionPreview();
             int requestId = ++inspectionRequestId;
             var waxShelf = transform.Find(WaxShelfName);
 
-            Vector3 stageOrigin = inspectionStageRoot != null
-                ? inspectionStageRoot.localPosition
-                : InspectionStageOrigin;
-            WaxShopCameraPose currentPose = GetCameraPose();
-            WaxShopCameraPose stagePose = WaxShopInspection.ComputeStageCameraPose(stageOrigin, inspectModelSizeMm);
-            inspection.BeginEnter(target, currentPose, stagePose, inspectTransitionSeconds);
-            ApplyCameraPose(inspection.CurrentPose);
+            previewOverlay ??= new WaxPreviewOverlay(transform, ShopOverlayOrigin);
+            previewOverlay.ClearModel();
+            previewOverlay.Show(viewCamera, inspectModelSizeMm);
+            inspection.Begin(target);
 
             using CancellationTokenSource linkedCts = lifecycleCts != null
                 ? CancellationTokenSource.CreateLinkedTokenSource(lifecycleCts.Token, cancellationToken)
@@ -571,28 +557,27 @@ namespace Sealingwax.Prototype
             CancellationToken token = linkedCts.Token;
 
             Transform pivot = await WaxShopInspection.SpawnPreviewCloneAsync(
-                inspectionStageRoot,
+                previewOverlay.RigRoot,
                 waxShelf,
                 target,
                 inspectModelSizeMm,
                 token);
-            if (this == null || requestId != inspectionRequestId || !inspection.IsActive
-                || inspection.Phase == WaxShopInspectionPhase.Exiting)
+            if (this == null || requestId != inspectionRequestId || !inspection.IsActive)
             {
                 if (pivot != null) WaxShopInspection.DestroyObject(pivot.gameObject);
                 return;
             }
 
-            inspectionPreviewPivot = pivot;
-            if (inspectionPreviewPivot != null)
-                inspectionPreviewPivot.localRotation = inspection.ModelRotation;
+            previewOverlay.SetModelPivot(pivot);
+            if (pivot != null)
+                pivot.localRotation = inspection.ModelRotation;
         }
 
         internal void DragInspectModel(Vector2 mouseDelta)
         {
             inspection.ApplyDrag(mouseDelta);
-            if (inspectionPreviewPivot != null)
-                inspectionPreviewPivot.localRotation = inspection.ModelRotation;
+            if (previewOverlay?.PreviewPivot != null)
+                previewOverlay.PreviewPivot.localRotation = inspection.ModelRotation;
         }
 
         internal bool ConfirmInspectionAddToCart(WaxProductState overrideState = null)
@@ -609,59 +594,8 @@ namespace Sealingwax.Prototype
             draggingInspectionModel = false;
             if (!inspection.IsActive) return;
 
-            inspection.BeginExit(inspectTransitionSeconds);
-            ApplyCameraPose(inspection.CurrentPose);
-            if (!inspection.IsActive)
-            {
-                RestoreSavedCameraAngles();
-                DestroyInspectionPreview();
-            }
-        }
-
-        internal void StepInspection(float deltaSeconds)
-        {
-            bool completedExit = inspection.Advance(deltaSeconds);
-            ApplyCameraPose(inspection.CurrentPose);
-            if (completedExit)
-            {
-                RestoreSavedCameraAngles();
-                DestroyInspectionPreview();
-            }
-        }
-
-        private void ApplyCameraPose(WaxShopCameraPose pose)
-        {
-            EnsureViewReference();
-            if (view == null) return;
-            view.localPosition = pose.Position;
-            view.localRotation = pose.Rotation;
-        }
-
-        private void RestoreSavedCameraAngles()
-        {
-            yaw = inspection.SavedPose.YawDegrees;
-            pitch = inspection.SavedPose.PitchDegrees;
-            ApplyCameraPose(inspection.SavedPose);
-        }
-
-        private void DestroyInspectionPreview()
-        {
-            inspectionRequestId++;
-            if (inspectionPreviewPivot != null)
-            {
-                WaxShopInspection.DestroyObject(inspectionPreviewPivot.gameObject);
-                inspectionPreviewPivot = null;
-            }
-            EnsureViewReference();
-            if (inspectionStageRoot != null)
-            {
-                for (int i = inspectionStageRoot.childCount - 1; i >= 0; i--)
-                {
-                    var child = inspectionStageRoot.GetChild(i);
-                    if (child.name == InspectionPivotName)
-                        WaxShopInspection.DestroyObject(child.gameObject);
-                }
-            }
+            inspection.End();
+            previewOverlay?.Hide();
         }
 
         private void UpdateLook()
@@ -727,6 +661,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < pool.Count; i++)
             {
                 var entry = pool[i];
+                if (WaxShopCatalog.IsDefaultOwnedToolNumber(entry.Number)) continue;
                 if (BelongsOnShelf(index, entry.Category)) candidates.Add(entry.Number.ToString("D3"));
             }
             var selected = WaxDailyRandomLineup.GetOrCreate(state, "shop-tool-" + index, candidates, owned, ToolsPerShelf);
@@ -945,7 +880,7 @@ namespace Sealingwax.Prototype
                 ExitInspection();
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
-            GUILayout.Label("ドラッグで回転（上下±60°）", centeredLabelStyle);
+            GUILayout.Label(WaxPreviewOverlay.DragHintLabel, centeredLabelStyle);
             GUILayout.EndArea();
         }
 

@@ -238,7 +238,7 @@ namespace Sealingwax.Prototype
         {
             int requestId = ++encyclopediaPreviewRequestId;
             encyclopediaPreview ??= new WaxEncyclopediaPreviewSession();
-            bool opened = await encyclopediaPreview.TryOpenAsync(entry, transform, demoCamera, litShader);
+            bool opened = await encyclopediaPreview.TryOpenAsync(entry, transform, demoCamera);
             if (this == null || requestId != encyclopediaPreviewRequestId || !encyclopediaOpen || displayedEntry != entry)
             {
                 if (opened) encyclopediaPreview?.CancelImmediate();
@@ -257,34 +257,16 @@ namespace Sealingwax.Prototype
             lastEncyclopediaPreviewBarRect = default;
             CancelActivePointerTools();
             SetFirstPersonCursorLock(false);
-            if (surfaceRenderer != null) surfaceRenderer.Enabled = false;
-            if (densityRenderer != null) densityRenderer.Enabled = false;
         }
 
         private void UpdateEncyclopediaPreview()
         {
-            if (surfaceRenderer != null) surfaceRenderer.Enabled = false;
-            if (densityRenderer != null) densityRenderer.Enabled = false;
             if (encyclopediaPreview == null || !encyclopediaPreview.IsActive) return;
 
-            bool exited = encyclopediaPreview.Advance(Time.unscaledDeltaTime);
-            if (exited)
-            {
-                RestoreAfterEncyclopediaPreviewExit();
-                return;
-            }
-
             var keys = Keyboard.current;
-            if (keys != null && keys.escapeKey.wasPressedThisFrame
-                && (encyclopediaPreview.IsInspecting || encyclopediaPreview.Phase == WaxShopInspectionPhase.Entering))
+            if (keys != null && keys.escapeKey.wasPressedThisFrame)
             {
                 ExitEncyclopediaPreview();
-                return;
-            }
-
-            if (!encyclopediaPreview.IsInspecting)
-            {
-                draggingEncyclopediaPreview = false;
                 return;
             }
 
@@ -312,33 +294,17 @@ namespace Sealingwax.Prototype
         private void ExitEncyclopediaPreview()
         {
             draggingEncyclopediaPreview = false;
-            if (encyclopediaPreview == null || !encyclopediaPreview.IsActive) return;
-            encyclopediaPreview.BeginExit();
-            if (!encyclopediaPreview.IsActive) RestoreAfterEncyclopediaPreviewExit();
+            lastEncyclopediaPreviewBarRect = default;
+            encyclopediaPreview?.Close();
         }
 
         private void CancelEncyclopediaPreviewImmediate()
         {
             encyclopediaPreviewRequestId++;
             draggingEncyclopediaPreview = false;
-            if (encyclopediaPreview == null) return;
-            encyclopediaPreview.CancelPendingLoad();
-            if (!encyclopediaPreview.IsActive) return;
-            encyclopediaPreview.CancelImmediate();
-            RestoreAfterEncyclopediaPreviewExit();
-        }
-
-        private void RestoreAfterEncyclopediaPreviewExit()
-        {
-            draggingEncyclopediaPreview = false;
             lastEncyclopediaPreviewBarRect = default;
-            if (surfaceRenderer != null && densityRenderer != null)
-            {
-                var (surfaceEnabled, densityEnabled) = ResolveSurfaceRenderers(
-                    surfaceMode, useDensityRaymarch, demoCamera, isActiveAndEnabled);
-                surfaceRenderer.Enabled = surfaceEnabled;
-                densityRenderer.Enabled = densityEnabled;
-            }
+            if (encyclopediaPreview == null) return;
+            encyclopediaPreview.CancelImmediate();
         }
 
         private void DrawEncyclopediaPreviewBar()

@@ -18,9 +18,7 @@ namespace Sealingwax.Prototype
     internal enum WaxShopInspectionPhase
     {
         Idle = 0,
-        Entering = 1,
-        Inspecting = 2,
-        Exiting = 3,
+        Inspecting = 1,
     }
 
     internal readonly struct WaxShopCameraPose
@@ -133,13 +131,11 @@ namespace Sealingwax.Prototype
         }
     }
 
-    // 項目339：ショップ検査ビューの純粋ロジック（対象解決・カート追加可否・イージング補間・カメラ算出・複製生成）。
+    // 項目339/360：ショップ検査ビューの純粋ロジック（対象解決・カート追加可否・複製生成）。
     internal static class WaxShopInspection
     {
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
-        internal const float MinInspectPitchDegrees = -60f;
-        internal const float MaxInspectPitchDegrees = 60f;
         internal const float DragSensitivityDegreesPerPixel = 0.35f;
 
         internal static string FormatWaxKind(WaxKind kind) => kind switch
@@ -325,7 +321,8 @@ namespace Sealingwax.Prototype
             if (!target.IsValid || state == null || cart == null) return "購入不可";
             return target.Kind switch
             {
-                WaxShopInspectKind.Tool => state.OwnedToolNumbers.Contains(target.Tool.Number)
+                WaxShopInspectKind.Tool => WaxShopCatalog.IsDefaultOwnedToolNumber(target.Tool.Number)
+                    || state.OwnedToolNumbers.Contains(target.Tool.Number)
                     ? "所持済み"
                     : cart.Tools.ContainsKey(target.Tool.Number) ? "追加済み" : null,
                 WaxShopInspectKind.Colour => state.UnlockedColourIds.Contains(target.ColourSku.ColourId)
@@ -360,37 +357,6 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal static float SmoothStep01(float t)
-        {
-            float x = Mathf.Clamp01(t);
-            return x * x * (3f - 2f * x);
-        }
-
-        internal static WaxShopCameraPose InterpolatePose(WaxShopCameraPose start, WaxShopCameraPose end, float t)
-        {
-            float s = SmoothStep01(t);
-            if (s <= 0f) return start;
-            if (s >= 1f) return end;
-
-            Vector3 position = Vector3.LerpUnclamped(start.Position, end.Position, s);
-            float yaw = start.YawDegrees + Mathf.DeltaAngle(start.YawDegrees, end.YawDegrees) * s;
-            float pitch = Mathf.LerpUnclamped(start.PitchDegrees, end.PitchDegrees, s);
-            return new WaxShopCameraPose(position, yaw, pitch);
-        }
-
-        internal static float ComputePivotLocalY(float modelSizeMm)
-            => InspectionPedestalHeight + Mathf.Max(200f, Mathf.Max(1f, modelSizeMm) * 0.75f);
-
-        internal static WaxShopCameraPose ComputeStageCameraPose(Vector3 stageOrigin, float modelSizeMm)
-        {
-            float pivotY = ComputePivotLocalY(modelSizeMm);
-            float distance = Mathf.Max(500f, Mathf.Max(1f, modelSizeMm) * 2.25f);
-            Vector3 cameraPos = stageOrigin + new Vector3(0f, pivotY + 80f, -distance);
-            Vector3 lookTarget = stageOrigin + new Vector3(0f, pivotY, 0f);
-            float pitch = Mathf.Atan2(cameraPos.y - lookTarget.y, distance) * Mathf.Rad2Deg;
-            return new WaxShopCameraPose(cameraPos, 0f, pitch);
-        }
-
         internal static void DestroyObject(UnityEngine.Object obj)
         {
             if (obj == null) return;
@@ -399,24 +365,24 @@ namespace Sealingwax.Prototype
         }
 
         internal static async Task<Transform> SpawnPreviewCloneAsync(
-            Transform stageRoot,
+            Transform overlayRigRoot,
             Transform waxShelf,
             WaxShopInspectTarget target,
             float modelSizeMm,
             CancellationToken cancellationToken = default)
         {
-            if (stageRoot == null || !target.IsValid || cancellationToken.IsCancellationRequested) return null;
+            if (overlayRigRoot == null || !target.IsValid || cancellationToken.IsCancellationRequested) return null;
 
             float clampedSize = Mathf.Max(10f, modelSizeMm);
-            var pivot = new GameObject(InspectionPivotName).transform;
-            pivot.SetParent(stageRoot, false);
-            pivot.localPosition = new Vector3(0f, ComputePivotLocalY(clampedSize), 0f);
+            var pivot = new GameObject(WaxPreviewOverlay.PivotName).transform;
+            pivot.SetParent(overlayRigRoot, false);
+            pivot.localPosition = Vector3.zero;
             pivot.localRotation = Quaternion.identity;
 
             if (target.Kind == WaxShopInspectKind.Tool)
             {
                 var clone = await WaxModelCatalog.InstantiateModelAsync(target.Tool.Number, pivot, cancellationToken);
-                if (cancellationToken.IsCancellationRequested || stageRoot == null || pivot == null)
+                if (cancellationToken.IsCancellationRequested || overlayRigRoot == null || pivot == null)
                 {
                     if (clone != null) DestroyObject(clone);
                     if (pivot != null) DestroyObject(pivot.gameObject);
@@ -439,6 +405,7 @@ namespace Sealingwax.Prototype
                 {
                     CreateFallbackPlaceholder(pivot, target.Tool.Number.ToString("D3"), clampedSize * 0.5f);
                 }
+                WaxPreviewOverlay.SetLayerRecursively(pivot, WaxPreviewOverlay.PreviewLayer);
                 return pivot;
             }
 
@@ -459,6 +426,7 @@ namespace Sealingwax.Prototype
                     float scale = maxExtent > 1e-5f ? clampedSize / maxExtent : 1f;
                     item.localScale *= scale;
                     item.localPosition = item.localPosition * scale - bounds.center * scale;
+                    WaxPreviewOverlay.SetLayerRecursively(pivot, WaxPreviewOverlay.PreviewLayer);
                     return pivot;
                 }
 
@@ -491,6 +459,7 @@ namespace Sealingwax.Prototype
                 }
             }
 
+            WaxPreviewOverlay.SetLayerRecursively(pivot, WaxPreviewOverlay.PreviewLayer);
             return pivot;
         }
 
@@ -536,110 +505,48 @@ namespace Sealingwax.Prototype
 
     internal sealed class WaxShopInspectionController
     {
-        private WaxShopCameraPose startPose;
-        private WaxShopCameraPose endPose;
-        private float elapsed;
-        private float duration;
+        private float modelYawDegrees;
+        private float modelPitchDegrees;
+        private Quaternion modelRotation = Quaternion.identity;
 
         internal WaxShopInspectionPhase Phase { get; private set; } = WaxShopInspectionPhase.Idle;
-        internal bool IsActive => Phase != WaxShopInspectionPhase.Idle;
-        internal bool IsInspecting => Phase == WaxShopInspectionPhase.Inspecting;
-        internal bool IsTransitioning => Phase == WaxShopInspectionPhase.Entering || Phase == WaxShopInspectionPhase.Exiting;
+        internal bool IsActive => Phase == WaxShopInspectionPhase.Inspecting;
+        internal bool IsInspecting => IsActive;
         internal bool BlocksMovementAndLook => IsActive;
 
         internal WaxShopInspectTarget Target { get; private set; }
-        internal WaxShopCameraPose SavedPose { get; private set; }
-        internal WaxShopCameraPose StagePose { get; private set; }
-        internal WaxShopCameraPose CurrentPose { get; private set; }
-        internal float ModelYawDegrees { get; private set; }
-        internal float ModelPitchDegrees { get; private set; }
-        internal Quaternion ModelRotation =>
-            Quaternion.AngleAxis(ModelPitchDegrees, Vector3.right)
-            * Quaternion.AngleAxis(ModelYawDegrees, Vector3.up);
+        internal float ModelYawDegrees => modelYawDegrees;
+        internal float ModelPitchDegrees => modelPitchDegrees;
+        internal Quaternion ModelRotation => modelRotation;
 
-        internal void BeginEnter(
-            WaxShopInspectTarget target,
-            WaxShopCameraPose currentCameraPose,
-            WaxShopCameraPose stageCameraPose,
-            float durationSeconds)
+        internal void Begin(WaxShopInspectTarget target)
         {
             if (!target.IsValid) return;
 
-            SavedPose = currentCameraPose;
-            StagePose = stageCameraPose;
             Target = target;
-            ModelYawDegrees = 0f;
-            ModelPitchDegrees = 0f;
-            elapsed = 0f;
-            duration = Mathf.Max(0f, durationSeconds);
-
-            if (duration <= 0f)
-            {
-                Phase = WaxShopInspectionPhase.Inspecting;
-                CurrentPose = stageCameraPose;
-                return;
-            }
-
-            startPose = currentCameraPose;
-            endPose = stageCameraPose;
-            Phase = WaxShopInspectionPhase.Entering;
-            CurrentPose = currentCameraPose;
+            modelYawDegrees = 0f;
+            modelPitchDegrees = 0f;
+            modelRotation = Quaternion.identity;
+            Phase = WaxShopInspectionPhase.Inspecting;
         }
 
-        internal void BeginExit(float durationSeconds)
+        internal void End()
         {
-            if (Phase == WaxShopInspectionPhase.Idle) return;
-
-            elapsed = 0f;
-            duration = Mathf.Max(0f, durationSeconds);
-
-            if (duration <= 0f)
-            {
-                Phase = WaxShopInspectionPhase.Idle;
-                CurrentPose = SavedPose;
-                Target = default;
-                return;
-            }
-
-            startPose = CurrentPose;
-            endPose = SavedPose;
-            Phase = WaxShopInspectionPhase.Exiting;
-        }
-
-        // Exiting が完了して Idle へ戻った瞬間のみ true を返す。
-        internal bool Advance(float deltaSeconds)
-        {
-            if (!IsTransitioning) return false;
-            if (deltaSeconds > 0f) elapsed += deltaSeconds;
-
-            float t = duration > 0f ? elapsed / duration : 1f;
-            if (t >= 1f)
-            {
-                if (Phase == WaxShopInspectionPhase.Entering)
-                {
-                    Phase = WaxShopInspectionPhase.Inspecting;
-                    CurrentPose = StagePose;
-                    return false;
-                }
-
-                Phase = WaxShopInspectionPhase.Idle;
-                CurrentPose = SavedPose;
-                Target = default;
-                return true;
-            }
-
-            CurrentPose = WaxShopInspection.InterpolatePose(startPose, endPose, t);
-            return false;
+            Phase = WaxShopInspectionPhase.Idle;
+            Target = default;
+            modelYawDegrees = 0f;
+            modelPitchDegrees = 0f;
+            modelRotation = Quaternion.identity;
         }
 
         internal void ApplyDrag(Vector2 mouseDelta)
         {
-            if (Phase != WaxShopInspectionPhase.Inspecting) return;
-            ModelYawDegrees -= mouseDelta.x * WaxShopInspection.DragSensitivityDegreesPerPixel;
-            ModelPitchDegrees = Mathf.Clamp(
-                ModelPitchDegrees + mouseDelta.y * WaxShopInspection.DragSensitivityDegreesPerPixel,
-                WaxShopInspection.MinInspectPitchDegrees,
-                WaxShopInspection.MaxInspectPitchDegrees);
+            if (!IsInspecting) return;
+            WaxPreviewOverlay.AccumulateFreeDrag(
+                mouseDelta,
+                ref modelYawDegrees,
+                ref modelPitchDegrees,
+                ref modelRotation);
         }
     }
 }

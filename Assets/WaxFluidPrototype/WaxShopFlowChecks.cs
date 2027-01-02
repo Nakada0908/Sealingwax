@@ -125,8 +125,11 @@ namespace Sealingwax.Prototype
 
             var mouldState = new WaxProductState { OwnedToolNumbers = { 18 } };
             var moulds = WaxShopController.ToolsForShelf(mouldState, MouldShelfIndex, pool);
-            Require(moulds.Select(tool => tool.Number).SequenceEqual(new[] { 27, 18 }),
-                "322 型の未所持優先と所持済みの補充が不正です。");
+            var rejectedCart = new WaxShopCart();
+            rejectedCart.AddTool(WaxModelCatalog.Find(WaxShopCatalog.DefaultOctagonMouldModelNumber));
+            Require(moulds.Select(tool => tool.Number).SequenceEqual(new[] { 18 })
+                && rejectedCart.IsEmpty,
+                "322 型の陳列から初期所持27番が除外され18番のみ補充されること、および27番カート拒否が不正です。");
         }
 
         private static void CheckForge(WaxProductSave save)
