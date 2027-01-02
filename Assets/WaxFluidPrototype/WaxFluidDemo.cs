@@ -265,6 +265,15 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private bool ShouldStartInMeltingMode()
+        {
+#if !UNITY_EDITOR
+            return true;
+#else
+            return !IsTrialScene || productState?.CastSession != null;
+#endif
+        }
+
         private void InitializeRuntime(WaxProductSave save)
         {
             if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsInstancing)
@@ -287,10 +296,7 @@ namespace Sealingwax.Prototype
             LoadProductState(save);
             fluid.Initialize(fluidShader);
             spoonStationMotion.ApplyLayout(activeLayout);
-#if !UNITY_EDITOR
-            meltingMode = true;
-#endif
-            if (productState.CastSession != null) meltingMode = true;
+            if (ShouldStartInMeltingMode()) meltingMode = true;
             if (meltingMode) fluid.ResetMelting();
             ApplyProductStampHead();
             fluid.SetFurnace(SelectedFurnace);

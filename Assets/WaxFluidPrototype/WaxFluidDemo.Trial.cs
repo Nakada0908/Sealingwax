@@ -844,6 +844,11 @@ namespace Sealingwax.Prototype
             if (mode == WaxPlayMode.FirstPersonPlay)
             {
                 if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
+                if (!IsTrialScene && !meltingMode && fluid != null && fluid.IsPresetWax)
+                {
+                    meltingMode = true;
+                    ResetTrial(keepBaseHeat: true, preserveSpoonFilm: spoonFilm != null);
+                }
                 ApplyFirstPersonPlayEntry();
                 SyncPlayCanvasUi();
                 return;

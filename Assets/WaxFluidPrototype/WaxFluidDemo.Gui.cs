@@ -1308,7 +1308,7 @@ namespace Sealingwax.Prototype
                 ? (stepCamera.IsTransitioning
                     ? "実プレイ（座り視点・カメラ移動中）"
                     : firstPersonCursorLocked
-                        ? "実プレイ（座り視点・位置固定）｜マウス視線パン・E操作・Escカーソル解除"
+                        ? "実プレイ（座り視点・視点固定）｜E操作・Escカーソル解除"
                         : "実プレイ（座り視点・カーソル解除中）｜中央クリックで視点ロック・左右パネル操作可")
                 : (firstPersonCursorLocked
                     ? "実プレイ（歩行）｜WASD移動・マウス視点・E操作・Escカーソル解除"

@@ -249,6 +249,29 @@ namespace Sealingwax.Prototype
             AdjustSpoon(increase ? angle : -angle, 0f);
         }
 
+        internal void ApplyFirstPersonLookDelta(Vector2 delta)
+        {
+            if (!IsFirstPersonMode || delta == Vector2.zero) return;
+            if (playMode.IsSeatedFirstPerson)
+            {
+                if (stepCamera.IsInputBlocked) return;
+                float baseYaw = stepCameraInitialized
+                    ? stepCamera.ActiveBaseYawDegrees
+                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout).yaw;
+                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.ApplySeatedPlayerLookInput(
+                    firstPersonYaw, firstPersonPitch, delta.x, delta.y, baseYaw);
+                return;
+            }
+
+            firstPersonYaw = Mathf.Repeat(
+                firstPersonYaw + delta.x * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                360f);
+            firstPersonPitch = Mathf.Clamp(
+                firstPersonPitch - delta.y * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
+                WaxFirstPersonInteractions.MinPitchDegrees,
+                WaxFirstPersonInteractions.MaxPitchDegrees);
+        }
+
         private void HandlePointer()
         {
             if (IsFirstPersonMode)
@@ -268,27 +291,7 @@ namespace Sealingwax.Prototype
                     Vector2 delta = fpMouse.delta.ReadValue();
                     if (delta != Vector2.zero)
                     {
-                        if (playMode.IsSeatedFirstPerson)
-                        {
-                            if (!stepCamera.IsInputBlocked)
-                            {
-                                float baseYaw = stepCameraInitialized
-                                    ? stepCamera.ActiveBaseYawDegrees
-                                    : WaxFirstPersonInteractions.SeatedDefaultLookAngles(activeLayout).yaw;
-                                (firstPersonYaw, firstPersonPitch) = WaxFirstPersonInteractions.StepSeatedLook(
-                                    firstPersonYaw, firstPersonPitch, delta.x, delta.y, baseYaw);
-                            }
-                        }
-                        else
-                        {
-                            firstPersonYaw = Mathf.Repeat(
-                                firstPersonYaw + delta.x * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
-                                360f);
-                            firstPersonPitch = Mathf.Clamp(
-                                firstPersonPitch - delta.y * WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel,
-                                WaxFirstPersonInteractions.MinPitchDegrees,
-                                WaxFirstPersonInteractions.MaxPitchDegrees);
-                        }
+                        ApplyFirstPersonLookDelta(delta);
                     }
                 }
                 else if (fpMouse.leftButton.wasPressedThisFrame && !IsPointerOverGuiPanel(fpMouse.position.ReadValue()))
