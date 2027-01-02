@@ -262,6 +262,7 @@ namespace Sealingwax.Prototype
             new CheckStep("377", "377 炉へ移動の一動作着座（炉到着・374座り位置・371自動加熱条件・お試し維持）", WaxFluidDemo.RunMoveToFurnaceOneActionChecks),
             new CheckStep("375", "375 溶かす工程の拡大表示とドラッグ攪拌（開閉・ドラッグ接続・非ドラッグ無攪拌・トグル共存・お試し維持）", WaxFluidDemo.RunMeltDragStirChecks),
             new CheckStep("379", "379 型プレート7種の対応・形選択と鋳造セッションの表示連動", WaxFluidDemo.RunMouldPlateChecks),
+            new CheckStep("381", "381 粒マスター7種の対応・スプーン拡大表示・ロット色・読み込み失敗時の生成メッシュ", WaxFluidDemo.RunBeadModelChecks),
         };
 
         private static IEnumerator<object> activeRun;

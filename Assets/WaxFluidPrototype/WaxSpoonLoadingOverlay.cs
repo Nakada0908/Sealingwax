@@ -44,7 +44,6 @@ namespace Sealingwax.Prototype
         private readonly GameObject[] beadObjects = new GameObject[WaxBeadMelting.MaximumBeads];
         private readonly MeshFilter[] beadFilters = new MeshFilter[WaxBeadMelting.MaximumBeads];
         private readonly MeshRenderer[] beadRenderers = new MeshRenderer[WaxBeadMelting.MaximumBeads];
-        private readonly MaterialPropertyBlock[] beadProperties = new MaterialPropertyBlock[WaxBeadMelting.MaximumBeads];
         private readonly bool[] beadDisplayed = new bool[WaxBeadMelting.MaximumBeads];
         private readonly string[] beadShapeIds = new string[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[][] beadVertices = new Vector3[WaxBeadMelting.MaximumBeads][];
@@ -259,7 +258,6 @@ namespace Sealingwax.Prototype
                 beadObjects[i] = bead;
                 beadFilters[i] = bead.GetComponent<MeshFilter>();
                 beadRenderers[i] = renderer;
-                beadProperties[i] ??= new MaterialPropertyBlock();
                 beadDisplayed[i] = false;
                 beadShapeIds[i] = null;
             }
@@ -371,7 +369,8 @@ namespace Sealingwax.Prototype
                 Transform source = meltingStage.BeadTransform(i);
                 Transform target = beadObject.transform;
                 Mesh sourceMesh = meltingStage.BeadMesh(i);
-                if (beadFilters[i].sharedMesh != sourceMesh || beadVertices[i] == null)
+                bool meshChanged = beadFilters[i].sharedMesh != sourceMesh || beadVertices[i] == null;
+                if (meshChanged)
                 {
                     beadFilters[i].sharedMesh = sourceMesh;
                     beadVertices[i] = sourceMesh.vertices;
@@ -386,7 +385,7 @@ namespace Sealingwax.Prototype
                     position.x = radial.x;
                     position.z = radial.y;
                 }
-                if (!sourcePositions[i].Equals(source.localPosition) || !target.localScale.Equals(scale)
+                if (meshChanged || !sourcePositions[i].Equals(source.localPosition) || !target.localScale.Equals(scale)
                     || !target.localRotation.Equals(source.localRotation) || beadShapeIds[i] != beadMelting.ShapeIdForBead(i))
                 {
                     sourcePositions[i] = source.localPosition;
@@ -396,8 +395,7 @@ namespace Sealingwax.Prototype
                 }
 
                 beadShapeIds[i] = beadMelting.ShapeIdForBead(i);
-                beadProperties[i].SetColor(BaseColorId, WaxParticleColor.ToColor(beadMelting.ColorUnitsForBead(i)));
-                beadRenderers[i].SetPropertyBlock(beadProperties[i]);
+                meltingStage.ApplyBeadProperties(i, beadRenderers[i]);
             }
             displayedBeadCount = count;
 
