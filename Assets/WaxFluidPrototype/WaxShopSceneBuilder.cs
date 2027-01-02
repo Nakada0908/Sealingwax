@@ -174,13 +174,20 @@ namespace Sealingwax.Prototype
         private static async Task BuildFurnitureAsync(Scene scene, Transform room, Material wood, bool persistAssets)
         {
             for (int i = 0; i < Counters.Length; i++)
-                Box(room, Counters[i], CounterCenter(i), CounterSize(i), wood);
+                Counter(room, Counters[i], CounterOrigin(i), CounterSize(i), wood);
             for (int i = 0; i < ToolShelves.Length; i++)
                 ToolStand(room, ToolShelves[i], ToolStandOrigin(i), wood);
             await WaxShelfAsync(scene, room, wood, persistAssets);
 
             var table = Child(room, TableName, new(0f, 0f, TableZ));
             Box(table, "台", Vector3.up * (TableHeight / 2), TableSize, wood);
+        }
+
+        private static Transform Counter(Transform room, string name, Vector3 origin, Vector3 size, Material wood)
+        {
+            var counter = Child(room, name, origin);
+            Box(counter, CounterFallbackName, Vector3.up * (size.y / 2f), size, wood);
+            return counter;
         }
 
         private static Transform ToolStand(Transform room, string name, Vector3 origin, Material wood)
