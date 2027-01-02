@@ -210,6 +210,7 @@ namespace Sealingwax.Prototype
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
             selectingDropPosition = false;
+            CancelSpoonLoadingDrag();
             CommitActivePenStroke();
         }
 
@@ -283,7 +284,8 @@ namespace Sealingwax.Prototype
             if (!hasFocus)
             {
                 draggingFreeWalkLook = false;
-                if (IsMeltDragStirTarget || manualStirring) CancelActivePointerTools();
+                if (IsMeltDragStirTarget || manualStirring || spoonDragMode != WaxSpoonDragPlaceMode.None)
+                    CancelActivePointerTools();
             }
             if (playMode != null) EnsureAtelierRealPlayCursorVisible();
         }
@@ -645,6 +647,15 @@ namespace Sealingwax.Prototype
                     draggingFreeWalkLook = false;
                     ApplyMeltDragScreenInput(
                         mousePosition, leftPressed, leftHeld, leftReleased, pointerOverUi, Time.unscaledDeltaTime);
+                    return;
+                }
+                if (IsSpoonLoadingDragPlaceTarget)
+                {
+                    EnsureAtelierRealPlayCursorVisible();
+                    draggingFreeWalkLook = false;
+                    bool overUiNow = IsPointerOverGuiPanel(mousePosition);
+                    ApplySpoonLoadingBeadDragScreenInput(
+                        mousePosition, leftPressed, leftHeld, leftReleased, overUiNow);
                     return;
                 }
                 HandleFirstPersonPointer(

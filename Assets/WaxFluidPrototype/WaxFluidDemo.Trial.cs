@@ -1246,6 +1246,7 @@ namespace Sealingwax.Prototype
             }
             escapePit = pouredPit;
             beadMelting.Reset();
+            CancelSpoonLoadingDrag();
             spoonLoadingConfirmed = false;
             if (!preserveSpoonFilm) ClearSpoonFilm();
             // Keep the first-pour measurement with captured wax through the stamping phase.

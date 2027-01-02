@@ -31,6 +31,7 @@ namespace Sealingwax.Prototype
         private Material ferruleMaterial;
         private Material woodMaterial;
         private Material beadMaterial;
+        private Material dragPreviewMaterial;
 
         private Transform spoonStageRoot;
         private GameObject spoonVisualRoot;
@@ -40,6 +41,13 @@ namespace Sealingwax.Prototype
         private readonly bool[] beadDisplayed = new bool[WaxBeadMelting.MaximumBeads];
         private readonly string[] beadShapeIds = new string[WaxBeadMelting.MaximumBeads];
         private readonly Vector3[][] beadVertices = new Vector3[WaxBeadMelting.MaximumBeads][];
+        private GameObject dragPreviewObject;
+        private MeshFilter dragPreviewFilter;
+        private MeshRenderer dragPreviewRenderer;
+        private readonly MaterialPropertyBlock dragPreviewProperties = new();
+        private Vector3[] dragPreviewVertices;
+        private bool dragPreviewVisible;
+        private Vector2 dragPreviewSpoonXZ;
         private float beadFitScale;
         private readonly Vector3[] sourcePositions = new Vector3[WaxBeadMelting.MaximumBeads];
         private WaxSpoonSurface customFloor;
@@ -57,6 +65,8 @@ namespace Sealingwax.Prototype
         internal Matrix4x4 SpoonStageLocalToWorld => spoonStageRoot != null ? spoonStageRoot.localToWorldMatrix : Matrix4x4.identity;
         internal string EquippedSpoonId => equippedSpoonId;
         internal int DisplayedBeadCount => displayedBeadCount;
+        internal bool IsDragPreviewVisible => dragPreviewVisible && dragPreviewObject != null && dragPreviewObject.activeSelf;
+        internal Vector2 DragPreviewSpoonXZ => dragPreviewSpoonXZ;
         internal Transform DisplayedBeadTransform(int index) => beadObjects[index].transform;
 
         internal bool IsBeadDisplayed(int index)
@@ -152,6 +162,12 @@ namespace Sealingwax.Prototype
                 beadMaterial.SetColor(BaseColorId, Color.white);
                 beadMaterial.SetFloat(SmoothnessId, 0.3f);
             }
+            if (dragPreviewMaterial == null)
+            {
+                dragPreviewMaterial = new Material(resolvedShader) { hideFlags = HideFlags.HideAndDontSave };
+                dragPreviewMaterial.SetColor(BaseColorId, Color.white);
+                dragPreviewMaterial.SetFloat(SmoothnessId, 0.35f);
+            }
         }
 
         private void BuildPivotHierarchy()
@@ -193,6 +209,15 @@ namespace Sealingwax.Prototype
                 beadDisplayed[i] = false;
                 beadShapeIds[i] = null;
             }
+
+            dragPreviewObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            dragPreviewObject.name = "ドラッグ配置プレビュー粒";
+            WaxShopInspection.DestroyObject(dragPreviewObject.GetComponent<Collider>());
+            dragPreviewObject.transform.SetParent(spoonStageRoot, false);
+            dragPreviewFilter = dragPreviewObject.GetComponent<MeshFilter>();
+            dragPreviewRenderer = dragPreviewObject.GetComponent<MeshRenderer>();
+            dragPreviewRenderer.sharedMaterial = dragPreviewMaterial;
+            dragPreviewObject.SetActive(false);
 
             overlay.SetModelPivot(pivot);
         }
@@ -327,6 +352,194 @@ namespace Sealingwax.Prototype
             target.localPosition = center;
         }
 
+        private float SurfaceScale => customFloor != null && beadFitScale > 1e-4f ? beadFitScale : 1f;
+
+        private float SurfaceBaseY
+        {
+            get
+            {
+                if (customFloor != null)
+                {
+                    float baseY = customFloor.TopAt(0f, 0f);
+                    if (float.IsFinite(baseY)) return baseY;
+                }
+                return WaxFluidSimulation.SpoonBaseHeight;
+            }
+        }
+
+        internal void SetDragPreview(bool visible, Vector2 spoonLocalXZ, Mesh mesh, Color linearColor, float smoothness = 0.3f)
+        {
+            if (dragPreviewObject == null || dragPreviewFilter == null || dragPreviewRenderer == null)
+            {
+                dragPreviewVisible = false;
+                return;
+            }
+            if (!visible || !IsVisible || !WaxMeltingStage.IsWithinSpoonBowl(spoonLocalXZ))
+            {
+                if (dragPreviewObject.activeSelf) dragPreviewObject.SetActive(false);
+                dragPreviewVisible = false;
+                return;
+            }
+
+            if (mesh != null && (dragPreviewFilter.sharedMesh != mesh || dragPreviewVertices == null))
+            {
+                dragPreviewFilter.sharedMesh = mesh;
+                dragPreviewVertices = mesh.vertices;
+            }
+            else if (dragPreviewVertices == null && dragPreviewFilter.sharedMesh != null)
+            {
+                dragPreviewVertices = dragPreviewFilter.sharedMesh.vertices;
+            }
+
+            Vector2 clamped = WaxMeltingStage.ClampDropPoint(spoonLocalXZ);
+            dragPreviewSpoonXZ = clamped;
+            float fit = SurfaceScale;
+            Vector2 surfaceXZ = customFloor != null
+                ? Vector2.ClampMagnitude(clamped, 11f) * fit
+                : clamped;
+            Vector3 scale = WaxBeadShapeMeshes.ApplyVisualScale(Vector3.one * WaxMeltingStage.BeadBaseDiameterMm) * fit;
+            Transform previewTransform = dragPreviewObject.transform;
+            previewTransform.localScale = scale;
+            previewTransform.localRotation = Quaternion.identity;
+
+            float seat = float.NegativeInfinity;
+            if (dragPreviewVertices != null)
+            {
+                for (int i = 0; i < dragPreviewVertices.Length; i++)
+                {
+                    Vector3 offset = Vector3.Scale(dragPreviewVertices[i], scale);
+                    float x = surfaceXZ.x + offset.x;
+                    float z = surfaceXZ.y + offset.z;
+                    float floor = customFloor?.TopAt(x, z) ?? WaxMeltingStage.Floor(x, z);
+                    if (!float.IsFinite(floor)) floor = WaxMeltingStage.Floor(x, z);
+                    seat = Mathf.Max(seat, floor - offset.y);
+                }
+            }
+            if (!float.IsFinite(seat))
+            {
+                float floor = customFloor?.TopAt(surfaceXZ.x, surfaceXZ.y) ?? WaxMeltingStage.Floor(surfaceXZ.x, surfaceXZ.y);
+                if (!float.IsFinite(floor)) floor = WaxMeltingStage.Floor(surfaceXZ.x, surfaceXZ.y);
+                seat = floor + scale.y * 0.5f;
+            }
+            previewTransform.localPosition = new Vector3(surfaceXZ.x, seat + 0.25f, surfaceXZ.y);
+
+            dragPreviewProperties.SetColor(BaseColorId, linearColor);
+            dragPreviewProperties.SetFloat(SmoothnessId, smoothness);
+            dragPreviewRenderer.SetPropertyBlock(dragPreviewProperties);
+            dragPreviewObject.layer = WaxPreviewOverlay.PreviewLayer;
+            if (!dragPreviewObject.activeSelf) dragPreviewObject.SetActive(true);
+            dragPreviewVisible = true;
+        }
+
+        internal bool TryProjectScreenToSpoonXZ(Vector2 screenPosition, out Vector2 spoonLocalXZ)
+        {
+            spoonLocalXZ = default;
+            if (!IsVisible || overlay?.OverlayCamera == null || spoonStageRoot == null)
+                return false;
+
+            Ray worldRay = overlay.OverlayCamera.ScreenPointToRay(screenPosition);
+            Vector3 origin = spoonStageRoot.InverseTransformPoint(worldRay.origin);
+            Vector3 dir = spoonStageRoot.InverseTransformDirection(worldRay.direction);
+            float scale = SurfaceScale;
+            float baseY = SurfaceBaseY;
+            float k = WaxFluidSimulation.SpoonCurvature / (scale * scale);
+
+            float a = k * (dir.x * dir.x + dir.z * dir.z);
+            float b = 2f * k * (origin.x * dir.x + origin.z * dir.z) - dir.y;
+            float c = k * (origin.x * origin.x + origin.z * origin.z) + baseY - origin.y;
+
+            float t;
+            if (Mathf.Abs(a) <= 1e-7f)
+            {
+                if (Mathf.Abs(b) <= 1e-7f) return false;
+                t = -c / b;
+                if (t < 0f) return false;
+            }
+            else
+            {
+                float disc = b * b - 4f * a * c;
+                if (disc < 0f) return false;
+                float sqrtDisc = Mathf.Sqrt(disc);
+                float t0 = (-b - sqrtDisc) / (2f * a);
+                float t1 = (-b + sqrtDisc) / (2f * a);
+                if (t1 >= 0f) t = t1;
+                else if (t0 >= 0f) t = t0;
+                else return false;
+            }
+
+            Vector3 hit = origin + dir * t;
+            spoonLocalXZ = new Vector2(hit.x / scale, hit.z / scale);
+            return float.IsFinite(spoonLocalXZ.x) && float.IsFinite(spoonLocalXZ.y);
+        }
+
+        internal bool TryProjectSpoonXZToScreen(Vector2 spoonLocalXZ, out Vector2 screenPosition)
+        {
+            screenPosition = default;
+            if (!IsVisible || overlay?.OverlayCamera == null || spoonStageRoot == null)
+                return false;
+            if (!float.IsFinite(spoonLocalXZ.x) || !float.IsFinite(spoonLocalXZ.y))
+                return false;
+
+            float scale = SurfaceScale;
+            float baseY = SurfaceBaseY;
+            float sx = spoonLocalXZ.x * scale;
+            float sz = spoonLocalXZ.y * scale;
+            float k = WaxFluidSimulation.SpoonCurvature / (scale * scale);
+            Vector3 localPos = new(sx, baseY + k * (sx * sx + sz * sz), sz);
+            Vector3 worldPos = spoonStageRoot.TransformPoint(localPos);
+            Vector3 screen = overlay.OverlayCamera.WorldToScreenPoint(worldPos);
+            if (screen.z <= 0f) return false;
+            screenPosition = new Vector2(screen.x, screen.y);
+            return true;
+        }
+
+        internal bool TryProjectDisplayedBeadToScreen(int index, out Vector2 screenPosition)
+        {
+            screenPosition = default;
+            if (!IsVisible || overlay?.OverlayCamera == null || !IsBeadDisplayed(index) || beadObjects[index] == null)
+                return false;
+
+            Vector3 screen = overlay.OverlayCamera.WorldToScreenPoint(beadObjects[index].transform.position);
+            if (screen.z <= 0f) return false;
+            screenPosition = new Vector2(screen.x, screen.y);
+            return true;
+        }
+
+        internal bool TryPickDisplayedBead(Vector2 screenPosition, out int beadIndex)
+        {
+            beadIndex = -1;
+            if (!IsVisible || overlay?.OverlayCamera == null || spoonStageRoot == null)
+                return false;
+
+            Ray worldRay = overlay.OverlayCamera.ScreenPointToRay(screenPosition);
+            Vector3 origin = spoonStageRoot.InverseTransformPoint(worldRay.origin);
+            Vector3 dir = spoonStageRoot.InverseTransformDirection(worldRay.direction);
+            float dirLenSq = dir.sqrMagnitude;
+            if (dirLenSq <= 1e-8f) return false;
+
+            float bestT = float.PositiveInfinity;
+            for (int i = 0; i < beadObjects.Length; i++)
+            {
+                if (!beadDisplayed[i] || beadObjects[i] == null) continue;
+                Transform beadTransform = beadObjects[i].transform;
+                Vector3 center = beadTransform.localPosition;
+                Vector3 scale = beadTransform.localScale;
+                float radius = Mathf.Max(scale.x, Mathf.Max(scale.y, scale.z)) * 0.55f;
+                Vector3 oc = origin - center;
+                float b = Vector3.Dot(oc, dir);
+                float c = oc.sqrMagnitude - radius * radius;
+                float disc = b * b - dirLenSq * c;
+                if (disc < 0f) continue;
+                float sqrtDisc = Mathf.Sqrt(disc);
+                float t = (-b - sqrtDisc) / dirLenSq;
+                if (t < 0f) t = (-b + sqrtDisc) / dirLenSq;
+                if (t < 0f || t >= bestT) continue;
+                bestT = t;
+                beadIndex = i;
+            }
+            return beadIndex >= 0;
+        }
+
         private void ClearCachedHierarchyReferences()
         {
             spoonStageRoot = null;
@@ -334,6 +547,12 @@ namespace Sealingwax.Prototype
             customFloor = null;
             equippedSpoonId = null;
             displayedBeadCount = 0;
+            dragPreviewObject = null;
+            dragPreviewFilter = null;
+            dragPreviewRenderer = null;
+            dragPreviewVertices = null;
+            dragPreviewVisible = false;
+            dragPreviewSpoonXZ = default;
             for (int i = 0; i < beadObjects.Length; i++)
             {
                 beadObjects[i] = null;
@@ -362,6 +581,8 @@ namespace Sealingwax.Prototype
             woodMaterial = null;
             WaxShopInspection.DestroyObject(beadMaterial);
             beadMaterial = null;
+            WaxShopInspection.DestroyObject(dragPreviewMaterial);
+            dragPreviewMaterial = null;
         }
     }
 }

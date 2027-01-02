@@ -580,7 +580,7 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
         }
 
-        private void LoadFromTray(long lotId, bool bulk)
+        private void LoadFromTray(long lotId, bool bulk, Vector2? placementXZ = null)
         {
             int start = beadMelting.LoadedBeadCount;
             if (!CommitWorkshopTransaction(id => WaxWorkshopAdapter.TryLoadFromTray(
@@ -593,7 +593,19 @@ namespace Sealingwax.Prototype
                 escapePit = WaxEscapePit.Prepare(unchecked(++pitBatchSeed), escapePitChance);
                 pouredPit = default;
             }
-            meltingStage.BeginBeadDrop(beadMelting, start);
+            if (placementXZ is Vector2 targetXZ)
+            {
+                Vector2 clamped = WaxMeltingStage.ClampDropPoint(targetXZ);
+                for (int bead = start; bead < beadMelting.LoadedBeadCount; bead++)
+                {
+                    beadMelting.TrySetBeadEmissionOrigin(bead, clamped);
+                    meltingStage.PlaceBeadAt(beadMelting, bead, clamped);
+                }
+            }
+            else
+            {
+                meltingStage.BeginBeadDrop(beadMelting, start);
+            }
             UpdateTrialPresentation();
             ResetMeasurements();
         }

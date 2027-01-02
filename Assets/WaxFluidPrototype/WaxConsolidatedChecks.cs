@@ -265,6 +265,7 @@ namespace Sealingwax.Prototype
             new CheckStep("381", "381 粒マスター7種の対応・スプーン拡大表示・ロット色・読み込み失敗時の生成メッシュ", WaxFluidDemo.RunBeadModelChecks),
             new CheckStep("382", "382 実プレイの溶かす工程保持・全溶融前後の［注ぐへ進む］・試作モードの自動遷移", WaxFluidDemo.RunMeltStepHoldChecks),
             new CheckStep("383", "383 加熱中近接カメラ視点（371一致・炉離脱復帰・拡大表示廃止・近接ドラッグ接続・382両立・試作カメラ不変）", WaxFluidDemo.RunHeatingCameraChecks),
+            new CheckStep("384", "384 ワックス選択後のドラッグ配置・入れ方の調整（指定位置投入・置き直し在庫不変・範囲外/上限拒否・従来クリック不変）", WaxFluidDemo.RunSpoonDragPlaceChecks),
             new CheckStep("385", "385 道具・装飾タブの共通表示と完成品確定・トレイ配置・色塗り", WaxFluidDemo.RunTabItemsRestoreChecks),
             new CheckStep("365", "365 平台のランダム袋の形ランダム（7形GLB・WaxFill色一致・形つき50gロット購入）", WaxPlatformShapeBagChecks.RunCore),
         };
