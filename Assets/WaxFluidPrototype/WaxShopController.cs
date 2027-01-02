@@ -143,7 +143,7 @@ namespace Sealingwax.Prototype
         internal const float DefaultInspectRayMaxDistanceMm = 3000f;
         internal const float DefaultInspectModelSizeMm = 320f;
         internal static readonly Vector3 ShopOverlayOrigin = new(0f, -6000f, 0f);
-        internal const float DefaultFurnaceDisplayYawOffsetDegrees = 30f;
+        internal const float DefaultFurnaceDisplayYawOffsetDegrees = 0f;
         internal const float DefaultSpoonDisplayYawOffsetDegrees = 0f;
         internal const float DefaultSpatulaDisplayYawOffsetDegrees = 0f;
         internal const float DefaultHandleDisplayYawOffsetDegrees = 0f;
@@ -161,21 +161,6 @@ namespace Sealingwax.Prototype
 
         [SerializeField, Tooltip("プレビューオーバーレイ上の商品モデル表示サイズ（mm）")]
         private float inspectModelSizeMm = DefaultInspectModelSizeMm;
-
-        [SerializeField, Tooltip("炉の陳列ヨー角オフセット（度）")]
-        private float furnaceDisplayYawOffsetDegrees = DefaultFurnaceDisplayYawOffsetDegrees;
-
-        [SerializeField, Tooltip("スプーンの陳列ヨー角オフセット（度）")]
-        private float spoonDisplayYawOffsetDegrees = DefaultSpoonDisplayYawOffsetDegrees;
-
-        [SerializeField, Tooltip("ヘラの陳列ヨー角オフセット（度）")]
-        private float spatulaDisplayYawOffsetDegrees = DefaultSpatulaDisplayYawOffsetDegrees;
-
-        [SerializeField, Tooltip("ハンドルの陳列ヨー角オフセット（度）")]
-        private float handleDisplayYawOffsetDegrees = DefaultHandleDisplayYawOffsetDegrees;
-
-        [SerializeField, Tooltip("マットの陳列ヨー角オフセット（度）")]
-        private float matDisplayYawOffsetDegrees = DefaultMatDisplayYawOffsetDegrees;
 
         private Transform view;
         private Camera viewCamera;
@@ -731,17 +716,30 @@ namespace Sealingwax.Prototype
 
             var waxShelf = transform.Find(WaxShelfName);
             float[] waxTierHeights = WaxShopFurnitureModels.MeasureStandTierHeights(waxShelf);
-            var colours = WaxShopCatalog.Colours;
-            for (int i = 0; i < colours.Count; i++)
+            if (waxShelf != null)
             {
-                var sku = colours[i];
-                var display = waxShelf != null ? waxShelf.Find(sku.ColourId) : null;
-                if (display == null) continue;
-                ReSeatWaxBagOnShelf(waxShelf, display, WaxShelfSlot(i, waxTierHeights));
-                EnsureWaxBagCollider(display.gameObject);
-                displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[i], display));
-                displayedColourSkus.Add(sku);
-                displayedColourIds.Add(sku.ColourId);
+                var colours = WaxShopCatalog.Colours;
+                var colourIndexById = new Dictionary<string, int>(colours.Count, StringComparer.Ordinal);
+                for (int i = 0; i < colours.Count; i++)
+                    colourIndexById[colours[i].ColourId] = i;
+
+                var seenColourIds = new HashSet<string>(StringComparer.Ordinal);
+                int slotIndex = 0;
+                for (int childIndex = 0; childIndex < waxShelf.childCount && slotIndex < WaxShelfSlots; childIndex++)
+                {
+                    var display = waxShelf.GetChild(childIndex);
+                    if (IsWaxTierName(display.name) || IsFurnitureVisualName(display.name)) continue;
+                    var sku = WaxShopCatalog.Find(display.name);
+                    if (sku == null) continue;
+                    ReSeatWaxBagOnShelf(waxShelf, display, WaxShelfSlot(slotIndex++, waxTierHeights));
+                    EnsureWaxBagCollider(display.gameObject);
+                    if (seenColourIds.Add(sku.ColourId) && colourIndexById.TryGetValue(sku.ColourId, out int colourIndex))
+                    {
+                        displayedColours.Add(new DisplayedColourRow(sku, ColourStockLabels[colourIndex], display));
+                        displayedColourSkus.Add(sku);
+                        displayedColourIds.Add(sku.ColourId);
+                    }
+                }
             }
 
             var properties = new MaterialPropertyBlock();
@@ -1476,18 +1474,9 @@ namespace Sealingwax.Prototype
             _ => Quaternion.identity,
         };
 
-        internal float DisplayYawOffsetDegrees(WaxModelCategory category) => category switch
-        {
-            WaxModelCategory.Furnace => furnaceDisplayYawOffsetDegrees,
-            WaxModelCategory.Spoon => spoonDisplayYawOffsetDegrees,
-            WaxModelCategory.Spatula => spatulaDisplayYawOffsetDegrees,
-            WaxModelCategory.Handle => handleDisplayYawOffsetDegrees,
-            WaxModelCategory.Mat => matDisplayYawOffsetDegrees,
-            _ => 0f,
-        };
+        internal float DisplayYawOffsetDegrees(WaxModelCategory category) => 0f;
 
-        internal Quaternion ToolDisplayRotation(WaxModelCategory category)
-            => Quaternion.Euler(0f, DisplayYawOffsetDegrees(category), 0f) * BaseDisplayRotation(category);
+        internal Quaternion ToolDisplayRotation(WaxModelCategory category) => BaseDisplayRotation(category);
 
         internal async Task<Transform> PlaceToolAsync(
             Transform shelf,
@@ -1515,6 +1504,8 @@ namespace Sealingwax.Prototype
             }
 
             model.name = tool.Number.ToString("D3");
+            if (tool.Category == WaxModelCategory.Handle)
+                WaxShopHandleDisplay.HideAttachedHeadForDisplay(model);
             var item = model.transform;
             Quaternion displayRotation = ToolDisplayRotation(tool.Category);
             item.localRotation = displayRotation * item.localRotation;
