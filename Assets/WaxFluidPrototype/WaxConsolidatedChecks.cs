@@ -252,6 +252,7 @@ namespace Sealingwax.Prototype
             new CheckStep("353", "353 ショップの買い取り・ワックス注文・右カウンター近接", WaxShopFunctionsChecks.RunCore),
             new CheckStep("366", "366 実プレイUI土台（F12製作用UI切替・Canvas生成・工程連動パネル・お試しモード維持）", WaxFluidDemo.RunPlayUiFoundationChecks),
             new CheckStep("370", "370 アトリエ起動直後の開始工程LoadBeads保証（新規開始・ショップ復帰・Canvas初期パネル・試作シーン維持）", WaxFluidDemo.RunAtelierBootWorkStepChecks),
+            new CheckStep("367", "367 ワックス投入UI（スプーン拡大表示・お着替え風選択パネル・1回押し1粒・上限制御）", WaxFluidDemo.RunSpoonLoadingUiChecks),
         };
 
         private static IEnumerator<object> activeRun;
