@@ -662,7 +662,10 @@ namespace Sealingwax.Prototype
             bool layoutChanged = spoonStationMotion.ApplyLayout(activeLayout, fitScale);
             fluid?.ApplyLayout(activeLayout, fitScale);
             workbenchStage?.UpdatePressFrame(fluid?.PressFrame);
-            if ((spoonStationMotion.SetFurnaceSupportHeight(model) || layoutChanged) && fluid != null)
+            float liftMm = IsAtelierRealPlayUiTarget && meltingStage != null && workbenchStage != null
+                ? workbenchStage.SpoonSeatLift(model, meltingStage.BowlSurface)
+                : 0f;
+            if ((spoonStationMotion.SetFurnaceSupportHeight(model, liftMm) || layoutChanged) && fluid != null)
             {
                 fluid.SetSpoonPose(spoonTiltDegrees, pourOffset + pourScanOffset.x, spoonOffsetZ + pourScanOffset.y,
                     spoonStationMotion.Offset);
@@ -824,6 +827,8 @@ namespace Sealingwax.Prototype
 
         private void ApplyFirstPersonPlayEntry()
         {
+            // 起動時は炉の生成後に装備スプーンが決まるため、実プレイへの切替時に座り位置を確定する。
+            if (IsAtelierRealPlayUiTarget) ApplyEquippedFurnace();
             closeView = false;
             CancelActivePointerTools();
             firstPersonPosition = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);

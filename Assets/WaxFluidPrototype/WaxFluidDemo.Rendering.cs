@@ -73,7 +73,9 @@ namespace Sealingwax.Prototype
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
-            meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition);
+            // 実プレイの炉上では、使用中だけ攪拌道具をボウルに表示する。
+            bool showStirrer = !IsAtelierRealPlayUiTarget || !SpoonOverFurnace || stirring || manualStirring;
+            meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition, showStirrer);
             SyncSpoonLoadingOverlay();
             if (blendingOpen != cameraConfiguredForBlending)
             {

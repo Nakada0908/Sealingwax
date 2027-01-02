@@ -32,6 +32,7 @@ namespace Sealingwax.Prototype
 
         private readonly Transform parent;
         private readonly Vector3 localOrigin;
+        private readonly Color backdropColor;
         private Material backdropMaterial;
         private Transform backdropTransform;
         private Camera attachedBaseCamera;
@@ -45,10 +46,11 @@ namespace Sealingwax.Prototype
         internal Camera AttachedBaseCamera => attachedBaseCamera;
         internal bool IsVisible => RigRoot != null && RigRoot.gameObject.activeSelf && OverlayCamera != null && OverlayCamera.enabled;
 
-        internal WaxPreviewOverlay(Transform parent, Vector3 localOrigin)
+        internal WaxPreviewOverlay(Transform parent, Vector3 localOrigin, Color? backdropColor = null)
         {
             this.parent = parent;
             this.localOrigin = localOrigin;
+            this.backdropColor = backdropColor ?? OverlayBackdropColor;
         }
 
         internal static float ComputeCameraDistance(float modelSizeMm)
@@ -100,8 +102,8 @@ namespace Sealingwax.Prototype
                 hideFlags = HideFlags.HideAndDontSave,
                 renderQueue = (int)RenderQueue.Background,
             };
-            if (material.HasProperty(BaseColorId)) material.SetColor(BaseColorId, OverlayBackdropColor);
-            if (material.HasProperty(ColorId)) material.SetColor(ColorId, OverlayBackdropColor);
+            if (material.HasProperty(BaseColorId)) material.SetColor(BaseColorId, backdropColor);
+            if (material.HasProperty(ColorId)) material.SetColor(ColorId, backdropColor);
 
             if (usedFallback)
             {
@@ -172,11 +174,11 @@ namespace Sealingwax.Prototype
             RigRoot.gameObject.SetActive(false);
         }
 
-        internal void Show(Camera baseCamera, float modelSizeMm)
+        internal void Show(Camera baseCamera, float modelSizeMm, float? cameraDistanceMm = null)
         {
             EnsureRig();
             float clampedSize = Mathf.Max(10f, modelSizeMm);
-            float distance = ComputeCameraDistance(clampedSize);
+            float distance = cameraDistanceMm ?? ComputeCameraDistance(clampedSize);
 
             OverlayCamera.transform.localPosition = new Vector3(0f, -clampedSize * 0.08f, -distance);
             OverlayCamera.transform.localRotation = Quaternion.identity;

@@ -59,6 +59,7 @@ namespace Sealingwax.Prototype
         private readonly bool[] displayedBeadColorSet = new bool[WaxBeadMelting.MaximumBeads];
         private readonly Mesh spoonMesh;
         private readonly GameObject standardBowl;
+        private WaxSpoonSurface bowlSurface;
         private readonly GameObject standardHandle;
         private GameObject spoonModel;
         private readonly MeshFilter filmFilter;
@@ -77,6 +78,8 @@ namespace Sealingwax.Prototype
         private bool stirrerMovedManually;
 
         internal Mesh SpoonMesh => spoonMesh;
+        internal WaxSpoonSurface BowlSurface => bowlSurface ??= WaxSpoonSurface.Measure(root.transform, spoonModel ?? standardBowl);
+        internal bool StirrerVisible => stirrer.gameObject.activeSelf;
         internal Transform BeadTransform(int bead) => beads[bead].transform;
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
         internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;
@@ -159,6 +162,7 @@ namespace Sealingwax.Prototype
 
         internal void ApplySpoonModel(WaxSpoonModelDefinition model)
         {
+            bowlSurface = null;
             if (spoonModel != null)
             {
                 spoonModel.SetActive(false);
@@ -318,13 +322,14 @@ namespace Sealingwax.Prototype
         }
 
         internal void Update(bool visible, WaxBeadMelting melting, Vector2? dropPointXZ = null,
-            bool dropPositionSelecting = false)
+            bool dropPositionSelecting = false, bool showStirrer = true)
         {
             if (root.activeSelf != visible) root.SetActive(visible);
             if (!visible)
             {
                 return;
             }
+            if (stirrer.gameObject.activeSelf != showStirrer) stirrer.gameObject.SetActive(showStirrer);
             bool showDropMarker = !melting.HasBatch && dropPositionSelecting;
             if (dropMarker.activeSelf != showDropMarker) dropMarker.SetActive(showDropMarker);
             if (showDropMarker)
