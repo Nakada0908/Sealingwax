@@ -285,8 +285,9 @@ namespace Sealingwax.Prototype
             // 拡大表示内のスクリーン座標経由で押下 → ドラッグ移動 → Advance()。
             Vector3 startLocal = new(0f, planeY, 0f);
             Vector3 dragLocal = new(6f, planeY, 0f);
-            Require(overlay.TryProjectLocalPointToScreen(startLocal, out Vector2 startScreen)
-                && overlay.TryProjectLocalPointToScreen(dragLocal, out Vector2 dragScreen),
+            bool projectedStart = overlay.TryProjectLocalPointToScreen(startLocal, out Vector2 startScreen);
+            bool projectedDrag = overlay.TryProjectLocalPointToScreen(dragLocal, out Vector2 dragScreen);
+            Require(projectedStart && projectedDrag,
                 "375 拡大表示のローカル座標をスクリーン座標へ変換できませんでした。");
 
             demo.ApplyMeltEnlargedDragScreenInput(
