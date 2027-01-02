@@ -57,16 +57,16 @@ namespace Sealingwax.Prototype
                 Require(ReferenceEquals(second, dummy) && loadCalls == 1,
                     "338 2回目の Get(1) がキャッシュを使用していません。");
 
-                Texture2D missingFirst = cache.Get(27);
-                Texture2D missingSecond = cache.Get(27);
-                Require(missingFirst == null && missingSecond == null && loadCalls == 2 && cache.ContainsCached(27),
-                    "338 欠番27の null 結果がキャッシュされていません。");
+                Texture2D missingFirst = cache.Get(999);
+                Texture2D missingSecond = cache.Get(999);
+                Require(missingFirst == null && missingSecond == null && loadCalls == 2 && cache.ContainsCached(999),
+                    "338 欠番999の null 結果がキャッシュされていません。");
 
                 Require(cache.Get(0) == null && cache.Get(-5) == null && loadCalls == 2,
                     "338 不正なカタログ番号でローダが呼ばれました。");
 
                 cache.Clear();
-                Require(!cache.ContainsCached(1) && !cache.ContainsCached(27),
+                Require(!cache.ContainsCached(1) && !cache.ContainsCached(999),
                     "338 Clear 後にキャッシュが残っています。");
             }
             finally
@@ -155,21 +155,21 @@ namespace Sealingwax.Prototype
             Require(resolvedCount == 14 && fallbackCount == 3,
                 $"338 炉サムネイル集計が想定外です: resolved={resolvedCount} fallback={fallbackCount}");
 
-            // 欠番27を持つ仮炉（実ローダ）で名前セルフォールバック
+            // 欠番999を持つ仮炉（実ローダ）で名前セルフォールバック
             var missingFurnace = new WaxFurnaceDefinition
             {
                 FurnaceId = "missing-furnace-338",
                 DisplayName = "欠番検証炉",
-                ModelKey = "pkg60-027",
+                ModelKey = "pkg60-999",
                 PriceYen = 800,
             };
             List<WaxFurnaceGridItem> missingItems = WaxIconGrid.BuildFurnaceItems(new[] { missingFurnace }, initialState);
             Require(missingItems.Count == 1
-                && missingItems[0].CatalogNumber == 27
+                && missingItems[0].CatalogNumber == 999
                 && missingItems[0].ResolveThumbnail(realCache) == null
                 && missingItems[0].UsesNameFallback(realCache)
                 && missingItems[0].Label.Contains("欠番検証炉", StringComparison.Ordinal),
-                "338 欠番27炉の実ローダフォールバックが不正です。");
+                "338 欠番999炉の実ローダフォールバックが不正です。");
 
             // 実在炉に null 返却ローダを渡したケースでも名前セルフォールバック
             var nullCache = new WaxModelThumbnailCache(_ => null);
@@ -222,16 +222,16 @@ namespace Sealingwax.Prototype
                     $"338 図鑑サンプル項目 {number} のサムネイルが解決できません。");
             }
 
-            // 欠番27の仮エントリ（実ローダ）で名前セルフォールバック
+            // 欠番999の仮エントリ（実ローダ）で名前セルフォールバック
             var missingEntry = new WaxModelEntry(
-                27, "欠番確認", "存在しないモデル", WaxModelCategory.Other, "missing/27.glb", null);
+                999, "欠番確認", "存在しないモデル", WaxModelCategory.Other, "missing/999.glb", null);
             List<WaxEncyclopediaGridItem> missingItems = WaxIconGrid.BuildEncyclopediaItems(new[] { missingEntry });
             Require(missingItems.Count == 1
-                && missingItems[0].CatalogNumber == 27
+                && missingItems[0].CatalogNumber == 999
                 && missingItems[0].ResolveThumbnail(realCache) == null
                 && missingItems[0].UsesNameFallback(realCache)
                 && missingItems[0].Label.Contains("存在しないモデル", StringComparison.Ordinal),
-                "338 欠番27図鑑項目の実ローダフォールバックが不正です。");
+                "338 欠番999図鑑項目の実ローダフォールバックが不正です。");
 
             // 実在304に null 返却ローダを渡したケースでも名前セルフォールバック
             var nullCache = new WaxModelThumbnailCache(_ => null);
