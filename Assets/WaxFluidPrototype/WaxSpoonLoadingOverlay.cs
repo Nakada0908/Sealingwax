@@ -18,10 +18,12 @@ namespace Sealingwax.Prototype
         private const float CameraDistanceMm = 510f;
         private const float CameraFieldOfViewDegrees = 36f;
         internal static readonly Vector3 PivotLocalOffset = new(-60f, 0f, 0f);
+        internal static readonly Vector3 MeltPivotLocalOffset = new(40f, 0f, 0f);
         // カメラは -Z 側にある。内面の法線をカメラへ向け、柄を右奥に置く。
         internal static readonly Quaternion PivotLocalRotation = Quaternion.Euler(-58f, -18f, 0f);
         internal const string StageObjectName = "拡大スプーンステージ";
         internal const string SpoonVisualObjectName = "拡大スプーン本体";
+        internal const string StirrerVisualObjectName = "拡大混ぜ道具";
 
         private readonly Transform parent;
         private readonly Shader litShader;
@@ -34,6 +36,11 @@ namespace Sealingwax.Prototype
 
         private Transform spoonStageRoot;
         private GameObject spoonVisualRoot;
+        private Transform stirrerVisualRoot;
+        private GameObject stirrerRodVisual;
+        private GameObject stirrerSpatulaVisual;
+        private GameObject stirrerSpatulaModel;
+        private WaxStirrerShape? displayedStirrerShape;
         private readonly GameObject[] beadObjects = new GameObject[WaxBeadMelting.MaximumBeads];
         private readonly MeshFilter[] beadFilters = new MeshFilter[WaxBeadMelting.MaximumBeads];
         private readonly MeshRenderer[] beadRenderers = new MeshRenderer[WaxBeadMelting.MaximumBeads];
@@ -54,6 +61,10 @@ namespace Sealingwax.Prototype
         internal Camera OverlayCamera => overlay?.OverlayCamera;
         internal Renderer BackdropRenderer => overlay?.BackdropRenderer;
         internal Transform PreviewPivot => overlay?.PreviewPivot;
+        internal Transform SpoonStageRoot => spoonStageRoot;
+        internal Matrix4x4 SpoonStageLocalToWorld => spoonStageRoot != null ? spoonStageRoot.localToWorldMatrix : Matrix4x4.identity;
+        internal bool IsStirrerVisible => IsVisible && stirrerVisualRoot != null && stirrerVisualRoot.gameObject.activeSelf;
+        internal Vector3 DisplayedStirrerLocalPosition => stirrerVisualRoot != null ? stirrerVisualRoot.localPosition : Vector3.zero;
         internal string EquippedSpoonId => equippedSpoonId;
         internal int DisplayedBeadCount => displayedBeadCount;
         internal Transform DisplayedBeadTransform(int index) => beadObjects[index].transform;
@@ -75,11 +86,69 @@ namespace Sealingwax.Prototype
             this.litShader = litShader;
         }
 
+        internal bool TryProjectScreenPointToStirrerPlane(Vector2 screenPosition, float planeLocalY, out Vector2 localXZ)
+        {
+            if (!IsVisible || overlay?.OverlayCamera == null || spoonStageRoot == null)
+            {
+                localXZ = default;
+                return false;
+            }
+            Ray ray = overlay.OverlayCamera.ScreenPointToRay(screenPosition);
+            return TryProjectRayToLocalPlane(spoonStageRoot, ray, planeLocalY, out localXZ);
+        }
+
+        internal static bool TryProjectRayToLocalPlane(Transform stageRoot, Ray worldRay, float planeLocalY, out Vector2 localXZ)
+        {
+            if (stageRoot == null)
+            {
+                localXZ = default;
+                return false;
+            }
+            Vector3 origin = stageRoot.InverseTransformPoint(worldRay.origin);
+            // spoonStageRoot には fitScale がかかっているため InverseTransformVector を使う。
+            Vector3 direction = stageRoot.InverseTransformVector(worldRay.direction);
+            if (Mathf.Abs(direction.y) <= 1e-6f)
+            {
+                localXZ = default;
+                return false;
+            }
+            float distance = (planeLocalY - origin.y) / direction.y;
+            if (distance < 0f)
+            {
+                localXZ = default;
+                return false;
+            }
+            Vector3 hit = origin + direction * distance;
+            localXZ = new Vector2(hit.x, hit.z);
+            return true;
+        }
+
+        internal bool TryProjectLocalPointToScreen(Vector3 spoonLocalPosition, out Vector2 screenPosition)
+        {
+            if (!IsVisible || overlay?.OverlayCamera == null || spoonStageRoot == null)
+            {
+                screenPosition = default;
+                return false;
+            }
+            Vector3 worldPos = spoonStageRoot.TransformPoint(spoonLocalPosition);
+            Vector3 screen = overlay.OverlayCamera.WorldToScreenPoint(worldPos);
+            if (screen.z <= 0f)
+            {
+                screenPosition = default;
+                return false;
+            }
+            screenPosition = new Vector2(screen.x, screen.y);
+            return true;
+        }
+
         internal void ShowAndSync(
             Camera baseCamera,
             WaxSpoonModelDefinition equippedModel,
             WaxMeltingStage meltingStage,
-            WaxBeadMelting beadMelting)
+            WaxBeadMelting beadMelting,
+            bool showStirrer = false,
+            WaxStirrerShape stirrerShape = WaxStirrerShape.Rod,
+            bool meltViewLayout = false)
         {
             if (disposed || baseCamera == null || meltingStage == null || beadMelting == null)
             {
@@ -103,11 +172,14 @@ namespace Sealingwax.Prototype
             if (overlay.PreviewPivot == null || spoonStageRoot == null)
                 BuildPivotHierarchy();
 
+            overlay.PreviewPivot.localPosition = meltViewLayout ? MeltPivotLocalOffset : PivotLocalOffset;
+
             WaxSpoonModelDefinition resolvedModel = equippedModel ?? WaxSpoonModelCatalog.Default;
             if (!string.Equals(equippedSpoonId, resolvedModel.Id, StringComparison.Ordinal))
                 RebuildSpoonVisual(resolvedModel, meltingStage);
 
             SyncBeads(meltingStage, beadMelting);
+            SyncStirrer(meltingStage, showStirrer, stirrerShape);
         }
 
         internal void Hide()
@@ -191,6 +263,34 @@ namespace Sealingwax.Prototype
                 beadDisplayed[i] = false;
                 beadShapeIds[i] = null;
             }
+
+            var stirrerObject = new GameObject(StirrerVisualObjectName);
+            stirrerVisualRoot = stirrerObject.transform;
+            stirrerVisualRoot.SetParent(spoonStageRoot, false);
+            stirrerVisualRoot.localPosition = Vector3.zero;
+            stirrerVisualRoot.localRotation = Quaternion.identity;
+            stirrerVisualRoot.localScale = Vector3.one;
+
+            stirrerRodVisual = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            stirrerRodVisual.name = "拡大かき混ぜ棒";
+            WaxShopInspection.DestroyObject(stirrerRodVisual.GetComponent<Collider>());
+            stirrerRodVisual.transform.SetParent(stirrerVisualRoot, false);
+            stirrerRodVisual.transform.localScale = new Vector3(2.1f, WaxFluidSimulation.StirrerLength * 0.5f, 2.1f);
+            stirrerRodVisual.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
+
+            stirrerSpatulaVisual = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            stirrerSpatulaVisual.name = "拡大へら";
+            WaxShopInspection.DestroyObject(stirrerSpatulaVisual.GetComponent<Collider>());
+            stirrerSpatulaVisual.transform.SetParent(stirrerVisualRoot, false);
+            stirrerSpatulaVisual.transform.localScale = new Vector3(
+                WaxFluidSimulation.SpatulaFlatRadius * 2f,
+                WaxFluidSimulation.StirrerLength,
+                WaxFluidSimulation.SpatulaSideRadius * 2f);
+            stirrerSpatulaVisual.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
+            stirrerSpatulaVisual.SetActive(false);
+
+            stirrerVisualRoot.gameObject.SetActive(false);
+            displayedStirrerShape = null;
 
             overlay.SetModelPivot(pivot);
         }
@@ -325,10 +425,43 @@ namespace Sealingwax.Prototype
             target.localPosition = center;
         }
 
+        private void SyncStirrer(WaxMeltingStage meltingStage, bool showStirrer, WaxStirrerShape stirrerShape)
+        {
+            if (stirrerVisualRoot == null) return;
+            if (stirrerVisualRoot.gameObject.activeSelf != showStirrer)
+                stirrerVisualRoot.gameObject.SetActive(showStirrer);
+            if (!showStirrer) return;
+
+            if (!displayedStirrerShape.HasValue || displayedStirrerShape.Value != stirrerShape)
+            {
+                bool spatula = stirrerShape == WaxStirrerShape.Spatula;
+                if (stirrerRodVisual != null) stirrerRodVisual.SetActive(!spatula);
+                if (spatula && stirrerSpatulaModel == null)
+                {
+                    stirrerSpatulaModel = WaxMeltingStage.TryInstantiateModel(WaxSpoonModelCatalog.Spatula, stirrerVisualRoot);
+                    if (stirrerSpatulaModel != null)
+                        WaxShopInspection.StripColliders(stirrerSpatulaModel);
+                }
+                if (stirrerSpatulaModel != null) stirrerSpatulaModel.SetActive(spatula);
+                if (stirrerSpatulaVisual != null) stirrerSpatulaVisual.SetActive(spatula && stirrerSpatulaModel == null);
+                displayedStirrerShape = stirrerShape;
+            }
+
+            stirrerVisualRoot.localPosition = meltingStage.StirrerTipLocal + Vector3.up * (WaxFluidSimulation.StirrerLength * 0.5f);
+
+            if (overlay?.PreviewPivot != null)
+                WaxPreviewOverlay.SetLayerRecursively(overlay.PreviewPivot, WaxPreviewOverlay.PreviewLayer);
+        }
+
         private void ClearCachedHierarchyReferences()
         {
             spoonStageRoot = null;
             spoonVisualRoot = null;
+            stirrerVisualRoot = null;
+            stirrerRodVisual = null;
+            stirrerSpatulaVisual = null;
+            stirrerSpatulaModel = null;
+            displayedStirrerShape = null;
             customFloor = null;
             equippedSpoonId = null;
             displayedBeadCount = 0;

@@ -79,6 +79,132 @@ namespace Sealingwax.Prototype
             HandleSpoonTilt(decreaseHeld, trialTiltIncrease, levelPressed, deltaTime, frameCount);
         }
 
+        internal readonly struct WaxMeltDragStirResult
+        {
+            internal readonly bool ManualStirring;
+            internal readonly Vector2 TargetXZ;
+            internal readonly Vector3 Velocity;
+            internal readonly bool ClearToggleStirring;
+
+            internal WaxMeltDragStirResult(
+                bool manualStirring,
+                Vector2 targetXZ,
+                Vector3 velocity,
+                bool clearToggleStirring)
+            {
+                ManualStirring = manualStirring;
+                TargetXZ = targetXZ;
+                Velocity = velocity;
+                ClearToggleStirring = clearToggleStirring;
+            }
+        }
+
+        internal static bool CanUseMeltEnlargedDragStir(
+            bool isMeltEnlargedViewActive,
+            bool meltingMode,
+            bool isSpoonMoving)
+            => isMeltEnlargedViewActive && meltingMode && !isSpoonMoving;
+
+        internal static WaxMeltDragStirResult EvaluateMeltEnlargedDragStir(
+            bool canDragStir,
+            bool currentlyManualStirring,
+            Vector2 currentTargetXZ,
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame,
+            bool pointerOverUi,
+            bool hasHit,
+            Vector2 hitXZ,
+            float startRadius,
+            float maxStirRadius,
+            float deltaTime,
+            float maxSpeedMmPerSecond)
+        {
+            if (!canDragStir || !leftHeld || leftReleasedThisFrame)
+                return new WaxMeltDragStirResult(false, currentTargetXZ, Vector3.zero, false);
+
+            float clampedMaxRadius = Mathf.Max(0f, maxStirRadius);
+            if (leftPressedThisFrame)
+            {
+                if (!pointerOverUi && hasHit && hitXZ.magnitude <= startRadius)
+                {
+                    Vector2 startTarget = Vector2.ClampMagnitude(hitXZ, clampedMaxRadius);
+                    return new WaxMeltDragStirResult(true, startTarget, Vector3.zero, true);
+                }
+                return new WaxMeltDragStirResult(false, currentTargetXZ, Vector3.zero, false);
+            }
+
+            if (!currentlyManualStirring)
+                return new WaxMeltDragStirResult(false, currentTargetXZ, Vector3.zero, false);
+
+            if (!hasHit)
+                return new WaxMeltDragStirResult(true, currentTargetXZ, Vector3.zero, false);
+
+            Vector2 desiredTarget = Vector2.ClampMagnitude(hitXZ, clampedMaxRadius);
+            Vector2 displacement = ClampStirDisplacement(
+                desiredTarget - currentTargetXZ, deltaTime, maxSpeedMmPerSecond);
+            Vector2 nextTarget = currentTargetXZ + displacement;
+            Vector3 velocity = deltaTime > 0f
+                ? new Vector3(displacement.x / deltaTime, 0f, displacement.y / deltaTime)
+                : Vector3.zero;
+            return new WaxMeltDragStirResult(true, nextTarget, velocity, false);
+        }
+
+        internal void ApplyMeltEnlargedDragScreenInput(
+            Vector2 screenPosition,
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame,
+            bool pointerOverUi,
+            float deltaTime)
+        {
+            bool hasHit = false;
+            Vector2 hitXZ = default;
+            if (leftHeld && !leftReleasedThisFrame && spoonLoadingOverlay != null && meltingStage != null)
+            {
+                hasHit = spoonLoadingOverlay.TryProjectScreenPointToStirrerPlane(
+                    screenPosition, meltingStage.StirrerPlaneLocalY, out hitXZ);
+            }
+            ApplyMeltEnlargedDragInput(
+                leftPressedThisFrame, leftHeld, leftReleasedThisFrame, pointerOverUi, hasHit, hitXZ, deltaTime);
+        }
+
+        internal void ApplyMeltEnlargedDragInput(
+            bool leftPressedThisFrame,
+            bool leftHeld,
+            bool leftReleasedThisFrame,
+            bool pointerOverUi,
+            bool hasHit,
+            Vector2 hitXZ,
+            float deltaTime)
+        {
+            bool canDrag = CanUseMeltEnlargedDragStir(
+                IsMeltEnlargedViewActive, meltingMode, spoonStationMotion.IsMoving);
+            float maxRadius = fluid != null ? MaxManualStirRadius : WaxFluidSimulation.SpoonRadius;
+            WaxMeltDragStirResult result = EvaluateMeltEnlargedDragStir(
+                canDrag,
+                manualStirring,
+                manualStirTarget,
+                leftPressedThisFrame,
+                leftHeld,
+                leftReleasedThisFrame,
+                pointerOverUi,
+                hasHit,
+                hitXZ,
+                WaxFluidSimulation.SpoonRadius,
+                maxRadius,
+                deltaTime,
+                MaxManualStirSpeedMmPerSecond);
+            if (result.ClearToggleStirring && stirring)
+            {
+                stirring = false;
+                ResetMeasurements();
+            }
+            manualStirring = result.ManualStirring;
+            manualStirTarget = result.TargetXZ;
+            manualStirVelocity = result.Velocity;
+        }
+
         private void CancelActivePointerTools()
         {
             manualStirring = false;
@@ -154,7 +280,11 @@ namespace Sealingwax.Prototype
 
         internal void HandleApplicationFocus(bool hasFocus)
         {
-            if (!hasFocus) draggingFreeWalkLook = false;
+            if (!hasFocus)
+            {
+                draggingFreeWalkLook = false;
+                if (IsMeltEnlargedViewActive) CancelActivePointerTools();
+            }
             if (playMode != null) EnsureAtelierRealPlayCursorVisible();
         }
 
@@ -498,12 +628,23 @@ namespace Sealingwax.Prototype
                     return;
                 }
                 bool leftPressed = fpMouse.leftButton.wasPressedThisFrame;
-                bool pointerOverUi = leftPressed && IsPointerOverGuiPanel(fpMouse.position.ReadValue());
+                bool leftHeld = fpMouse.leftButton.isPressed;
+                bool leftReleased = fpMouse.leftButton.wasReleasedThisFrame;
+                Vector2 mousePosition = fpMouse.position.ReadValue();
+                bool pointerOverUi = leftPressed && IsPointerOverGuiPanel(mousePosition);
+                if (IsMeltEnlargedViewActive)
+                {
+                    EnsureAtelierRealPlayCursorVisible();
+                    draggingFreeWalkLook = false;
+                    ApplyMeltEnlargedDragScreenInput(
+                        mousePosition, leftPressed, leftHeld, leftReleased, pointerOverUi, Time.unscaledDeltaTime);
+                    return;
+                }
                 HandleFirstPersonPointer(
                     overlayOpen,
                     leftPressed,
-                    fpMouse.leftButton.isPressed,
-                    fpMouse.leftButton.wasReleasedThisFrame,
+                    leftHeld,
+                    leftReleased,
                     pointerOverUi,
                     fpMouse.delta.ReadValue());
                 return;

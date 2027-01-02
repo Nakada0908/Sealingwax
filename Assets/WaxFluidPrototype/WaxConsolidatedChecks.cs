@@ -260,6 +260,7 @@ namespace Sealingwax.Prototype
             new CheckStep("374", "374 投入表示の粒と不透明背景・炉上の攪拌道具とスプーン外底の干渉", WaxFluidDemo.RunSpoonPlacementChecks),
             new CheckStep("376", "376 アトリエ実プレイのカーソル常時表示・非ロック維持と歩行ドラッグ視点", WaxFluidDemo.RunCursorVisibilityChecks),
             new CheckStep("377", "377 炉へ移動の一動作着座（炉到着・374座り位置・371自動加熱条件・お試し維持）", WaxFluidDemo.RunMoveToFurnaceOneActionChecks),
+            new CheckStep("375", "375 溶かす工程の拡大表示とドラッグ攪拌（開閉・ドラッグ接続・非ドラッグ無攪拌・トグル共存・お試し維持）", WaxFluidDemo.RunMeltDragStirChecks),
         };
 
         private static IEnumerator<object> activeRun;

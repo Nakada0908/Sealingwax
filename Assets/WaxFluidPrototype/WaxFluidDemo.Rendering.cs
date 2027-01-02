@@ -16,6 +16,8 @@ namespace Sealingwax.Prototype
         private static readonly int WaxColorUnitInverseId = Shader.PropertyToID("_WaxColorUnitInverse");
         private static readonly int SphereVerticesId = Shader.PropertyToID("_SphereVertices");
         private static readonly int VisualRadiusId = Shader.PropertyToID("_VisualRadius");
+        private static readonly int ParticleTransformId = Shader.PropertyToID("_ParticleTransform");
+        private static readonly int UseParticleTransformId = Shader.PropertyToID("_UseParticleTransform");
 
         private static readonly Bounds DefaultDrawBounds = new(new Vector3(-21f, 26f, 12f), new Vector3(106f, 56f, 88f));
 
@@ -61,6 +63,9 @@ namespace Sealingwax.Prototype
         private bool HasFinishedImprint => fullPressAt >= 0f && CanShowImprint;
         private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
 
+        private bool ShouldShowWorldStirrer =>
+            !IsAtelierRealPlayUiTarget || !SpoonOverFurnace || stirring || manualStirring;
+
         private void UpdateTrialPresentation()
         {
             if (IsEncyclopediaPreviewActive)
@@ -74,8 +79,7 @@ namespace Sealingwax.Prototype
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             // 実プレイの炉上では、使用中だけ攪拌道具をボウルに表示する。
-            bool showStirrer = !IsAtelierRealPlayUiTarget || !SpoonOverFurnace || stirring || manualStirring;
-            meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition, showStirrer);
+            meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition, ShouldShowWorldStirrer);
             SyncSpoonLoadingOverlay();
             if (blendingOpen != cameraConfiguredForBlending)
             {
@@ -465,6 +469,14 @@ namespace Sealingwax.Prototype
             particleProperties.SetFloat(WaxColorUnitInverseId, 1f / WaxParticleColor.Units);
             particleProperties.SetBuffer(SphereVerticesId, sphereVertices);
             particleProperties.SetFloat(VisualRadiusId, VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);
+            particleProperties.SetFloat(UseParticleTransformId, 0f);
+            overlayParticleProperties = new MaterialPropertyBlock();
+            overlayParticleProperties.SetBuffer(WaxPositionsId, fluid.Positions);
+            overlayParticleProperties.SetBuffer(WaxColorUnitsId, fluid.ColorUnits);
+            overlayParticleProperties.SetFloat(WaxColorUnitInverseId, 1f / WaxParticleColor.Units);
+            overlayParticleProperties.SetBuffer(SphereVerticesId, sphereVertices);
+            overlayParticleProperties.SetFloat(VisualRadiusId, VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);
+            overlayParticleProperties.SetFloat(UseParticleTransformId, 1f);
         }
 
         private void DrawParticles()
@@ -485,6 +497,38 @@ namespace Sealingwax.Prototype
                 receiveShadows = false
             };
             Graphics.RenderPrimitivesIndexed(parameters, MeshTopology.Triangles, sphereIndices, indexCount, 0, ShowingCutBuffers ? cutDrawCount : fluid.Count);
+        }
+
+        private void DrawOverlayWaxParticles()
+        {
+            if (!IsMeltEnlargedViewActive
+                || spoonLoadingOverlay == null
+                || !spoonLoadingOverlay.IsVisible
+                || fluid == null
+                || fluid.Count == 0
+                || waxMaterial == null
+                || overlayParticleProperties == null)
+            {
+                return;
+            }
+            Camera overlayCamera = spoonLoadingOverlay.OverlayCamera;
+            if (overlayCamera == null || spoonLoadingOverlay.SpoonStageRoot == null || spoonLoadingOverlay.RigRoot == null)
+                return;
+
+            Matrix4x4 particleToOverlay = spoonLoadingOverlay.SpoonStageLocalToWorld * fluid.SpoonToWorld.inverse;
+            overlayParticleProperties.SetMatrix(ParticleTransformId, particleToOverlay);
+            overlayParticleProperties.SetFloat(UseParticleTransformId, 1f);
+            waxMaterial.renderQueue = fluid.HasGlue ? (int)UnityEngine.Rendering.RenderQueue.Transparent : -1;
+            var parameters = new RenderParams(waxMaterial)
+            {
+                camera = overlayCamera,
+                layer = WaxPreviewOverlay.PreviewLayer,
+                worldBounds = new Bounds(spoonLoadingOverlay.RigRoot.position, Vector3.one * 2000f),
+                matProps = overlayParticleProperties,
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false
+            };
+            Graphics.RenderPrimitivesIndexed(parameters, MeshTopology.Triangles, sphereIndices, indexCount, 0, fluid.Count);
         }
 
         private void ReleaseResources()
@@ -519,6 +563,7 @@ namespace Sealingwax.Prototype
             sphereVertices = null;
             sphereIndices?.Dispose();
             sphereIndices = null;
+            overlayParticleProperties = null;
             CoreUtils.Destroy(waxMaterial);
             waxMaterial = null;
             CoreUtils.Destroy(trayMaterial);

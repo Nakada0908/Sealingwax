@@ -203,6 +203,7 @@ namespace Sealingwax.Prototype
         private GraphicsBuffer sphereVertices;
         private GraphicsBuffer sphereIndices;
         private MaterialPropertyBlock particleProperties;
+        private MaterialPropertyBlock overlayParticleProperties;
         private Camera demoCamera;
         private GameObject stamp;
         private (float height, float tilt, float offset)? displayedStampPose;
@@ -444,6 +445,7 @@ namespace Sealingwax.Prototype
             {
                 DrawParticles();
             }
+            DrawOverlayWaxParticles();
             DrawBubbles();
         }
 
