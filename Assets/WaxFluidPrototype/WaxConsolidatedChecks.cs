@@ -275,6 +275,7 @@ namespace Sealingwax.Prototype
             new CheckStep("388", "388 投入パネルのロットカードで粒3Dモデル＋ロット色表示・形一致・キャッシュ・フォールバック", WaxFluidDemo.RunLoadingPanelBeadModelChecks),
             new CheckStep("390", "390 炉への即時移行・加熱中近接カメラ・粒マスターの斜面接地", WaxFluidDemo.RunFurnaceSnapAndBeadSeatingChecks),
             new CheckStep("391", "391 溶かす画面のヘラの出し入れ・挿入中だけのドラッグ攪拌・自動攪拌廃止", WaxFluidDemo.RunSpatulaStirChecks),
+            new CheckStep("392", "392 実プレイ（座り視点）注ぐ工程のWASD/矢印スプーン位置移動・範囲クランプ・傾け同時移動・他工程非対象", WaxFluidDemo.RunSeatedPourMoveChecks),
         };
 
         private static IEnumerator<object> activeRun;
