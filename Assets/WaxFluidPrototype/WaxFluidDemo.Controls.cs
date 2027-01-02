@@ -452,18 +452,21 @@ namespace Sealingwax.Prototype
                 ToggleStirrerShape();
             }
             GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            if (DrawButton(stirring ? "C 混ぜるのを止める" : "C 混ぜる"))
+            if (!IsAtelierRealPlayUiTarget)
             {
-                ToggleStirring();
+                GUILayout.BeginHorizontal();
+                if (DrawButton(stirring ? "C 混ぜるのを止める" : "C 混ぜる"))
+                {
+                    ToggleStirring();
+                }
+                if (DrawButton("混ぜる速さを切り替え"))
+                {
+                    CycleStirringSpeed();
+                }
+                GUILayout.EndHorizontal();
+                DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F2} rad/s"));
+                SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
             }
-            if (DrawButton("混ぜる速さを切り替え"))
-            {
-                CycleStirringSpeed();
-            }
-            GUILayout.EndHorizontal();
-            DrawLabel(stirringSpeedText.Get(stirringSpeed, static v => $"混ぜる速さ {v:F2} rad/s"));
-            SetStirringSpeed(GUILayout.HorizontalSlider(stirringSpeed, MinimumStirringSpeed, MaximumStirringSpeed));
             GUI.enabled = operationsEnabled && spoonStationMotion.Station != WaxSpoonStation.Furnace;
             DrawLabel(spoonTiltText.Get(spoonTiltDegrees, static v => $"スプーンの傾き（仮）：{v:F0}°"));
             GUILayout.BeginHorizontal();

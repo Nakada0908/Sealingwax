@@ -44,10 +44,15 @@ namespace Sealingwax.Prototype
                 demo.UpdateTrialPresentation();
                 Require(demo.SpoonOverFurnace && !demo.meltingStage.StirrerVisible,
                     "374 炉上で停止中の攪拌道具が表示されています。");
-                demo.PlayUiToggleStirring();
+                ClickMeltSpatula(demo);
+                demo.ApplyMeltDragInput(true, true, false, false, true, Vector2.zero, WaxFluidSimulation.StepSeconds);
+                demo.ApplyMeltDragInput(false, true, false, false, true, Vector2.right, WaxFluidSimulation.StepSeconds);
+                demo.Advance();
                 demo.UpdateTrialPresentation();
-                Require(demo.meltingStage.StirrerVisible, "374 攪拌中の道具が見えません。");
-                demo.PlayUiToggleStirring();
+                Require(demo.fluid.IsStirrerActive && demo.fluid.StirrerSpeedSquared > 0f
+                    && demo.meltingStage.StirrerVisible, "374 攪拌中の道具が見えません。");
+                demo.ApplyMeltDragInput(false, false, true, false, false, default, WaxFluidSimulation.StepSeconds);
+                ClickMeltSpatula(demo);
 
                 int pairs = 0;
                 foreach (var furnace in WaxFurnaceCatalog.All)

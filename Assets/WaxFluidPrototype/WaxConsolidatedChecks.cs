@@ -260,7 +260,7 @@ namespace Sealingwax.Prototype
             new CheckStep("374", "374 投入表示の粒と不透明背景・炉上の攪拌道具とスプーン外底の干渉", WaxFluidDemo.RunSpoonPlacementChecks),
             new CheckStep("376", "376 アトリエ実プレイのカーソル常時表示・非ロック維持と歩行ドラッグ視点", WaxFluidDemo.RunCursorVisibilityChecks),
             new CheckStep("377", "377 炉へ移動の一動作着座（炉到着・374座り位置・371自動加熱条件・お試し維持）", WaxFluidDemo.RunMoveToFurnaceOneActionChecks),
-            new CheckStep("375", "375 加熱中近接視点でのドラッグ攪拌（383読み替え：許可条件・ドラッグ接続・非ドラッグ無攪拌・トグル共存・炉離脱/Pour解除・お試し維持）", WaxFluidDemo.RunMeltDragStirChecks),
+            new CheckStep("375", "375 加熱中近接視点でのドラッグ攪拌（383読み替え：許可条件・ドラッグ接続・非ドラッグ無攪拌・ヘラの出し入れ・炉離脱/Pour解除・お試し維持）", WaxFluidDemo.RunMeltDragStirChecks),
             new CheckStep("379", "379 型プレート7種の対応・形選択と鋳造セッションの表示連動", WaxFluidDemo.RunMouldPlateChecks),
             new CheckStep("381", "381 粒マスター7種の対応・スプーン拡大表示・ロット色・読み込み失敗時の生成メッシュ", WaxFluidDemo.RunBeadModelChecks),
             new CheckStep("382", "382 実プレイの溶かす工程保持・全溶融前後の［注ぐへ進む］・試作モードの自動遷移", WaxFluidDemo.RunMeltStepHoldChecks),
@@ -275,6 +275,7 @@ namespace Sealingwax.Prototype
             new CheckStep("388", "388 投入パネルのロットカードで粒3Dモデル＋ロット色表示・形一致・キャッシュ・フォールバック", WaxFluidDemo.RunLoadingPanelBeadModelChecks),
             new CheckStep("390", "390 炉への即時移行・加熱中近接カメラ・粒マスターの斜面接地", WaxFluidDemo.RunFurnaceSnapAndBeadSeatingChecks),
             new CheckStep("389", "389 調合の分かりやすさ（予測色一致・状態表示と案内の追随・確定前結果と生成ロットの一致）", WaxBlendingClarityChecks.RunCore),
+            new CheckStep("391", "391 溶かす画面のヘラの出し入れ・挿入中だけのドラッグ攪拌・自動攪拌廃止", WaxFluidDemo.RunSpatulaStirChecks),
         };
 
         private static IEnumerator<object> activeRun;

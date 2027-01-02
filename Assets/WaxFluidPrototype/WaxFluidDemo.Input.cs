@@ -150,6 +150,19 @@ namespace Sealingwax.Prototype
             return new WaxMeltDragStirResult(true, nextTarget, velocity, false);
         }
 
+        private bool spatulaInserted;
+        private Vector2? spatulaPress;
+        private const float SpatulaClickDistancePixels = 6f;
+
+        private void ResetMeltSpatula()
+        {
+            if (!spatulaInserted && !spatulaPress.HasValue) return;
+            spatulaInserted = false;
+            spatulaPress = null;
+            manualStirring = false;
+            manualStirVelocity = Vector3.zero;
+        }
+
         internal void ApplyMeltDragScreenInput(
             Vector2 screenPosition,
             bool leftPressedThisFrame,
@@ -158,6 +171,43 @@ namespace Sealingwax.Prototype
             bool pointerOverUi,
             float deltaTime)
         {
+            if (!IsMeltSpatulaTarget || spoonStationMotion.IsMoving)
+            {
+                ResetMeltSpatula();
+                return;
+            }
+
+            if (leftPressedThisFrame)
+            {
+                spatulaPress = !pointerOverUi && meltingStage.HitsPlaySpatula(screenPosition) ? screenPosition : null;
+                if (spatulaPress.HasValue && spatulaInserted)
+                {
+                    // 柄からでも刃先の位置を起点にする。クリック判定中は物理を動かさない。
+                    ApplyMeltDragInput(true, true, false, false, true, manualStirTarget, deltaTime);
+                }
+            }
+            if (spatulaPress.HasValue)
+            {
+                bool moved = Vector2.Distance(spatulaPress.Value, screenPosition) > SpatulaClickDistancePixels;
+                if (leftReleasedThisFrame || !leftHeld)
+                {
+                    spatulaPress = null;
+                    ApplyMeltDragInput(false, false, true, false, false, default, deltaTime);
+                    if (leftReleasedThisFrame && !moved && !pointerOverUi && meltingStage.HitsPlaySpatula(screenPosition))
+                    {
+                        spatulaInserted = !spatulaInserted;
+                        manualStirTarget = Vector2.zero;
+                        SyncMeltSpatula();
+                    }
+                    return;
+                }
+                if (!moved) return;
+
+                spatulaPress = null;
+                if (!spatulaInserted) return;
+                leftPressedThisFrame = false;
+            }
+
             bool hasHit = false;
             Vector2 hitXZ = default;
             if (leftHeld && !leftReleasedThisFrame && demoCamera != null && meltingStage != null)
@@ -178,7 +228,7 @@ namespace Sealingwax.Prototype
             Vector2 hitXZ,
             float deltaTime)
         {
-            bool canDrag = CanUseMeltDragStir(
+            bool canDrag = spatulaInserted && CanUseMeltDragStir(
                 IsMeltDragStirTarget, meltingMode, spoonStationMotion.IsMoving);
             float maxRadius = fluid != null ? MaxManualStirRadius : WaxFluidSimulation.SpoonRadius;
             WaxMeltDragStirResult result = EvaluateMeltDragStir(
@@ -207,6 +257,7 @@ namespace Sealingwax.Prototype
 
         private void CancelActivePointerTools()
         {
+            spatulaPress = null;
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
             selectingDropPosition = false;
@@ -488,7 +539,7 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 if (spoonStationMotion.IsMoving) return;
-                if (keyboard.cKey.wasPressedThisFrame)
+                if (!IsAtelierRealPlayUiTarget && keyboard.cKey.wasPressedThisFrame)
                 {
                     ToggleStirring();
                 }
@@ -651,8 +702,9 @@ namespace Sealingwax.Prototype
                 bool leftHeld = fpMouse.leftButton.isPressed;
                 bool leftReleased = fpMouse.leftButton.wasReleasedThisFrame;
                 Vector2 mousePosition = fpMouse.position.ReadValue();
-                bool pointerOverUi = leftPressed && IsPointerOverGuiPanel(mousePosition);
-                if (IsMeltDragStirTarget)
+                bool pointerOverUi = (leftPressed || (leftReleased && spatulaPress.HasValue))
+                    && IsPointerOverGuiPanel(mousePosition);
+                if (IsMeltSpatulaTarget)
                 {
                     EnsureAtelierRealPlayCursorVisible();
                     draggingFreeWalkLook = false;

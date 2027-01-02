@@ -176,8 +176,8 @@ namespace Sealingwax.Prototype
                     if (snapshot.IsSpoonMoving) return "次の操作：スプーンの移動を待つ";
                     if (snapshot.AllSpoonWaxMelted || snapshot.IsSpoonOverFurnace)
                     {
-                        string stirButton = snapshot.IsStirring ? "混ぜるのを止める" : "混ぜる";
-                        return $"次の操作：［{stirButton}］か［{ProceedToPourButtonLabel}］を押す";
+                        string action = snapshot.IsSpatulaInserted ? "ドラッグで混ぜる" : "右のヘラをクリックして混ぜる";
+                        return $"次の操作：{action}か［{ProceedToPourButtonLabel}］を押す";
                     }
                     if (snapshot.SpoonTiltDegrees > 0f) return "次の操作：スプーンを水平に戻してから炉へ移動する";
                     break;
