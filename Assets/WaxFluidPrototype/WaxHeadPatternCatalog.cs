@@ -5,7 +5,11 @@ namespace Sealingwax.Prototype
 {
     internal static class WaxHeadPatternCatalog
     {
-        internal static IReadOnlyList<WaxHeadDefinition> All { get; } = Array.AsReadOnly(new[]
+        private static IReadOnlyList<WaxHeadDefinition> all;
+
+        internal static IReadOnlyList<WaxHeadDefinition> All => all ??= BuildAll();
+
+        private static IReadOnlyList<WaxHeadDefinition> BuildAll() => Array.AsReadOnly(new[]
         {
             Create("pattern-002", "朝凪の山"),
             Create("pattern-004", "夕波の白鳥"),

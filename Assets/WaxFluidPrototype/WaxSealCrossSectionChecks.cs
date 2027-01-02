@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using Unity.Collections;
 using UnityEditor;
@@ -1395,12 +1394,6 @@ namespace Sealingwax.Prototype
             string u = string.IsNullOrEmpty(unit) ? "" : unit;
             return $"中央値={F(d.Median)}{u} IQR={F(d.Iqr)}{u} SD={F(d.StdDev)}{u} min={F(d.Min)}{u} max={F(d.Max)}{u} ({d.Valid}/{d.Total})";
         }
-
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

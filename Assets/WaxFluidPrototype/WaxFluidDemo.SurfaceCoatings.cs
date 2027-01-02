@@ -7,6 +7,7 @@ namespace Sealingwax.Prototype
     {
         private readonly PanelText<float> powderRadiusText = new();
         private readonly PanelText<float> freehandPenRadiusText = new();
+        private readonly PanelText<long> activeFinishedPieceText = new();
 
         private bool CanApplyPowderCoating => !meltingMode && !pressed && !releasing && fullPressAt >= 0f
             && stampHeight >= RaisedStampHeight && fluid.ReheatSide == 0 && fluid.CanReleaseHead
@@ -190,7 +191,7 @@ namespace Sealingwax.Prototype
 
             GUILayout.BeginHorizontal();
             if (DrawButton("前の完成品")) SelectPaintablePieceByOffset(-1);
-            DrawLabel($"完成品 #{activeId}");
+            DrawLabel(activeFinishedPieceText.Get(activeId, static id => $"完成品 #{id}"));
             if (DrawButton("次の完成品")) SelectPaintablePieceByOffset(1);
             GUILayout.EndHorizontal();
         }

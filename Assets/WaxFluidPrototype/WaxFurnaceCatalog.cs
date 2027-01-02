@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Sealingwax.Prototype
 {
@@ -27,26 +26,16 @@ namespace Sealingwax.Prototype
             IsDefaultOwned = true,
         };
 
-        internal static IReadOnlyList<WaxFurnaceDefinition> Original { get; } = Array.AsReadOnly(new WaxFurnaceDefinition[]
+        // 価格は WaxBalance（Resources.Load を伴う）から読むため、静的初期化子では構築せず初回アクセス時に遅延させる。
+        private static bool loaded;
+        private static IReadOnlyList<WaxFurnaceDefinition> original;
+        private static IReadOnlyList<WaxFurnaceDefinition> all;
+        private static Dictionary<string, WaxFurnaceDefinition> byId;
+
+        internal static IReadOnlyList<WaxFurnaceDefinition> Original
         {
-            Default,
-            new()
-            {
-                FurnaceId = "quiet-kiln",
-                DisplayName = "霧青の角丸陶器炉",
-                ModelKey = "pkg59-quiet-kiln",
-                PriceYen = WaxBalance.Current.FurnacePriceQuietKilnYen,
-                IsDefaultOwned = false,
-            },
-            new()
-            {
-                FurnaceId = "astral",
-                DisplayName = "星環の封蝋炉",
-                ModelKey = "pkg48-astral",
-                PriceYen = WaxBalance.Current.FurnacePriceAstralYen,
-                IsDefaultOwned = false,
-            },
-        });
+            get { EnsureLoaded(); return original; }
+        }
 
         // 試験導入の暫定価格。キャンドル炉は800円、電気炉は1,500円。
         internal static IReadOnlyList<WaxFurnaceDefinition> Trial277 { get; } = Array.AsReadOnly(new WaxFurnaceDefinition[]
@@ -93,15 +82,61 @@ namespace Sealingwax.Prototype
             },
         });
 
-        internal static IReadOnlyList<WaxFurnaceDefinition> All { get; } = Array.AsReadOnly(
-            Original.Concat(Trial277).Concat(ElectricTrial284).ToArray());
+        internal static IReadOnlyList<WaxFurnaceDefinition> All
+        {
+            get { EnsureLoaded(); return all; }
+        }
+
+        private static void EnsureLoaded()
+        {
+            if (loaded) return;
+
+            var originalList = new List<WaxFurnaceDefinition>(3)
+            {
+                Default,
+                new()
+                {
+                    FurnaceId = "quiet-kiln",
+                    DisplayName = "霧青の角丸陶器炉",
+                    ModelKey = "pkg59-quiet-kiln",
+                    PriceYen = WaxBalance.Current.FurnacePriceQuietKilnYen,
+                    IsDefaultOwned = false,
+                },
+                new()
+                {
+                    FurnaceId = "astral",
+                    DisplayName = "星環の封蝋炉",
+                    ModelKey = "pkg48-astral",
+                    PriceYen = WaxBalance.Current.FurnacePriceAstralYen,
+                    IsDefaultOwned = false,
+                },
+            };
+
+            var allList = new List<WaxFurnaceDefinition>(originalList.Count + Trial277.Count + ElectricTrial284.Count);
+            allList.AddRange(originalList);
+            for (int i = 0; i < Trial277.Count; i++)
+                allList.Add(Trial277[i]);
+            for (int i = 0; i < ElectricTrial284.Count; i++)
+                allList.Add(ElectricTrial284[i]);
+
+            var index = new Dictionary<string, WaxFurnaceDefinition>(allList.Count, StringComparer.Ordinal);
+            for (int i = 0; i < allList.Count; i++)
+            {
+                var furnace = allList[i];
+                if (!index.ContainsKey(furnace.FurnaceId)) index.Add(furnace.FurnaceId, furnace);
+            }
+
+            original = originalList.AsReadOnly();
+            all = allList.AsReadOnly();
+            byId = index;
+            loaded = true;
+        }
 
         internal static WaxFurnaceDefinition Find(string furnaceId)
         {
             if (string.IsNullOrEmpty(furnaceId)) return null;
-            for (int i = 0; i < All.Count; i++)
-                if (All[i].FurnaceId == furnaceId) return All[i];
-            return null;
+            EnsureLoaded();
+            return byId.TryGetValue(furnaceId, out var furnace) ? furnace : null;
         }
 
         internal static bool IsOwned(WaxProductState state, string furnaceId)

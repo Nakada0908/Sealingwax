@@ -117,6 +117,16 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly GUILayoutOption[] InspectionAddButtonOptions = { GUILayout.Width(160f), GUILayout.Height(32f) };
+        private static readonly GUILayoutOption[] InspectionExitButtonOptions = { GUILayout.Width(140f), GUILayout.Height(32f) };
+        private static readonly string WaxOrderHeaderLabel =
+            $"ワックス注文（即日納品・八角形 1粒{WaxBeadMelting.GramsPerBead:0.0}g）";
+        private static readonly (string normal, string selected)[] WaxOrderKindLabels = BuildWaxOrderKindLabels();
+        private static (string normal, string selected, string locked)[] waxOrderColourLabels;
+        private static (string normal, string selected, string locked)[] WaxOrderColourLabels =>
+            waxOrderColourLabels ??= BuildWaxOrderColourLabels();
+
         private const int OrderColourGridColumns = 5;
         private const int MinOrderPieces = 1;
         private const int MaxOrderPieces = 100;
@@ -179,6 +189,8 @@ namespace Sealingwax.Prototype
         private readonly WaxShopCart cart = new();
         private readonly WaxShopInspectionController inspection = new();
         private WaxShopInspectTarget hoveredTarget;
+        private Transform lastHoveredHitTransform;
+        private int lastHoveredHitGeneration = -1;
         private readonly List<DisplayedToolRow> displayedTools = new();
         private readonly List<WaxModelEntry> displayedToolEntries = new();
         private readonly List<DisplayedColourRow> displayedColours = new();
@@ -218,6 +230,18 @@ namespace Sealingwax.Prototype
         private GUIStyle centeredLabelStyle;
         private GUIStyle hintBoxStyle;
         private readonly GUIContent reticleHintContent = new();
+        private string cachedReticleName;
+        private string cachedReticlePriceLabel;
+        private string cachedInspectionTitleName;
+        private string cachedInspectionTitlePriceLabel;
+        private string cachedInspectionTitle;
+        private long cachedBuybackPriceYen = -1;
+        private string cachedBuybackHeaderLabel;
+        private string cachedBuybackSellButtonLabel;
+        private int cachedOrderPieces = -1;
+        private string cachedOrderPiecesLabel;
+        private long cachedOrderTotalYen = -1;
+        private string cachedOrderTotalLabel;
         private readonly GUIContent counterHintContent = new();
         private GUIContent persistentHintContent;
         private WaxHeadDefinition selectedHead;
@@ -262,6 +286,34 @@ namespace Sealingwax.Prototype
             return labels;
         }
 
+        private static (string normal, string selected, string locked)[] BuildWaxOrderColourLabels()
+        {
+            var colours = WaxShopCatalog.Colours;
+            var labels = new (string normal, string selected, string locked)[colours.Count];
+            for (int i = 0; i < colours.Count; i++)
+            {
+                var sku = colours[i];
+                string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
+                labels[i] = (
+                    $"{name} {sku.YenPerPiece:N0}円",
+                    $"● {name} {sku.YenPerPiece:N0}円",
+                    $"{name}（未解放）");
+            }
+            return labels;
+        }
+
+        private static (string normal, string selected)[] BuildWaxOrderKindLabels()
+        {
+            var kinds = WaxShopPurchase.OrderableKinds;
+            var labels = new (string normal, string selected)[kinds.Length];
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                string label = WaxOrderKindLabel(kinds[i]);
+                labels[i] = (label, "● " + label);
+            }
+            return labels;
+        }
+
         private void Start()
         {
             lifecycleCts = new CancellationTokenSource();
@@ -278,6 +330,8 @@ namespace Sealingwax.Prototype
         {
             populateGeneration++;
             inspectionRequestId++;
+            lastHoveredHitTransform = null;
+            lastHoveredHitGeneration = -1;
             lifecycleCts?.Cancel();
             lifecycleCts?.Dispose();
             lifecycleCts = null;
@@ -347,6 +401,8 @@ namespace Sealingwax.Prototype
             if (view == null || AnyPanelOpen)
             {
                 hoveredTarget = default;
+                lastHoveredHitTransform = null;
+                lastHoveredHitGeneration = -1;
                 return;
             }
 
@@ -354,9 +410,21 @@ namespace Sealingwax.Prototype
                 ? viewCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
                 : new Ray(view.position, view.forward);
             if (Physics.Raycast(ray, out RaycastHit hit, Mathf.Max(0f, inspectRayMaxDistanceMm)))
-                TryResolveHit(hit.transform, out hoveredTarget);
+            {
+                Transform hitTransform = hit.transform;
+                if (hitTransform != lastHoveredHitTransform || lastHoveredHitGeneration != populateGeneration)
+                {
+                    lastHoveredHitTransform = hitTransform;
+                    lastHoveredHitGeneration = populateGeneration;
+                    TryResolveHit(hitTransform, out hoveredTarget);
+                }
+            }
             else
+            {
                 hoveredTarget = default;
+                lastHoveredHitTransform = null;
+                lastHoveredHitGeneration = -1;
+            }
 
             var mouse = Mouse.current;
             if (hoveredTarget.IsValid && mouse != null && mouse.leftButton.wasPressedThisFrame
@@ -481,6 +549,8 @@ namespace Sealingwax.Prototype
             buybackOpen = false;
             waxOrderOpen = false;
             hoveredTarget = default;
+            lastHoveredHitTransform = null;
+            lastHoveredHitGeneration = -1;
             draggingInspectionModel = false;
 
             DestroyInspectionPreview();
@@ -669,6 +739,9 @@ namespace Sealingwax.Prototype
         internal async Task PopulateAsync(WaxProductState state, CancellationToken cancellationToken = default)
         {
             int generation = ++populateGeneration;
+            hoveredTarget = default;
+            lastHoveredHitTransform = null;
+            lastHoveredHitGeneration = -1;
             displayedTools.Clear();
             displayedToolEntries.Clear();
             displayedColours.Clear();
@@ -797,8 +870,14 @@ namespace Sealingwax.Prototype
 
             if (!hoveredTarget.IsValid) return;
             EnsureHintStyles();
-            reticleHintContent.text = WaxOperationGuide.FormatShopReticleHint(
-                hoveredTarget.DisplayName, hoveredTarget.PriceLabel);
+            if (cachedReticleName != hoveredTarget.DisplayName
+                || cachedReticlePriceLabel != hoveredTarget.PriceLabel)
+            {
+                cachedReticleName = hoveredTarget.DisplayName;
+                cachedReticlePriceLabel = hoveredTarget.PriceLabel;
+                reticleHintContent.text = WaxOperationGuide.FormatShopReticleHint(
+                    cachedReticleName, cachedReticlePriceLabel);
+            }
             Vector2 size = hintBoxStyle.CalcSize(reticleHintContent);
             float x = centerX - size.x * 0.5f;
             float y = centerY + reticleSize * 0.5f + 8f;
@@ -843,18 +922,26 @@ namespace Sealingwax.Prototype
 
             GUILayout.BeginArea(lastInspectionPanelRect, GUI.skin.box);
             GUILayout.Space(4f);
-            GUILayout.Label($"{target.DisplayName}　{target.PriceLabel}", centeredLabelStyle);
+            if (cachedInspectionTitle == null
+                || cachedInspectionTitleName != target.DisplayName
+                || cachedInspectionTitlePriceLabel != target.PriceLabel)
+            {
+                cachedInspectionTitleName = target.DisplayName;
+                cachedInspectionTitlePriceLabel = target.PriceLabel;
+                cachedInspectionTitle = $"{cachedInspectionTitleName}　{cachedInspectionTitlePriceLabel}";
+            }
+            GUILayout.Label(cachedInspectionTitle, centeredLabelStyle);
             GUILayout.Label(target.Description, centeredLabelStyle);
             GUILayout.Space(6f);
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             string unavailable = WaxShopInspection.GetCartUnavailableReason(target, state, cart);
             GUI.enabled = unavailable == null;
-            if (GUILayout.Button(unavailable ?? "カートに入れる", GUILayout.Width(160f), GUILayout.Height(32f)))
+            if (GUILayout.Button(unavailable ?? "カートに入れる", InspectionAddButtonOptions))
                 ConfirmInspectionAddToCart();
             GUI.enabled = true;
             GUILayout.Space(16f);
-            if (GUILayout.Button("戻す（Esc）", GUILayout.Width(140f), GUILayout.Height(32f)))
+            if (GUILayout.Button("戻す（Esc）", InspectionExitButtonOptions))
                 ExitInspection();
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
@@ -1110,8 +1197,14 @@ namespace Sealingwax.Prototype
         {
             RefreshBuybackCacheIfNeeded();
             long priceYen = WaxBuyback.PriceYen;
+            if (cachedBuybackHeaderLabel == null || cachedBuybackPriceYen != priceYen)
+            {
+                cachedBuybackPriceYen = priceYen;
+                cachedBuybackHeaderLabel = $"買い取り　手元の完成品（1個 {priceYen:N0}円固定）";
+                cachedBuybackSellButtonLabel = $"選択した完成品を売る（{priceYen:N0}円）";
+            }
             GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label($"買い取り　手元の完成品（1個 {priceYen:N0}円固定）");
+            GUILayout.Label(cachedBuybackHeaderLabel);
             if (buybackPieceRows.Count == 0)
             {
                 GUILayout.Label("買い取りできる手元の完成品がありません");
@@ -1134,7 +1227,7 @@ namespace Sealingwax.Prototype
             var selectedPiece = selectedBuybackPieceId >= 0 ? state.FindPiece(selectedBuybackPieceId) : null;
             bool canSell = selectedPiece != null && selectedPiece.Location == WaxPieceLocation.Hand;
             GUI.enabled = canSell;
-            if (GUILayout.Button($"選択した完成品を売る（{priceYen:N0}円）"))
+            if (GUILayout.Button(cachedBuybackSellButtonLabel))
             {
                 long soldId = selectedBuybackPieceId;
                 if (WaxBuyback.TrySellPiece(state, transactions, soldId))
@@ -1224,11 +1317,12 @@ namespace Sealingwax.Prototype
         {
             EnsureWaxOrderSelection();
             GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label($"ワックス注文（即日納品・八角形 1粒{WaxBeadMelting.GramsPerBead:0.0}g）");
+            GUILayout.Label(WaxOrderHeaderLabel);
             waxOrderScroll = GUILayout.BeginScrollView(waxOrderScroll);
 
             GUILayout.Label("色");
             var colours = WaxShopCatalog.Colours;
+            var colourLabels = WaxOrderColourLabels;
             for (int i = 0; i < colours.Count; i += OrderColourGridColumns)
             {
                 GUILayout.BeginHorizontal();
@@ -1238,10 +1332,8 @@ namespace Sealingwax.Prototype
                     var sku = colours[j];
                     bool unlocked = state.UnlockedColourIds.Contains(sku.ColourId);
                     bool selected = sku.ColourId == selectedOrderColourId;
-                    string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
-                    string label = unlocked
-                        ? (selected ? $"● {name} {sku.YenPerPiece:N0}円" : $"{name} {sku.YenPerPiece:N0}円")
-                        : $"{name}（未解放）";
+                    var labels = colourLabels[j];
+                    string label = unlocked ? (selected ? labels.selected : labels.normal) : labels.locked;
                     GUI.enabled = unlocked;
                     if (GUILayout.Button(label))
                     {
@@ -1259,8 +1351,8 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < WaxShopPurchase.OrderableKinds.Length; i++)
             {
                 var kind = WaxShopPurchase.OrderableKinds[i];
-                string label = WaxOrderKindLabel(kind);
-                if (GUILayout.Button(kind == selectedOrderKind ? "● " + label : label))
+                var labels = WaxOrderKindLabels[i];
+                if (GUILayout.Button(kind == selectedOrderKind ? labels.selected : labels.normal))
                 {
                     selectedOrderKind = kind;
                     waxOrderStatusMessage = null;
@@ -1274,7 +1366,12 @@ namespace Sealingwax.Prototype
             if (GUILayout.Button("-10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 10, MinOrderPieces, MaxOrderPieces);
             if (GUILayout.Button("-5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 5, MinOrderPieces, MaxOrderPieces);
             if (GUILayout.Button("-1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 1, MinOrderPieces, MaxOrderPieces);
-            GUILayout.Label($"{orderPieces}粒（{orderPieces * WaxBeadMelting.GramsPerBead:0.0}g）");
+            if (cachedOrderPiecesLabel == null || cachedOrderPieces != orderPieces)
+            {
+                cachedOrderPieces = orderPieces;
+                cachedOrderPiecesLabel = $"{cachedOrderPieces}粒（{cachedOrderPieces * WaxBeadMelting.GramsPerBead:0.0}g）";
+            }
+            GUILayout.Label(cachedOrderPiecesLabel);
             if (GUILayout.Button("+1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 1, MinOrderPieces, MaxOrderPieces);
             if (GUILayout.Button("+5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 5, MinOrderPieces, MaxOrderPieces);
             if (GUILayout.Button("+10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 10, MinOrderPieces, MaxOrderPieces);
@@ -1294,7 +1391,12 @@ namespace Sealingwax.Prototype
                 GUILayout.Label("この組み合わせは注文できません");
             else
             {
-                GUILayout.Label($"合計 {totalYen:N0}円");
+                if (cachedOrderTotalLabel == null || cachedOrderTotalYen != totalYen)
+                {
+                    cachedOrderTotalYen = totalYen;
+                    cachedOrderTotalLabel = $"合計 {cachedOrderTotalYen:N0}円";
+                }
+                GUILayout.Label(cachedOrderTotalLabel);
                 if (!affordable) GUILayout.Label("所持金が不足しています");
             }
 
@@ -1488,7 +1590,7 @@ namespace Sealingwax.Prototype
             var renderer = wax.GetComponent<Renderer>();
             renderer.sharedMaterial = material;
             properties.Clear();
-            properties.SetVector("_BaseColor", WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb);
+            properties.SetVector(BaseColorId, WaxParticleColor.Palette[sku.PaletteIndex].LinearRgb);
             renderer.SetPropertyBlock(properties);
         }
     }

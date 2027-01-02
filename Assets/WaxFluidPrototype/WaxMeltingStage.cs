@@ -7,6 +7,10 @@ namespace Sealingwax.Prototype
     // All melting props are created at runtime; no scene or prefab edits are required.
     internal sealed class WaxMeltingStage : IDisposable
     {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+        private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+
         // ビーズの見た目用物理。単位は mm、秒。摩擦と反発は手触りに合わせて調整できる。
         private const float BeadContactRingRadius = 11f;
         private const float BeadRadius = 4.8f;
@@ -57,6 +61,7 @@ namespace Sealingwax.Prototype
         private readonly GameObject standardBowl;
         private readonly GameObject standardHandle;
         private GameObject spoonModel;
+        private readonly MeshFilter filmFilter;
         private readonly MeshRenderer filmRenderer;
         private Mesh filmMesh;
         private Material filmMaterial;
@@ -81,23 +86,23 @@ namespace Sealingwax.Prototype
             root = new GameObject("溶かす試験");
             root.transform.SetParent(parent, false);
             spoonMaterial = new Material(litShader);
-            spoonMaterial.SetColor("_BaseColor", new Color(0.64f, 0.68f, 0.72f));
-            spoonMaterial.SetFloat("_Metallic", 0.68f);
-            spoonMaterial.SetFloat("_Smoothness", 0.62f);
+            spoonMaterial.SetColor(BaseColorId, new Color(0.64f, 0.68f, 0.72f));
+            spoonMaterial.SetFloat(MetallicId, 0.68f);
+            spoonMaterial.SetFloat(SmoothnessId, 0.62f);
             spoonFerruleMaterial = new Material(litShader);
-            spoonFerruleMaterial.SetColor("_BaseColor", new Color(0.80f, 0.58f, 0.26f));
-            spoonFerruleMaterial.SetFloat("_Metallic", 0.55f);
-            spoonFerruleMaterial.SetFloat("_Smoothness", 0.55f);
+            spoonFerruleMaterial.SetColor(BaseColorId, new Color(0.80f, 0.58f, 0.26f));
+            spoonFerruleMaterial.SetFloat(MetallicId, 0.55f);
+            spoonFerruleMaterial.SetFloat(SmoothnessId, 0.55f);
             spoonWoodMaterial = new Material(litShader);
-            spoonWoodMaterial.SetColor("_BaseColor", new Color(0.46f, 0.26f, 0.14f));
-            spoonWoodMaterial.SetFloat("_Metallic", 0.0f);
-            spoonWoodMaterial.SetFloat("_Smoothness", 0.35f);
+            spoonWoodMaterial.SetColor(BaseColorId, new Color(0.46f, 0.26f, 0.14f));
+            spoonWoodMaterial.SetFloat(MetallicId, 0.0f);
+            spoonWoodMaterial.SetFloat(SmoothnessId, 0.35f);
             beadMaterial = new Material(litShader);
-            beadMaterial.SetColor("_BaseColor", Color.white);
-            beadMaterial.SetFloat("_Smoothness", 0.3f);
+            beadMaterial.SetColor(BaseColorId, Color.white);
+            beadMaterial.SetFloat(SmoothnessId, 0.3f);
             dropMarkerMaterial = new Material(litShader);
-            dropMarkerMaterial.SetColor("_BaseColor", new Color(0.55f, 0.78f, 0.82f));
-            dropMarkerMaterial.SetFloat("_Smoothness", 0.4f);
+            dropMarkerMaterial.SetColor(BaseColorId, new Color(0.55f, 0.78f, 0.82f));
+            dropMarkerMaterial.SetFloat(SmoothnessId, 0.4f);
 
             spoonMesh = CreateSpoonMesh();
             standardBowl = new GameObject("スプーンの内面", typeof(MeshFilter), typeof(MeshRenderer));
@@ -106,6 +111,7 @@ namespace Sealingwax.Prototype
             standardBowl.GetComponent<MeshRenderer>().sharedMaterial = spoonMaterial;
             var coating = new GameObject("スプーン内面の薄膜", typeof(MeshFilter), typeof(MeshRenderer));
             coating.transform.SetParent(root.transform, false);
+            filmFilter = coating.GetComponent<MeshFilter>();
             filmRenderer = coating.GetComponent<MeshRenderer>();
             coating.SetActive(false);
 
@@ -231,7 +237,7 @@ namespace Sealingwax.Prototype
             if (ReferenceEquals(displayedFilm, film)) return;
             displayedFilm = film;
             // Destroy is deferred until the end of the frame; detach the old resources first.
-            filmRenderer.GetComponent<MeshFilter>().sharedMesh = null;
+            filmFilter.sharedMesh = null;
             filmRenderer.sharedMaterial = null;
             if (filmMesh != null) UnityEngine.Object.Destroy(filmMesh);
             if (filmMaterial != null) UnityEngine.Object.Destroy(filmMaterial);
@@ -275,8 +281,8 @@ namespace Sealingwax.Prototype
             filmMesh.RecalculateNormals();
             filmMesh.RecalculateBounds();
             filmMaterial = new Material(Resources.Load<Shader>("WaxSpoonFilm"));
-            filmMaterial.SetFloat("_Smoothness", 0.3f);
-            filmRenderer.GetComponent<MeshFilter>().sharedMesh = filmMesh;
+            filmMaterial.SetFloat(SmoothnessId, 0.3f);
+            filmFilter.sharedMesh = filmMesh;
             filmRenderer.sharedMaterial = filmMaterial;
             filmRenderer.gameObject.SetActive(true);
         }
@@ -341,7 +347,7 @@ namespace Sealingwax.Prototype
                 {
                     displayedBeadColorSet[bead] = true;
                     displayedBeadColors[bead] = beadColorUnits;
-                    beadProperties[bead].SetColor("_BaseColor", WaxParticleColor.ToColor(beadColorUnits));
+                    beadProperties[bead].SetColor(BaseColorId, WaxParticleColor.ToColor(beadColorUnits));
                     beads[bead].SetPropertyBlock(beadProperties[bead]);
                 }
             }

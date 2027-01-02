@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 
@@ -62,9 +62,35 @@ namespace Sealingwax.Prototype
         private int cachedBeadPaletteCount = -1;
         private string cachedBeadPaletteText;
         private string spoonPeelMessage;
+        private readonly PanelText<int> spoonContentsHeaderText = new();
+        private readonly PanelText<(string title, string name)> spoonModelListHeaderText = new();
+        private readonly PanelText<(string title, string name)> handleModelListHeaderText = new();
+        private readonly PanelText<(string title, string name)> matModelListHeaderText = new();
+        private readonly Dictionary<string, string> equippedSuffixLabels = new();
+        private readonly Dictionary<string, string> selectedSuffixLabels = new();
+        private static readonly string[] BulkLoadButtonLabels = BuildBulkLoadButtonLabels();
         private bool spoonListOpen;
         private bool handleListOpen;
         private bool matListOpen;
+
+        private static string[] BuildBulkLoadButtonLabels()
+        {
+            var labels = new string[WaxBeadMelting.MaximumBeads + 1];
+            labels[0] = "まとめて";
+            for (int i = 1; i <= WaxBeadMelting.MaximumBeads; i++)
+                labels[i] = $"まとめて（{i}粒）";
+            return labels;
+        }
+
+        private static string GetSuffixedLabel(Dictionary<string, string> cache, string name, string suffix)
+        {
+            if (!cache.TryGetValue(name, out string label))
+            {
+                label = name + suffix;
+                cache.Add(name, label);
+            }
+            return label;
+        }
         private readonly System.Text.StringBuilder paletteTextBuilder = new();
         private int SelectedBeadTotal
         {
@@ -220,70 +246,98 @@ namespace Sealingwax.Prototype
                     : $"封蝋を溶かして {grams:F1}g を混合ストックに戻しました。"), wrappedLabelStyle);
         }
 
-        private void DrawSpoonModelList()
+        private T DrawEquipmentModelList<T>(
+            string listTitle,
+            IReadOnlyList<T> models,
+            T equipped,
+            PanelText<(string title, string name)> headerText,
+            Func<T, string> getName,
+            Dictionary<string, string> activeSuffixCache,
+            string activeSuffix,
+            ref bool isOpen,
+            [CallerFilePath] string file = "",
+            [CallerLineNumber] int line = 0) where T : class
         {
-            var equipped = WaxSpoonModelCatalog.EquippedModel(productState);
-            if (DrawButton($"スプーン一覧（{equipped.DisplayName}）")) spoonListOpen = !spoonListOpen;
-            if (!spoonListOpen) return;
+            string equippedName = getName(equipped);
+            string header = headerText.Get((listTitle, equippedName),
+                static v => $"{v.title}（{v.name}）");
+            if (DrawButton(header, file, line)) isOpen = !isOpen;
+            if (!isOpen) return null;
 
+            T clicked = null;
             bool enabled = GUI.enabled;
-            foreach (var model in WaxSpoonModelCatalog.All)
+            for (int i = 0; i < models.Count; i++)
             {
-                GUI.enabled = enabled && model != equipped;
-                if (!GUILayout.Button(model == equipped ? $"{model.DisplayName}（装備中）" : model.DisplayName))
-                    continue;
-
-                long id = productState.NextTransactionId++;
-                if (!WaxSpoonModelCatalog.TryEquip(productState, productTransactions, id, model)) continue;
-                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
-                meltingStage.ApplySpoonModel(model);
-                spoonListOpen = false;
+                T model = models[i];
+                bool isEquipped = model == equipped;
+                GUI.enabled = enabled && !isEquipped;
+                string name = getName(model);
+                string buttonLabel = isEquipped ? GetSuffixedLabel(activeSuffixCache, name, activeSuffix) : name;
+                if (GUILayout.Button(buttonLabel))
+                    clicked = model;
             }
             GUI.enabled = enabled;
+            return clicked;
+        }
+
+        private void DrawSpoonModelList()
+        {
+            var clicked = DrawEquipmentModelList(
+                "スプーン一覧",
+                WaxSpoonModelCatalog.All,
+                WaxSpoonModelCatalog.EquippedModel(productState),
+                spoonModelListHeaderText,
+                static m => m.DisplayName,
+                equippedSuffixLabels,
+                "（装備中）",
+                ref spoonListOpen);
+            if (clicked == null) return;
+
+            long id = productState.NextTransactionId++;
+            if (!WaxSpoonModelCatalog.TryEquip(productState, productTransactions, id, clicked)) return;
+            if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+            meltingStage.ApplySpoonModel(clicked);
+            spoonListOpen = false;
         }
 
         private void DrawHandleModelList()
         {
-            var equipped = WaxHandleModelCatalog.EquippedModel(productState);
-            if (DrawButton($"ハンドル一覧（{equipped.DisplayName}）")) handleListOpen = !handleListOpen;
-            if (!handleListOpen) return;
+            var clicked = DrawEquipmentModelList(
+                "ハンドル一覧",
+                WaxHandleModelCatalog.All,
+                WaxHandleModelCatalog.EquippedModel(productState),
+                handleModelListHeaderText,
+                static m => m.DisplayName,
+                equippedSuffixLabels,
+                "（装備中）",
+                ref handleListOpen);
+            if (clicked == null) return;
 
-            bool enabled = GUI.enabled;
-            foreach (var model in WaxHandleModelCatalog.All)
-            {
-                GUI.enabled = enabled && model != equipped;
-                if (!GUILayout.Button(model == equipped ? $"{model.DisplayName}（装備中）" : model.DisplayName))
-                    continue;
-
-                long id = productState.NextTransactionId++;
-                if (!WaxHandleModelCatalog.TryEquip(productState, productTransactions, id, model)) continue;
-                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
-                workbenchStage?.ApplyStampHandleModel(model);
-                handleListOpen = false;
-            }
-            GUI.enabled = enabled;
+            long id = productState.NextTransactionId++;
+            if (!WaxHandleModelCatalog.TryEquip(productState, productTransactions, id, clicked)) return;
+            if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+            workbenchStage?.ApplyStampHandleModel(clicked);
+            handleListOpen = false;
         }
 
         private void DrawMatModelList()
         {
-            var equipped = WaxMatModelCatalog.EquippedModel(productState);
-            if (DrawButton($"マット一覧（{equipped.DisplayName}）")) matListOpen = !matListOpen;
-            if (!matListOpen) return;
+            var clicked = DrawEquipmentModelList(
+                "マット一覧",
+                WaxMatModelCatalog.All,
+                WaxMatModelCatalog.EquippedModel(productState),
+                matModelListHeaderText,
+                static m => m.DisplayName,
+                selectedSuffixLabels,
+                "（選択中）",
+                ref matListOpen);
+            if (clicked == null) return;
 
-            bool enabled = GUI.enabled;
-            foreach (var model in WaxMatModelCatalog.All)
-            {
-                GUI.enabled = enabled && model != equipped;
-                if (!GUILayout.Button(model == equipped ? $"{model.DisplayName}（選択中）" : model.DisplayName))
-                    continue;
-
-                long id = productState.NextTransactionId++;
-                if (!WaxMatModelCatalog.TryEquip(productState, productTransactions, id, model)) continue;
-                if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
-                workbenchStage?.ApplyMatModel(model);
-                matListOpen = false;
-            }
-            GUI.enabled = enabled;
+            long id = productState.NextTransactionId++;
+            if (!WaxMatModelCatalog.TryEquip(productState, productTransactions, id, clicked)) return;
+            if (finishTransactionId == id) finishTransactionId = productState.NextTransactionId;
+            workbenchStage?.ApplyMatModel(clicked);
+            matListOpen = false;
         }
 
         private void DrawUnsoldSealControls()
@@ -442,10 +496,23 @@ namespace Sealingwax.Prototype
             string kind = WaxKindLabel(fluid.Kind);
             if (ratios != null)
             {
-                var kinds = ratios.Where(pair => pair.Value > 0m)
-                    .OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).ToArray();
-                if (kinds.Length > 0) kind = WaxKindLabel(kinds[0].Key);
-                if (kinds.Length > 1) kind = $"混合（主成分：{kind}）";
+                int positiveCount = 0;
+                WaxKind dominantKind = default;
+                decimal dominantRatio = 0m;
+                foreach (var pair in ratios)
+                {
+                    if (pair.Value <= 0m) continue;
+                    positiveCount++;
+                    if (positiveCount == 1
+                        || pair.Value > dominantRatio
+                        || (pair.Value == dominantRatio && pair.Key < dominantKind))
+                    {
+                        dominantKind = pair.Key;
+                        dominantRatio = pair.Value;
+                    }
+                }
+                if (positiveCount > 0) kind = WaxKindLabel(dominantKind);
+                if (positiveCount > 1) kind = $"混合（主成分：{kind}）";
             }
             return $"{MouldName(shapeId)}／{kind}／#{ColorUtility.ToHtmlStringRGB(color.gamma)}";
         }
@@ -474,7 +541,8 @@ namespace Sealingwax.Prototype
                 }
             }
 
-            DrawLabel($"スプーンの中身　{spoonRows.Count}/{WaxBeadMelting.MaximumBeads}粒", statusStyle);
+            DrawLabel(spoonContentsHeaderText.Get(spoonRows.Count,
+                static count => $"スプーンの中身　{count}/{WaxBeadMelting.MaximumBeads}粒"), statusStyle);
             for (int i = 0; i < spoonRows.Count; i++)
                 DrawBeadSummary(spoonRows[i].label, spoonRows[i].chip, i);
             DrawLabel("皿", statusStyle);
@@ -491,7 +559,9 @@ namespace Sealingwax.Prototype
                 GUI.enabled = enabled && fluid.SpoonActive && !full && bulk > 0 && capacity >= fluid.PortionsPerBead;
                 if (DrawButton(WaxOperationGuide.LoadSingleBeadButtonLabel)) LoadFromTray(id, bulk: false);
                 GUI.enabled = GUI.enabled && capacity >= bulk * fluid.PortionsPerBead;
-                if (DrawButton(bulk > 0 ? $"まとめて（{bulk}粒）" : "まとめて")) LoadFromTray(id, bulk: true);
+                if (DrawButton(bulk > 0 && bulk < BulkLoadButtonLabels.Length
+                    ? BulkLoadButtonLabels[bulk] : bulk > 0 ? $"まとめて（{bulk}粒）" : BulkLoadButtonLabels[0]))
+                    LoadFromTray(id, bulk: true);
                 GUILayout.EndHorizontal();
                 GUI.enabled = enabled;
             }

@@ -75,8 +75,11 @@ namespace Sealingwax.Prototype
             new WaxHeadSizeCategory("large", "大", 28f, float.PositiveInfinity),
         });
 
-        internal static IReadOnlyList<WaxHeadShapeCategory> DefaultShapeCategories { get; } =
-            BuildShapeCategories(WaxHeadCatalog.All);
+        private static IReadOnlyList<WaxHeadShapeCategory> defaultShapeCategories;
+
+        // WaxHeadCatalog.All は WaxBalance（Resources.Load）へ連鎖するため、初回アクセス時に遅延構築する。
+        internal static IReadOnlyList<WaxHeadShapeCategory> DefaultShapeCategories =>
+            defaultShapeCategories ??= BuildShapeCategories(WaxHeadCatalog.All);
 
         internal static WaxHeadShapeKind ShapeKindOf(WaxHeadDefinition head)
             => head?.Outline == null ? WaxHeadShapeKind.Circle : head.Outline.ShapeKind;

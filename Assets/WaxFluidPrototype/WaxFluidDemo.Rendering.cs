@@ -8,6 +8,15 @@ namespace Sealingwax.Prototype
     // Runtime stage, camera, particle rendering and resource cleanup.
     public sealed partial class WaxFluidDemo
     {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+        private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+        private static readonly int WaxPositionsId = Shader.PropertyToID("_WaxPositions");
+        private static readonly int WaxColorUnitsId = Shader.PropertyToID("_WaxColorUnits");
+        private static readonly int WaxColorUnitInverseId = Shader.PropertyToID("_WaxColorUnitInverse");
+        private static readonly int SphereVerticesId = Shader.PropertyToID("_SphereVertices");
+        private static readonly int VisualRadiusId = Shader.PropertyToID("_VisualRadius");
+
         private static readonly Bounds DefaultDrawBounds = new(new Vector3(-21f, 26f, 12f), new Vector3(106f, 56f, 88f));
 
         private Bounds ActiveDrawBounds
@@ -271,9 +280,9 @@ namespace Sealingwax.Prototype
         private Material MakeLitMaterial(Color color, float smoothness, float metallic)
         {
             var material = new Material(litShader);
-            material.SetColor("_BaseColor", color);
-            material.SetFloat("_Smoothness", smoothness);
-            material.SetFloat("_Metallic", metallic);
+            material.SetColor(BaseColorId, color);
+            material.SetFloat(SmoothnessId, smoothness);
+            material.SetFloat(MetallicId, metallic);
             return material;
         }
 
@@ -452,11 +461,11 @@ namespace Sealingwax.Prototype
 
             waxMaterial = new Material(particleShader) { enableInstancing = true };
             particleProperties = new MaterialPropertyBlock();
-            particleProperties.SetBuffer("_WaxPositions", fluid.Positions);
-            particleProperties.SetBuffer("_WaxColorUnits", fluid.ColorUnits);
-            particleProperties.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
-            particleProperties.SetBuffer("_SphereVertices", sphereVertices);
-            particleProperties.SetFloat("_VisualRadius", VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);
+            particleProperties.SetBuffer(WaxPositionsId, fluid.Positions);
+            particleProperties.SetBuffer(WaxColorUnitsId, fluid.ColorUnits);
+            particleProperties.SetFloat(WaxColorUnitInverseId, 1f / WaxParticleColor.Units);
+            particleProperties.SetBuffer(SphereVerticesId, sphereVertices);
+            particleProperties.SetFloat(VisualRadiusId, VisualRadius * fluid.ParticleSpacing / WaxFluidSimulation.Spacing);
         }
 
         private void DrawParticles()

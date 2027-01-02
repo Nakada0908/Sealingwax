@@ -924,19 +924,6 @@ namespace Sealingwax.Prototype
                 + $"{axisACell} | {axisBCell} | {voxelCell} | {verdict} | 備考: {note}");
         }
 
-        private static float PercentileSorted(List<float> sorted, float q)
-        {
-            if (sorted.Count == 0) return float.NaN;
-            if (sorted.Count == 1) return sorted[0];
-            float index = Mathf.Clamp01(q) * (sorted.Count - 1);
-            int low = Mathf.FloorToInt(index);
-            int high = Mathf.Min(sorted.Count - 1, low + 1);
-            return Mathf.Lerp(sorted[low], sorted[high], index - low);
-        }
-
-        private static string F(float value, string format = "F3")
-            => float.IsNaN(value) || float.IsInfinity(value) ? "NA" : value.ToString(format, CultureInfo.InvariantCulture);
-
         private static string FN(float? value, string format = "F3")
             => value.HasValue ? F(value.Value, format) : "NA";
     }

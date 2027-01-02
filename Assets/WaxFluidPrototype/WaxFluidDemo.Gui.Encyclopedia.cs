@@ -20,6 +20,7 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] EncyclopediaCellOptions =
             { GUILayout.Width(WaxIconGrid.EncyclopediaCellWidth), GUILayout.Height(WaxIconGrid.EncyclopediaCellHeight) };
         private static readonly GUILayoutOption[] EncyclopediaPreviewButtonOptions = { GUILayout.Width(88f), GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] EncyclopediaPreviewCloseButtonOptions = { GUILayout.Width(140f), GUILayout.Height(32f) };
 
         private bool encyclopediaOpen;
         private WaxModelEncyclopedia encyclopedia;
@@ -204,7 +205,7 @@ namespace Sealingwax.Prototype
             encyclopediaPreview?.CancelPendingLoad();
             displayedEntry = entry;
             encyclopediaPreviewErrorContent = null;
-            encyclopediaThumbnail = WaxModelCatalog.LoadThumbnail(entry.Number);
+            encyclopediaThumbnail = modelThumbnails.Get(entry.Number);
             encyclopediaDetailHeader = new GUIContent($"{entry.Number}　{WaxModelCatalog.CategoryLabel(entry.Category)}");
             encyclopediaDetailSeries = new GUIContent($"シリーズ　{entry.Series}");
             encyclopediaDetailName = new GUIContent($"ピース　{entry.Name}");
@@ -367,7 +368,7 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             if (GUILayout.Button(WaxEncyclopediaPreview.CloseButtonLabel, panelSkin.button,
-                GUILayout.Width(140f), GUILayout.Height(32f)))
+                EncyclopediaPreviewCloseButtonOptions))
             {
                 ExitEncyclopediaPreview();
             }

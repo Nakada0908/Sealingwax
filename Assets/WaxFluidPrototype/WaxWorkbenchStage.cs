@@ -9,6 +9,11 @@ namespace Sealingwax.Prototype
     // All colliders are disabled and nothing here participates in fluid simulation or support checks.
     internal sealed class WaxWorkbenchStage : IDisposable
     {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+        private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+
         internal const float DeskTopY = -2f;
         private const float PlayerAvatarHalfHeight = 6f;
         internal static readonly Vector3 FurnaceSidePosition = new(-46f, DeskTopY, 28f);
@@ -491,51 +496,19 @@ namespace Sealingwax.Prototype
             siliconeMat.gameObject.SetActive(showStandardSurfaces);
         }
 
-        private static GameObject TryInstantiateMatModel(WaxMatModelDefinition model, Transform parent)
-        {
-            if (string.IsNullOrEmpty(model.ResourcePath))
-            {
-                Debug.LogWarning($"[マットモデル] Resources パスが空のため標準の作業台を表示します: {model.Id}");
-                return null;
-            }
-
-            GameObject instance = null;
-            try
-            {
-                GameObject prefab = Resources.Load<GameObject>(model.ResourcePath);
-                if (prefab == null || prefab.GetComponentInChildren<MeshRenderer>() == null ||
-                    prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh == null)
-                {
-                    Debug.LogWarning($"[マットモデル] {model.ResourcePath} を読み込めないため標準の作業台を表示します。");
-                    return null;
-                }
-
-                instance = UnityEngine.Object.Instantiate(prefab, parent, false);
-                instance.name = model.Id;
-                instance.transform.SetLocalPositionAndRotation(model.OffsetMm, model.Rotation);
-                instance.transform.localScale = Vector3.one * 1000f;
-                foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
-                    collider.enabled = false;
-                return instance;
-            }
-            catch (Exception error)
-            {
-                if (instance != null)
-                {
-                    instance.SetActive(false);
-                    CoreUtils.Destroy(instance);
-                }
-                Debug.LogWarning($"[マットモデル] {model.ResourcePath} の読み込みに失敗したため標準の作業台を表示します。{error.GetType().Name}: {error.Message}");
-                return null;
-            }
-        }
-
-        private static GameObject TryInstantiateStampModel(string resourcePath, Transform parent,
-            Vector3 offsetMm, Quaternion rotation, string label, float scaleFactor = 1f)
+        private static GameObject TryInstantiatePropModel(
+            string resourcePath,
+            Transform parent,
+            Vector3 localPosition,
+            Quaternion rotation,
+            Vector3 localScale,
+            string objectName,
+            string logPrefix,
+            string fallbackDescription)
         {
             if (string.IsNullOrEmpty(resourcePath))
             {
-                Debug.LogWarning($"[押印モデル] Resources パスが空のため標準形状を表示します: {label}");
+                Debug.LogWarning($"{logPrefix} Resources パスが空のため{fallbackDescription}を表示します: {objectName}");
                 return null;
             }
 
@@ -546,14 +519,14 @@ namespace Sealingwax.Prototype
                 if (prefab == null || prefab.GetComponentInChildren<MeshRenderer>() == null ||
                     prefab.GetComponentInChildren<MeshFilter>()?.sharedMesh == null)
                 {
-                    Debug.LogWarning($"[押印モデル] {resourcePath} を読み込めないため標準形状を表示します。");
+                    Debug.LogWarning($"{logPrefix} {resourcePath} を読み込めないため{fallbackDescription}を表示します。");
                     return null;
                 }
 
                 instance = UnityEngine.Object.Instantiate(prefab, parent, false);
-                instance.name = label;
-                instance.transform.SetLocalPositionAndRotation(offsetMm * scaleFactor, rotation);
-                instance.transform.localScale = Vector3.one * (WaxHeadModelCatalog.ModelScale * scaleFactor);
+                instance.name = objectName;
+                instance.transform.SetLocalPositionAndRotation(localPosition, rotation);
+                instance.transform.localScale = localScale;
                 foreach (Collider collider in instance.GetComponentsInChildren<Collider>(includeInactive: true))
                     collider.enabled = false;
                 return instance;
@@ -565,10 +538,33 @@ namespace Sealingwax.Prototype
                     instance.SetActive(false);
                     CoreUtils.Destroy(instance);
                 }
-                Debug.LogWarning($"[押印モデル] {resourcePath} の読み込みに失敗したため標準形状を表示します。{error.GetType().Name}: {error.Message}");
+                Debug.LogWarning($"{logPrefix} {resourcePath} の読み込みに失敗したため{fallbackDescription}を表示します。{error.GetType().Name}: {error.Message}");
                 return null;
             }
         }
+
+        private static GameObject TryInstantiateMatModel(WaxMatModelDefinition model, Transform parent)
+            => TryInstantiatePropModel(
+                model.ResourcePath,
+                parent,
+                model.OffsetMm,
+                model.Rotation,
+                Vector3.one * 1000f,
+                model.Id,
+                "[マットモデル]",
+                "標準の作業台");
+
+        private static GameObject TryInstantiateStampModel(string resourcePath, Transform parent,
+            Vector3 offsetMm, Quaternion rotation, string label, float scaleFactor = 1f)
+            => TryInstantiatePropModel(
+                resourcePath,
+                parent,
+                offsetMm * scaleFactor,
+                rotation,
+                Vector3.one * (WaxHeadModelCatalog.ModelScale * scaleFactor),
+                label,
+                "[押印モデル]",
+                "標準形状");
 
         internal void Update(WaxBaseKind baseKind, WaxFurnace furnace, bool heating)
         {
@@ -606,25 +602,25 @@ namespace Sealingwax.Prototype
                     candleFlameRoot.localScale = heating
                         ? Vector3.one
                         : new Vector3(0.58f, 0.55f, 0.58f);
-                    flameOuterMaterial.SetColor("_EmissionColor", heating
+                    flameOuterMaterial.SetColor(EmissionColorId, heating
                         ? new Color(1.8f, 0.72f, 0.08f)
                         : new Color(0.75f, 0.30f, 0.04f));
-                    flameInnerMaterial.SetColor("_EmissionColor", heating
+                    flameInnerMaterial.SetColor(EmissionColorId, heating
                         ? new Color(2.2f, 1.85f, 0.75f)
                         : new Color(0.95f, 0.80f, 0.30f));
                 }
                 else
                 {
-                    electricPlateMaterial.SetColor("_BaseColor", heating
+                    electricPlateMaterial.SetColor(BaseColorId, heating
                         ? new Color(0.92f, 0.30f, 0.10f)
                         : new Color(0.24f, 0.23f, 0.23f));
-                    electricPlateMaterial.SetColor("_EmissionColor", heating
+                    electricPlateMaterial.SetColor(EmissionColorId, heating
                         ? new Color(1.5f, 0.40f, 0.08f)
                         : Color.black);
-                    electricIndicatorMaterial.SetColor("_BaseColor", heating
+                    electricIndicatorMaterial.SetColor(BaseColorId, heating
                         ? new Color(1.0f, 0.36f, 0.12f)
                         : new Color(0.32f, 0.34f, 0.36f));
-                    electricIndicatorMaterial.SetColor("_EmissionColor", heating
+                    electricIndicatorMaterial.SetColor(EmissionColorId, heating
                         ? new Color(1.4f, 0.35f, 0.05f)
                         : Color.black);
                 }
@@ -1340,13 +1336,13 @@ namespace Sealingwax.Prototype
             bool enableEmission = false)
         {
             var material = new Material(litShader);
-            material.SetColor("_BaseColor", color);
-            material.SetFloat("_Smoothness", smoothness);
-            material.SetFloat("_Metallic", metallic);
+            material.SetColor(BaseColorId, color);
+            material.SetFloat(SmoothnessId, smoothness);
+            material.SetFloat(MetallicId, metallic);
             if (enableEmission)
             {
                 material.EnableKeyword("_EMISSION");
-                material.SetColor("_EmissionColor", Color.black);
+                material.SetColor(EmissionColorId, Color.black);
             }
             ownedMaterials.Add(material);
             return material;

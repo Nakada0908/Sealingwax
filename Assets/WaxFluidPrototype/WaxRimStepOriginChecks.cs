@@ -1976,12 +1976,6 @@ namespace Sealingwax.Prototype
         private static double ToVoxels(double mm, float voxelMm) =>
             (double.IsFinite(mm) && float.IsFinite(voxelMm) && voxelMm > 0f) ? mm / voxelMm : double.NaN;
 
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
         private static string SignedF(double value, string format = "F3") =>
             double.IsFinite(value) ? (value >= 0d ? "+" : "") + value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }

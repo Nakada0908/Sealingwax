@@ -314,6 +314,7 @@ namespace Sealingwax.Prototype
         private const int SvTextureSize = 64;
         private const int DiskTextureSize = 32;
         private const float SvHueRebuildEpsilon = 0.0005f;
+        private static readonly GUILayoutOption[] ExpandWidthOptions = { GUILayout.ExpandWidth(true) };
         private static readonly GUILayoutOption[] SliderLabelOptions = { GUILayout.Width(68f) };
         private static readonly GUILayoutOption[] PreviewSwatchOptions = { GUILayout.Width(28f), GUILayout.Height(18f) };
 
@@ -325,6 +326,15 @@ namespace Sealingwax.Prototype
         private float cachedSvTextureHue = float.NaN;
         private float cachedRingSize = -1f;
         private GUILayoutOption[] cachedRingLayoutOptions;
+        private int cachedHueDegrees = -1;
+        private int cachedColorR = -1;
+        private int cachedColorG = -1;
+        private int cachedColorB = -1;
+        private string cachedHueHexLabel;
+        private float cachedSaturation = float.NaN;
+        private string cachedSaturationLabel;
+        private float cachedValue = float.NaN;
+        private string cachedValueLabel;
 
         internal bool Draw(WaxHueRingPickerState state, float ringSize = DefaultPickerSize, GUIStyle labelStyle = null)
         {
@@ -341,7 +351,7 @@ namespace Sealingwax.Prototype
                 DrawPickerVisuals(state, ringRect);
 
             GUILayout.Space(8f);
-            GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            GUILayout.BeginVertical(ExpandWidthOptions);
 
             GUILayout.BeginHorizontal();
             Rect swatchRect = GUILayoutUtility.GetRect(28f, 18f, PreviewSwatchOptions);
@@ -360,19 +370,41 @@ namespace Sealingwax.Prototype
                 GUI.color = previousColor;
             }
             GUILayout.Space(6f);
-            GUILayout.Label($"色相 {Mathf.RoundToInt(state.Hue * 360f)}°  {WaxColorHsv.FormatHex(state.CurrentColor)}",
-                resolvedStyle);
+            int hueDeg = Mathf.RoundToInt(state.Hue * 360f);
+            int rByte = Mathf.Clamp(Mathf.RoundToInt(state.CurrentColor.r * 255f), 0, 255);
+            int gByte = Mathf.Clamp(Mathf.RoundToInt(state.CurrentColor.g * 255f), 0, 255);
+            int bByte = Mathf.Clamp(Mathf.RoundToInt(state.CurrentColor.b * 255f), 0, 255);
+            if (cachedHueHexLabel == null || cachedHueDegrees != hueDeg
+                || cachedColorR != rByte || cachedColorG != gByte || cachedColorB != bByte)
+            {
+                cachedHueDegrees = hueDeg;
+                cachedColorR = rByte;
+                cachedColorG = gByte;
+                cachedColorB = bByte;
+                cachedHueHexLabel = $"色相 {hueDeg}°  {WaxColorHsv.FormatHex(state.CurrentColor)}";
+            }
+            GUILayout.Label(cachedHueHexLabel, resolvedStyle);
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"彩度 {state.Saturation:F2}", resolvedStyle, SliderLabelOptions);
+            if (cachedSaturationLabel == null || cachedSaturation != state.Saturation)
+            {
+                cachedSaturation = state.Saturation;
+                cachedSaturationLabel = $"彩度 {cachedSaturation:F2}";
+            }
+            GUILayout.Label(cachedSaturationLabel, resolvedStyle, SliderLabelOptions);
             float nextS = GUILayout.HorizontalSlider(state.Saturation, 0f, 1f);
             GUILayout.EndHorizontal();
             if (nextS != state.Saturation)
                 changed |= state.SetSaturation(nextS);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"明度 {state.Value:F2}", resolvedStyle, SliderLabelOptions);
+            if (cachedValueLabel == null || cachedValue != state.Value)
+            {
+                cachedValue = state.Value;
+                cachedValueLabel = $"明度 {cachedValue:F2}";
+            }
+            GUILayout.Label(cachedValueLabel, resolvedStyle, SliderLabelOptions);
             float nextV = GUILayout.HorizontalSlider(state.Value, 0f, 1f);
             GUILayout.EndHorizontal();
             if (nextV != state.Value)

@@ -142,9 +142,9 @@ namespace Sealingwax.Prototype
         {
             ComputeBuffer positions = ShowingCutBuffers ? cutPositions : fluid.Positions;
             ComputeBuffer colors = ShowingCutBuffers ? cutColors : fluid.ColorUnits;
-            particleProperties.SetBuffer("_WaxPositions", positions);
-            particleProperties.SetBuffer("_WaxColorUnits", colors);
-            bubbleProperties?.SetBuffer("_Bubbles", ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
+            particleProperties.SetBuffer(WaxPositionsId, positions);
+            particleProperties.SetBuffer(WaxColorUnitsId, colors);
+            bubbleProperties?.SetBuffer(BubblesId, ShowingCutBuffers ? cutBubbles : fluid.Bubbles);
             surfaceRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0);
             densityRenderer.SetParticleBuffers(positions, colors, ShowingCutBuffers ? cutDrawCount : 0,
                 ShowingCutBuffers && cutResult.GlitterUnits != null ? cutGlitter : null,

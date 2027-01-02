@@ -73,6 +73,10 @@ namespace Sealingwax.Prototype
     // 静的初期化子から Resources.Load は呼ばないこと。
     internal static class WaxEncyclopediaPreview
     {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+
         internal const string StageName = "図鑑プレビューステージ";
         internal const string BackboardName = "背板";
         internal const string PedestalName = "台座";
@@ -134,19 +138,13 @@ namespace Sealingwax.Prototype
                 name = materialName,
                 hideFlags = HideFlags.HideAndDontSave,
             };
-            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-            if (material.HasProperty("_Color")) material.SetColor("_Color", color);
-            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
+            if (material.HasProperty(BaseColorId)) material.SetColor(BaseColorId, color);
+            if (material.HasProperty(ColorId)) material.SetColor(ColorId, color);
+            if (material.HasProperty(SmoothnessId)) material.SetFloat(SmoothnessId, smoothness);
             return material;
         }
 
-        internal static void StripColliders(GameObject root)
-        {
-            if (root == null) return;
-            var colliders = root.GetComponentsInChildren<Collider>(true);
-            for (int i = 0; i < colliders.Length; i++)
-                WaxShopInspection.DestroyObject(colliders[i]);
-        }
+        internal static void StripColliders(GameObject root) => WaxShopInspection.StripColliders(root);
 
         internal static Transform FitModelInstance(
             Transform stageRoot,

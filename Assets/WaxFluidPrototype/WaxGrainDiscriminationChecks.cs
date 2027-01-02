@@ -1505,12 +1505,6 @@ namespace Sealingwax.Prototype
             (double.IsFinite(numerator) && double.IsFinite(denominator) && Math.Abs(denominator) > 1e-12d)
                 ? numerator / denominator
                 : double.NaN;
-
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

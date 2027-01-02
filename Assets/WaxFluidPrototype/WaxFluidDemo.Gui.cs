@@ -66,9 +66,12 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] HeadCellOptions = { GUILayout.Width(116f), GUILayout.Height(HeadCellHeight) };
         private static readonly GUILayoutOption[] FurnaceCellOptions =
             { GUILayout.Width(WaxIconGrid.FurnaceCellWidth), GUILayout.Height(WaxIconGrid.FurnaceCellHeight) };
+        private static readonly GUILayoutOption[] HeaderSmallButtonOptions = { GUILayout.Width(64f), GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] WorkFlowStepExpandOptions = { GUILayout.ExpandWidth(true) };
         private static readonly GUILayoutOption[] HeadSearchInputOptions = { GUILayout.Width(170f), GUILayout.Height(22f) };
         private static readonly GUILayoutOption[] HeadFilterButtonOptions = { GUILayout.Height(22f) };
         private static readonly GUILayoutOption[] HeadClearButtonOptions = { GUILayout.Width(26f), GUILayout.Height(22f) };
+        private readonly Dictionary<string, string> headFilterSelectedLabels = new();
         private readonly PanelText<long> headListBalance = new();
         private readonly PanelText<(int shown, int total)> headListCountText = new();
 
@@ -463,7 +466,7 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             GUILayout.Label("操作", statusStyle);
             if (GUILayout.Toggle(encyclopediaWasOpen, "図鑑", panelSkin.button,
-                GUILayout.Width(64f), GUILayout.Height(24f)) != encyclopediaWasOpen)
+                HeaderSmallButtonOptions) != encyclopediaWasOpen)
                 ToggleEncyclopedia();
             if (encyclopediaWasOpen) GUI.enabled = false;
             if (GUILayout.Button("炉一覧", InventoryCloseButtonOptions))
@@ -478,7 +481,7 @@ namespace Sealingwax.Prototype
                 headListScroll = Vector2.zero;
                 ToggleInventory();
             }
-            if (GUILayout.Button("調合", GUILayout.Width(64f), GUILayout.Height(24f)))
+            if (GUILayout.Button("調合", HeaderSmallButtonOptions))
             {
                 TryEnterBlendingScreen();
             }
@@ -556,19 +559,19 @@ namespace Sealingwax.Prototype
                 {
                     GUI.backgroundColor = new Color(0.76f, 0.50f, 0.12f, 1f);
                     GUI.contentColor = Color.white;
-                    GUILayout.Box(workFlowCurrentContents[i], workFlowCurrentStepStyle, GUILayout.ExpandWidth(true));
+                    GUILayout.Box(workFlowCurrentContents[i], workFlowCurrentStepStyle, WorkFlowStepExpandOptions);
                 }
                 else if (isDone)
                 {
                     GUI.backgroundColor = new Color(0.22f, 0.44f, 0.28f, 1f);
                     GUI.contentColor = Color.white;
-                    GUILayout.Box(workFlowDoneContents[i], workFlowStepStyle, GUILayout.ExpandWidth(true));
+                    GUILayout.Box(workFlowDoneContents[i], workFlowStepStyle, WorkFlowStepExpandOptions);
                 }
                 else
                 {
                     GUI.backgroundColor = new Color(0.28f, 0.28f, 0.30f, 1f);
                     GUI.contentColor = new Color(0.80f, 0.80f, 0.82f, 1f);
-                    GUILayout.Box(workFlowPendingContents[i], workFlowStepStyle, GUILayout.ExpandWidth(true));
+                    GUILayout.Box(workFlowPendingContents[i], workFlowStepStyle, WorkFlowStepExpandOptions);
                 }
             }
             GUI.backgroundColor = previousBackground;
@@ -665,7 +668,7 @@ namespace Sealingwax.Prototype
             {
                 var cat = sizeCategories[i];
                 bool selected = headSizeFilterId == cat.Id;
-                if (GUILayout.Button(selected ? $"● {cat.DisplayName}" : cat.DisplayName, HeadFilterButtonOptions)
+                if (GUILayout.Button(selected ? GetSelectedFilterLabel(cat.DisplayName) : cat.DisplayName, HeadFilterButtonOptions)
                     && !selected)
                 {
                     headSizeFilterId = cat.Id;
@@ -685,7 +688,7 @@ namespace Sealingwax.Prototype
             {
                 var cat = shapeCategories[i];
                 bool selected = headShapeFilterId == cat.Id;
-                if (GUILayout.Button(selected ? $"● {cat.DisplayName}" : cat.DisplayName, HeadFilterButtonOptions)
+                if (GUILayout.Button(selected ? GetSelectedFilterLabel(cat.DisplayName) : cat.DisplayName, HeadFilterButtonOptions)
                     && !selected)
                 {
                     headShapeFilterId = cat.Id;
@@ -755,6 +758,16 @@ namespace Sealingwax.Prototype
             }
             GUILayout.EndScrollView();
             if (clicked != null) SelectListedHead(clicked);
+        }
+
+        private string GetSelectedFilterLabel(string displayName)
+        {
+            if (!headFilterSelectedLabels.TryGetValue(displayName, out string label))
+            {
+                label = $"● {displayName}";
+                headFilterSelectedLabels.Add(displayName, label);
+            }
+            return label;
         }
 
         private void SelectListedHead(WaxHeadDefinition head)

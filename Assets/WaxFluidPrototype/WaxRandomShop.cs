@@ -20,9 +20,9 @@ namespace Sealingwax.Prototype
         internal const string CategoryId = "wax";
         internal static int SlotCount => Math.Max(0, WaxBalance.Current.RandomShopWaxSlotCount);
 
-        private static readonly IReadOnlyList<string> CandidateColourIds = BuildCandidateColourIds();
-        private static readonly WaxKind[] Kinds = Array.FindAll(
-            (WaxKind[])Enum.GetValues(typeof(WaxKind)), WaxShopPurchase.IsKindForSale);
+        // WaxShopCatalog.Colours は WaxBalance（Resources.Load）へ連鎖するため、初回アクセス時に遅延構築する。
+        private static IReadOnlyList<string> candidateColourIds;
+        private static IReadOnlyList<string> CandidateColourIds => candidateColourIds ??= BuildCandidateColourIds();
 
         private static IReadOnlyList<string> BuildCandidateColourIds()
         {
@@ -82,7 +82,7 @@ namespace Sealingwax.Prototype
             }
 
             var mould = WaxShopCatalog.AllMoulds[Next(WaxShopCatalog.AllMoulds.Count)];
-            var kind = Kinds[Next(Kinds.Length)];
+            var kind = WaxShopPurchase.OrderableKinds[Next(WaxShopPurchase.OrderableKinds.Length)];
             int pieces = 1 + Next(10);
             decimal min = (decimal)WaxBalance.Current.RandomShopMinFactor;
             decimal max = (decimal)WaxBalance.Current.RandomShopMaxFactor;

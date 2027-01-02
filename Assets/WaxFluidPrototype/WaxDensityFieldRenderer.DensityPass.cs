@@ -124,6 +124,14 @@ namespace Sealingwax.Prototype
                 internal static readonly int WorldToSpoon = Shader.PropertyToID("_WorldToSpoon");
                 internal static readonly int DebugDisplayMode = Shader.PropertyToID("_DebugDisplayMode");
                 internal static readonly int DebugLightDir = Shader.PropertyToID("_DebugLightDir");
+                internal static readonly int GlitterBrightness = Shader.PropertyToID("_GlitterBrightness");
+                internal static readonly int GlitterTransmissionDepth = Shader.PropertyToID("_GlitterTransmissionDepth");
+                internal static readonly int GlitterAuroraShift = Shader.PropertyToID("_GlitterAuroraShift");
+                internal static readonly int FormedEdgeSmoothing = Shader.PropertyToID("_FormedEdgeSmoothing");
+                internal static readonly int InverseVolumeSize = Shader.PropertyToID("_InverseVolumeSize");
+                internal static readonly int GlitterReferenceInverse = Shader.PropertyToID("_GlitterReferenceInverse");
+                internal static readonly int SpoonCurvature = Shader.PropertyToID("_SpoonCurvature");
+                internal static readonly int SpoonSpout = Shader.PropertyToID("_SpoonSpout");
                 internal static readonly int UsePerspectiveRay = Shader.PropertyToID("_UsePerspectiveRay");
             }
 
@@ -290,10 +298,10 @@ namespace Sealingwax.Prototype
                 fallbackBubbles = fluid.ReadOnlyBubbles;
                 SetBubbles(fluid.MayHaveBubbles ? fallbackBubbles : null,
                     fluid.MayHaveBubbles ? WaxFluidSimulation.BubbleCapacity : 0);
-                properties.SetVector("_InverseVolumeSize", new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
-                properties.SetFloat("_GlitterReferenceInverse", 1f / WaxGlitter.ReferenceConcentration);
-                properties.SetFloat("_SpoonCurvature", spoonShape.x);
-                properties.SetVector("_SpoonSpout", new Vector4(
+                properties.SetVector(Id.InverseVolumeSize, new Vector4(1f / VolumeWidth, 1f / VolumeHeight, 1f / VolumeDepth, 0f));
+                properties.SetFloat(Id.GlitterReferenceInverse, 1f / WaxGlitter.ReferenceConcentration);
+                properties.SetFloat(Id.SpoonCurvature, spoonShape.x);
+                properties.SetVector(Id.SpoonSpout, new Vector4(
                     WaxFluidSimulation.SpoonSpoutDepth,
                     WaxFluidSimulation.SpoonSpoutStartRadius,
                     Mathf.Cos(WaxFluidSimulation.SpoonSpoutHalfAngleDegrees * Mathf.Deg2Rad),
@@ -321,9 +329,9 @@ namespace Sealingwax.Prototype
                 float brightness = glitterUnits != null ? strength : 0f;
                 if (glitterSettings == (brightness, transmissionDepth, auroraShift)) return;
                 glitterSettings = (brightness, transmissionDepth, auroraShift);
-                properties.SetFloat("_GlitterBrightness", brightness);
-                properties.SetFloat("_GlitterTransmissionDepth", Mathf.Clamp(transmissionDepth, 0f, WaxGlitter.MaxTransmissionDepth));
-                properties.SetFloat("_GlitterAuroraShift", Mathf.Clamp01(auroraShift));
+                properties.SetFloat(Id.GlitterBrightness, brightness);
+                properties.SetFloat(Id.GlitterTransmissionDepth, Mathf.Clamp(transmissionDepth, 0f, WaxGlitter.MaxTransmissionDepth));
+                properties.SetFloat(Id.GlitterAuroraShift, Mathf.Clamp01(auroraShift));
             }
 
             internal void SetFormedEdgeSmoothing(float strength)
@@ -331,7 +339,7 @@ namespace Sealingwax.Prototype
                 strength = Mathf.Clamp(strength, 0f, MaxFormedEdgeSmoothingStrength);
                 if (formedEdgeSmoothing == strength) return;
                 formedEdgeSmoothing = strength;
-                properties.SetFloat("_FormedEdgeSmoothing", strength);
+                properties.SetFloat(Id.FormedEdgeSmoothing, strength);
             }
 
             internal void SetDebugDisplay(int mode, Vector4 lightDir)
