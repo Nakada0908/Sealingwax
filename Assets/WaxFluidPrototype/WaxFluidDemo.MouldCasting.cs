@@ -13,6 +13,24 @@ namespace Sealingwax.Prototype
         private int lastSyncedMouldParticleCount = -1;
         private float nextMouldSyncTime;
 
+        private void UpdateMouldPlate()
+        {
+            string sessionShape = productState?.CastSession?.ShapeId;
+            workbenchStage?.MouldPlate.Select(sessionShape ?? (meltingMode ? selectedMouldId : null));
+        }
+
+        private void UpdateMouldDisplay()
+        {
+            workbenchStage?.UpdateMouldCavity(productState?.CastSession?.ShapeId);
+            UpdateMouldPlate();
+        }
+
+        private void SelectMould(string shapeId)
+        {
+            selectedMouldId = shapeId;
+            UpdateMouldPlate();
+        }
+
         private bool CanStartMouldCast => meltingMode && fluid.SpoonActive
             && productState != null && productState.CastSession == null && !beadMelting.Heating;
 
@@ -29,7 +47,7 @@ namespace Sealingwax.Prototype
             lastSyncedMouldParticleCount = 0;
             nextMouldSyncTime = 0f;
             fluid.SetMouldCavity(shapeId);
-            workbenchStage?.UpdateMouldCavity(shapeId);
+            UpdateMouldDisplay();
             return true;
         }
 
@@ -49,7 +67,7 @@ namespace Sealingwax.Prototype
             loadedMouldSessionBase = null;
             lastSyncedMouldParticleCount = placed > 0 ? placed : fluid.MouldParticleCount;
             nextMouldSyncTime = Time.unscaledTime + 0.5f;
-            workbenchStage?.UpdateMouldCavity(shapeId);
+            UpdateMouldDisplay();
             return true;
         }
 
@@ -62,7 +80,7 @@ namespace Sealingwax.Prototype
             {
                 loadedMouldSessionBase = null;
                 fluid?.SetMouldCavity(null);
-                workbenchStage?.UpdateMouldCavity(null);
+                UpdateMouldDisplay();
                 return;
             }
             if (session.AmountGrams > 0m)
@@ -78,7 +96,7 @@ namespace Sealingwax.Prototype
                 loadedMouldSessionBase = null;
             }
             fluid?.SetMouldCavity(session.ShapeId);
-            workbenchStage?.UpdateMouldCavity(session.ShapeId);
+            UpdateMouldDisplay();
         }
 
         private void UpdateMouldCastSync()
@@ -193,7 +211,7 @@ namespace Sealingwax.Prototype
                 loadedMouldSessionBase = null;
                 lastSyncedMouldParticleCount = -1;
                 fluid.RemoveMouldParticles(clearCavity: true);
-                workbenchStage?.UpdateMouldCavity(null);
+                UpdateMouldDisplay();
             }
             return saved;
         }
@@ -254,7 +272,7 @@ namespace Sealingwax.Prototype
                         ? MouldSelectedName(mould.MouldId)
                         : MouldName(mould.MouldId);
                     if (DrawButton(buttonLabel))
-                        selectedMouldId = mould.MouldId;
+                        SelectMould(mould.MouldId);
                 }
                 GUILayout.EndHorizontal();
             }
