@@ -158,12 +158,14 @@ namespace Sealingwax.Prototype
             return !string.IsNullOrEmpty(root) && root.Contains("://");
         }
 
-        internal static string ModelUri(int number)
+        internal static string ModelUri(int number) => StreamingAssetUri(ModelRelativePath(number));
+
+        private static string StreamingAssetUri(string relativePath)
         {
             string root = Application.streamingAssetsPath;
             if (IsStreamingAssetsUriBased())
-                return $"{root.TrimEnd('/')}/{ModelRelativePath(number)}";
-            return new Uri(Path.GetFullPath(ModelFilePath(number))).AbsoluteUri;
+                return $"{root.TrimEnd('/')}/{relativePath}";
+            return new Uri(Path.GetFullPath(Path.Combine(root, relativePath))).AbsoluteUri;
         }
 
         internal static bool HasModelFile(int number)
@@ -214,7 +216,7 @@ namespace Sealingwax.Prototype
                 return cancellationToken.IsCancellationRequested ? null : shared;
             }
 
-            Task<GltfImport> loadTask = LoadGltfFromStreamingAssetsAsync(number);
+            Task<GltfImport> loadTask = LoadGltfFromStreamingAssetsAsync(ModelRelativePath(number));
             pendingLoads[number] = loadTask;
             try
             {
@@ -274,16 +276,15 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static async Task<byte[]> ReadModelBytesAsync(int number)
+        private static async Task<byte[]> ReadModelBytesAsync(string relativePath, string uri)
         {
             if (!IsStreamingAssetsUriBased())
             {
-                string filePath = ModelFilePath(number);
+                string filePath = Path.Combine(Application.streamingAssetsPath, relativePath);
                 if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
                     return null;
             }
 
-            string uri = ModelUri(number);
             using var request = UnityWebRequest.Get(uri);
             UnityWebRequestAsyncOperation operation = request.SendWebRequest();
             while (!operation.isDone)
@@ -291,36 +292,37 @@ namespace Sealingwax.Prototype
 
             if (request.result != UnityWebRequest.Result.Success)
             {
-                Debug.LogWarning($"[モデルカタログ] {number}.glb の取得に失敗しました ({uri}): {request.error}");
+                Debug.LogWarning($"[GLB] {relativePath} の取得に失敗しました ({uri}): {request.error}");
                 return null;
             }
 
             byte[] data = request.downloadHandler?.data;
             if (data == null || data.Length == 0)
             {
-                Debug.LogWarning($"[モデルカタログ] {number}.glb のデータが空です ({uri})。");
+                Debug.LogWarning($"[GLB] {relativePath} のデータが空です ({uri})。");
                 return null;
             }
             return data;
         }
 
-        private static async Task<GltfImport> LoadGltfFromStreamingAssetsAsync(int number)
+        // 商品番号によるキャッシュを介さずに読み込む。返したモデルの破棄は呼び出し側が担う。
+        internal static async Task<GltfImport> LoadGltfFromStreamingAssetsAsync(string relativePath)
         {
             GltfImport gltf = null;
             try
             {
-                byte[] bytes = await ReadModelBytesAsync(number);
+                string uri = StreamingAssetUri(relativePath);
+                byte[] bytes = await ReadModelBytesAsync(relativePath, uri);
                 if (bytes == null) return null;
 
                 // EditMode では DontDestroyOnLoad の既定 DeferAgent が停止し得るため UninterruptedDeferAgent を使う。
                 IDeferAgent deferAgent = Application.isPlaying ? null : new UninterruptedDeferAgent();
                 gltf = new GltfImport(deferAgent: deferAgent);
-                var baseUri = new Uri(ModelUri(number));
-                bool ok = await gltf.LoadGltfBinary(bytes, baseUri);
+                bool ok = await gltf.LoadGltfBinary(bytes, new Uri(uri));
                 if (!ok || !gltf.LoadingDone)
                 {
                     gltf.Dispose();
-                    Debug.LogWarning($"[モデルカタログ] {number}.glb の glTFast 解析に失敗しました。");
+                    Debug.LogWarning($"[GLB] {relativePath} の glTFast 解析に失敗しました。");
                     return null;
                 }
                 return gltf;
@@ -328,7 +330,7 @@ namespace Sealingwax.Prototype
             catch (Exception error)
             {
                 gltf?.Dispose();
-                Debug.LogWarning($"[モデルカタログ] {number}.glb の読み込み中に例外が発生しました: {error.Message}");
+                Debug.LogWarning($"[GLB] {relativePath} の読み込み中に例外が発生しました: {error.Message}");
                 return null;
             }
         }

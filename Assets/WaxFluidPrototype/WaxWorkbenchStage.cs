@@ -98,6 +98,7 @@ namespace Sealingwax.Prototype
         private string displayedMouldCavityId;
 
         internal string DisplayedMouldCavityId => displayedMouldCavityId;
+        internal WaxMouldPlateDisplay MouldPlate { get; }
         internal Mesh MouldCavityRimMesh => mouldCavityRim != null ? mouldCavityRim.GetComponent<MeshFilter>()?.sharedMesh : null;
 
         private Transform stampHandleRoot;
@@ -275,6 +276,7 @@ namespace Sealingwax.Prototype
             mouldRoot = new GameObject("型ルート").transform;
             mouldRoot.SetParent(root.transform, false);
             ApplyStationFit(mouldRoot, WaxLayoutStation.MouldPlate, activeLayout.MouldPlate, DefaultMouldBounds, MouldCenter);
+            MouldPlate = new WaxMouldPlateDisplay(root.transform, ActiveMouldCenter);
             GameObject mould = CreateProp("型", PrimitiveType.Cube, electricPlateMaterial, mouldRoot);
             mould.transform.localPosition = Vector3.up * 0.1f;
             mould.transform.localScale = new Vector3(MouldSize.x, 0.2f, MouldSize.y);
@@ -1056,6 +1058,7 @@ namespace Sealingwax.Prototype
 
         public void Dispose()
         {
+            MouldPlate.Dispose();
             if (pressFrame != null) CoreUtils.Destroy(pressFrame.GetComponent<MeshFilter>().sharedMesh);
             if (mouldCavityRim != null)
             {

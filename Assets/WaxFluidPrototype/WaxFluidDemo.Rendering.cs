@@ -66,6 +66,10 @@ namespace Sealingwax.Prototype
         private bool ShouldShowWorldStirrer =>
             !IsAtelierRealPlayUiTarget || !SpoonOverFurnace || stirring || manualStirring;
 
+        private bool framingMould;
+        private bool ShouldFrameMould => meltingMode && !closeView && !focusFinishedTray && !ShowingCutBuffers
+            && (spoonStationMotion.Station == WaxSpoonStation.Mould || productState?.CastSession != null);
+
         private void UpdateTrialPresentation()
         {
             if (IsEncyclopediaPreviewActive)
@@ -74,6 +78,7 @@ namespace Sealingwax.Prototype
             if (stamp.activeSelf != stampVisible) stamp.SetActive(stampVisible);
             workbenchStage?.Update(fluid.BaseKind, fluid.Furnace,
                 meltingMode && beadMelting.Heating);
+            UpdateMouldPlate();
             bool blendingOpen = IsBlendingScreenOpen;
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
@@ -100,7 +105,7 @@ namespace Sealingwax.Prototype
             else if (!blendingOpen)
             {
                 if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
-                else if (closeView && meltingMode) PositionCamera();
+                else if ((closeView && meltingMode) || framingMould != ShouldFrameMould) PositionCamera();
             }
             // 密度レイマーチは平行投影・透視投影の双方に対応する。無効時のみ表面描画へフォールバックする。
             var (surfaceEnabled, densityEnabled) = ResolveSurfaceRenderers(
@@ -332,6 +337,7 @@ namespace Sealingwax.Prototype
             demoCamera.orthographic = true;
             demoCamera.nearClipPlane = 0.1f;
             demoCamera.farClipPlane = 200f;
+            framingMould = ShouldFrameMould;
             demoCamera.orthographicSize = focusFinishedTray ? 24f : closeView ? CloseViewSize : meltingMode ? 49f : 32f;
             Vector3 matCenter = activeLayout.WorkMatCenter;
             Vector3 focus = focusFinishedTray
@@ -339,6 +345,14 @@ namespace Sealingwax.Prototype
                 : closeView
                 ? meltingMode ? fluid.SpoonToWorld.MultiplyPoint3x4(Vector3.zero) : new Vector3(matCenter.x + stampOffset, 0f, matCenter.z)
                 : meltingMode ? new Vector3(matCenter.x - 18f, 0f, matCenter.z + 12f) : new Vector3(matCenter.x, 0f, matCenter.z);
+            if (framingMould)
+            {
+                // 型の手前に広がるプレートと注ぎ口を同じ画面に収める。
+                float offset = WaxMouldPlateDisplay.FrontOffsetMm * 0.5f;
+                focus = activeLayout.MouldPosition + Vector3.back * offset;
+                demoCamera.orthographicSize = (offset + 65f) / Mathf.Min(1f, demoCamera.aspect);
+                demoCamera.farClipPlane = 300f;
+            }
             if (!focusFinishedTray && ShowingCutBuffers)
                 focus = new Vector3(cutDrawBounds.center.x, 0f, cutDrawBounds.center.z);
             Transform view = demoCamera.transform;
@@ -348,7 +362,8 @@ namespace Sealingwax.Prototype
             }
             else
             {
-                view.position = focus + new Vector3(58f, 52f, -72f);
+                // 斜め視点では手前の角がカメラの背後に回らない距離を取る。
+                view.position = focus + new Vector3(58f, 52f, -72f) * (framingMould ? 1.5f : 1f);
                 view.LookAt(focus + new Vector3(0f, 5f, 0f));
             }
             if (ShowingCutBuffers && cutView == CutView.Together)
