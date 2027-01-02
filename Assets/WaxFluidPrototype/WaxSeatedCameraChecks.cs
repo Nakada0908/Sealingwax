@@ -1,7 +1,11 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using static Sealingwax.Prototype.WaxCheckHelpers;
 
 namespace Sealingwax.Prototype
@@ -254,136 +258,217 @@ namespace Sealingwax.Prototype
         internal static IEnumerable<object> RunHemisphereLook(Action<string> onJudgmentLine,
             Func<string, float, bool> reportProgress)
         {
-            if (reportProgress?.Invoke("座り視点の半球180°回転範囲（ヨー±90°・ピッチ±80°・基準角復帰）", 0f) == true)
+            if (reportProgress?.Invoke("座り視点の見回し無効化・姿勢固定（入力不変・工程カメラ維持・歩行維持）", 0f) == true)
                 yield break;
 
-            // a. 定数検証（単一定数で一元管理・感度は不変更）
-            float panHalf = WaxFirstPersonInteractions.SeatedYawPanHalfRangeDegrees;
-            float minPitch = WaxFirstPersonInteractions.SeatedMinPitchDegrees;
-            float maxPitch = WaxFirstPersonInteractions.SeatedMaxPitchDegrees;
+            // 項目370（ユーザー決定による前提変更）：
+            // 旧313の半球180°プレイヤー見回し仕様から、プレイヤー操作による見回し入力を無効化し
+            // 着座カメラ姿勢を基準角（および工程カメラの到着姿勢）に固定する仕様へ変更。
+            Require(!WaxFirstPersonInteractions.SeatedPlayerLookEnabled,
+                "313 座り視点のプレイヤー見回しフラグ（SeatedPlayerLookEnabled）が false ではありません。");
             float sens = WaxFirstPersonInteractions.MouseSensitivityDegreesPerPixel;
-
-            Require(Mathf.Abs(panHalf - 90f) <= Tolerance,
-                $"313 座り視点のヨー半角が 90° ではありません: {panHalf:F3}°");
-            Require(Mathf.Abs(minPitch - (-80f)) <= Tolerance
-                && minPitch == WaxFirstPersonInteractions.MinPitchDegrees,
-                $"313 座り視点の最小ピッチが全体制限 -80° と不一致です: {minPitch:F3}° vs {WaxFirstPersonInteractions.MinPitchDegrees:F3}°");
-            Require(Mathf.Abs(maxPitch - 80f) <= Tolerance
-                && maxPitch == WaxFirstPersonInteractions.MaxPitchDegrees,
-                $"313 座り視点の最大ピッチが全体制限 +80° と不一致です: {maxPitch:F3}° vs {WaxFirstPersonInteractions.MaxPitchDegrees:F3}°");
             Require(Mathf.Abs(sens - 0.18f) <= 1e-6f,
                 $"313 マウス感度が既定値 0.18 から変更されています: {sens:F6}");
 
+            const float strictTol = 1e-6f;
+            Vector2[] testDeltas =
+            {
+                new(0f, 0f),
+                new(-1f, 0f),
+                new(1f, 0f),
+                new(0f, -1f),
+                new(0f, 1f),
+                new(-500f, 300f),
+                new(10000f, -10000f),
+                new(-10000f, 10000f),
+            };
+
+            // 1. 既定基準角での単発・連続入力で一切変化しないこと。
             var (baseYaw, basePitch) = WaxFirstPersonInteractions.SeatedDefaultLookAngles();
-
-            // b. ヨー ±90° の端点到達と範囲外クランプ（180°超の折り返しを避けて ±95°/±150° を使用）
-            var (clampLeftEdgeYaw, clampLeftEdgePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw - 90f, basePitch);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampLeftEdgeYaw) - (-90f)) <= Tolerance
-                && Mathf.Abs(clampLeftEdgePitch - basePitch) <= Tolerance,
-                $"313 ClampSeatedAngles の左端点 -90° が不正です: delta={Mathf.DeltaAngle(baseYaw, clampLeftEdgeYaw):F3}°, pitch={clampLeftEdgePitch:F3}°");
-
-            var (clampRightEdgeYaw, clampRightEdgePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw + 90f, basePitch);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampRightEdgeYaw) - 90f) <= Tolerance
-                && Mathf.Abs(clampRightEdgePitch - basePitch) <= Tolerance,
-                $"313 ClampSeatedAngles の右端点 +90° が不正です: delta={Mathf.DeltaAngle(baseYaw, clampRightEdgeYaw):F3}°, pitch={clampRightEdgePitch:F3}°");
-
-            var (stepLeftEdgeYaw, stepLeftEdgePitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, -90f / sens, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepLeftEdgeYaw) - (-90f)) <= Tolerance
-                && Mathf.Abs(stepLeftEdgePitch - basePitch) <= Tolerance,
-                $"313 StepSeatedLook の左端点 -90° が不正です: delta={Mathf.DeltaAngle(baseYaw, stepLeftEdgeYaw):F3}°, pitch={stepLeftEdgePitch:F3}°");
-
-            var (stepRightEdgeYaw, stepRightEdgePitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 90f / sens, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepRightEdgeYaw) - 90f) <= Tolerance
-                && Mathf.Abs(stepRightEdgePitch - basePitch) <= Tolerance,
-                $"313 StepSeatedLook の右端点 +90° が不正です: delta={Mathf.DeltaAngle(baseYaw, stepRightEdgeYaw):F3}°, pitch={stepRightEdgePitch:F3}°");
-
-            float[] overYawOffsets = { 95f, 150f };
-            for (int i = 0; i < overYawOffsets.Length; i++)
+            for (int i = 0; i < testDeltas.Length; i++)
             {
-                float offset = overYawOffsets[i];
-                var (overLeftYaw, _) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw - offset, basePitch);
-                Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, overLeftYaw) - (-90f)) <= Tolerance,
-                    $"313 ClampSeatedAngles(-{offset:F0}°) が -90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, overLeftYaw):F3}°");
-                var (overRightYaw, _) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw + offset, basePitch);
-                Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, overRightYaw) - 90f) <= Tolerance,
-                    $"313 ClampSeatedAngles(+{offset:F0}°) が +90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, overRightYaw):F3}°");
+                Vector2 d = testDeltas[i];
+                var (outYaw, outPitch) = WaxFirstPersonInteractions.ApplySeatedPlayerLookInput(baseYaw, basePitch, d.x, d.y);
+                Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, outYaw)) <= strictTol
+                    && Mathf.Abs(outPitch - basePitch) <= strictTol,
+                    $"313 既定基準角で入力 {d} を与えた際に姿勢が変化しました: ({outYaw:F4}, {outPitch:F4}) vs ({baseYaw:F4}, {basePitch:F4})");
+            }
+            float seqYaw = baseYaw;
+            float seqPitch = basePitch;
+            for (int i = 0; i < 20; i++)
+            {
+                Vector2 d = testDeltas[i % testDeltas.Length];
+                (seqYaw, seqPitch) = WaxFirstPersonInteractions.ApplySeatedPlayerLookInput(seqYaw, seqPitch, d.x, d.y, baseYaw);
+            }
+            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, seqYaw)) <= strictTol
+                && Mathf.Abs(seqPitch - basePitch) <= strictTol,
+                $"313 連続20回入力で姿勢が変化しました: ({seqYaw:F4}, {seqPitch:F4}) vs ({baseYaw:F4}, {basePitch:F4})");
+
+            // 2. 全工程カメラストップの基準角および 0°/360° 境界付近でも一切変化しないこと。
+            foreach (WaxStepCameraStopId stopId in Enum.GetValues(typeof(WaxStepCameraStopId)))
+            {
+                WaxStepCameraStop stop = WaxStepCameras.ComputeStop(WaxLayoutSnapshot.Default, stopId);
+                for (int i = 0; i < testDeltas.Length; i++)
+                {
+                    Vector2 d = testDeltas[i];
+                    var (outYaw, outPitch) = WaxFirstPersonInteractions.ApplySeatedPlayerLookInput(
+                        stop.BaseYawDegrees, stop.BasePitchDegrees, d.x, d.y, stop.BaseYawDegrees);
+                    Require(Mathf.Abs(Mathf.DeltaAngle(stop.BaseYawDegrees, outYaw)) <= strictTol
+                        && Mathf.Abs(outPitch - stop.BasePitchDegrees) <= strictTol,
+                        $"313 ストップ {stopId} で入力 {d} を与えた際に姿勢が変化しました: ({outYaw:F4}, {outPitch:F4}) vs ({stop.BaseYawDegrees:F4}, {stop.BasePitchDegrees:F4})");
+                }
             }
 
-            var (stepOverLeftYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, -150f / sens, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepOverLeftYaw) - (-90f)) <= Tolerance,
-                $"313 StepSeatedLook(-150°) が -90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, stepOverLeftYaw):F3}°");
-            var (stepOverRightYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 150f / sens, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepOverRightYaw) - 90f) <= Tolerance,
-                $"313 StepSeatedLook(+150°) が +90° にクランプされませんでした: {Mathf.DeltaAngle(baseYaw, stepOverRightYaw):F3}°");
-
-            var (pushLeftYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(stepLeftEdgeYaw, basePitch, -50f, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, pushLeftYaw) - (-90f)) <= Tolerance,
-                $"313 左端点からの追加入力が -90° に留まりませんでした: {Mathf.DeltaAngle(baseYaw, pushLeftYaw):F3}°");
-            var (pushRightYaw, _) = WaxFirstPersonInteractions.StepSeatedLook(stepRightEdgeYaw, basePitch, 50f, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, pushRightYaw) - 90f) <= Tolerance,
-                $"313 右端点からの追加入力が +90° に留まりませんでした: {Mathf.DeltaAngle(baseYaw, pushRightYaw):F3}°");
-
-            // c. ピッチ -80° / +80° 到達と範囲外クランプ
-            var (_, clampMinPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, -80f);
-            Require(Mathf.Abs(clampMinPitch - (-80f)) <= Tolerance,
-                $"313 ClampSeatedAngles の最小ピッチ -80° が不正です: {clampMinPitch:F3}°");
-            var (_, clampMaxPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, 80f);
-            Require(Mathf.Abs(clampMaxPitch - 80f) <= Tolerance,
-                $"313 ClampSeatedAngles の最大ピッチ +80° が不正です: {clampMaxPitch:F3}°");
-
-            var (stepMinPitchYaw, stepMinPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, (basePitch - (-80f)) / sens);
-            Require(Mathf.Abs(stepMinPitch - (-80f)) <= Tolerance
-                && Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepMinPitchYaw)) <= Tolerance,
-                $"313 StepSeatedLook の最小ピッチ -80° が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, stepMinPitchYaw):F3}°, pitch={stepMinPitch:F3}°");
-            var (stepMaxPitchYaw, stepMaxPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, (basePitch - 80f) / sens);
-            Require(Mathf.Abs(stepMaxPitch - 80f) <= Tolerance
-                && Mathf.Abs(Mathf.DeltaAngle(baseYaw, stepMaxPitchYaw)) <= Tolerance,
-                $"313 StepSeatedLook の最大ピッチ +80° が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, stepMaxPitchYaw):F3}°, pitch={stepMaxPitch:F3}°");
-
-            float[] overPitches = { 85f, 150f };
-            for (int i = 0; i < overPitches.Length; i++)
+            float[] boundaryYaws = { 0f, 1f, 359f };
+            for (int b = 0; b < boundaryYaws.Length; b++)
             {
-                float p = overPitches[i];
-                var (_, clampedNegPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, -p);
-                Require(Mathf.Abs(clampedNegPitch - (-80f)) <= Tolerance,
-                    $"313 ClampSeatedAngles(-{p:F0}°) が -80° にクランプされませんでした: {clampedNegPitch:F3}°");
-                var (_, clampedPosPitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, p);
-                Require(Mathf.Abs(clampedPosPitch - 80f) <= Tolerance,
-                    $"313 ClampSeatedAngles(+{p:F0}°) が +80° にクランプされませんでした: {clampedPosPitch:F3}°");
+                float yaw = boundaryYaws[b];
+                var (outYaw, outPitch) = WaxFirstPersonInteractions.ApplySeatedPlayerLookInput(yaw, 15f, -10000f, 10000f, yaw);
+                Require(Mathf.Abs(Mathf.DeltaAngle(yaw, outYaw)) <= strictTol
+                    && Mathf.Abs(outPitch - 15f) <= strictTol,
+                    $"313 境界角 yaw={yaw:F1}° で姿勢が変化しました: ({outYaw:F4}, {outPitch:F4})");
             }
-
-            var (_, stepOverMinPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, 2000f);
-            Require(Mathf.Abs(stepOverMinPitch - (-80f)) <= Tolerance,
-                $"313 StepSeatedLook(deltaY=+2000) が -80° にクランプされませんでした: {stepOverMinPitch:F3}°");
-            var (_, stepOverMaxPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, -2000f);
-            Require(Mathf.Abs(stepOverMaxPitch - 80f) <= Tolerance,
-                $"313 StepSeatedLook(deltaY=-2000) が +80° にクランプされませんでした: {stepOverMaxPitch:F3}°");
-
-            // d. 基準角への復帰（デルタ 0 で基準どおり＋端点からの往復復帰）
-            var (zeroYaw, zeroPitch) = WaxFirstPersonInteractions.StepSeatedLook(baseYaw, basePitch, 0f, 0f);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, zeroYaw)) <= Tolerance
-                && Mathf.Abs(zeroPitch - basePitch) <= Tolerance,
-                $"313 StepSeatedLook(0, 0) が基準角を保持しませんでした: yawDelta={Mathf.DeltaAngle(baseYaw, zeroYaw):F3}°, pitch={zeroPitch:F3}° vs {basePitch:F3}°");
-
-            var (clampBaseYaw, clampBasePitch) = WaxFirstPersonInteractions.ClampSeatedAngles(baseYaw, basePitch);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, clampBaseYaw)) <= Tolerance
-                && Mathf.Abs(clampBasePitch - basePitch) <= Tolerance,
-                $"313 ClampSeatedAngles(base) が基準角を保持しませんでした: yawDelta={Mathf.DeltaAngle(baseYaw, clampBaseYaw):F3}°, pitch={clampBasePitch:F3}° vs {basePitch:F3}°");
-
-            var (returnFromLeftUpYaw, returnFromLeftUpPitch) = WaxFirstPersonInteractions.StepSeatedLook(
-                stepLeftEdgeYaw, stepMinPitch, 90f / sens, (-80f - basePitch) / sens);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, returnFromLeftUpYaw)) <= Tolerance
-                && Mathf.Abs(returnFromLeftUpPitch - basePitch) <= Tolerance,
-                $"313 左上端(-90°, -80°)からの基準角復帰が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, returnFromLeftUpYaw):F3}°, pitch={returnFromLeftUpPitch:F3}° vs {basePitch:F3}°");
-
-            var (returnFromRightDownYaw, returnFromRightDownPitch) = WaxFirstPersonInteractions.StepSeatedLook(
-                stepRightEdgeYaw, stepMaxPitch, -90f / sens, (80f - basePitch) / sens);
-            Require(Mathf.Abs(Mathf.DeltaAngle(baseYaw, returnFromRightDownYaw)) <= Tolerance
-                && Mathf.Abs(returnFromRightDownPitch - basePitch) <= Tolerance,
-                $"313 右下端(+90°, +80°)からの基準角復帰が不正です: yawDelta={Mathf.DeltaAngle(baseYaw, returnFromRightDownYaw):F3}°, pitch={returnFromRightDownPitch:F3}° vs {basePitch:F3}°");
 
             onJudgmentLine?.Invoke(
-                $"PASS 313 座り視点の半球180°回転範囲: ヨー±{panHalf:F1}°（端点到達・範囲外クランプ）・ピッチ[{minPitch:F1}°, {maxPitch:F1}°]（全体制限到達・範囲外クランプ）・基準角復帰(baseYaw={baseYaw:F1}°, basePitch={basePitch:F1}°・delta0維持・端点往復)");
+                $"PASS 313（前提変更370）座り視点プレイヤー見回し無効化: SeatedPlayerLookEnabled=false・全{Enum.GetValues(typeof(WaxStepCameraStopId)).Length}ストップ基準角および0°/360°境界で単発/連続入力不変");
+            yield return null;
+
+            if (reportProgress?.Invoke("実ランタイム着座カメラ姿勢固定・工程カメラ維持・歩行見回し維持", 0.5f) == true)
+                yield break;
+
+            // 3. 実ランタイム検証（WaxFluidDemo）
+            WaxFluidDemo.VerifySeatedLookFixedInRuntime(onJudgmentLine);
+        }
+    }
+
+    public sealed partial class WaxFluidDemo
+    {
+        internal static void VerifySeatedLookFixedInRuntime(Action<string> onJudgmentLine)
+        {
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsInstancing,
+                "313 Compute Shader と GPU インスタンシングが必要です。");
+            var computeShader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/WaxFluidPrototype/WaxFluid.compute");
+            var particle = AssetDatabase.LoadAssetAtPath<Shader>("Assets/WaxFluidPrototype/WaxParticles.shader");
+            var lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Require(computeShader != null && particle != null && lit != null && particle.isSupported,
+                "313 ランタイム検証に必要なシェーダーが見つからないか非対応です。");
+
+            const float tol = 1e-3f;
+            CursorLockMode savedLockState = Cursor.lockState;
+            bool savedCursorVisible = Cursor.visible;
+            Scene previewScene = EditorSceneManager.NewPreviewScene();
+            string tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                Require(previewScene.IsValid() && previewScene.isLoaded,
+                    "313 検証用の一時プレビューシーンを作成できませんでした。");
+                var save = new WaxProductSave(Path.Combine(tempDir, WaxProductSave.FileName));
+                var host = new GameObject("313 seated look fixed runtime check") { hideFlags = HideFlags.HideAndDontSave };
+                SceneManager.MoveGameObjectToScene(host, previewScene);
+                host.SetActive(false);
+                var demo = host.AddComponent<WaxFluidDemo>();
+                try
+                {
+                    demo.fluidShader = computeShader;
+                    demo.particleShader = particle;
+                    demo.litShader = lit;
+                    demo.particleResolution = WaxParticleResolution.Standard;
+                    demo.InitializeRuntime(save);
+
+                    Require(demo.playMode.IsSeatedFirstPerson,
+                        $"313 起動直後が座り視点ではありません: {demo.playMode.Current}/{demo.playMode.FirstPersonCameraMode}");
+
+                    Vector3 initialPos = demo.demoCamera.transform.position;
+                    Quaternion initialRot = demo.demoCamera.transform.rotation;
+                    float initialYaw = demo.firstPersonYaw;
+                    float initialPitch = demo.firstPersonPitch;
+
+                    Vector2[] lookInputs =
+                    {
+                        new(-300f, 0f),
+                        new(300f, 0f),
+                        new(0f, -200f),
+                        new(0f, 200f),
+                        new(10000f, -10000f),
+                        new(-10000f, 10000f),
+                    };
+                    for (int i = 0; i < lookInputs.Length; i++)
+                    {
+                        demo.ApplyFirstPersonLookDelta(lookInputs[i]);
+                        demo.PositionCamera();
+                        Require(Mathf.Abs(Mathf.DeltaAngle(demo.firstPersonYaw, initialYaw)) <= tol
+                            && Mathf.Abs(demo.firstPersonPitch - initialPitch) <= tol,
+                            $"313 着座時に見回し入力 {lookInputs[i]} で視線角が変化しました: ({demo.firstPersonYaw:F3}, {demo.firstPersonPitch:F3}) vs ({initialYaw:F3}, {initialPitch:F3})");
+                        Require(Vector3.Distance(demo.demoCamera.transform.position, initialPos) <= tol
+                            && Quaternion.Angle(demo.demoCamera.transform.rotation, initialRot) <= tol,
+                            $"313 着座時に見回し入力 {lookInputs[i]} でカメラ姿勢が変化しました。");
+                    }
+
+                    // 工程連動カメラ（項目337/340）の演出が残っていることを確認。
+                    WaxStepCameraStop meltStop = demo.ComputeStepCameraStop(WaxStepCameraStopId.Melt);
+                    demo.BeginSeatedStepCameraTransition(WaxStepCameraStopId.Melt);
+                    Require(demo.stepCamera.IsTransitioning,
+                        "313 工程カメラ遷移（Melt）が開始されませんでした。");
+                    demo.AdvanceSeatedStepCamera(WaxStepCameras.DefaultTransitionSeconds * 0.5f);
+                    demo.PositionCamera();
+                    Vector3 meltWorldPos = demo.transform.TransformPoint(meltStop.Position);
+                    float midDist = Vector3.Distance(demo.demoCamera.transform.position, meltWorldPos);
+                    float startToMelt = Vector3.Distance(initialPos, meltWorldPos);
+                    Require(startToMelt > tol && midDist > tol && midDist < startToMelt,
+                        $"313 工程カメラ遷移中間位置が不正です: midDist={midDist:F2}, startToMelt={startToMelt:F2}");
+
+                    demo.AdvanceSeatedStepCamera(WaxStepCameras.DefaultTransitionSeconds);
+                    demo.PositionCamera();
+                    Quaternion meltRot = meltStop.Pose.Rotation;
+                    Require(!demo.stepCamera.IsTransitioning
+                        && demo.stepCamera.CurrentStop == WaxStepCameraStopId.Melt
+                        && Vector3.Distance(demo.demoCamera.transform.position, meltWorldPos) <= tol
+                        && Quaternion.Angle(demo.demoCamera.transform.rotation, meltRot) <= tol,
+                        "313 工程カメラが Melt ストップへ到達しませんでした。");
+
+                    // 工程カメラ到着後もプレイヤー見回し入力では姿勢が変わらないこと。
+                    for (int i = 0; i < lookInputs.Length; i++)
+                    {
+                        demo.ApplyFirstPersonLookDelta(lookInputs[i]);
+                        demo.PositionCamera();
+                        Require(Mathf.Abs(Mathf.DeltaAngle(demo.firstPersonYaw, meltStop.BaseYawDegrees)) <= tol
+                            && Mathf.Abs(demo.firstPersonPitch - meltStop.BasePitchDegrees) <= tol
+                            && Vector3.Distance(demo.demoCamera.transform.position, meltWorldPos) <= tol
+                            && Quaternion.Angle(demo.demoCamera.transform.rotation, meltRot) <= tol,
+                            $"313 Melt ストップ到着後に見回し入力 {lookInputs[i]} でカメラ姿勢が変化しました。");
+                    }
+
+                    // 歩行モードの見回しは維持されていること。
+                    demo.SelectFirstPersonCameraMode(WaxFirstPersonCameraMode.FreeWalk);
+                    Require(demo.playMode.IsFreeWalkFirstPerson,
+                        "313 歩行モードへの切替に失敗しました。");
+                    float walkYawBefore = demo.firstPersonYaw;
+                    float walkPitchBefore = demo.firstPersonPitch;
+                    demo.ApplyFirstPersonLookDelta(new Vector2(100f, -50f));
+                    Require(Mathf.Abs(Mathf.DeltaAngle(walkYawBefore, demo.firstPersonYaw)) > 1f
+                        && Mathf.Abs(demo.firstPersonPitch - walkPitchBefore) > 1f,
+                        $"313 歩行モードの見回し操作まで無効化されています: yaw {walkYawBefore:F2}->{demo.firstPersonYaw:F2}, pitch {walkPitchBefore:F2}->{demo.firstPersonPitch:F2}");
+
+                    onJudgmentLine?.Invoke(
+                        "PASS 313 実ランタイム着座固定: 見回し入力で位置・回転・角度不変／工程カメラ(Melt)遷移維持・到着後も固定／歩行見回し維持");
+                }
+                finally
+                {
+                    demo.SetFirstPersonCursorLock(false);
+                    demo.ReleaseResources();
+                    UnityEngine.Object.DestroyImmediate(host);
+                }
+            }
+            finally
+            {
+                Cursor.lockState = savedLockState;
+                Cursor.visible = savedCursorVisible;
+                if (previewScene.IsValid())
+                    EditorSceneManager.ClosePreviewScene(previewScene);
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
         }
     }
 }

@@ -202,6 +202,8 @@ namespace Sealingwax.Prototype
         internal const float SeatedYawPanHalfRangeDegrees = 90f;
         internal const float SeatedMinPitchDegrees = MinPitchDegrees;
         internal const float SeatedMaxPitchDegrees = MaxPitchDegrees;
+        // 項目370：座り視点ではプレイヤー操作によるカメラ回転を無効化し、基準姿勢（または工程カメラの姿勢）に固定する。
+        internal const bool SeatedPlayerLookEnabled = false;
         internal const float WallMarginMm = 2f;
 
         internal static readonly Rect WalkableBounds = new(
@@ -496,6 +498,28 @@ namespace Sealingwax.Prototype
             float nextYaw = Mathf.Repeat(baseYawDegrees + nextDelta, 360f);
             float nextPitch = currentPitchDegrees - mouseDeltaY * MouseSensitivityDegreesPerPixel;
             return ClampSeatedAngles(nextYaw, nextPitch, baseYawDegrees);
+        }
+
+        internal static (float yaw, float pitch) ApplySeatedPlayerLookInput(
+            float currentYawDegrees,
+            float currentPitchDegrees,
+            float mouseDeltaX,
+            float mouseDeltaY)
+        {
+            (float baseYaw, _) = SeatedDefaultLookAngles();
+            return ApplySeatedPlayerLookInput(currentYawDegrees, currentPitchDegrees, mouseDeltaX, mouseDeltaY, baseYaw);
+        }
+
+        internal static (float yaw, float pitch) ApplySeatedPlayerLookInput(
+            float currentYawDegrees,
+            float currentPitchDegrees,
+            float mouseDeltaX,
+            float mouseDeltaY,
+            float baseYawDegrees)
+        {
+            if (!SeatedPlayerLookEnabled)
+                return (currentYawDegrees, currentPitchDegrees);
+            return StepSeatedLook(currentYawDegrees, currentPitchDegrees, mouseDeltaX, mouseDeltaY, baseYawDegrees);
         }
 
         internal static WaxInteractTarget RaycastTarget(

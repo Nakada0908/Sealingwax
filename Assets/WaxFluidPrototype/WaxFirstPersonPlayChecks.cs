@@ -491,6 +491,174 @@ namespace Sealingwax.Prototype
                 && boot.Prompt.ExecutableAction == switched.Prompt.ExecutableAction,
                 $"318 起動直後と切替直後でプロンプトが一致しません: '{boot.Prompt.FormatSingleLine()}' vs '{switched.Prompt.FormatSingleLine()}'");
         }
+
+        // 項目370：アトリエ起動直後（新規開始・ショップ復帰相当）の作業フローが「入れる（LoadBeads）」であり、
+        // 項目366 Canvas UI の初期パネルも「入れる」であることを検証する。試作シーン（WaxFluidTrial）は非影響。
+        internal static IEnumerable<object> RunAtelierBootWorkStepChecks(
+            Action<string> onJudgmentLine,
+            Func<string, float, bool> reportProgress)
+        {
+            if (reportProgress?.Invoke("アトリエ新規開始直後の開始工程LoadBeadsとCanvas初期パネル", 0f) == true)
+                yield break;
+
+            Require(SystemInfo.supportsComputeShaders && SystemInfo.supportsInstancing,
+                "370 Compute Shader と GPU インスタンシングが必要です。");
+
+            CursorLockMode savedLockState = Cursor.lockState;
+            bool savedCursorVisible = Cursor.visible;
+            string tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                // 1. 新規開始相当（空セーブ）で Atelier.unity を起動
+                var freshSave = new WaxProductSave(Path.Combine(tempDir, "fresh-save.json"));
+                VerifyAtelierBootIsLoadBeads(freshSave, "370 新規開始");
+                onJudgmentLine?.Invoke("PASS 370 Atelier 新規開始直後の作業フローは LoadBeads（入れる）・Canvas UI 初期パネルも LoadBeads 単独表示");
+                yield return null;
+
+                if (reportProgress?.Invoke("ショップ復帰相当セーブでのAtelier再読込と試作シーン非影響確認", 0.5f) == true)
+                    yield break;
+
+                // 2. ショップから戻った時相当（所持金変動・モールド購入・完成品・在庫ありのセーブ）で Atelier.unity を再読込
+                var shopReturnSave = new WaxProductSave(Path.Combine(tempDir, "shop-return-save.json"));
+                var shopReturnState = new WaxProductState
+                {
+                    MoneyYen = 1200,
+                    GameTimeSeconds = 42,
+                    OwnedMouldIds = { "heart" },
+                    Lots =
+                    {
+                        new WaxLot(1, WaxShopCatalog.ShapeId, 1.5m,
+                            WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 5000),
+                            WaxKind.Tenacious, WaxGlitterKind.None, 0, false),
+                    },
+                    FinishedPieces =
+                    {
+                        new WaxFinishedPiece
+                        {
+                            PieceId = 1,
+                            HeadId = "default",
+                            SizeMm = 25f,
+                            ColourTotals = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 5000),
+                            ParticleCount = 5000,
+                            Location = WaxPieceLocation.Hand,
+                            CreatedSeq = 1,
+                        },
+                    },
+                    NextLotId = 2,
+                    NextPieceId = 2,
+                    NextTransactionId = 2,
+                };
+                shopReturnSave.Save(shopReturnState);
+                VerifyAtelierBootIsLoadBeads(shopReturnSave, "370 ショップ復帰");
+                onJudgmentLine?.Invoke("PASS 370 Atelier ショップ復帰相当の再読込直後も LoadBeads（入れる）・Canvas UI 初期パネルも LoadBeads 単独表示");
+                yield return null;
+
+                // 3. 試作シーン（WaxFluidTrial.unity）では meltingMode を強制しないこと
+                Scene trialScene = EditorSceneManager.OpenPreviewScene(WaxAtelierSceneChecks.TrialScenePath);
+                try
+                {
+                    Require(trialScene.IsValid() && trialScene.isLoaded,
+                        $"370 試作シーンを開けませんでした: {WaxAtelierSceneChecks.TrialScenePath}");
+                    WaxFluidDemo trialDemo = FindDemoInScene(trialScene);
+                    Require(trialDemo != null,
+                        $"370 試作シーンに WaxFluidDemo が見つかりません: {WaxAtelierSceneChecks.TrialScenePath}");
+                    Require(trialDemo.IsTrialScene,
+                        $"370 試作シーンの IsTrialScene が false です: scene='{trialDemo.gameObject.scene.name}'");
+                    Require(!trialDemo.ShouldStartInMeltingMode(),
+                        "370 試作シーン（WaxFluidTrial）で meltingMode 強制開始が有効になっています。");
+                }
+                finally
+                {
+                    if (trialScene.IsValid())
+                        EditorSceneManager.ClosePreviewScene(trialScene);
+                }
+
+                onJudgmentLine?.Invoke("PASS 370 試作シーン（WaxFluidTrial）は IsTrialScene=true で開始モード強制の対象外");
+            }
+            finally
+            {
+                Cursor.lockState = savedLockState;
+                Cursor.visible = savedCursorVisible;
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void VerifyAtelierBootIsLoadBeads(WaxProductSave save, string label)
+        {
+            Scene atelierScene = EditorSceneManager.OpenPreviewScene(WaxAtelierSceneChecks.AtelierScenePath);
+            WaxFluidDemo demo = null;
+            try
+            {
+                Require(atelierScene.IsValid() && atelierScene.isLoaded,
+                    $"{label} Atelier シーンを開けませんでした: {WaxAtelierSceneChecks.AtelierScenePath}");
+                demo = FindDemoInScene(atelierScene);
+                Require(demo != null,
+                    $"{label} Atelier シーンに WaxFluidDemo が見つかりません。");
+                Require(demo.gameObject.scene.name == "Atelier" && !demo.IsTrialScene,
+                    $"{label} シーン判定が不正です: scene='{demo.gameObject.scene.name}', IsTrialScene={demo.IsTrialScene}");
+
+                demo.particleResolution = WaxParticleResolution.Standard;
+                demo.InitializeRuntime(save);
+
+                Require(demo.meltingMode, $"{label} meltingMode が true で初期化されていません。");
+                Require(!demo.fluid.IsPresetWax, $"{label} 試験プリセット蝋（IsPresetWax）が残っています。");
+                Require(demo.fluid.Count == 0 && demo.fluid.NormalPouredCount == 0 && demo.beadMelting.LoadedBeadCount == 0,
+                    $"{label} 起動直後に粒子または仕込みビーズが存在します: count={demo.fluid.Count}, poured={demo.fluid.NormalPouredCount}, beads={demo.beadMelting.LoadedBeadCount}");
+                Require(demo.workFlow.CurrentStep == WaxWorkStep.LoadBeads
+                    && demo.workFlow.CurrentLabel == "入れる",
+                    $"{label} 起動直後の工程が LoadBeads（入れる）ではありません: {demo.workFlow.CurrentStep} ({demo.workFlow.CurrentLabel})");
+
+                // 毎フレームの観測を繰り返しても LoadBeads のまま維持されること。
+                for (int i = 0; i < 3; i++)
+                {
+                    demo.UpdateWorkFlow();
+                    Require(demo.workFlow.CurrentStep == WaxWorkStep.LoadBeads,
+                        $"{label} UpdateWorkFlow({i + 1}回目) 後に工程が LoadBeads から逸脱しました: {demo.workFlow.CurrentStep}");
+                }
+
+                // 項目366 Canvas UI の初期表示・工程パネルも LoadBeads 単独アクティブであること。
+                Require(demo.ShouldShowPlayCanvas && !demo.ShouldDrawProductionImGui
+                    && demo.playCanvasUi != null && demo.playCanvasUi.IsVisible,
+                    $"{label} 実プレイ Canvas UI が初期表示状態になっていません。");
+                Require(demo.playCanvasUi.ActivePanelState == WaxAtelierGuideState.LoadBeads,
+                    $"{label} Canvas UI の初期パネル状態が LoadBeads ではありません: {demo.playCanvasUi.ActivePanelState}");
+                Require(demo.playCanvasUi.ActiveStepPanelCount() == 1,
+                    $"{label} Canvas UI で同時に有効な工程パネルが1件ではありません: {demo.playCanvasUi.ActiveStepPanelCount()}");
+                GameObject loadPanel = demo.playCanvasUi.GetStepPanel(WaxAtelierGuideState.LoadBeads);
+                Require(loadPanel != null && loadPanel.activeSelf,
+                    $"{label} Canvas UI の LoadBeads パネルがアクティブになっていません。");
+
+                string expectedStepName = $"工程：{WaxOperationGuide.GetAtelierGuide(WaxAtelierGuideState.LoadBeads).StateLabel}";
+                string expectedNext = WaxOperationGuide.FormatAtelierNextAction(WaxWorkStep.LoadBeads, demo.fluid.PressFrame.HasValue);
+                Require(demo.playCanvasUi.CurrentStepNameText == expectedStepName,
+                    $"{label} Canvas UI の工程名表示が不一致です: '{demo.playCanvasUi.CurrentStepNameText}' vs '{expectedStepName}'");
+                Require(demo.playCanvasUi.CurrentNextActionText == expectedNext,
+                    $"{label} Canvas UI の次アクション案内文が不一致です: '{demo.playCanvasUi.CurrentNextActionText}' vs '{expectedNext}'");
+            }
+            finally
+            {
+                if (demo != null)
+                {
+                    demo.SetFirstPersonCursorLock(false);
+                    demo.ReleaseResources();
+                }
+                if (atelierScene.IsValid())
+                    EditorSceneManager.ClosePreviewScene(atelierScene);
+            }
+        }
+
+        private static WaxFluidDemo FindDemoInScene(Scene scene)
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                WaxFluidDemo found = roots[i].GetComponentInChildren<WaxFluidDemo>(includeInactive: true);
+                if (found != null) return found;
+            }
+            return null;
+        }
     }
 }
 #endif

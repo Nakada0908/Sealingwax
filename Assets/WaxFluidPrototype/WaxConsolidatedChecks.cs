@@ -232,7 +232,7 @@ namespace Sealingwax.Prototype
             new CheckStep("306", "306 色相環ピッカー（HSV⇔RGB往復・調合目標色・在庫ロット色検索）", WaxHueRingPickerChecks.RunCore),
             new CheckStep("310", "310 レイアウトマーカー（不在フォールバック・XZ比例スケールと底面接地・機能位置追従）", WaxLayoutMarkerChecks.RunCore),
             new CheckStep("312", "312 本番アトリエシーン（ブートストラップ・机リファレンス上面とPlay時非表示）", WaxAtelierSceneChecks.RunCore),
-            new CheckStep("313", "313 座り視点の半球180°回転範囲（ヨー±90°・ピッチ全体制限±80°・基準角復帰）", WaxSeatedCameraChecks.RunHemisphereLook),
+            new CheckStep("313", "313 座り視点の見回し無効化・姿勢固定（入力不変・工程カメラ維持・歩行維持）", WaxSeatedCameraChecks.RunHemisphereLook),
             new CheckStep("311", "311 塗りの分離（完成品所有・ローカル座標・完成台位置非依存・保存・展示保持）", WaxPaintSeparationChecks.RunCore),
             new CheckStep("315", "315 デフォルト実プレイ化（BuildSettings先頭Atelier・試作シーンWaxFluidTrial存続）", WaxAtelierSceneChecks.RunDefaultRealPlayCore),
             new CheckStep("317", "317 視点マーカー（既定位置・追従・不在フォールバック・冪等生成・ドメイン非影響）", WaxLayoutMarkerChecks.RunViewpointMarkerCore),
@@ -251,6 +251,7 @@ namespace Sealingwax.Prototype
             new CheckStep("351", "351 円形押印フレーム（不足・適量・越流・無枠回帰）", WaxPressFrameChecks.RunCore),
             new CheckStep("353", "353 ショップの買い取り・ワックス注文・右カウンター近接", WaxShopFunctionsChecks.RunCore),
             new CheckStep("366", "366 実プレイUI土台（F12製作用UI切替・Canvas生成・工程連動パネル・お試しモード維持）", WaxFluidDemo.RunPlayUiFoundationChecks),
+            new CheckStep("370", "370 アトリエ起動直後の開始工程LoadBeads保証（新規開始・ショップ復帰・Canvas初期パネル・試作シーン維持）", WaxFluidDemo.RunAtelierBootWorkStepChecks),
         };
 
         private static IEnumerator<object> activeRun;
