@@ -58,6 +58,8 @@ namespace Sealingwax.Prototype
         internal const string HeadRaiseButtonLabel = "Space ヘッドを上げる";
         internal const string FinishPieceButtonLabel = "完成品として確定";
         internal const string ExecuteBlendButtonLabel = "選択した材料で調合を実行";
+        internal const string UndoLastBlendButtonLabel = "1つ戻す";
+        internal const string ClearBlendButtonLabel = "全部戻す";
         internal const string ShopCartButtonPrefix = "カート";
         internal const string ShopCheckoutButtonLabel = "会計する";
         internal const string ShopBuybackButtonLabel = "買い取り";
@@ -106,8 +108,8 @@ namespace Sealingwax.Prototype
             new(
                 WaxAtelierGuideState.Blending,
                 "調合",
-                "材料ロットを選んで調合を実行する",
-                $"［{ExecuteBlendButtonLabel}］を押す",
+                "材料ロットを選んでください",
+                $"選んだら［{ExecuteBlendButtonLabel}］を押す",
                 ExecuteBlendButtonLabel),
         };
 
@@ -140,6 +142,17 @@ namespace Sealingwax.Prototype
 
         internal static string FormatAtelierNextAction(WaxAtelierGuideState state)
             => GetAtelierGuide(state).NextActionLine;
+
+        internal static string FormatBlendingNextAction(bool hasAvailableLots, int selectedLotCount, bool canExecuteBlend)
+        {
+            if (!hasAvailableLots)
+                return "次の操作：調合できる材料ロットがありません（ショップでワックスを購入してください）";
+            if (selectedLotCount <= 0)
+                return FormatAtelierNextAction(WaxAtelierGuideState.Blending);
+            if (canExecuteBlend)
+                return $"次の操作：結果を確認して確定できます（［{ExecuteBlendButtonLabel}］を押す／［{UndoLastBlendButtonLabel}］［{ClearBlendButtonLabel}］で取り消し）";
+            return "次の操作：選択中の材料の残量と仕上がり形状を確認してください";
+        }
 
         internal static string FormatAtelierNextAction(WaxWorkStep step)
             => GetAtelierGuide(step).NextActionLine;

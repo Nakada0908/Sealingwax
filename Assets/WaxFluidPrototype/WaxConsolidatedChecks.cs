@@ -274,6 +274,7 @@ namespace Sealingwax.Prototype
             new CheckStep("387", "387 ショップ陳列の統一（全正面・ハンドルはヘッドなし・平台は四角机に9袋・ワックス棚18枠埋め）", WaxShopDisplayUnifyChecks.RunCore),
             new CheckStep("388", "388 投入パネルのロットカードで粒3Dモデル＋ロット色表示・形一致・キャッシュ・フォールバック", WaxFluidDemo.RunLoadingPanelBeadModelChecks),
             new CheckStep("390", "390 炉への即時移行・加熱中近接カメラ・粒マスターの斜面接地", WaxFluidDemo.RunFurnaceSnapAndBeadSeatingChecks),
+            new CheckStep("389", "389 調合の分かりやすさ（予測色一致・状態表示と案内の追随・確定前結果と生成ロットの一致）", WaxBlendingClarityChecks.RunCore),
         };
 
         private static IEnumerator<object> activeRun;
