@@ -125,12 +125,15 @@ namespace Sealingwax.Prototype
         {
             if (fluid == null || beadMelting == null) return;
             WaxWorkStep nextStep = workFlow.Observe(CaptureWorkFlowSnapshot(pieceFinished));
-            if (!stepCameraInitialized || nextStep == lastObservedWorkStep) return;
-            lastObservedWorkStep = nextStep;
-            if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
+            if (stepCameraInitialized && nextStep != lastObservedWorkStep)
             {
-                BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
+                lastObservedWorkStep = nextStep;
+                if (playMode.IsSeatedFirstPerson && !IsBlendingScreenOpen)
+                {
+                    BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
+                }
             }
+            SyncPlayCanvasUi();
         }
 
         private bool CanFinishPiece => fluid.FormedStamp != null && HasReleasedImprint
@@ -842,6 +845,7 @@ namespace Sealingwax.Prototype
             {
                 if (!playMode.TryTransitionTo(WaxPlayMode.FirstPersonPlay)) return;
                 ApplyFirstPersonPlayEntry();
+                SyncPlayCanvasUi();
                 return;
             }
 
@@ -867,6 +871,7 @@ namespace Sealingwax.Prototype
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
+            SyncPlayCanvasUi();
         }
 
         private void SelectFirstPersonCameraMode(WaxFirstPersonCameraMode cameraMode)
@@ -1242,6 +1247,7 @@ namespace Sealingwax.Prototype
                     BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(workFlow.CurrentStep));
                 }
             }
+            SyncPlayCanvasUi();
             return true;
         }
 

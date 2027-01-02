@@ -229,6 +229,7 @@ namespace Sealingwax.Prototype
 
         private bool IsPointerOverGuiPanel(Vector2 screenPosition)
         {
+            if (playCanvasUi != null && playCanvasUi.IsScreenPointOverUi(screenPosition)) return true;
             var guiPosition = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
             for (int i = 0; i < activeGuiPanelCount; i++)
             {
