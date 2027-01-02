@@ -261,7 +261,7 @@ namespace Sealingwax.Prototype
                 Require(initialMesh != null && initialMesh.name == WaxShopCatalog.ShapeId,
                     $"386 実スプーン粒 {i} の初期メッシュが八角形ではありません: {initialMesh?.name}");
             }
-            using var beadModels = new WaxBeadModels();
+            var beadModels = new WaxBeadModels();
             Require(beadModels.Get(null).Mesh == null && beadModels.Get("unknown").Mesh == null,
                 "386 WaxBeadModels.Get の未ロード判定が不正です。");
             Require(demo.meltingStage.ResolveBeadMeshForShape("unknown", out _)?.name == WaxShopCatalog.ShapeId,

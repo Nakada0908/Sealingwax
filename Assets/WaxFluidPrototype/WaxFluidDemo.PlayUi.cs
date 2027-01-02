@@ -9,6 +9,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private WaxPlayCanvasUi playCanvasUi;
+        private WaxBeadThumbnailRenderer beadThumbnailRenderer;
         private WaxSpoonLoadingOverlay spoonLoadingOverlay;
         private bool showProductionImGuiInRealPlay;
         private bool spoonLoadingConfirmed;
@@ -23,6 +24,7 @@ namespace Sealingwax.Prototype
         private readonly WaxPlayUiSnapshot playUiSnapshot = new();
 
         internal WaxSpoonLoadingOverlay SpoonLoadingOverlay => spoonLoadingOverlay;
+        internal WaxBeadThumbnailRenderer BeadThumbnailRenderer => beadThumbnailRenderer;
 
         internal bool IsTrialScene => WaxPlayCanvasUi.IsTrialSceneName(gameObject.scene.name);
 
@@ -192,8 +194,10 @@ namespace Sealingwax.Prototype
             spoonLoadingConfirmed = false;
             spoonLoadingOverlay?.Dispose();
             spoonLoadingOverlay = new WaxSpoonLoadingOverlay(transform, litShader);
+            beadThumbnailRenderer?.Dispose();
+            beadThumbnailRenderer = new WaxBeadThumbnailRenderer(transform, litShader, meltingStage?.BeadModels);
             playCanvasUi?.Dispose();
-            playCanvasUi = new WaxPlayCanvasUi(transform, BuildPlayUiActions());
+            playCanvasUi = new WaxPlayCanvasUi(transform, BuildPlayUiActions(), beadThumbnailRenderer);
             SyncPlayCanvasUi();
         }
 
@@ -309,7 +313,8 @@ namespace Sealingwax.Prototype
                     MouldName(lot.ShapeId),
                     FormatPlayUiLotKind(lot.KindRatios),
                     wholeBeads,
-                    lot.AmountGrams));
+                    lot.AmountGrams,
+                    lot.ShapeId));
             }
 
             playUiLoadedBeadColors.Clear();
@@ -737,13 +742,12 @@ namespace Sealingwax.Prototype
             if (workFlow.ProceedToPour()) UpdateWorkFlow();
         }
 
-        // 項目377：実プレイの［炉へ移動］は 374 座り高さ補正込みの着座位置まで一動作で運ぶ。
-        // スプーン／炉モデル変更直後でも Update 待ちなく正規の着座高さを目的地へ確定してから移動を開始する。
+        // 項目390：装備変更直後も、374の座り高さを確定してから直接炉上に置く。
         private void PlayUiMoveSpoonToFurnace()
         {
             if (IsAtelierRealPlayUiTarget && productState != null)
                 ApplyEquippedFurnace();
-            MoveSpoonTo(WaxSpoonStation.Furnace);
+            MoveSpoonTo(WaxSpoonStation.Furnace, immediate: IsAtelierRealPlayUiTarget);
             SyncPlayCanvasUi();
         }
 

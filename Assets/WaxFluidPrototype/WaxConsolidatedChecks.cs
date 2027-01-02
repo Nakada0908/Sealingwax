@@ -272,6 +272,8 @@ namespace Sealingwax.Prototype
             new CheckStep("380", "380 部屋の組み立てとシーン再構成（売り場陳列・499/528〜534・ドアF遷移・自動立ち上がり・工房表記）", WaxRoomsScenesChecks.RunCore),
             new CheckStep("386", "386 八角形デフォルト統一・粒表示サイズ拡大（WaxBalanceConfig一元化・全スプーン収まり・物理不変）", WaxFluidDemo.RunOctagonDefaultAndBeadSizeChecks),
             new CheckStep("387", "387 ショップ陳列の統一（全正面・ハンドルはヘッドなし・平台は四角机に9袋・ワックス棚18枠埋め）", WaxShopDisplayUnifyChecks.RunCore),
+            new CheckStep("388", "388 投入パネルのロットカードで粒3Dモデル＋ロット色表示・形一致・キャッシュ・フォールバック", WaxFluidDemo.RunLoadingPanelBeadModelChecks),
+            new CheckStep("390", "390 炉への即時移行・加熱中近接カメラ・粒マスターの斜面接地", WaxFluidDemo.RunFurnaceSnapAndBeadSeatingChecks),
         };
 
         private static IEnumerator<object> activeRun;

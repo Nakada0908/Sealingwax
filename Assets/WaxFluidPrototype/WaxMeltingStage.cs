@@ -60,6 +60,11 @@ namespace Sealingwax.Prototype
         private readonly Mesh spoonMesh;
         private readonly GameObject standardBowl;
         private WaxSpoonSurface bowlSurface;
+        private WaxBeadSeating beadSeating;
+        private float beadFitScale = 1f;
+        private bool useBowlSeating;
+        private readonly Vector3[] beadDisplayPositions = new Vector3[WaxBeadMelting.MaximumBeads];
+        private readonly Vector3[] beadDisplayScales = new Vector3[WaxBeadMelting.MaximumBeads];
         private readonly GameObject standardHandle;
         private GameObject spoonModel;
         private readonly MeshFilter filmFilter;
@@ -79,12 +84,27 @@ namespace Sealingwax.Prototype
 
         internal Mesh SpoonMesh => spoonMesh;
         internal WaxSpoonSurface BowlSurface => bowlSurface ??= WaxSpoonSurface.Measure(root.transform, spoonModel ?? standardBowl);
+        internal string DisplayedSpoonId { get; private set; } = WaxSpoonModelCatalog.DefaultId;
+        private WaxBeadSeating BeadSeating => beadSeating ??= new WaxBeadSeating(
+            root.transform, spoonModel ?? standardBowl, spoonModel == null ? null : BowlSurface);
+        internal bool UseBowlSeating
+        {
+            get => useBowlSeating;
+            set
+            {
+                if (useBowlSeating == value) return;
+                useBowlSeating = value;
+                beadPositionsDirty = true;
+            }
+        }
         internal bool StirrerVisible => stirrer.gameObject.activeSelf;
         internal Vector3 StirrerTipLocal => stirrerTip;
         internal float StirrerPlaneLocalY => StirrerTipY(0f);
         internal Transform BeadTransform(int bead) => beads[bead].transform;
         internal Vector3 SpoonLabelWorldPosition => fluid.SpoonToWorld.MultiplyPoint3x4(new Vector3(29f, 18.5f, 0f));
         internal Mesh BeadMesh(int bead) => beadFilters[bead].sharedMesh;
+        internal Vector3 BeadDisplayPosition(int bead) => beadDisplayPositions[bead];
+        internal Vector3 BeadDisplayScale(int bead) => beadDisplayScales[bead];
         internal WaxBeadModels BeadModels { get; }
         internal void ApplyBeadProperties(int bead, MeshRenderer renderer) => renderer.SetPropertyBlock(beadProperties[bead]);
         internal bool BeadActive(int bead) => beads[bead].gameObject.activeSelf;
@@ -171,6 +191,8 @@ namespace Sealingwax.Prototype
         internal void ApplySpoonModel(WaxSpoonModelDefinition model)
         {
             bowlSurface = null;
+            beadSeating = null;
+            beadPositionsDirty = true;
             if (spoonModel != null)
             {
                 spoonModel.SetActive(false);
@@ -180,6 +202,8 @@ namespace Sealingwax.Prototype
             // 薄膜・ビーズ・攪拌道具は従来どおり root のローカル座標で描く。
             spoonModel = model == null || model == WaxSpoonModelCatalog.Default
                 ? null : TryInstantiateModel(model, root.transform);
+            beadFitScale = spoonModel == null ? 1f : WaxBeadSeating.FitScale(model.Id);
+            DisplayedSpoonId = spoonModel == null ? WaxSpoonModelCatalog.DefaultId : model.Id;
             standardBowl.SetActive(spoonModel == null);
             standardHandle.SetActive(spoonModel == null);
         }
@@ -401,9 +425,11 @@ namespace Sealingwax.Prototype
                 var master = BeadModels.Get(shapeId);
                 Mesh mesh = master.Mesh != null ? master.Mesh : beadShapes.Get(shapeId);
                 Vector3Int beadColorUnits = melting.ColorUnitsForBead(bead);
-                if (beadFilters[bead].sharedMesh != mesh || !displayedBeadColorSet[bead]
+                bool meshChanged = beadFilters[bead].sharedMesh != mesh;
+                if (meshChanged || !displayedBeadColorSet[bead]
                     || displayedBeadColors[bead] != beadColorUnits)
                 {
+                    if (meshChanged) beadPositionsDirty = true;
                     beadFilters[bead].sharedMesh = mesh;
                     displayedBeadColorSet[bead] = true;
                     displayedBeadColors[bead] = beadColorUnits;
@@ -437,7 +463,7 @@ namespace Sealingwax.Prototype
                     new Vector3(2f * radius, 2f * halfHeight, 2f * radius), shapeId);
                 Transform prop = beads[bead].transform;
                 if (remaining == displayedRemaining[bead] && contained == displayedContained && !beadPositionsDirty
-                    && prop.localScale.Equals(visualScale))
+                    && beadDisplayScales[bead].Equals(visualScale))
                     continue;
                 if (displayedRemaining[bead] == 0)
                     beads[bead].gameObject.SetActive(true);
@@ -448,14 +474,26 @@ namespace Sealingwax.Prototype
                 Vector2 displayXZ = Vector2.ClampMagnitude(
                     new Vector2(beadCenters[bead].x, beadCenters[bead].z), maxDisplayRadius);
                 float sourceFloor = Floor(beadCenters[bead].x, beadCenters[bead].z);
-                float displayFloor = Floor(displayXZ.x, displayXZ.y);
-                float stackHeight = Mathf.Max(0f, beadCenters[bead].y - sourceFloor - BeadRadius);
                 float stackThicknessScale = balance.ResolveBeadStackThicknessScale(shapeId);
-                prop.localScale = visualScale;
-                prop.localPosition = new Vector3(
-                    displayXZ.x,
-                    displayFloor + visualHalfHeight + stackHeight * stackThicknessScale * fraction,
-                    displayXZ.y);
+                // 斜面では物理球の中心が半径より高い。接地位置からの浮きだけを落下・積み重なりとして表示する。
+                float restHeight = sourceFloor + BeadRadius / beadNormals[bead].y;
+                float stack = Mathf.Max(0f, beadCenters[bead].y - restHeight) * stackThicknessScale * fraction;
+                beadDisplayPositions[bead] = new Vector3(displayXZ.x, stack, displayXZ.y);
+                beadDisplayScales[bead] = visualScale;
+                if (useBowlSeating)
+                {
+                    prop.localScale = visualScale * beadFitScale;
+                    prop.localPosition = BeadSeating.Place(BeadMesh(bead), beadDisplayPositions[bead],
+                        visualScale, prop.localRotation, beadFitScale);
+                }
+                else
+                {
+                    float trialStack = Mathf.Max(0f, beadCenters[bead].y - sourceFloor - BeadRadius)
+                        * stackThicknessScale * fraction;
+                    prop.localScale = visualScale;
+                    prop.localPosition = new Vector3(displayXZ.x,
+                        Floor(displayXZ.x, displayXZ.y) + visualHalfHeight + trialStack, displayXZ.y);
+                }
             }
             displayedContained = contained;
             beadPositionsDirty = false;
