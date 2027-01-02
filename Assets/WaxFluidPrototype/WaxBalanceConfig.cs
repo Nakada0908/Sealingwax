@@ -80,6 +80,46 @@ namespace Sealingwax.Prototype
         public int RandomShopWaxSlotCount = 6;
         public double RandomShopMinFactor = 0.8;
         public double RandomShopMaxFactor = 1.3;
+
+        // 粒の表示サイズ調整（見た目のみ・物理の粒子数／質量／溶融挙動／型寸法は不変）。
+        // 288 基準（幅 8.16mm・厚み 3.20mm）に対する倍率。
+        // 八角形 GLB 506 の現行体積 167.6mm³ vs 溶融1粒 421.875mm³（比 0.397）から、
+        // 幅 1.25（10.20mm）・厚み 1.60（5.12mm）→ 体積 2.50倍（419.0mm³、比 0.993）へ揃える。
+        public float BeadVisualWidthMultiplier = 1.25f;
+        public float BeadVisualThicknessMultiplier = 1.60f;
+        public float BeadShapeVisualScaleOctagon = 1f;
+        public float BeadShapeVisualScaleSphere = 1f;
+        public float BeadShapeVisualScaleHeart = 1f;
+        public float BeadShapeVisualScaleStar = 1f;
+        public float BeadShapeVisualScaleSunflower = 1f;
+        public float BeadShapeVisualScaleDuck = 1f;
+        public float BeadShapeVisualScalePaw = 1f;
+
+        internal float BeadShapeVisualScale(string shapeId) => WaxShopCatalog.NormalizeShapeId(shapeId) switch
+        {
+            "sphere" => BeadShapeVisualScaleSphere,
+            "heart" => BeadShapeVisualScaleHeart,
+            "star" => BeadShapeVisualScaleStar,
+            "sunflower" => BeadShapeVisualScaleSunflower,
+            "duck" => BeadShapeVisualScaleDuck,
+            "paw" => BeadShapeVisualScalePaw,
+            _ => BeadShapeVisualScaleOctagon,
+        };
+
+        internal Vector3 ResolveBeadVisualScale(Vector3 baseScale, string shapeId = null)
+        {
+            Vector3 scaled = WaxBeadShapeMeshes.ApplyVisualScale(baseScale);
+            float shapeMul = Mathf.Max(0.1f, BeadShapeVisualScale(shapeId));
+            float widthMul = Mathf.Max(0.1f, BeadVisualWidthMultiplier) * shapeMul;
+            float thicknessMul = Mathf.Max(0.1f, BeadVisualThicknessMultiplier) * shapeMul;
+            return new Vector3(scaled.x * widthMul, scaled.y * thicknessMul, scaled.z * widthMul);
+        }
+
+        internal float ResolveBeadStackThicknessScale(string shapeId = null)
+        {
+            float shapeMul = Mathf.Max(0.1f, BeadShapeVisualScale(shapeId));
+            return WaxBeadShapeMeshes.VisualThicknessScale * Mathf.Max(0.1f, BeadVisualThicknessMultiplier) * shapeMul;
+        }
     }
 
     internal static class WaxBalance
@@ -87,17 +127,41 @@ namespace Sealingwax.Prototype
         // Resources.Load は MonoBehaviour のコンストラクタや静的初期化子からは呼べないため、
         // 設定の読み込みは静的コンストラクタでは行わず、初回アクセス時に遅延させる。
         private static WaxBalanceConfig current;
+        private static WaxBalanceConfig overrideConfig;
 
         internal static WaxBalanceConfig Current
         {
             get
             {
+                if (overrideConfig != null) return overrideConfig;
                 if (current == null)
                 {
                     var config = Resources.Load<WaxBalanceConfig>("WaxBalanceConfig");
                     current = config != null ? config : ScriptableObject.CreateInstance<WaxBalanceConfig>();
                 }
                 return current;
+            }
+        }
+
+        internal static System.IDisposable OverrideForChecks(WaxBalanceConfig config)
+            => new ConfigOverrideScope(config);
+
+        private sealed class ConfigOverrideScope : System.IDisposable
+        {
+            private readonly WaxBalanceConfig previous;
+            private bool disposed;
+
+            internal ConfigOverrideScope(WaxBalanceConfig next)
+            {
+                previous = overrideConfig;
+                overrideConfig = next;
+            }
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                overrideConfig = previous;
             }
         }
     }

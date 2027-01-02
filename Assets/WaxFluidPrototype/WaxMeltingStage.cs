@@ -157,6 +157,9 @@ namespace Sealingwax.Prototype
                 beads[bead].gameObject.SetActive(false);
             }
             beadShapes = new WaxBeadShapeMeshes(beadFilters[0].sharedMesh);
+            Mesh defaultOctagonMesh = beadShapes.Get(WaxShopCatalog.ShapeId);
+            for (int bead = 0; bead < beads.Length; bead++)
+                beadFilters[bead].sharedMesh = defaultOctagonMesh;
             particleOffsets = CreateParticleOffsets();
             emission = new Vector4[particleOffsets.Length];
             emissionColors = new Vector3Int[particleOffsets.Length];
@@ -323,6 +326,7 @@ namespace Sealingwax.Prototype
 
         internal Mesh ResolveBeadMeshForShape(string shapeId, out float smoothness)
         {
+            shapeId = WaxShopCatalog.NormalizeShapeId(shapeId);
             var master = BeadModels.Get(shapeId);
             smoothness = master.Mesh != null ? master.Smoothness : 0.3f;
             return master.Mesh != null ? master.Mesh : beadShapes.Get(shapeId);
@@ -410,29 +414,48 @@ namespace Sealingwax.Prototype
             }
             int contained = fluid.SpoonParticleCount;
             float level = PoolSurfaceY(contained, fluid.ParticleSpacing);
+            WaxBalanceConfig balance = WaxBalance.Current;
             for (int bead = 0; bead < beads.Length; bead++)
             {
                 int remaining = melting.RemainingParticles(bead);
-                if (remaining == displayedRemaining[bead] && contained == displayedContained && !beadPositionsDirty) continue;
-                if ((remaining > 0) != (displayedRemaining[bead] > 0))
-                    beads[bead].gameObject.SetActive(remaining > 0);
-                displayedRemaining[bead] = remaining;
-                if (remaining == 0) continue;
+                if (remaining == 0)
+                {
+                    if (remaining == displayedRemaining[bead] && contained == displayedContained && !beadPositionsDirty)
+                        continue;
+                    if (displayedRemaining[bead] > 0)
+                        beads[bead].gameObject.SetActive(false);
+                    displayedRemaining[bead] = 0;
+                    continue;
+                }
                 // 横幅は残量の立方根で縮め、厚みは接地点の液深と半径の小さい方に近づける。
+                string shapeId = melting.ShapeIdForBead(bead);
                 float fraction = remaining / (float)fluid.PortionsPerBead;
                 float radius = BeadRadius * Mathf.Pow(fraction, 1f / 3f);
                 float depth = Mathf.Max(0f, level - beadContacts[bead].y);
                 float halfHeight = Mathf.Lerp(0.5f * Mathf.Min(depth, radius), radius, fraction);
-                Vector3 visualScale = WaxBeadShapeMeshes.ApplyVisualScale(
-                    new Vector3(2f * radius, 2f * halfHeight, 2f * radius));
-                float visualHalfHeight = visualScale.y * 0.5f;
+                Vector3 visualScale = balance.ResolveBeadVisualScale(
+                    new Vector3(2f * radius, 2f * halfHeight, 2f * radius), shapeId);
                 Transform prop = beads[bead].transform;
+                if (remaining == displayedRemaining[bead] && contained == displayedContained && !beadPositionsDirty
+                    && prop.localScale.Equals(visualScale))
+                    continue;
+                if (displayedRemaining[bead] == 0)
+                    beads[bead].gameObject.SetActive(true);
+                displayedRemaining[bead] = remaining;
+                float visualHalfHeight = visualScale.y * 0.5f;
+                float visualHalfWidth = Mathf.Max(visualScale.x, visualScale.z) * 0.5f;
+                float maxDisplayRadius = Mathf.Max(0f, WaxFluidSimulation.SpoonRadius - visualHalfWidth - 0.5f);
+                Vector2 displayXZ = Vector2.ClampMagnitude(
+                    new Vector2(beadCenters[bead].x, beadCenters[bead].z), maxDisplayRadius);
+                float sourceFloor = Floor(beadCenters[bead].x, beadCenters[bead].z);
+                float displayFloor = Floor(displayXZ.x, displayXZ.y);
+                float stackHeight = Mathf.Max(0f, beadCenters[bead].y - sourceFloor - BeadRadius);
+                float stackThicknessScale = balance.ResolveBeadStackThicknessScale(shapeId);
                 prop.localScale = visualScale;
-                float floor = Floor(beadCenters[bead].x, beadCenters[bead].z);
-                float stackHeight = Mathf.Max(0f, beadCenters[bead].y - floor - BeadRadius);
-                prop.localPosition = new Vector3(beadCenters[bead].x,
-                    floor + visualHalfHeight + stackHeight * WaxBeadShapeMeshes.VisualThicknessScale * fraction,
-                    beadCenters[bead].z);
+                prop.localPosition = new Vector3(
+                    displayXZ.x,
+                    displayFloor + visualHalfHeight + stackHeight * stackThicknessScale * fraction,
+                    displayXZ.y);
             }
             displayedContained = contained;
             beadPositionsDirty = false;

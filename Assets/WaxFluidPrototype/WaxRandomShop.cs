@@ -8,7 +8,7 @@ namespace Sealingwax.Prototype
         internal long DayIndex;
         internal int SlotIndex;
         internal string ColourId;
-        internal string ShapeId;
+        internal string ShapeId = WaxShopCatalog.ShapeId;
         internal WaxKind Kind;
         internal int Bags = 1;
         internal int Pieces;

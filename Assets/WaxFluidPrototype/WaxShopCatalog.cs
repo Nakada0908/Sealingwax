@@ -112,6 +112,15 @@ namespace Sealingwax.Prototype
 
         internal static bool IsDefaultOwnedToolNumber(int number) => number == DefaultOctagonMouldModelNumber;
 
+        // 静的初期化子から Resources.Load を呼ばないよう、AllMoulds を経由せず既知形状を判定する。
+        internal static string NormalizeShapeId(string shapeId)
+        {
+            if (string.IsNullOrEmpty(shapeId)) return ShapeId;
+            if (shapeId == ShapeId || shapeId == "sphere" || WaxBeadShapeMeshes.Outlines.ContainsKey(shapeId))
+                return shapeId;
+            return ShapeId;
+        }
+
         internal static Sku Find(string colourId)
         {
             if (string.IsNullOrEmpty(colourId)) return null;

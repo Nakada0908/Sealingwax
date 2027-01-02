@@ -67,6 +67,7 @@ namespace Sealingwax.Prototype
         internal int DisplayedBeadCount => displayedBeadCount;
         internal bool IsDragPreviewVisible => dragPreviewVisible && dragPreviewObject != null && dragPreviewObject.activeSelf;
         internal Vector2 DragPreviewSpoonXZ => dragPreviewSpoonXZ;
+        internal Transform DragPreviewTransform => dragPreviewObject != null ? dragPreviewObject.transform : null;
         internal Transform DisplayedBeadTransform(int index) => beadObjects[index].transform;
 
         internal bool IsBeadDisplayed(int index)
@@ -112,7 +113,21 @@ namespace Sealingwax.Prototype
             }
 
             if (overlay.PreviewPivot == null || spoonStageRoot == null)
+            {
                 BuildPivotHierarchy();
+                Mesh defaultMesh = meltingStage.ResolveBeadMeshForShape(WaxShopCatalog.ShapeId, out _);
+                if (defaultMesh != null)
+                {
+                    Vector3[] defaultVertices = defaultMesh.vertices;
+                    for (int i = 0; i < beadObjects.Length; i++)
+                    {
+                        beadFilters[i].sharedMesh = defaultMesh;
+                        beadVertices[i] = defaultVertices;
+                    }
+                    dragPreviewFilter.sharedMesh = defaultMesh;
+                    dragPreviewVertices = defaultVertices;
+                }
+            }
 
             overlay.PreviewPivot.localPosition = PivotLocalOffset;
 
@@ -309,8 +324,9 @@ namespace Sealingwax.Prototype
                 Vector3 scale = source.localScale * beadFitScale;
                 if (customFloor != null)
                 {
-                    // 装備モデルの小さい内径に合わせ、実スプーン上の粒の方位を保つ。
-                    Vector2 radial = Vector2.ClampMagnitude(new Vector2(position.x, position.z), 11f) * beadFitScale;
+                    // 装備モデルの小さい内径に合わせ、拡大後の粒幅分だけ配置半径を内側へ収める。
+                    float maxRadial = ResolveCustomFloorMaxRadial(source.localScale);
+                    Vector2 radial = Vector2.ClampMagnitude(new Vector2(position.x, position.z), maxRadial) * beadFitScale;
                     position.x = radial.x;
                     position.z = radial.y;
                 }
@@ -352,6 +368,13 @@ namespace Sealingwax.Prototype
             target.localPosition = center;
         }
 
+        private static float ResolveCustomFloorMaxRadial(Vector3 sourceScale)
+        {
+            float baseWidth = WaxMeltingStage.BeadBaseDiameterMm * WaxBeadShapeMeshes.VisualWidthScale;
+            float extraHalfWidth = Mathf.Max(0f, (Mathf.Max(sourceScale.x, sourceScale.z) - baseWidth) * 0.5f);
+            return Mathf.Max(0f, 11f - extraHalfWidth);
+        }
+
         private float SurfaceScale => customFloor != null && beadFitScale > 1e-4f ? beadFitScale : 1f;
 
         private float SurfaceBaseY
@@ -367,7 +390,8 @@ namespace Sealingwax.Prototype
             }
         }
 
-        internal void SetDragPreview(bool visible, Vector2 spoonLocalXZ, Mesh mesh, Color linearColor, float smoothness = 0.3f)
+        internal void SetDragPreview(bool visible, Vector2 spoonLocalXZ, Mesh mesh, Color linearColor,
+            float smoothness = 0.3f, string shapeId = WaxShopCatalog.ShapeId)
         {
             if (dragPreviewObject == null || dragPreviewFilter == null || dragPreviewRenderer == null)
             {
@@ -391,13 +415,24 @@ namespace Sealingwax.Prototype
                 dragPreviewVertices = dragPreviewFilter.sharedMesh.vertices;
             }
 
+            string normalizedShape = WaxShopCatalog.NormalizeShapeId(shapeId);
             Vector2 clamped = WaxMeltingStage.ClampDropPoint(spoonLocalXZ);
             dragPreviewSpoonXZ = clamped;
             float fit = SurfaceScale;
-            Vector2 surfaceXZ = customFloor != null
-                ? Vector2.ClampMagnitude(clamped, 11f) * fit
-                : clamped;
-            Vector3 scale = WaxBeadShapeMeshes.ApplyVisualScale(Vector3.one * WaxMeltingStage.BeadBaseDiameterMm) * fit;
+            Vector3 baseVisualScale = WaxBalance.Current.ResolveBeadVisualScale(
+                Vector3.one * WaxMeltingStage.BeadBaseDiameterMm, normalizedShape);
+            Vector3 scale = baseVisualScale * fit;
+            Vector2 surfaceXZ;
+            if (customFloor != null)
+            {
+                surfaceXZ = Vector2.ClampMagnitude(clamped, ResolveCustomFloorMaxRadial(baseVisualScale)) * fit;
+            }
+            else
+            {
+                float maxDisplayRadius = Mathf.Max(0f,
+                    WaxFluidSimulation.SpoonRadius - Mathf.Max(baseVisualScale.x, baseVisualScale.z) * 0.5f - 0.5f);
+                surfaceXZ = Vector2.ClampMagnitude(clamped, maxDisplayRadius);
+            }
             Transform previewTransform = dragPreviewObject.transform;
             previewTransform.localScale = scale;
             previewTransform.localRotation = Quaternion.identity;

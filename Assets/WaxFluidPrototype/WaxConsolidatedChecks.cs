@@ -269,6 +269,7 @@ namespace Sealingwax.Prototype
             new CheckStep("385", "385 道具・装飾タブの共通表示と完成品確定・トレイ配置・色塗り", WaxFluidDemo.RunTabItemsRestoreChecks),
             new CheckStep("365", "365 平台のランダム袋の形ランダム（7形GLB・WaxFill色一致・形つき50gロット購入）", WaxPlatformShapeBagChecks.RunCore),
             new CheckStep("378", "378 家具モデル（陳列段526・カウンター527）のショップ組み込み・棚面接地・カテゴリ純度・フォールバック", WaxShopFurnitureChecks.RunCore),
+            new CheckStep("386", "386 八角形デフォルト統一・粒表示サイズ拡大（WaxBalanceConfig一元化・全スプーン収まり・物理不変）", WaxFluidDemo.RunOctagonDefaultAndBeadSizeChecks),
         };
 
         private static IEnumerator<object> activeRun;
