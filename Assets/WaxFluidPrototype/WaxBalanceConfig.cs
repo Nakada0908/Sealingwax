@@ -120,6 +120,15 @@ namespace Sealingwax.Prototype
             float shapeMul = Mathf.Max(0.1f, BeadShapeVisualScale(shapeId));
             return WaxBeadShapeMeshes.VisualThicknessScale * Mathf.Max(0.1f, BeadVisualThicknessMultiplier) * shapeMul;
         }
+
+        // 項目395: 実プレイで押す工程完了後（冷やす工程の間）の冷却速度に掛ける専用加速倍率（仮値 2.0）。
+        internal const float DefaultPostPressCoolingSpeedMultiplier = 2f;
+        public float PostPressCoolingSpeedMultiplier = DefaultPostPressCoolingSpeedMultiplier;
+
+        internal float ResolvePostPressCoolingSpeedMultiplier()
+            => float.IsFinite(PostPressCoolingSpeedMultiplier) && PostPressCoolingSpeedMultiplier > 0f
+                ? Mathf.Max(1f, PostPressCoolingSpeedMultiplier)
+                : DefaultPostPressCoolingSpeedMultiplier;
     }
 
     internal static class WaxBalance

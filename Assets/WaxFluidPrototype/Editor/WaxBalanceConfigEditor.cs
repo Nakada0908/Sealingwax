@@ -87,6 +87,9 @@ namespace Sealingwax.Prototype
             Field("BeadShapeVisualScaleDuck", "形別倍率：アヒル");
             Field("BeadShapeVisualScalePaw", "形別倍率：肉球");
 
+            Section("押印後の冷却（実プレイ専用）");
+            Field("PostPressCoolingSpeedMultiplier", "押印後の冷却速度倍率（初期値 2.0 仮）");
+
             serializedObject.ApplyModifiedProperties();
         }
 
