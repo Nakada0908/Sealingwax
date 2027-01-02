@@ -185,7 +185,7 @@ namespace Sealingwax.Prototype
             decimal purchasedGuideGrams = session.LastGuide.Steps
                 .Where(step => step.LotId == 0)
                 .Sum(step => step.Grams);
-            long? goldUnitPrice = WaxShopPurchase.PriceFor("gold", 1);
+            long? goldUnitPrice = WaxShopPurchase.PriceForPieces("gold", 1);
             Require(goldUnitPrice.HasValue && purchasedGuideGrams == WaxBeadMelting.GramsPerBead,
                 "297 ガイド購入ステップの価格またはグラム数が不一致です。");
             WaxColorTotals purchasedGuideColours = WaxColorTotals.FromUnits(

@@ -31,12 +31,12 @@ namespace Sealingwax.Prototype
         internal const float ToolSlotHeight = 260f;
         internal const float ToolSlotPitch = ToolStandLength / ToolSlotsPerTier;
 
-        // ワックスひな壇（右壁・1台・2段×5スロット）。全10色 SKU の袋モデル（496）を事前配置する。
+        // ワックスひな壇（右壁下段側・旧予備跡地・1台・3段×6スロット）。全SKUの袋モデル（496）を事前配置する（最大18枠）。
         internal const string WaxShelfName = "ワックス棚";
-        internal const int WaxTierCount = 2;
-        internal const int WaxSlotsPerTier = 5;
+        internal const int WaxTierCount = 3;
+        internal const int WaxSlotsPerTier = 6;
         internal const int WaxShelfSlots = WaxTierCount * WaxSlotsPerTier;
-        internal const float WaxShelfLength = 2000f;
+        internal const float WaxShelfLength = 2400f;
         internal const float WaxTierDepth = ToolTierDepth;
         internal const float WaxShelfDepth = WaxTierCount * WaxTierDepth;
         internal const float WaxShelfBaseHeight = ToolStandBaseHeight;
@@ -131,18 +131,14 @@ namespace Sealingwax.Prototype
         internal const int BuybackCounterIndex = CheckoutCounterIndex;
         internal const int WaxOrderCounterIndex = CheckoutCounterIndex;
         internal const int MouldShelfIndex = 4;
-        internal const string SpareStandName = "予備";
         internal static readonly string[] ToolShelves = { "炉", "スプーン・ヘラ", "ハンドル", "マット", "型" };
         internal static readonly string[] Counters = { "会計", "鍛冶" };
         internal static readonly Vector3 TableSize = new(TableWidth, TableHeight, TableDepth);
         internal static readonly Vector3 ToolStandSize = new(ToolStandDepth, ToolStandHeight, ToolStandLength);
         internal static readonly Vector3 WaxShelfSize = new(WaxShelfDepth, WaxShelfHeight, WaxShelfLength);
+        // 旧予備壇の位置（右壁下段側）へ移動。
         internal static readonly Vector3 WaxShelfOrigin = new(
-            RoomWidth / 2 - WallInset - WaxShelfDepth / 2f,
-            0f,
-            RoomDepth / 2f - ShelfBackInset - WaxShelfLength / 2f);
-        internal static readonly Vector3 SpareStandOrigin = new(
-            RoomWidth / 2f - WallInset - ToolStandDepth / 2f,
+            RoomWidth / 2f - WallInset - WaxShelfDepth / 2f,
             0f,
             -RoomDepth / 4f);
         // 袋ローカル正面 -Z を棚ローカル -X（店内中央向き）に向ける。

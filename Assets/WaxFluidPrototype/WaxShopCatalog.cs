@@ -12,17 +12,22 @@ namespace Sealingwax.Prototype
 
     internal static class WaxShopCatalog
     {
+        internal const decimal BagGrams = 50m;
+        internal const int BagBeadEquivalent = 166;
+
         internal sealed class Sku
         {
             internal readonly string ColourId;
             internal readonly int PaletteIndex;
-            internal readonly long YenPerPiece;
+            internal readonly long YenPerBag;
+            internal long YenPerPiece => Math.Max(1L,
+                (long)Math.Round(YenPerBag / (decimal)BagBeadEquivalent, MidpointRounding.AwayFromZero));
 
-            internal Sku(string colourId, int paletteIndex, long yenPerPiece)
+            internal Sku(string colourId, int paletteIndex, long yenPerBag)
             {
                 ColourId = colourId;
                 PaletteIndex = paletteIndex;
-                YenPerPiece = yenPerPiece;
+                YenPerBag = yenPerBag;
             }
         }
 
@@ -32,7 +37,7 @@ namespace Sealingwax.Prototype
         private static IReadOnlyList<WaxMouldDefinition> allMoulds;
         private static Dictionary<string, WaxMouldDefinition> mouldsById;
 
-        // 基礎色の暫定価格（円／粒）。パレットの順に並べる。
+        // 基礎色の暫定価格（円／袋・1袋50g）。パレットの順に並べる。
         internal static IReadOnlyList<Sku> Colours
         {
             get { EnsureColoursLoaded(); return colours; }
@@ -59,6 +64,13 @@ namespace Sealingwax.Prototype
                 new("purple", 7, WaxBalance.Current.ColourPricePurple),
                 new("orange", 8, WaxBalance.Current.ColourPriceOrange),
                 new("brown", 9, WaxBalance.Current.ColourPriceBrown),
+                new("yellow", 10, WaxBalance.Current.ColourPriceYellow),
+                new("lightblue", 11, WaxBalance.Current.ColourPriceLightBlue),
+                new("yellowgreen", 12, WaxBalance.Current.ColourPriceYellowGreen),
+                new("mint", 13, WaxBalance.Current.ColourPriceMint),
+                new("gray", 14, WaxBalance.Current.ColourPriceGray),
+                new("cream", 15, WaxBalance.Current.ColourPriceCream),
+                new("navy", 16, WaxBalance.Current.ColourPriceNavy),
             });
             var index = new Dictionary<string, Sku>(list.Count, StringComparer.Ordinal);
             for (int i = 0; i < list.Count; i++)

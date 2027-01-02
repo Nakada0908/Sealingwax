@@ -158,7 +158,7 @@ namespace Sealingwax.Prototype
                     && colourTarget.IsValid
                     && colourTarget.Kind == WaxShopInspectKind.Colour
                     && colourTarget.ColourSku.ColourId == sku.ColourId
-                    && colourTarget.PriceYen == sku.YenPerPiece
+                    && colourTarget.PriceYen == sku.YenPerBag
                     && !string.IsNullOrEmpty(colourTarget.Description),
                     $"339 ワックス棚 {sku.ColourId} の解決結果が不正です。");
                 var modelRoot = bag.Find(WaxBagModelRootName);
@@ -218,9 +218,9 @@ namespace Sealingwax.Prototype
                 room.Find("左壁"),
                 room.Find(Counters[0]),
                 room.Find(ToolShelves[0]).Find("段0"),
-                room.Find(SpareStandName).Find("段0"),
                 waxShelf.Find("段0"),
                 waxShelf.Find("段1"),
+                waxShelf.Find("段2"),
                 table.Find("台"),
                 room.Find(InspectionStageName).Find(InspectionPedestalName),
             };

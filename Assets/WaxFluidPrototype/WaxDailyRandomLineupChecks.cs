@@ -50,7 +50,7 @@ namespace Sealingwax.Prototype
 
             try
             {
-                int[] configValues = { 3, 7, 0, 15 };
+                int[] configValues = { 3, 7, 0, 25 };
                 int[] expectedCounts = { 3, 7, 0, WaxShopCatalog.Colours.Count };
                 for (int i = 0; i < configValues.Length; i++)
                 {
@@ -69,7 +69,7 @@ namespace Sealingwax.Prototype
             {
                 WaxBalance.Current.RandomShopWaxSlotCount = original;
             }
-            onJudgmentLine?.Invoke("PASS 294 枠数が Config 値どおりに変化（既定5・3/7/0/上限10）");
+            onJudgmentLine?.Invoke($"PASS 294 枠数が Config 値どおりに変化（既定6・3/7/0/上限{WaxShopCatalog.Colours.Count}）");
         }
 
         private static void CheckUnownedPriority(Action<string> onJudgmentLine)
@@ -118,25 +118,26 @@ namespace Sealingwax.Prototype
                 offers4.All(o => !fourOwned.Contains(o.ColourId)),
                 "294 ワックス（4色所持）で5枠すべてが未所持色になりませんでした。");
 
-            // ワックス適用: 7色所持（未所持3 < 5）
-            var sevenOwned = new[] { "red", "gold", "white", "blue", "green", "black", "pink" };
-            var remainingThree = new[] { "purple", "orange", "brown" };
-            var state7 = new WaxProductState();
-            foreach (string id in sevenOwned) AddColourLot(state7, id, 1);
-            var offers7 = WaxRandomShop.OffersFor(state7);
-            Require(offers7.Count == 5 &&
-                offers7.Select(o => o.ColourId).Distinct(StringComparer.Ordinal).Count() == 5 &&
-                remainingThree.All(id => offers7.Any(o => o.ColourId == id)) &&
-                offers7.Count(o => sevenOwned.Contains(o.ColourId)) == 2,
-                "294 ワックス（7色所持）で未所持3色全件＋所持2色補完になりませんでした。");
+            // ワックス適用: 未所持3色 < 5枠
+            var allColourIds = WaxShopCatalog.Colours.Select(sku => sku.ColourId).ToList();
+            var ownedExceptThree = allColourIds.Take(allColourIds.Count - 3).ToList();
+            var remainingThree = allColourIds.Skip(allColourIds.Count - 3).ToList();
+            var stateShort = new WaxProductState();
+            foreach (string id in ownedExceptThree) AddColourLot(stateShort, id, 1);
+            var offersShort = WaxRandomShop.OffersFor(stateShort);
+            Require(offersShort.Count == 5 &&
+                offersShort.Select(o => o.ColourId).Distinct(StringComparer.Ordinal).Count() == 5 &&
+                remainingThree.All(id => offersShort.Any(o => o.ColourId == id)) &&
+                offersShort.Count(o => ownedExceptThree.Contains(o.ColourId)) == 2,
+                "294 ワックス（未所持3色）で未所持3色全件＋所持2色補完になりませんでした。");
 
-            // ワックス適用: 10色全所持
-            var state10 = new WaxProductState();
-            foreach (var sku in WaxShopCatalog.Colours) AddColourLot(state10, sku.ColourId, 1);
-            var offers10 = WaxRandomShop.OffersFor(state10);
-            Require(offers10.Count == 5 &&
-                offers10.Select(o => o.ColourId).Distinct(StringComparer.Ordinal).Count() == 5,
-                "294 ワックス（全10色所持）で5枠の補完が不正です。");
+            // ワックス適用: 全色所持
+            var stateAll = new WaxProductState();
+            foreach (var sku in WaxShopCatalog.Colours) AddColourLot(stateAll, sku.ColourId, 1);
+            var offersAll = WaxRandomShop.OffersFor(stateAll);
+            Require(offersAll.Count == 5 &&
+                offersAll.Select(o => o.ColourId).Distinct(StringComparer.Ordinal).Count() == 5,
+                $"294 ワックス（全{WaxShopCatalog.Colours.Count}色所持）で5枠の補完が不正です。");
 
             onJudgmentLine?.Invoke("PASS 294 未所持優先抽選と不足分の所持済み補完（汎用・ワックス）");
             }
@@ -226,7 +227,7 @@ namespace Sealingwax.Prototype
                 "294 DailyLineups 欠落の旧形式セーブを復元できませんでした。");
             onJudgmentLine?.Invoke("PASS 294 保存・読込での品揃え保持と旧形式互換");
 
-            // 日替わり更新：所持7色・未所持3色の状態で日を進めると、未所持3色を全件含み更新・売約解除される。
+            // 日替わり更新：未所持3色の状態で日を進めると、未所持3色を全件含み更新・売約解除される。
             var nextDayState = new WaxProductState { MoneyYen = 5_000 };
             foreach (var sku in WaxShopCatalog.Colours) nextDayState.UnlockedColourIds.Add(sku.ColourId);
             var nextSave = new WaxProductSave(Path.Combine(directory, "next-day.json"));
@@ -235,18 +236,19 @@ namespace Sealingwax.Prototype
             var day1Fresh = WaxRandomShop.OffersFor(nextDayState);
             Require(WaxRandomShop.TryBuySlot(nextDayState, nextTx, 1, 0, out var day1Bought),
                 "294 日替わり前テスト購入に失敗しました。");
-            var ownedSeven = new HashSet<string>(StringComparer.Ordinal) { day1Bought.ColourId };
+            int targetOwnedCount = WaxShopCatalog.Colours.Count - 3;
+            var ownedExceptThree = new HashSet<string>(StringComparer.Ordinal) { day1Bought.ColourId };
             foreach (var sku in WaxShopCatalog.Colours)
             {
-                if (ownedSeven.Count >= 7) break;
-                if (ownedSeven.Add(sku.ColourId)) AddColourLot(nextDayState, sku.ColourId, 1);
+                if (ownedExceptThree.Count >= targetOwnedCount) break;
+                if (ownedExceptThree.Add(sku.ColourId)) AddColourLot(nextDayState, sku.ColourId, 1);
             }
             var unownedThree = WaxShopCatalog.Colours
                 .Select(s => s.ColourId)
-                .Where(id => !ownedSeven.Contains(id))
+                .Where(id => !ownedExceptThree.Contains(id))
                 .ToList();
-            Require(ownedSeven.Count == 7 && unownedThree.Count == 3,
-                "294 日替わりテストの所持7色・未所持3色の構成に失敗しました。");
+            Require(ownedExceptThree.Count == targetOwnedCount && unownedThree.Count == 3,
+                "294 日替わりテストの未所持3色の構成に失敗しました。");
 
             Require(WaxGameClock.Advance(nextDayState, WaxGameClock.SecondsPerGameDay),
                 "294 日を進められませんでした。");

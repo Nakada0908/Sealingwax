@@ -49,17 +49,24 @@ namespace Sealingwax.Prototype
 
         private static void CheckDefaults(WaxBalanceConfig config)
         {
-            Require(config.ColourPriceRed == 20 &&
-                config.ColourPriceGold == 40 &&
-                config.ColourPriceWhite == 20 &&
-                config.ColourPriceBlue == 30 &&
-                config.ColourPriceGreen == 30 &&
-                config.ColourPriceBlack == 30 &&
-                config.ColourPricePink == 30 &&
-                config.ColourPricePurple == 30 &&
-                config.ColourPriceOrange == 30 &&
-                config.ColourPriceBrown == 20,
-                "251 色の単価の初期値が一致しません。");
+            Require(config.ColourPriceRed == 450 &&
+                config.ColourPriceGold == 600 &&
+                config.ColourPriceWhite == 450 &&
+                config.ColourPriceBlue == 500 &&
+                config.ColourPriceGreen == 500 &&
+                config.ColourPriceBlack == 500 &&
+                config.ColourPricePink == 500 &&
+                config.ColourPricePurple == 500 &&
+                config.ColourPriceOrange == 500 &&
+                config.ColourPriceBrown == 450 &&
+                config.ColourPriceYellow == 450 &&
+                config.ColourPriceLightBlue == 500 &&
+                config.ColourPriceYellowGreen == 500 &&
+                config.ColourPriceMint == 500 &&
+                config.ColourPriceGray == 450 &&
+                config.ColourPriceCream == 450 &&
+                config.ColourPriceNavy == 500,
+                "251 色の袋価格の初期値が一致しません。");
             Require(config.CustomColourPricePerPieceYen == 100,
                 "251 特注色の単価の初期値が一致しません。");
             Require(config.MouldPriceHeartYen == 600 &&

@@ -33,7 +33,7 @@ namespace Sealingwax.Prototype
             {
                 var room = scene.GetRootGameObjects().Single().transform;
                 CheckLayout(room);
-                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・内法6.4×7.2m・左鍛冶/右会計・左ひな壇5台・右予備1台・ワックス棚（事前生成・496実モデル袋）・平台・検査ステージ");
+                onJudgmentLine?.Invoke("PASS 321 Shop・BuildSettings・内法6.4×7.2m・左鍛冶/右会計・左ひな壇5台・予備廃止・ワックス棚（右壁下段側・3段×横6・事前生成・496実モデル袋）・平台・検査ステージ");
                 CheckMovementSpeedSettings(room.GetComponent<WaxShopController>());
                 onJudgmentLine?.Invoke("PASS 321 ショップ移動速度の既定値（ダッシュ > 歩行 > 共用1200）・SerializeField宣言・初期値一致");
                 CheckDisplayRotationSettings(room.GetComponent<WaxShopController>());
@@ -156,7 +156,7 @@ namespace Sealingwax.Prototype
                 foreach (var step in CheckToolRotationAndYawOffset()) yield return step;
                 onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
                 foreach (var step in CheckStandCategoryPurity()) yield return step;
-                onJudgmentLine?.Invoke("PASS 321 ひな壇カテゴリ純粋性（全5台＋ワックス棚＋予備・旧混在セーブ浄化・枠超過非溢れ・不足時空枠維持・直接配置拒否）");
+                onJudgmentLine?.Invoke("PASS 321 ひな壇カテゴリ純粋性（全5台＋ワックス棚・予備廃止・旧混在セーブ浄化・枠超過非溢れ・不足時空枠維持・直接配置拒否）");
             }
             finally
             {
@@ -168,8 +168,8 @@ namespace Sealingwax.Prototype
         {
             Require(room.GetComponent<WaxShopController>() != null && room.GetComponentInChildren<Camera>() != null
                 && room.GetComponentInChildren<WaxFluidDemo>() == null, "321 ショップの制御またはカメラが不正です。");
-            // 床・壁5、カウンター2、道具壇5、予備・ワックス棚・平台・カメラ・照明・検査ステージ各1。
-            Require(room.childCount == 18, "321 部屋の構成数が不正です。");
+            // 床・壁5、カウンター2、道具壇5、ワックス棚・平台・カメラ・照明・検査ステージ各1。
+            Require(room.childCount == 17, "321 部屋の構成数が不正です。");
             Require(RoomWidth == 6400f && RoomDepth == 7200f, "321 v10 の内法が不正です。");
             CheckBounds(room, "床", new(0f, -WallThickness / 2, 0f), new(RoomWidth, WallThickness, RoomDepth));
             var left = BoundsOf(room, "左壁");
@@ -224,10 +224,12 @@ namespace Sealingwax.Prototype
             }
 
             Require(room.Find("ワックス壁") == null, "321 廃止済みのワックス壁が残っています。");
+            Require(room.Find("予備") == null, "321 廃止済みの予備壇が残っています。");
             var colours = WaxShopCatalog.Colours;
-            Require(WaxShelfSlots == WaxTierCount * WaxSlotsPerTier
-                && WaxShelfSlots >= colours.Count,
-                "321 ワックス棚のスロット総数定義が不正です。");
+            Require(WaxTierCount == 3 && WaxSlotsPerTier == 6
+                && WaxShelfSlots == 18 && WaxShelfSlots == WaxTierCount * WaxSlotsPerTier
+                && colours.Count == 17 && WaxShelfSlots >= colours.Count,
+                "321 ワックス棚のスロット総数定義（3段×横6＝18枠・17色）が不正です。");
             for (int s = 0; s < WaxShelfSlots; s++)
             {
                 int tier = s / WaxSlotsPerTier;
@@ -242,21 +244,12 @@ namespace Sealingwax.Prototype
             for (int tier = 0; tier < WaxTierCount; tier++)
                 CheckBounds(waxShelf, $"段{tier}", WaxTierBoxCenter(tier), WaxTierBoxSize(tier));
             var waxShelfBounds = BoundsOf(room, WaxShelfName);
-            var spare = room.Find(SpareStandName);
-            Require(spare != null && spare.childCount == ToolTierCount, "321 予備の壇の構成が不正です。");
-            for (int tier = 0; tier < ToolTierCount; tier++)
-                CheckBounds(spare, $"段{tier}", ToolTierBoxCenter(tier), ToolTierBoxSize(tier));
-            CheckBounds(room, SpareStandName, SpareStandOrigin + Vector3.up * (ToolStandHeight / 2f), ToolStandSize);
-            var spareBounds = BoundsOf(room, SpareStandName);
-            Require(Mathf.Abs(spareBounds.max.x - (right.min.x - WallInset)) < Tolerance
-                && spareBounds.min.z >= front.max.z + WallInset - Tolerance
-                && spareBounds.max.z <= waxShelfBounds.min.z - WallInset + Tolerance
-                && spare.Find("段0").position.x < spare.Find("段2").position.x,
-                "321 予備の壇が右壁のワックス棚より入口側にありません。");
-            Require(waxShelfBounds.min.z >= -RoomDepth / 2f + WallInset - Tolerance
-                && waxShelfBounds.max.z <= RoomDepth / 2f - ShelfBackInset + Tolerance
-                && waxShelfBounds.max.x <= RoomWidth / 2f - WallInset + Tolerance,
-                $"321 ワックス棚が右壁の有効範囲に収まっていません。{waxShelfBounds}");
+            Require(Mathf.Abs(waxShelfBounds.max.x - (right.min.x - WallInset)) < Tolerance
+                && waxShelfBounds.min.z >= front.max.z + WallInset - Tolerance
+                && waxShelfBounds.max.z < 0f
+                && checkout.min.z - waxShelfBounds.max.z >= 2000f
+                && waxShelf.Find("段0").position.x < waxShelf.Find("段2").position.x,
+                $"321 ワックス棚が右壁下段側（旧予備跡地・会計から離隔・手前低/奥高）に収まっていません。{waxShelfBounds}");
 
             int displayedBagCount = 0;
             foreach (Transform child in waxShelf)
@@ -490,7 +483,7 @@ namespace Sealingwax.Prototype
                         "321 型の陳列（18番のみ・初期所持27番除外）・カート拒否または価格が不正です。");
                 }
             }
-            Require(room.Find(SpareStandName).childCount == ToolTierCount, "321 予備の壇に商品が陳列されています。");
+            Require(room.Find("予備") == null, "321 廃止済みの予備壇が残っています。");
 
             Require(waxShelf.childCount == WaxTierCount + expectedColours.Count
                 && expectedColours.All(sku =>
@@ -740,8 +733,8 @@ namespace Sealingwax.Prototype
                 buildTask.GetAwaiter().GetResult();
                 var room = preview.GetRootGameObjects().Single().transform;
                 var controller = room.GetComponent<WaxShopController>();
-                var spare = room.Find(SpareStandName);
                 var waxShelf = room.Find(WaxShelfName);
+                Require(room.Find("予備") == null, "321 廃止済みの予備壇が残っています。");
 
                 // 2. 旧セーブ由来の混在 DailyLineups 浄化と全台のカテゴリ純粋性
                 var contaminatedState = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
@@ -781,7 +774,7 @@ namespace Sealingwax.Prototype
                 while (!contaminatedTask.IsCompleted) yield return null;
                 contaminatedTask.GetAwaiter().GetResult();
 
-                AssertDisplayedShelvesPure(room, spare, waxShelf, "旧混在セーブ浄化");
+                AssertDisplayedShelvesPure(room, waxShelf, "旧混在セーブ浄化");
                 for (int i = 0; i < ToolShelves.Length; i++)
                 {
                     string key = WaxShopController.ShelfLineupKey(i);
@@ -810,7 +803,7 @@ namespace Sealingwax.Prototype
                 while (!overflowTask.IsCompleted) yield return null;
                 overflowTask.GetAwaiter().GetResult();
 
-                AssertDisplayedShelvesPure(room, spare, waxShelf, "枠超過切り詰め");
+                AssertDisplayedShelvesPure(room, waxShelf, "枠超過切り詰め");
 
                 // 4. 在庫不足・0件時の空枠維持＆他カテゴリ非流用（ToolsForShelf）
                 var shortPool = new List<WaxModelEntry>();
@@ -834,12 +827,12 @@ namespace Sealingwax.Prototype
                             "321 型プールの検証で18番のみが返されていません。");
                 }
 
-                // 5. 直接配置 PlaceToolAsync の担当外カテゴリ・予備台拒否
+                // 5. 直接配置 PlaceToolAsync の担当外カテゴリ・ワックス棚拒否
                 var handleShelf = room.Find(ToolShelves[2]);
                 var matShelf = room.Find(ToolShelves[3]);
                 int handleCountBefore = handleShelf.childCount;
                 int matCountBefore = matShelf.childCount;
-                int spareCountBefore = spare.childCount;
+                int waxCountBefore = waxShelf.childCount;
                 var slot = ToolSlot(0);
 
                 Task<Transform> matOnHandleTask = controller.PlaceToolAsync(handleShelf, mats[0], slot);
@@ -852,10 +845,10 @@ namespace Sealingwax.Prototype
                 Require(handleOnMatTask.GetAwaiter().GetResult() == null && matShelf.childCount == matCountBefore,
                     "321 マット台へのハンドル直接配置が拒否されませんでした。");
 
-                Task<Transform> handleOnSpareTask = controller.PlaceToolAsync(spare, handles[0], slot);
-                while (!handleOnSpareTask.IsCompleted) yield return null;
-                Require(handleOnSpareTask.GetAwaiter().GetResult() == null && spare.childCount == spareCountBefore,
-                    "321 予備台への道具直接配置が拒否されませんでした。");
+                Task<Transform> handleOnWaxTask = controller.PlaceToolAsync(waxShelf, handles[0], slot);
+                while (!handleOnWaxTask.IsCompleted) yield return null;
+                Require(handleOnWaxTask.GetAwaiter().GetResult() == null && waxShelf.childCount == waxCountBefore,
+                    "321 ワックス棚への道具直接配置が拒否されませんでした。");
             }
             finally
             {
@@ -863,7 +856,7 @@ namespace Sealingwax.Prototype
             }
         }
 
-        private static void AssertDisplayedShelvesPure(Transform room, Transform spare, Transform waxShelf, string label)
+        private static void AssertDisplayedShelvesPure(Transform room, Transform waxShelf, string label)
         {
             for (int i = 0; i < ToolShelves.Length; i++)
             {
@@ -890,8 +883,8 @@ namespace Sealingwax.Prototype
                     Require(shelf.Find("018") != null && shelf.Find("027") == null,
                         $"321 [{label}] 型台が18番のみ（27番除外）になっていません。");
             }
-            Require(spare.childCount == ToolTierCount,
-                $"321 [{label}] 予備台に商品が溢れています。childCount={spare.childCount}");
+            Require(room.Find("予備") == null,
+                $"321 [{label}] 廃止済みの予備壇が残っています。");
             Require(waxShelf.childCount == WaxTierCount + WaxShopCatalog.Colours.Count,
                 $"321 [{label}] ワックス棚の子数が不正です。childCount={waxShelf.childCount}");
             foreach (Transform child in waxShelf)

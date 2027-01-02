@@ -177,7 +177,6 @@ namespace Sealingwax.Prototype
                 Box(room, Counters[i], CounterCenter(i), CounterSize(i), wood);
             for (int i = 0; i < ToolShelves.Length; i++)
                 ToolStand(room, ToolShelves[i], ToolStandOrigin(i), wood);
-            ToolStand(room, SpareStandName, SpareStandOrigin, wood).localRotation = Quaternion.Euler(0f, 180f, 0f);
             await WaxShelfAsync(scene, room, wood, persistAssets);
 
             var table = Child(room, TableName, new(0f, 0f, TableZ));

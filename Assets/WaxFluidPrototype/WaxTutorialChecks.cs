@@ -37,11 +37,14 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke("PASS 235b 再初期化と同じ取引IDの再送を拒否し、所持金を保持");
 
                 var expectedColours = new[]
-                    { "red", "gold", "white", "blue", "green", "black", "pink", "purple", "orange", "brown" };
+                {
+                    "red", "gold", "white", "blue", "green", "black", "pink", "purple", "orange", "brown",
+                    "yellow", "lightblue", "yellowgreen", "mint", "gray", "cream", "navy",
+                };
                 Require(WaxTutorial.TryCompleteTutorial(state, transactions, 2) &&
                     state.TutorialCompleted && state.FirstGrantDone && state.UnlockedColourIds.SetEquals(expectedColours),
                     "235b チュートリアル完了後のフラグ・解放色が一致しません。");
-                onJudgmentLine?.Invoke("PASS 235b チュートリアル完了と初回付与を記録し、合計10色を解放");
+                onJudgmentLine?.Invoke("PASS 235b チュートリアル完了と初回付与を記録し、合計17色を解放");
 
                 Require(!WaxTutorial.TryCompleteTutorial(state, transactions, 3),
                     "235b 2回目のチュートリアル完了を拒否できませんでした。");
@@ -51,7 +54,7 @@ namespace Sealingwax.Prototype
                 Require(loaded.TutorialCompleted && loaded.FirstGrantDone &&
                     loaded.UnlockedColourIds.SetEquals(expectedColours),
                     "235b 保存・読込後のフラグ・解放色が一致しません。");
-                onJudgmentLine?.Invoke("PASS 235b 保存・読込後も完了・初回付与のフラグと10色を保持");
+                onJudgmentLine?.Invoke("PASS 235b 保存・読込後も完了・初回付与のフラグと17色を保持");
             }
             finally
             {
