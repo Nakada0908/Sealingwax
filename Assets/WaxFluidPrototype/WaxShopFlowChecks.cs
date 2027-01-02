@@ -102,9 +102,9 @@ namespace Sealingwax.Prototype
             cart.RemoveColour("blue");
             Require(cart.TryCheckout(state, transactions) && cart.IsEmpty && offer.Sold
                 && state.MoneyYen == WaxBalanceConfig.ForgeHeadPriceYen && state.OwnedToolNumbers.SetEquals(new[] { tool.Number })
-                && state.Lots.Sum(lot => lot.AmountGrams) == WaxBeadMelting.GramsPerBead * (2 + offer.Pieces)
-                && state.Lots.Any(lot => lot.ColourTotals == WaxColorTotals.FromUnits(
-                    WaxParticleColor.RedUnits, 2L * WaxBeadMelting.ParticlesPerBead))
+                && state.Lots.Sum(lot => lot.AmountGrams) == WaxShopCatalog.BagGrams * 2 + WaxBeadMelting.GramsPerBead * offer.Pieces
+                && state.Lots.Any(lot => lot.ColourTotals == WaxShopPurchase.TotalsForGrams(
+                    WaxParticleColor.RedUnits, WaxShopCatalog.BagGrams * 2))
                 && WaxRandomShop.OffersFor(state)[offer.SlotIndex].Sold && save.Generation == 1,
                 "322 会計後の所持・在庫・残高・平台の売約が不正です。");
             Require(WaxProductSave.Snapshot(save.Load()) == WaxProductSave.Snapshot(state),

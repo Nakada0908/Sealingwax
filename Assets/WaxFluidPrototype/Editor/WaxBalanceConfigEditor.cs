@@ -12,7 +12,7 @@ namespace Sealingwax.Prototype
         {
             serializedObject.Update();
 
-            Section("色の価格（円／粒）");
+            Section("色の価格（円／袋・1袋50g）");
             Field("ColourPriceRed", "赤");
             Field("ColourPriceGold", "金");
             Field("ColourPriceWhite", "白");
@@ -23,6 +23,13 @@ namespace Sealingwax.Prototype
             Field("ColourPricePurple", "紫");
             Field("ColourPriceOrange", "オレンジ");
             Field("ColourPriceBrown", "茶");
+            Field("ColourPriceYellow", "黄");
+            Field("ColourPriceLightBlue", "水色");
+            Field("ColourPriceYellowGreen", "黄緑");
+            Field("ColourPriceMint", "ミント");
+            Field("ColourPriceGray", "グレー");
+            Field("ColourPriceCream", "クリーム");
+            Field("ColourPriceNavy", "紺");
 
             Section("特注色");
             Field("CustomColourPricePerPieceYen", "特注色の価格（円／粒）");

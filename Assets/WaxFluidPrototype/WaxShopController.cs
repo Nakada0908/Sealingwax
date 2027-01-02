@@ -121,16 +121,16 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] InspectionAddButtonOptions = { GUILayout.Width(160f), GUILayout.Height(32f) };
         private static readonly GUILayoutOption[] InspectionExitButtonOptions = { GUILayout.Width(140f), GUILayout.Height(32f) };
         private static readonly string WaxOrderHeaderLabel =
-            $"ワックス注文（即日納品・八角形 1粒{WaxBeadMelting.GramsPerBead:0.0}g）";
+            $"ワックス注文（即日納品・八角形 1袋{WaxShopCatalog.BagGrams:0}g／約{WaxShopCatalog.BagBeadEquivalent}粒）";
         private static readonly (string normal, string selected)[] WaxOrderKindLabels = BuildWaxOrderKindLabels();
         private static (string normal, string selected, string locked)[] waxOrderColourLabels;
         private static (string normal, string selected, string locked)[] WaxOrderColourLabels =>
             waxOrderColourLabels ??= BuildWaxOrderColourLabels();
 
-        private const int OrderColourGridColumns = 5;
-        private const int MinOrderPieces = 1;
-        private const int MaxOrderPieces = 100;
-        private const int DefaultOrderPieces = 5;
+        private const int OrderColourGridColumns = 6;
+        private const int MinOrderBags = 1;
+        private const int MaxOrderBags = 100;
+        private const int DefaultOrderBags = 1;
         private static readonly GUILayoutOption[] OrderStepButtonOptions = { GUILayout.Width(48f) };
 
         private static readonly GUILayoutOption[] StockButtonOptions = { GUILayout.Width(110f) };
@@ -237,8 +237,8 @@ namespace Sealingwax.Prototype
         private long cachedBuybackPriceYen = -1;
         private string cachedBuybackHeaderLabel;
         private string cachedBuybackSellButtonLabel;
-        private int cachedOrderPieces = -1;
-        private string cachedOrderPiecesLabel;
+        private int cachedOrderBags = -1;
+        private string cachedOrderBagsLabel;
         private long cachedOrderTotalYen = -1;
         private string cachedOrderTotalLabel;
         private readonly GUIContent counterHintContent = new();
@@ -250,7 +250,7 @@ namespace Sealingwax.Prototype
         private string buybackStatusMessage;
         private string selectedOrderColourId;
         private WaxKind selectedOrderKind = WaxKind.Tenacious;
-        private int orderPieces = DefaultOrderPieces;
+        private int orderBags = DefaultOrderBags;
         private string waxOrderStatusMessage;
         private Vector2 stockScroll;
         private Vector2 cartScroll;
@@ -280,7 +280,7 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < colours.Count; i++)
             {
                 var sku = colours[i];
-                labels[i] = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name}　{sku.YenPerPiece:N0}円／粒";
+                labels[i] = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name}　{sku.YenPerBag:N0}円／袋";
             }
             return labels;
         }
@@ -294,8 +294,8 @@ namespace Sealingwax.Prototype
                 var sku = colours[i];
                 string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
                 labels[i] = (
-                    $"{name} {sku.YenPerPiece:N0}円",
-                    $"● {name} {sku.YenPerPiece:N0}円",
+                    $"{name} {sku.YenPerBag:N0}円",
+                    $"● {name} {sku.YenPerBag:N0}円",
                     $"{name}（未解放）");
             }
             return labels;
@@ -1112,7 +1112,7 @@ namespace Sealingwax.Prototype
             foreach (var pair in cart.Colours)
             {
                 var sku = WaxShopCatalog.Find(pair.Key);
-                string label = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name} × {pair.Value}粒";
+                string label = $"{WaxParticleColor.Palette[sku.PaletteIndex].Name} × {pair.Value}袋";
                 cartColourRows.Add(new CartColourRow(pair.Key, label));
             }
 
@@ -1320,20 +1320,20 @@ namespace Sealingwax.Prototype
             GUILayout.EndHorizontal();
 
             GUILayout.Space(6f);
-            GUILayout.Label("個数（粒）");
+            GUILayout.Label("数量（袋）");
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("-10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 10, MinOrderPieces, MaxOrderPieces);
-            if (GUILayout.Button("-5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 5, MinOrderPieces, MaxOrderPieces);
-            if (GUILayout.Button("-1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces - 1, MinOrderPieces, MaxOrderPieces);
-            if (cachedOrderPiecesLabel == null || cachedOrderPieces != orderPieces)
+            if (GUILayout.Button("-10", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags - 10, MinOrderBags, MaxOrderBags);
+            if (GUILayout.Button("-5", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags - 5, MinOrderBags, MaxOrderBags);
+            if (GUILayout.Button("-1", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags - 1, MinOrderBags, MaxOrderBags);
+            if (cachedOrderBagsLabel == null || cachedOrderBags != orderBags)
             {
-                cachedOrderPieces = orderPieces;
-                cachedOrderPiecesLabel = $"{cachedOrderPieces}粒（{cachedOrderPieces * WaxBeadMelting.GramsPerBead:0.0}g）";
+                cachedOrderBags = orderBags;
+                cachedOrderBagsLabel = $"{cachedOrderBags}袋（{cachedOrderBags * WaxShopCatalog.BagGrams:0}g・約{cachedOrderBags * WaxShopCatalog.BagBeadEquivalent}粒）";
             }
-            GUILayout.Label(cachedOrderPiecesLabel);
-            if (GUILayout.Button("+1", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 1, MinOrderPieces, MaxOrderPieces);
-            if (GUILayout.Button("+5", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 5, MinOrderPieces, MaxOrderPieces);
-            if (GUILayout.Button("+10", OrderStepButtonOptions)) orderPieces = Mathf.Clamp(orderPieces + 10, MinOrderPieces, MaxOrderPieces);
+            GUILayout.Label(cachedOrderBagsLabel);
+            if (GUILayout.Button("+1", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags + 1, MinOrderBags, MaxOrderBags);
+            if (GUILayout.Button("+5", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags + 5, MinOrderBags, MaxOrderBags);
+            if (GUILayout.Button("+10", OrderStepButtonOptions)) orderBags = Mathf.Clamp(orderBags + 10, MinOrderBags, MaxOrderBags);
             GUILayout.EndHorizontal();
 
             GUILayout.EndScrollView();
@@ -1341,7 +1341,7 @@ namespace Sealingwax.Prototype
             bool colourUnlocked = !string.IsNullOrEmpty(selectedOrderColourId)
                 && state.UnlockedColourIds.Contains(selectedOrderColourId);
             long? maybePrice = colourUnlocked
-                ? WaxShopPurchase.PriceFor(selectedOrderColourId, selectedOrderKind, orderPieces)
+                ? WaxShopPurchase.PriceFor(selectedOrderColourId, selectedOrderKind, orderBags)
                 : null;
             bool affordable = maybePrice is long orderPrice && orderPrice <= state.MoneyYen;
             if (!colourUnlocked)
@@ -1367,12 +1367,12 @@ namespace Sealingwax.Prototype
             {
                 string orderedColourId = selectedOrderColourId;
                 WaxKind orderedKind = selectedOrderKind;
-                int orderedPieces = orderPieces;
-                if (WaxShopPurchase.TryOrderWax(state, transactions, orderedColourId, orderedKind, orderedPieces))
+                int orderedBags = orderBags;
+                if (WaxShopPurchase.TryOrderWax(state, transactions, orderedColourId, orderedKind, orderedBags))
                 {
                     var sku = WaxShopCatalog.Find(orderedColourId);
                     string colourName = sku != null ? WaxParticleColor.Palette[sku.PaletteIndex].Name : orderedColourId;
-                    waxOrderStatusMessage = $"{colourName} {WaxOrderKindLabel(orderedKind)} × {orderedPieces}粒（{orderedPieces * WaxBeadMelting.GramsPerBead:0.0}g）を納品しました";
+                    waxOrderStatusMessage = $"{colourName} {WaxOrderKindLabel(orderedKind)} × {orderedBags}袋（{orderedBags * WaxShopCatalog.BagGrams:0}g）を納品しました";
                 }
                 else
                 {
@@ -1462,7 +1462,7 @@ namespace Sealingwax.Prototype
             if (tool == null || shelf == null || cancellationToken.IsCancellationRequested)
                 return null;
             int shelfIndex = ShelfIndexByName(shelf.name);
-            if (shelf.name == SpareStandName || (shelfIndex >= 0 && !BelongsOnShelf(shelfIndex, tool.Category)))
+            if (shelfIndex < 0 || !BelongsOnShelf(shelfIndex, tool.Category))
                 return null;
 
             var model = await WaxModelCatalog.InstantiateModelAsync(tool.Number, shelf, cancellationToken);

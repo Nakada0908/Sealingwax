@@ -121,7 +121,7 @@ namespace Sealingwax.Prototype
             foreach (var pair in colours)
             {
                 if (!state.UnlockedColourIds.Contains(pair.Key)) return false;
-                WaxShopPurchase.AddColourLot(state, pair.Key, WaxShopCatalog.ShapeId, WaxShopCatalog.Kind, pair.Value);
+                WaxShopPurchase.AddColourBagLot(state, pair.Key, WaxShopCatalog.ShapeId, WaxShopCatalog.Kind, pair.Value);
             }
 
             foreach (var offer in offers.Values)

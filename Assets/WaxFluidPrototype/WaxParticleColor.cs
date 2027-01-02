@@ -114,6 +114,13 @@ namespace Sealingwax.Prototype
         internal static readonly Color Purple = new(0.55f, 0.35f, 0.85f);
         internal static readonly Color Orange = new(1.00f, 0.55f, 0.15f);
         internal static readonly Color Brown = new(0.45f, 0.28f, 0.15f);
+        internal static readonly Color Yellow = new(0.95f, 0.82f, 0.04f);
+        internal static readonly Color LightBlue = new(0.28f, 0.72f, 0.95f);
+        internal static readonly Color YellowGreen = new(0.45f, 0.82f, 0.08f);
+        internal static readonly Color Mint = new(0.26f, 0.85f, 0.62f);
+        internal static readonly Color Gray = new(0.24f, 0.25f, 0.27f);
+        internal static readonly Color Cream = new(0.96f, 0.88f, 0.60f);
+        internal static readonly Color Navy = new(0.02f, 0.04f, 0.16f);
 
         internal const int RedIndex = 0;
         internal const int GoldIndex = 1;
@@ -131,6 +138,13 @@ namespace Sealingwax.Prototype
             new("紫", Purple),
             new("オレンジ", Orange),
             new("茶", Brown),
+            new("黄", Yellow),
+            new("水色", LightBlue),
+            new("黄緑", YellowGreen),
+            new("ミント", Mint),
+            new("グレー", Gray),
+            new("クリーム", Cream),
+            new("紺", Navy),
         };
 
         internal static int PaletteCount => Palette.Length;

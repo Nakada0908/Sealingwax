@@ -19,7 +19,7 @@ namespace Sealingwax.Prototype
             try
             {
                 var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
-                var state = new WaxProductState { MoneyYen = 1_900 };
+                var state = new WaxProductState { MoneyYen = 3_000 };
                 var transactions = new WaxProductTransactions(state, save);
                 bool BuyCustom(long id, Color colour, int pieces)
                     => WaxCustomColourPurchase.TryBuyCustomColour(state, transactions, id, colour, pieces);
@@ -29,15 +29,16 @@ namespace Sealingwax.Prototype
                 Require(WaxTutorial.TryInitializeNewGame(state, transactions, 1),
                     "237b 初期化に失敗しました。");
                 long balance = state.MoneyYen;
-                Require(!WaxShopPurchase.TryBuyColour(state, transactions, 2, "pink", 5) &&
+                Require(!WaxShopPurchase.TryBuyColour(state, transactions, 2, "pink", 1) &&
                     state.MoneyYen == balance && state.Lots.Count == 0,
                     "237b 解放前のピンクの購入を拒否できませんでした。");
                 Require(WaxTutorial.TryCompleteTutorial(state, transactions, 3) &&
-                    WaxShopPurchase.TryBuyColour(state, transactions, 4, "pink", 5) &&
-                    state.MoneyYen == balance - 150 && state.Lots.Count == 1 &&
-                    state.Lots[0].ColourTotals == WaxColorTotals.FromUnits(WaxParticleColor.Palette[6].Units, 5000),
-                    "237b 付与後のピンク5粒の購入、残高または色合計が不一致です。");
-                onJudgmentLine?.Invoke("PASS 237b ピンクの解放前の拒否と付与後の購入");
+                    WaxShopPurchase.TryBuyColour(state, transactions, 4, "pink", 1) &&
+                    state.MoneyYen == balance - 500 && state.Lots.Count == 1 &&
+                    state.Lots[0].AmountGrams == WaxShopCatalog.BagGrams &&
+                    state.Lots[0].ColourTotals == WaxShopPurchase.TotalsForGrams(WaxParticleColor.Palette[6].Units, WaxShopCatalog.BagGrams),
+                    "237b 付与後のピンク1袋の購入、残高または色合計が不一致です。");
+                onJudgmentLine?.Invoke("PASS 237b ピンクの解放前の拒否と付与後の1袋購入");
 
                 var colour = new Color(1f, 0.5f, 0f);
                 balance = state.MoneyYen;
@@ -56,19 +57,21 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke("PASS 237b 特注色の購入と購入条件の検証");
 
                 balance = state.MoneyYen;
-                Require(WaxShopPurchase.TryBuyColourKind(state, transactions, 11, "gold", WaxKind.GlueGun, 5) &&
-                    state.MoneyYen == balance - 200 && state.Lots.Count == 3 &&
+                Require(WaxShopPurchase.TryBuyColourKind(state, transactions, 11, "gold", WaxKind.GlueGun, 1) &&
+                    state.MoneyYen == balance - 600 && state.Lots.Count == 3 &&
+                    state.Lots[2].AmountGrams == WaxShopCatalog.BagGrams &&
                     state.Lots[2].KindRatios.Count == 1 && state.Lots[2].KindRatios[WaxKind.GlueGun] == 1m,
-                    "237b 金5粒のGlueGunでの購入、残高または種類内訳が不一致です。");
+                    "237b 金1袋のGlueGunでの購入、残高または種類内訳が不一致です。");
                 before = WaxProductSave.Snapshot(state);
-                Require(!WaxShopPurchase.TryBuyColourKind(state, transactions, 12, "gold", WaxKind.GlitterTenacious, 5) &&
+                Require(!WaxShopPurchase.TryBuyColourKind(state, transactions, 12, "gold", WaxKind.GlitterTenacious, 1) &&
                     WaxProductSave.Snapshot(state) == before,
                     "237b GlitterTenaciousの購入を拒否できませんでした。");
-                Require(WaxShopPurchase.TryBuyColour(state, transactions, 13, "gold", 5) &&
-                    state.MoneyYen == balance - 400 && state.Lots.Count == 4 &&
+                Require(WaxShopPurchase.TryBuyColour(state, transactions, 13, "gold", 1) &&
+                    state.MoneyYen == balance - 1200 && state.Lots.Count == 4 &&
+                    state.Lots[3].AmountGrams == WaxShopCatalog.BagGrams &&
                     state.Lots[3].KindRatios.Count == 1 && state.Lots[3].KindRatios[WaxKind.Tenacious] == 1m,
-                    "237b 従来の金5粒の購入、残高または種類内訳が不一致です。");
-                onJudgmentLine?.Invoke("PASS 237b 種類買いと従来の購入");
+                    "237b 従来の金1袋の購入、残高または種類内訳が不一致です。");
+                onJudgmentLine?.Invoke("PASS 237b 種類買いと従来の1袋購入");
 
                 balance = state.MoneyYen;
                 Require(BuyMould(14, "heart") && state.MoneyYen == balance - 600 &&

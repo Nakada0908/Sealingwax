@@ -24,7 +24,7 @@ namespace Sealingwax.Prototype
                         continue;
                     }
 
-                    if (WaxShopPurchase.PriceFor(step.ColourId, step.Pieces) is not long price ||
+                    if (WaxShopPurchase.PriceForPieces(step.ColourId, step.Pieces) is not long price ||
                         !state.UnlockedColourIds.Contains(step.ColourId) || price > remainingYen) return false;
                     remainingYen -= price;
                 }
@@ -42,7 +42,7 @@ namespace Sealingwax.Prototype
                         var lot = state.Lots[i];
                         before[lot.LotId] = lot.AmountGrams;
                     }
-                    if (!WaxShopPurchase.TryBuyColour(state, transactions,
+                    if (!WaxShopPurchase.TryBuyColourPieces(state, transactions,
                         purchaseTransactionIdBase + purchaseIndex++, step.ColourId, step.Pieces)) return false;
 
                     decimal purchased = 0m;

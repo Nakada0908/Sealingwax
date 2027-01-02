@@ -12,16 +12,23 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 45d3422f4a1f8ae4f8b7776e79b14e95, type: 3}
   m_Name: WaxBalanceConfig
   m_EditorClassIdentifier: Assembly-CSharp::Sealingwax.Prototype.WaxBalanceConfig
-  ColourPriceRed: 20
-  ColourPriceGold: 40
-  ColourPriceWhite: 20
-  ColourPriceBlue: 30
-  ColourPriceGreen: 30
-  ColourPriceBlack: 30
-  ColourPricePink: 30
-  ColourPricePurple: 30
-  ColourPriceOrange: 30
-  ColourPriceBrown: 20
+  ColourPriceRed: 450
+  ColourPriceGold: 600
+  ColourPriceWhite: 450
+  ColourPriceBlue: 500
+  ColourPriceGreen: 500
+  ColourPriceBlack: 500
+  ColourPricePink: 500
+  ColourPricePurple: 500
+  ColourPriceOrange: 500
+  ColourPriceBrown: 450
+  ColourPriceYellow: 450
+  ColourPriceLightBlue: 500
+  ColourPriceYellowGreen: 500
+  ColourPriceMint: 500
+  ColourPriceGray: 450
+  ColourPriceCream: 450
+  ColourPriceNavy: 500
   CustomColourPricePerPieceYen: 100
   MouldPriceHeartYen: 600
   MouldPriceStarYen: 600

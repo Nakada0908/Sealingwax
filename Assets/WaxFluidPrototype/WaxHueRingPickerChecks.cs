@@ -83,7 +83,7 @@ namespace Sealingwax.Prototype
                 && Mathf.Abs(WaxInventoryQuery.HueOf(Color.blue) - (2f / 3f)) <= 1e-5f,
                 "306 WaxInventoryQuery.HueOf と WaxColorHsv の整合に失敗しました。");
 
-            onJudgmentLine?.Invoke("PASS 306 HSV⇔RGB 往復一致（代表色・パレット10色・ランダム各200件・色相折返し）");
+            onJudgmentLine?.Invoke($"PASS 306 HSV⇔RGB 往復一致（代表色・パレット{WaxParticleColor.PaletteCount}色・ランダム各200件・色相折返し）");
         }
 
         private static void CheckPickerAndBlendingGuideWiring(Action<string> onJudgmentLine)

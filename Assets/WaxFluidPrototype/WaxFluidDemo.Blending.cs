@@ -503,7 +503,7 @@ namespace Sealingwax.Prototype
                 {
                     WaxShopCatalog.Sku sku = WaxShopCatalog.Find(step.ColourId);
                     string colourName = sku != null ? WaxParticleColor.PaletteName(sku.PaletteIndex) : step.ColourId;
-                    long? price = WaxShopPurchase.PriceFor(step.ColourId, step.Pieces);
+                    long? price = WaxShopPurchase.PriceForPieces(step.ColourId, step.Pieces);
                     string priceText = price.HasValue ? $"{price.Value:N0}円" : "価格不明";
                     cachedBlendingGuideStepLabels.Add($"・購入 {colourName}：{step.Pieces}粒（{priceText}）");
                 }

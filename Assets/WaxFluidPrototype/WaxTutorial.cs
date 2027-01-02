@@ -5,7 +5,10 @@ namespace Sealingwax.Prototype
         internal static long StartingMoneyYen => WaxBalance.Current.StartingMoneyYen;
         internal static readonly string[] InitialColourIds = { "red", "gold" };
         internal static readonly string[] GrantColourIds =
-            { "white", "blue", "green", "black", "pink", "purple", "orange", "brown" };
+        {
+            "white", "blue", "green", "black", "pink", "purple", "orange", "brown",
+            "yellow", "lightblue", "yellowgreen", "mint", "gray", "cream", "navy",
+        };
 
         internal static bool TryInitializeNewGame(WaxProductState state, WaxProductTransactions transactions,
             long transactionId)

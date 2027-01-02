@@ -27,16 +27,23 @@ namespace Sealingwax.Prototype
             _ => throw new System.ArgumentOutOfRangeException(nameof(category)),
         };
 
-        public long ColourPriceRed = 20;
-        public long ColourPriceGold = 40;
-        public long ColourPriceWhite = 20;
-        public long ColourPriceBlue = 30;
-        public long ColourPriceGreen = 30;
-        public long ColourPriceBlack = 30;
-        public long ColourPricePink = 30;
-        public long ColourPricePurple = 30;
-        public long ColourPriceOrange = 30;
-        public long ColourPriceBrown = 20;
+        public long ColourPriceRed = 450;
+        public long ColourPriceGold = 600;
+        public long ColourPriceWhite = 450;
+        public long ColourPriceBlue = 500;
+        public long ColourPriceGreen = 500;
+        public long ColourPriceBlack = 500;
+        public long ColourPricePink = 500;
+        public long ColourPricePurple = 500;
+        public long ColourPriceOrange = 500;
+        public long ColourPriceBrown = 450;
+        public long ColourPriceYellow = 450;
+        public long ColourPriceLightBlue = 500;
+        public long ColourPriceYellowGreen = 500;
+        public long ColourPriceMint = 500;
+        public long ColourPriceGray = 450;
+        public long ColourPriceCream = 450;
+        public long ColourPriceNavy = 500;
 
         public long CustomColourPricePerPieceYen = 100;
 

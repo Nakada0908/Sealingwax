@@ -112,8 +112,8 @@ namespace Sealingwax.Prototype
             {
                 foreach (var kind in WaxShopPurchase.OrderableKinds)
                 {
-                    Require(WaxShopPurchase.PriceFor(sku.ColourId, kind, 3) == sku.YenPerPiece * 3,
-                        $"353 単価計算が不一致です: {sku.ColourId} {kind}");
+                    Require(WaxShopPurchase.PriceFor(sku.ColourId, kind, 3) == sku.YenPerBag * 3,
+                        $"353 袋単価計算が不一致です: {sku.ColourId} {kind}");
                 }
             }
             Require(WaxShopPurchase.PriceFor("gold", WaxKind.GlitterTenacious, 1) == null
@@ -153,14 +153,14 @@ namespace Sealingwax.Prototype
                 && WaxProductSave.Snapshot(state) == before,
                 "353 未解放色・対象外種類・個数0以下・未知色のワックス注文を無変更で拒否できませんでした。");
 
-            var orders = new (string colourId, WaxKind kind, int pieces)[]
+            var orders = new (string colourId, WaxKind kind, int bags)[]
             {
                 ("gold", WaxKind.GlueGun, 5),
                 ("blue", WaxKind.Sunflower, 3),
                 ("red", WaxKind.Runny, 2),
                 ("red", WaxKind.Tenacious, 1),
             };
-            long totalCost = orders.Sum(o => WaxShopPurchase.PriceFor(o.colourId, o.kind, o.pieces).Value);
+            long totalCost = orders.Sum(o => WaxShopPurchase.PriceFor(o.colourId, o.kind, o.bags).Value);
             const long surplus = 75;
             state.MoneyYen = totalCost + surplus;
 
@@ -168,18 +168,17 @@ namespace Sealingwax.Prototype
             for (int i = 0; i < orders.Length; i++)
             {
                 var order = orders[i];
-                long price = WaxShopPurchase.PriceFor(order.colourId, order.kind, order.pieces).Value;
-                Require(WaxShopPurchase.TryOrderWax(state, transactions, order.colourId, order.kind, order.pieces),
-                    $"353 ワックス注文に失敗しました: {order.colourId} {order.kind} × {order.pieces}");
+                long price = WaxShopPurchase.PriceFor(order.colourId, order.kind, order.bags).Value;
+                Require(WaxShopPurchase.TryOrderWax(state, transactions, order.colourId, order.kind, order.bags),
+                    $"353 ワックス注文に失敗しました: {order.colourId} {order.kind} × {order.bags}袋");
                 expectedRemaining -= price;
                 Require(state.MoneyYen == expectedRemaining,
                     $"353 ワックス注文後の残高が不一致です: {order.colourId} {order.kind}");
 
                 var sku = WaxShopCatalog.Find(order.colourId);
-                var expectedTotals = WaxColorTotals.FromUnits(
-                    WaxParticleColor.Palette[sku.PaletteIndex].Units,
-                    (long)WaxBeadMelting.ParticlesPerBead * order.pieces);
-                decimal expectedGrams = WaxBeadMelting.GramsPerBead * order.pieces;
+                decimal expectedGrams = WaxShopCatalog.BagGrams * order.bags;
+                var expectedTotals = WaxShopPurchase.TotalsForGrams(
+                    WaxParticleColor.Palette[sku.PaletteIndex].Units, expectedGrams);
                 var lot = state.Lots[i];
                 Require(lot.ShapeId == WaxShopCatalog.ShapeId
                     && lot.ShapeId == "octagon"
@@ -190,7 +189,7 @@ namespace Sealingwax.Prototype
                     && lot.GlitterKind == WaxGlitterKind.None
                     && lot.GlitterUnits == 0
                     && !lot.IsReuse,
-                    $"353 納品ロットの形式が不一致です: {order.colourId} {order.kind} × {order.pieces}");
+                    $"353 納品ロットの形式が不一致です: {order.colourId} {order.kind} × {order.bags}袋");
             }
 
             Require(state.MoneyYen == surplus && state.Lots.Count == orders.Length,

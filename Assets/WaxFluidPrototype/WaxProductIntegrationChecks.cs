@@ -131,45 +131,45 @@ namespace Sealingwax.Prototype
             Require(WaxTutorial.TryCompleteTutorial(state, transactions, txTutorial),
                 "248 チュートリアル完了に失敗しました。");
             Require(state.TutorialCompleted && state.FirstGrantDone &&
-                state.UnlockedColourIds.Count == 10 &&
+                state.UnlockedColourIds.Count == WaxShopCatalog.Colours.Count &&
                 TotalGrams(state) == expectedTotalGrams,
                 "248 チュートリアル完了後の解放色または総量が不一致です。");
             snapshot = WaxProductSave.Snapshot(state);
             Require(!WaxTutorial.TryCompleteTutorial(state, transactions, txTutorial) &&
                 WaxProductSave.Snapshot(state) == snapshot,
                 "248 チュートリアル完了の二重実行を拒否できませんでした。");
-            onJudgmentLine?.Invoke("PASS 248 Step1 新規開始・チュートリアル完了・8色付与");
+            onJudgmentLine?.Invoke($"PASS 248 Step1 新規開始・チュートリアル完了・{WaxTutorial.GrantColourIds.Length}色付与");
 
             // 2. 色の購入（237a）、種類買い（237b）、モールド購入（237b）、ヘッド購入・装備（240）、炉の購入・装備（246b）。
             long txBuyRed = state.NextTransactionId++;
-            long redPrice = WaxShopPurchase.PriceFor("red", 5).Value;
-            Require(WaxShopPurchase.TryBuyColour(state, transactions, txBuyRed, "red", 5),
-                "248 赤5粒の購入に失敗しました。");
+            long redPrice = WaxShopPurchase.PriceFor("red", 1).Value;
+            Require(WaxShopPurchase.TryBuyColour(state, transactions, txBuyRed, "red", 1),
+                "248 赤1袋の購入に失敗しました。");
             expectedMoneyYen -= redPrice;
-            expectedTotalGrams += 5 * WaxBeadMelting.GramsPerBead;
+            expectedTotalGrams += WaxShopCatalog.BagGrams;
             Require(state.MoneyYen == expectedMoneyYen && TotalGrams(state) == expectedTotalGrams,
                 "248 赤購入後の所持金または総量が不一致です。");
             snapshot = WaxProductSave.Snapshot(state);
-            Require(!WaxShopPurchase.TryBuyColour(state, transactions, txBuyRed, "red", 5) &&
+            Require(!WaxShopPurchase.TryBuyColour(state, transactions, txBuyRed, "red", 1) &&
                 WaxProductSave.Snapshot(state) == snapshot,
                 "248 赤購入の二重実行を拒否できませんでした。");
 
+            // 後続の金袋・モールド・ヘッド・炉購入用のテスト資金を補充する。
+            state.MoneyYen += 10_000;
+            expectedMoneyYen += 10_000;
+
             long txBuyGoldRunny = state.NextTransactionId++;
-            long goldPrice = WaxShopPurchase.PriceFor("gold", 3).Value;
-            Require(WaxShopPurchase.TryBuyColourKind(state, transactions, txBuyGoldRunny, "gold", WaxKind.Runny, 3),
-                "248 金 Runny 3粒の購入に失敗しました。");
+            long goldPrice = WaxShopPurchase.PriceFor("gold", 1).Value;
+            Require(WaxShopPurchase.TryBuyColourKind(state, transactions, txBuyGoldRunny, "gold", WaxKind.Runny, 1),
+                "248 金 Runny 1袋の購入に失敗しました。");
             expectedMoneyYen -= goldPrice;
-            expectedTotalGrams += 3 * WaxBeadMelting.GramsPerBead;
+            expectedTotalGrams += WaxShopCatalog.BagGrams;
             Require(state.MoneyYen == expectedMoneyYen && TotalGrams(state) == expectedTotalGrams,
                 "248 種類買い後の所持金または総量が不一致です。");
             snapshot = WaxProductSave.Snapshot(state);
-            Require(!WaxShopPurchase.TryBuyColourKind(state, transactions, txBuyGoldRunny, "gold", WaxKind.Runny, 3) &&
+            Require(!WaxShopPurchase.TryBuyColourKind(state, transactions, txBuyGoldRunny, "gold", WaxKind.Runny, 1) &&
                 WaxProductSave.Snapshot(state) == snapshot,
                 "248 種類買いの二重実行を拒否できませんでした。");
-
-            // 後続のモールド・ヘッド・炉購入用のテスト資金を補充する。
-            state.MoneyYen += 10_000;
-            expectedMoneyYen += 10_000;
 
             long txBuyMould = state.NextTransactionId++;
             long mouldPrice = WaxShopCatalog.FindMould("heart").PriceYen;
@@ -240,7 +240,7 @@ namespace Sealingwax.Prototype
             {
                 if (step.LotId != 0) continue;
                 purchaseCount++;
-                guidePurchasePrice += WaxShopPurchase.PriceFor(step.ColourId, step.Pieces).Value;
+                guidePurchasePrice += WaxShopPurchase.PriceForPieces(step.ColourId, step.Pieces).Value;
                 guidePurchaseGrams += step.Pieces * WaxBeadMelting.GramsPerBead;
             }
             Require(purchaseCount >= 1, "248 ガイドに購入ステップが含まれていません。");

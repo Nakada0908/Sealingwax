@@ -20,32 +20,32 @@ namespace Sealingwax.Prototype
                 var save = new WaxProductSave(Path.Combine(directory, WaxProductSave.FileName));
                 var state = new WaxProductState { MoneyYen = 1_000, UnlockedColourIds = { "red", "gold" } };
                 var transactions = new WaxProductTransactions(state, save);
-                bool Buy(long id, string colourId, int pieces)
-                    => WaxShopPurchase.TryBuyColour(state, transactions, id, colourId, pieces);
+                bool Buy(long id, string colourId, int bags)
+                    => WaxShopPurchase.TryBuyColour(state, transactions, id, colourId, bags);
 
-                var red = WaxColorTotals.FromUnits(WaxParticleColor.RedUnits, 5000);
-                Require(WaxShopPurchase.PriceFor("red", 5) == state.MoneyYen - 900 &&
-                    Buy(1, "red", 5) && state.MoneyYen == 900 && state.Lots.Count == 1,
-                    "237a 赤5粒の価格、残高またはロット件数が不一致です。");
+                var red = WaxShopPurchase.TotalsForGrams(WaxParticleColor.RedUnits, WaxShopCatalog.BagGrams);
+                Require(WaxShopPurchase.PriceFor("red", 1) == 450 &&
+                    Buy(1, "red", 1) && state.MoneyYen == 550 && state.Lots.Count == 1,
+                    "237a 赤1袋の価格、残高またはロット件数が不一致です。");
                 var lot = state.Lots[0];
-                Require(lot.LotId == 1 && lot.AmountGrams == 1.5m && lot.ColourTotals == red &&
+                Require(lot.LotId == 1 && lot.AmountGrams == WaxShopCatalog.BagGrams && lot.ColourTotals == red &&
                     lot.ShapeId == "octagon" && lot.KindRatios[WaxKind.Tenacious] == 1m &&
                     lot.GlitterKind == WaxGlitterKind.None && lot.GlitterUnits == 0 && !lot.IsReuse,
-                    "237a 赤5粒の量、色合計または属性が不一致です。");
+                    "237a 赤1袋の量、色合計または属性が不一致です。");
 
-                long? remaining = state.MoneyYen - WaxShopPurchase.PriceFor("red", 5);
-                Require(Buy(2, "red", 5) && state.MoneyYen == remaining &&
+                long? remaining = state.MoneyYen - WaxShopPurchase.PriceFor("red", 1);
+                Require(Buy(2, "red", 1) && state.MoneyYen == remaining &&
                     state.Lots.Count == 1 && state.NextLotId == 2 &&
-                    lot.AmountGrams == 3m && lot.ColourTotals == red + red,
+                    lot.AmountGrams == WaxShopCatalog.BagGrams * 2 && lot.ColourTotals == red + red,
                     "237a 赤の追加購入後の残高または既存ロットへの合算が不一致です。");
-                onJudgmentLine?.Invoke("PASS 237a 赤5粒の購入と追加購入の合算");
+                onJudgmentLine?.Invoke("PASS 237a 赤1袋（50g）の購入と追加購入の合算");
 
                 string before = WaxProductSave.Snapshot(state);
                 Require(!Buy(3, "gold", 100) && !Buy(4, "white", 1) &&
                     !Buy(5, "unknown", 1) && !Buy(6, "red", 0) &&
                     WaxProductSave.Snapshot(state) == before,
-                    "237a 残高不足、未解放色、不正な色IDまたは個数0の購入を拒否できませんでした。");
-                Require(!Buy(2, "red", 5) && WaxProductSave.Snapshot(state) == before,
+                    "237a 残高不足、未解放色、不正な色IDまたは袋数0の購入を拒否できませんでした。");
+                Require(!Buy(2, "red", 1) && WaxProductSave.Snapshot(state) == before,
                     "237a 同じ取引IDの再送で状態が変わりました。");
                 onJudgmentLine?.Invoke("PASS 237a 購入条件の検証と二重適用防止");
 

@@ -97,7 +97,7 @@ namespace Sealingwax.Prototype
         {
             if (sku == null) return default;
             string name = WaxParticleColor.Palette[sku.PaletteIndex].Name;
-            string description = $"基礎色ワックス（{WaxShopInspection.FormatWaxKind(WaxShopCatalog.Kind)}・{WaxShopInspection.FormatShapeId(WaxShopCatalog.ShapeId)}・1粒単位）";
+            string description = $"基礎色ワックス（{WaxShopInspection.FormatWaxKind(WaxShopCatalog.Kind)}・{WaxShopInspection.FormatShapeId(WaxShopCatalog.ShapeId)}・1袋{WaxShopCatalog.BagGrams:0}g／約{WaxShopCatalog.BagBeadEquivalent}粒）";
             return new WaxShopInspectTarget(
                 WaxShopInspectKind.Colour,
                 null,
@@ -105,8 +105,8 @@ namespace Sealingwax.Prototype
                 null,
                 displayTransform,
                 name,
-                sku.YenPerPiece,
-                $"{sku.YenPerPiece:N0}円／粒",
+                sku.YenPerBag,
+                $"{sku.YenPerBag:N0}円／袋",
                 description);
         }
 
