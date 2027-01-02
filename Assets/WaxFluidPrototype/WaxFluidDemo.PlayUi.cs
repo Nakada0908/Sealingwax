@@ -114,6 +114,7 @@ namespace Sealingwax.Prototype
         {
             LoadOneBead = PlayUiLoadFirstAvailableOneBead,
             LoadOneBeadFromLot = lotId => PlayUiLoadLotOneBead(lotId),
+            FreeRefill = PlayUiFreeRefill,
             ProceedToMelt = () => PlayUiProceedToMelt(),
             MoveSpoonToFurnace = PlayUiMoveSpoonToFurnace,
             MoveSpoonToWork = PlayUiMoveSpoonToWork,
@@ -221,6 +222,9 @@ namespace Sealingwax.Prototype
             playUiSnapshot.HasLoadableTrayLot = hasLoadableTrayLot;
             playUiSnapshot.CanLoadMoreBeads = canLoadMoreBeads;
             playUiSnapshot.IsSpoonAtLimit = isSpoonAtLimit;
+            bool showRefills = visible && activeState == WaxAtelierGuideState.LoadBeads;
+            playUiSnapshot.CanRefillRed = showRefills && CanOfferFreeRefill("red");
+            playUiSnapshot.CanRefillGold = showRefills && CanOfferFreeRefill("gold");
             playUiSnapshot.LoadableLots = playUiLoadLots;
             playUiSnapshot.LoadedBeadColors = playUiLoadedBeadColors;
             playUiSnapshot.IsHeating = beadMelting.Heating;
@@ -325,6 +329,37 @@ namespace Sealingwax.Prototype
             bool decrease = playCanvasUi.IsTiltDecreaseHeld;
             if (increase || decrease)
                 HandleSpoonTilt(decrease, increase, level: false);
+        }
+
+        private bool CanOfferFreeRefill(string colourId)
+        {
+            if (productState.MoneyYen >= WaxFreeRefill.MoneyThresholdYen ||
+                !productState.UnlockedColourIds.Contains(colourId)) return false;
+
+            // 補充処理と同じく、分割時のRGBの丸めを許容して単色ロットの重量を合算する。
+            var units = WaxParticleColor.Palette[WaxShopCatalog.Find(colourId).PaletteIndex].Units;
+            decimal stockGrams = 0m;
+            foreach (var lot in productState.Lots)
+            {
+                var totals = lot.ColourTotals;
+                if (totals.IsZero) continue;
+                decimal count = lot.AmountGrams / WaxBeadMelting.GramsPerParticle;
+                if (System.Math.Abs(totals.R - units.x * count) < 1m &&
+                    System.Math.Abs(totals.G - units.y * count) < 1m &&
+                    System.Math.Abs(totals.B - units.z * count) < 1m)
+                    stockGrams += lot.AmountGrams;
+            }
+
+            decimal missing = WaxBeadMelting.GramsPerBead * WaxFreeRefill.WorkPieces - stockGrams;
+            return decimal.Round(missing / WaxBeadMelting.GramsPerParticle, 0) > 0m;
+        }
+
+        private void PlayUiFreeRefill(string colourId)
+        {
+            if (!ShouldShowPlayCanvas || IsBlendingScreenOpen || workFlow.CurrentStep != WaxWorkStep.LoadBeads)
+                return;
+            CommitWorkshopTransaction(id => WaxFreeRefill.TryRefill(productState, productTransactions, id, colourId));
+            SyncPlayCanvasUi();
         }
 
         private bool CanLoadBeadFromPlayUi()

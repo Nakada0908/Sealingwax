@@ -255,7 +255,7 @@ namespace Sealingwax.Prototype
         {
             try
             {
-                InitializeRuntime(new WaxProductSave());
+                InitializeRuntime(new WaxProductSave(), initializeNewGame: true);
             }
             catch (Exception error)
             {
@@ -274,7 +274,7 @@ namespace Sealingwax.Prototype
 #endif
         }
 
-        private void InitializeRuntime(WaxProductSave save)
+        private void InitializeRuntime(WaxProductSave save, bool initializeNewGame = false)
         {
             if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsInstancing)
             {
@@ -294,6 +294,8 @@ namespace Sealingwax.Prototype
             waxKindStock = new WaxKindStock(portionsPerBead: fluid.PortionsPerBead);
             thinSheetStock = new WaxThinSheetStock(fluid.PortionsPerBead);
             LoadProductState(save);
+            if (initializeNewGame && !IsTrialScene)
+                productState.TryInitializeNewGame(productTransactions);
             fluid.Initialize(fluidShader);
             spoonStationMotion.ApplyLayout(activeLayout);
             if (ShouldStartInMeltingMode()) meltingMode = true;

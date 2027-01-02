@@ -97,6 +97,7 @@ namespace Sealingwax.Prototype
     {
         internal Action LoadOneBead;
         internal Action<long> LoadOneBeadFromLot;
+        internal Action<string> FreeRefill;
         internal Action ProceedToMelt;
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
@@ -135,6 +136,8 @@ namespace Sealingwax.Prototype
         internal bool CanLoadMoreBeads;
         internal bool IsSpoonAtLimit;
         internal IReadOnlyList<WaxPlayUiLoadLotItem> LoadableLots;
+        internal bool CanRefillRed;
+        internal bool CanRefillGold;
         internal IReadOnlyList<Color> LoadedBeadColors;
         internal bool IsHeating;
         internal float SpoonTemperature;
@@ -280,6 +283,9 @@ namespace Sealingwax.Prototype
         private readonly Image[] loadSpoonSlotImages = new Image[WaxBeadMelting.MaximumBeads];
         private readonly GameObject loadLimitNoticeObject;
         private readonly Text loadLimitNoticeText;
+        private readonly GameObject loadRefillRow;
+        private readonly Button loadRefillRedButton;
+        private readonly Button loadRefillGoldButton;
         private readonly RectTransform loadLotGridContent;
         private readonly Text loadEmptyStockText;
         private readonly List<LoadLotCardView> loadLotCards = new();
@@ -346,6 +352,8 @@ namespace Sealingwax.Prototype
         internal bool IsLoadLimitNoticeVisible => loadLimitNoticeObject != null && loadLimitNoticeObject.activeSelf;
         internal string CurrentLoadLimitNoticeText => loadLimitNoticeText != null ? loadLimitNoticeText.text : string.Empty;
         internal Button LoadProceedToMeltButton => loadProceedToMeltButton;
+        internal Button LoadRefillRedButton => loadRefillRedButton;
+        internal Button LoadRefillGoldButton => loadRefillGoldButton;
         internal Button MeltMoveToFurnaceButton => meltMoveToFurnaceButton;
         internal string CurrentMeltStatusText => stepStatusTexts[(int)WaxAtelierGuideState.Melt] != null ? stepStatusTexts[(int)WaxAtelierGuideState.Melt].text : string.Empty;
 
@@ -490,6 +498,9 @@ namespace Sealingwax.Prototype
                 out stepStatusTexts[(int)WaxAtelierGuideState.LoadBeads],
                 out loadLimitNoticeObject,
                 out loadLimitNoticeText,
+                out loadRefillRow,
+                out loadRefillRedButton,
+                out loadRefillGoldButton,
                 out loadLotGridContent,
                 out loadEmptyStockText,
                 out loadProceedToMeltButton,
@@ -1001,6 +1012,9 @@ namespace Sealingwax.Prototype
             out Text statusText,
             out GameObject limitNoticeObj,
             out Text limitNoticeTextOut,
+            out GameObject refillRow,
+            out Button refillRed,
+            out Button refillGold,
             out RectTransform gridContentRect,
             out Text emptyStockTextOut,
             out Button proceedButton,
@@ -1086,6 +1100,20 @@ namespace Sealingwax.Prototype
             limitNoticeTextOut = CreateText(
                 limitNoticeObj.transform, "LimitNoticeText", string.Empty, 15, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleLeft);
             limitNoticeObj.SetActive(false);
+
+            refillRow = new GameObject("FreeRefill", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            refillRow.transform.SetParent(panelObj.transform, worldPositionStays: false);
+            var refillLayout = refillRow.GetComponent<HorizontalLayoutGroup>();
+            refillLayout.spacing = 10f;
+            refillLayout.childControlWidth = true;
+            refillLayout.childControlHeight = true;
+            refillLayout.childForceExpandWidth = true;
+            refillLayout.childForceExpandHeight = false;
+            refillRed = CreateButton(refillRow.transform, "無料補充（赤）", false,
+                () => actions.FreeRefill?.Invoke("red"), out _);
+            refillGold = CreateButton(refillRow.transform, "無料補充（金）", false,
+                () => actions.FreeRefill?.Invoke("gold"), out _);
+            refillRow.SetActive(false);
 
             // スクロール可能な2列お着替え風グリッド
             var scrollObj = new GameObject("LotScrollView", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(LayoutElement));
@@ -1270,6 +1298,12 @@ namespace Sealingwax.Prototype
                     loadLimitNoticeText,
                     $"スプーン上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました。これ以上追加できません。下の［{ProceedToMeltButtonLabel}］で次の工程へ進んでください。");
             }
+
+            loadRefillRedButton.interactable = snapshot.CanRefillRed;
+            loadRefillGoldButton.interactable = snapshot.CanRefillGold;
+            loadRefillRedButton.gameObject.SetActive(snapshot.CanRefillRed);
+            loadRefillGoldButton.gameObject.SetActive(snapshot.CanRefillGold);
+            loadRefillRow.SetActive(snapshot.CanRefillRed || snapshot.CanRefillGold);
 
             // ロットカード一覧
             int lotCount = snapshot.LoadableLots != null ? snapshot.LoadableLots.Count : 0;
