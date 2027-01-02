@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -54,6 +55,12 @@ namespace Sealingwax.Prototype
 
         internal void Add(Transform frame, GameObject model, Vector3 origin)
         {
+            VisitTriangles(frame, model, origin, AddTriangle);
+        }
+
+        internal static void VisitTriangles(Transform frame, GameObject model, Vector3 origin,
+            Action<Vector3, Vector3, Vector3> visit)
+        {
             foreach (MeshFilter filter in model.GetComponentsInChildren<MeshFilter>())
             {
                 Mesh mesh = filter.sharedMesh;
@@ -64,7 +71,7 @@ namespace Sealingwax.Prototype
                     vertices[i] = toFrame.MultiplyPoint3x4(vertices[i]);
                 int[] triangles = mesh.triangles;
                 for (int i = 0; i < triangles.Length; i += 3)
-                    AddTriangle(vertices[triangles[i]], vertices[triangles[i + 1]], vertices[triangles[i + 2]]);
+                    visit(vertices[triangles[i]], vertices[triangles[i + 1]], vertices[triangles[i + 2]]);
             }
         }
 

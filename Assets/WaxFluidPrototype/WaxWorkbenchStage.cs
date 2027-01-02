@@ -1482,7 +1482,7 @@ namespace Sealingwax.Prototype
             return true;
         }
 
-        internal bool Start(WaxSpoonStation target, Vector3 localOffset = default)
+        internal bool Start(WaxSpoonStation target, Vector3 localOffset = default, bool immediate = false)
         {
             if (IsMoving || Station == target) return false;
             origin = Offset + localOffset;
@@ -1492,10 +1492,10 @@ namespace Sealingwax.Prototype
                 WaxSpoonStation.Mould => mouldSpoonOffset,
                 _ => workSpoonOffset
             };
-            Offset = origin;
             Station = target;
-            elapsed = 0f;
-            IsMoving = true;
+            Offset = immediate ? destination : origin;
+            elapsed = immediate ? Duration : 0f;
+            IsMoving = !immediate;
             return true;
         }
 

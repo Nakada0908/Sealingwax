@@ -40,17 +40,16 @@ namespace Sealingwax.Prototype
         private readonly MeshRenderer[] beadRenderers = new MeshRenderer[WaxBeadMelting.MaximumBeads];
         private readonly bool[] beadDisplayed = new bool[WaxBeadMelting.MaximumBeads];
         private readonly string[] beadShapeIds = new string[WaxBeadMelting.MaximumBeads];
-        private readonly Vector3[][] beadVertices = new Vector3[WaxBeadMelting.MaximumBeads][];
         private GameObject dragPreviewObject;
         private MeshFilter dragPreviewFilter;
         private MeshRenderer dragPreviewRenderer;
         private readonly MaterialPropertyBlock dragPreviewProperties = new();
-        private Vector3[] dragPreviewVertices;
         private bool dragPreviewVisible;
         private Vector2 dragPreviewSpoonXZ;
         private float beadFitScale;
         private readonly Vector3[] sourcePositions = new Vector3[WaxBeadMelting.MaximumBeads];
         private WaxSpoonSurface customFloor;
+        private WaxBeadSeating beadSeating;
 
         private string equippedSpoonId;
         private int displayedBeadCount;
@@ -118,14 +117,9 @@ namespace Sealingwax.Prototype
                 Mesh defaultMesh = meltingStage.ResolveBeadMeshForShape(WaxShopCatalog.ShapeId, out _);
                 if (defaultMesh != null)
                 {
-                    Vector3[] defaultVertices = defaultMesh.vertices;
                     for (int i = 0; i < beadObjects.Length; i++)
-                    {
                         beadFilters[i].sharedMesh = defaultMesh;
-                        beadVertices[i] = defaultVertices;
-                    }
                     dragPreviewFilter.sharedMesh = defaultMesh;
-                    dragPreviewVertices = defaultVertices;
                 }
             }
 
@@ -247,25 +241,21 @@ namespace Sealingwax.Prototype
             GameObject customModel = model != WaxSpoonModelCatalog.Default
                 ? WaxMeltingStage.TryInstantiateModel(model, spoonVisualRoot.transform)
                 : null;
+            GameObject bowl = customModel;
             if (customModel == null)
             {
-                WaxMeltingStage.CreateStandardSpoonVisual(
+                bowl = WaxMeltingStage.CreateStandardSpoonVisual(
                     spoonVisualRoot.transform,
                     meltingStage.SpoonMesh,
                     spoonMaterial,
                     ferruleMaterial,
-                    woodMaterial);
+                    woodMaterial).bowl;
             }
 
             // 小型のボウルにも8粒が収まるよう、投入表示では粒と配置半径を同じ比率で縮める。
-            beadFitScale = customModel == null ? 1f : model.Id switch
-            {
-                "008" => 0.85f,
-                "014" => 0.60f,
-                "033" or "045" => 0.95f,
-                _ => 1f,
-            };
+            beadFitScale = customModel == null ? 1f : WaxBeadSeating.FitScale(model.Id);
             customFloor = customModel == null ? null : WaxSpoonSurface.Measure(spoonStageRoot, customModel);
+            beadSeating = new WaxBeadSeating(spoonStageRoot, bowl, customFloor);
             Array.Clear(beadShapeIds, 0, beadShapeIds.Length);
 
             WaxShopInspection.StripColliders(spoonVisualRoot);
@@ -293,6 +283,7 @@ namespace Sealingwax.Prototype
         {
             int count = 0;
             int loadedCount = beadMelting.LoadedBeadCount;
+            bool sameBowl = meltingStage.UseBowlSeating && meltingStage.DisplayedSpoonId == equippedSpoonId;
             for (int i = 0; i < beadObjects.Length; i++)
             {
                 GameObject beadObject = beadObjects[i];
@@ -313,30 +304,20 @@ namespace Sealingwax.Prototype
                 Transform source = meltingStage.BeadTransform(i);
                 Transform target = beadObject.transform;
                 Mesh sourceMesh = meltingStage.BeadMesh(i);
-                bool meshChanged = beadFilters[i].sharedMesh != sourceMesh || beadVertices[i] == null;
-                if (meshChanged)
-                {
-                    beadFilters[i].sharedMesh = sourceMesh;
-                    beadVertices[i] = sourceMesh.vertices;
-                }
+                bool meshChanged = beadFilters[i].sharedMesh != sourceMesh;
+                if (meshChanged) beadFilters[i].sharedMesh = sourceMesh;
 
-                Vector3 position = source.localPosition;
-                Vector3 scale = source.localScale * beadFitScale;
-                if (customFloor != null)
-                {
-                    // 装備モデルの小さい内径に合わせ、拡大後の粒幅分だけ配置半径を内側へ収める。
-                    float maxRadial = ResolveCustomFloorMaxRadial(source.localScale);
-                    Vector2 radial = Vector2.ClampMagnitude(new Vector2(position.x, position.z), maxRadial) * beadFitScale;
-                    position.x = radial.x;
-                    position.z = radial.y;
-                }
-                if (meshChanged || !sourcePositions[i].Equals(source.localPosition) || !target.localScale.Equals(scale)
+                Vector3 scale = meltingStage.BeadDisplayScale(i);
+                Vector3 position = meltingStage.BeadDisplayPosition(i);
+                if (meshChanged || !sourcePositions[i].Equals(position) || !target.localScale.Equals(scale * beadFitScale)
+                    || (sameBowl && !target.localPosition.Equals(source.localPosition))
                     || !target.localRotation.Equals(source.localRotation) || beadShapeIds[i] != beadMelting.ShapeIdForBead(i))
                 {
-                    sourcePositions[i] = source.localPosition;
-                    target.localScale = scale;
-                    target.SetLocalPositionAndRotation(position, source.localRotation);
-                    SeatBead(target, beadVertices[i], source);
+                    sourcePositions[i] = position;
+                    target.localScale = scale * beadFitScale;
+                    Vector3 seated = sameBowl ? source.localPosition
+                        : beadSeating.Place(sourceMesh, position, scale, source.localRotation, beadFitScale);
+                    target.SetLocalPositionAndRotation(seated, source.localRotation);
                 }
 
                 beadShapeIds[i] = beadMelting.ShapeIdForBead(i);
@@ -346,33 +327,6 @@ namespace Sealingwax.Prototype
 
             if (overlay?.PreviewPivot != null)
                 WaxPreviewOverlay.SetLayerRecursively(overlay.PreviewPivot, WaxPreviewOverlay.PreviewLayer);
-        }
-
-        private void SeatBead(Transform target, Vector3[] vertices, Transform source)
-        {
-            // 実物の中心直下でなく、粒の輪郭全体で最も高い接地点を採用する。
-            Vector3 center = target.localPosition;
-            float seat = float.NegativeInfinity;
-            foreach (Vector3 vertex in vertices)
-            {
-                Vector3 offset = target.localRotation * Vector3.Scale(vertex, target.localScale);
-                float x = center.x + offset.x;
-                float z = center.z + offset.z;
-                float floor = customFloor?.TopAt(x, z) ?? WaxMeltingStage.Floor(x, z);
-                if (!float.IsFinite(floor)) floor = WaxMeltingStage.Floor(x, z);
-                seat = Mathf.Max(seat, floor - offset.y);
-            }
-            Vector3 original = source.localPosition;
-            float stack = original.y - WaxMeltingStage.Floor(original.x, original.z) - source.localScale.y * 0.5f;
-            center.y = seat + 0.04f + Mathf.Max(0f, stack) * beadFitScale;
-            target.localPosition = center;
-        }
-
-        private static float ResolveCustomFloorMaxRadial(Vector3 sourceScale)
-        {
-            float baseWidth = WaxMeltingStage.BeadBaseDiameterMm * WaxBeadShapeMeshes.VisualWidthScale;
-            float extraHalfWidth = Mathf.Max(0f, (Mathf.Max(sourceScale.x, sourceScale.z) - baseWidth) * 0.5f);
-            return Mathf.Max(0f, 11f - extraHalfWidth);
         }
 
         private float SurfaceScale => customFloor != null && beadFitScale > 1e-4f ? beadFitScale : 1f;
@@ -405,15 +359,7 @@ namespace Sealingwax.Prototype
                 return;
             }
 
-            if (mesh != null && (dragPreviewFilter.sharedMesh != mesh || dragPreviewVertices == null))
-            {
-                dragPreviewFilter.sharedMesh = mesh;
-                dragPreviewVertices = mesh.vertices;
-            }
-            else if (dragPreviewVertices == null && dragPreviewFilter.sharedMesh != null)
-            {
-                dragPreviewVertices = dragPreviewFilter.sharedMesh.vertices;
-            }
+            if (mesh != null) dragPreviewFilter.sharedMesh = mesh;
 
             string normalizedShape = WaxShopCatalog.NormalizeShapeId(shapeId);
             Vector2 clamped = WaxMeltingStage.ClampDropPoint(spoonLocalXZ);
@@ -425,7 +371,7 @@ namespace Sealingwax.Prototype
             Vector2 surfaceXZ;
             if (customFloor != null)
             {
-                surfaceXZ = Vector2.ClampMagnitude(clamped, ResolveCustomFloorMaxRadial(baseVisualScale)) * fit;
+                surfaceXZ = Vector2.ClampMagnitude(clamped, WaxBeadSeating.MaxRadial(baseVisualScale)) * fit;
             }
             else
             {
@@ -437,19 +383,8 @@ namespace Sealingwax.Prototype
             previewTransform.localScale = scale;
             previewTransform.localRotation = Quaternion.identity;
 
-            float seat = float.NegativeInfinity;
-            if (dragPreviewVertices != null)
-            {
-                for (int i = 0; i < dragPreviewVertices.Length; i++)
-                {
-                    Vector3 offset = Vector3.Scale(dragPreviewVertices[i], scale);
-                    float x = surfaceXZ.x + offset.x;
-                    float z = surfaceXZ.y + offset.z;
-                    float floor = customFloor?.TopAt(x, z) ?? WaxMeltingStage.Floor(x, z);
-                    if (!float.IsFinite(floor)) floor = WaxMeltingStage.Floor(x, z);
-                    seat = Mathf.Max(seat, floor - offset.y);
-                }
-            }
+            float seat = dragPreviewFilter.sharedMesh == null ? float.NegativeInfinity
+                : beadSeating.CenterHeight(dragPreviewFilter.sharedMesh, surfaceXZ, scale, Quaternion.identity);
             if (!float.IsFinite(seat))
             {
                 float floor = customFloor?.TopAt(surfaceXZ.x, surfaceXZ.y) ?? WaxMeltingStage.Floor(surfaceXZ.x, surfaceXZ.y);
@@ -580,19 +515,18 @@ namespace Sealingwax.Prototype
             spoonStageRoot = null;
             spoonVisualRoot = null;
             customFloor = null;
+            beadSeating = null;
             equippedSpoonId = null;
             displayedBeadCount = 0;
             dragPreviewObject = null;
             dragPreviewFilter = null;
             dragPreviewRenderer = null;
-            dragPreviewVertices = null;
             dragPreviewVisible = false;
             dragPreviewSpoonXZ = default;
             for (int i = 0; i < beadObjects.Length; i++)
             {
                 beadObjects[i] = null;
                 beadFilters[i] = null;
-                beadVertices[i] = null;
                 beadRenderers[i] = null;
                 beadDisplayed[i] = false;
                 beadShapeIds[i] = null;
