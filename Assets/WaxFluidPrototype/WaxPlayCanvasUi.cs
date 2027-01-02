@@ -198,6 +198,7 @@ namespace Sealingwax.Prototype
         internal Action RaiseHead;
         internal Action FinishPiece;
         internal Action ToggleBlending;
+        internal Action ToggleSitStand;
         internal Action GoToShop;
         internal Action ResetTrial;
         internal Action<long> ToggleBlendingLot;
@@ -215,6 +216,9 @@ namespace Sealingwax.Prototype
         internal long DayIndex;
         internal bool FramePlaced;
         internal bool CanGoToShop;
+        internal bool IsStandingWalk;
+        internal bool CanSitOrStand;
+        internal string WalkPromptText;
         internal bool IsMeltingMode;
         internal int LoadedBeadCount;
         internal int MaxBeadCount;
@@ -365,8 +369,12 @@ namespace Sealingwax.Prototype
         private readonly Text keyHintText;
         private readonly Button blendingNavButton;
         private readonly Text blendingNavButtonLabel;
+        private readonly Button sitStandNavButton;
+        private readonly Text sitStandNavButtonLabel;
         private readonly Button shopNavButton;
         private readonly Button resetNavButton;
+        private readonly GameObject walkPromptRoot;
+        private readonly Text walkPromptText;
 
         // ① 入れる（項目367：お着替え風の右側ドック選択パネル）
         private readonly RectTransform loadBeadsPanelRect;
@@ -603,8 +611,12 @@ namespace Sealingwax.Prototype
                 out keyHintText,
                 out blendingNavButton,
                 out blendingNavButtonLabel,
+                out sitStandNavButton,
+                out sitStandNavButtonLabel,
                 out shopNavButton,
                 out resetNavButton);
+
+            walkPromptRoot = CreateWalkPromptBox(canvasRoot.transform, out walkPromptText);
 
             // 左下 工程パネル領域（②溶かす以降・調合）
             stepPanelAreaRect = CreateStepPanelArea(canvasRoot.transform);
@@ -758,13 +770,25 @@ namespace Sealingwax.Prototype
 
             WaxAtelierGuideState state = snapshot.ActiveState;
             SetActiveStepPanel(state);
+            if (snapshot.IsStandingWalk)
+            {
+                for (int i = 0; i < stepPanels.Length; i++)
+                {
+                    if (stepPanels[i] != null && stepPanels[i].activeSelf)
+                        stepPanels[i].SetActive(false);
+                }
+            }
 
             WaxAtelierGuideEntry guideEntry = WaxOperationGuide.GetAtelierGuide(state);
-            SetTextIfChanged(stepNameText, $"工程：{guideEntry.StateLabel}");
+            SetTextIfChanged(stepNameText, snapshot.IsStandingWalk
+                ? $"{WaxRoomLayout.WorkshopDisplayName}（歩行）"
+                : $"工程：{guideEntry.StateLabel}");
             SetTextIfChanged(moneyText, $"所持金：{snapshot.MoneyYen:N0}円");
             SetTextIfChanged(dayText, $"{snapshot.DayIndex}日目");
 
-            string nextLine = snapshot.IsBlendingActive
+            string nextLine = snapshot.IsStandingWalk
+                ? $"{WaxRoomLayout.WorkshopDisplayName}内を歩行中：机に近づいて E / F で座る｜左壁の扉に近づいて F で{WaxRoomLayout.SalesFloorDisplayName}へ移動"
+                : snapshot.IsBlendingActive
                 ? WaxOperationGuide.FormatAtelierNextAction(WaxAtelierGuideState.Blending)
                 : snapshot.WorkStep == WaxWorkStep.LoadBeads && snapshot.IsSpoonAtLimit
                     ? $"次の操作：上限（{snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）に達しました（［{ProceedToMeltButtonLabel}］を押して溶かす工程へ進む）"
@@ -777,6 +801,19 @@ namespace Sealingwax.Prototype
 
             SetTextIfChanged(blendingNavButtonLabel, snapshot.IsBlendingActive ? "作業場へ戻る" : "調合");
             blendingNavButton.interactable = true;
+            if (sitStandNavButton != null)
+            {
+                sitStandNavButton.gameObject.SetActive(snapshot.CanSitOrStand);
+                SetTextIfChanged(sitStandNavButtonLabel, snapshot.IsStandingWalk ? "机に座る" : "立ち上がる");
+            }
+            if (walkPromptRoot != null)
+            {
+                bool showWalkPrompt = snapshot.IsStandingWalk && !string.IsNullOrEmpty(snapshot.WalkPromptText);
+                if (walkPromptRoot.activeSelf != showWalkPrompt)
+                    walkPromptRoot.SetActive(showWalkPrompt);
+                if (showWalkPrompt)
+                    SetTextIfChanged(walkPromptText, snapshot.WalkPromptText);
+            }
             shopNavButton.gameObject.SetActive(snapshot.CanGoToShop);
             resetNavButton.interactable = snapshot.CanReset;
 
@@ -1052,6 +1089,8 @@ namespace Sealingwax.Prototype
             out Text keyHintOut,
             out Button blendingBtn,
             out Text blendingLabel,
+            out Button sitStandBtn,
+            out Text sitStandLabel,
             out Button shopBtn,
             out Button resetBtn)
         {
@@ -1105,6 +1144,8 @@ namespace Sealingwax.Prototype
             spacer.GetComponent<LayoutElement>().flexibleWidth = 1f;
 
             blendingBtn = CreateCompactButton(rowObj.transform, "調合", 136f, () => actions.ToggleBlending?.Invoke(), out blendingLabel);
+            sitStandBtn = CreateCompactButton(rowObj.transform, "立ち上がる", 120f, () => actions.ToggleSitStand?.Invoke(), out sitStandLabel);
+            sitStandBtn.gameObject.SetActive(false);
             shopBtn = CreateCompactButton(rowObj.transform, "ショップ", 120f, () => actions.GoToShop?.Invoke(), out _);
             resetBtn = CreateCompactButton(rowObj.transform, "リセット", 110f, () => actions.ResetTrial?.Invoke(), out _);
 
@@ -1119,6 +1160,34 @@ namespace Sealingwax.Prototype
             nextElem.preferredHeight = 44f;
 
             return rect;
+        }
+
+        private GameObject CreateWalkPromptBox(Transform parent, out Text promptText)
+        {
+            var boxObj = new GameObject("WalkPromptBox", typeof(RectTransform), typeof(Image), typeof(Outline));
+            boxObj.transform.SetParent(parent, worldPositionStays: false);
+            var rect = boxObj.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0f);
+            rect.anchorMax = new Vector2(0.5f, 0f);
+            rect.pivot = new Vector2(0.5f, 0f);
+            rect.anchoredPosition = new Vector2(0f, 36f);
+            rect.sizeDelta = new Vector2(520f, 52f);
+
+            var bg = boxObj.GetComponent<Image>();
+            bg.color = HudBackgroundColor;
+            var outline = boxObj.GetComponent<Outline>();
+            outline.effectColor = PanelBorderColor;
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            promptText = CreateText(boxObj.transform, "WalkPromptText", string.Empty, 19, FontStyle.Bold, AccentTextColor, TextAnchor.MiddleCenter);
+            var textRect = promptText.GetComponent<RectTransform>();
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = new Vector2(14f, 6f);
+            textRect.offsetMax = new Vector2(-14f, -6f);
+            promptText.raycastTarget = false;
+            boxObj.SetActive(false);
+            return boxObj;
         }
 
         private static RectTransform CreateStepPanelArea(Transform parent)

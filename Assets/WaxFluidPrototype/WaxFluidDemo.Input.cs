@@ -395,6 +395,10 @@ namespace Sealingwax.Prototype
                 {
                     if (IsFirstPersonMode)
                     {
+                        if (playMode.IsFreeWalkFirstPerson && IsAtelierRealPlayUiTarget
+                            && WaxRoomLayout.IsNearWorkshopDesk(firstPersonPosition)
+                            && TrySitAtWorkshopDesk())
+                            return;
                         if (TryHandleFirstPersonInteractKey())
                             return;
                     }
@@ -439,6 +443,13 @@ namespace Sealingwax.Prototype
             }
             if (keyboard.fKey.wasPressedThisFrame)
             {
+                if (IsFirstPersonMode && playMode.IsFreeWalkFirstPerson && IsAtelierRealPlayUiTarget)
+                {
+                    if (TryHandleWorkshopDoorKey())
+                        return;
+                    if (WaxRoomLayout.IsNearWorkshopDesk(firstPersonPosition) && TrySitAtWorkshopDesk())
+                        return;
+                }
                 ToggleDisplayMode();
             }
             if (keyboard.mKey.wasPressedThisFrame)

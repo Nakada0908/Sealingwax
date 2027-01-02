@@ -63,6 +63,7 @@ namespace Sealingwax.Prototype
         internal const string ShopBuybackButtonLabel = "買い取り";
         internal const string ShopWaxOrderButtonLabel = "ワックス注文";
         internal const string ShopForgeButtonLabel = "鍛冶屋";
+        internal const string ShopReturnToWorkshopButtonLabel = "工房に戻る";
 
         internal static readonly WaxAtelierGuideEntry[] AtelierEntries =
         {

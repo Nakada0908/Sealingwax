@@ -126,6 +126,7 @@ namespace Sealingwax.Prototype
 
         internal bool ShouldShowSpoonLoadingOverlay =>
             ShouldShowPlayCanvas
+            && playMode.IsSeatedFirstPerson
             && !IsBlendingScreenOpen
             && !IsEncyclopediaPreviewActive
             && !inventoryOpen
@@ -220,6 +221,7 @@ namespace Sealingwax.Prototype
             RaiseHead = PlayUiRaiseHead,
             FinishPiece = PlayUiFinishPiece,
             ToggleBlending = PlayUiToggleBlending,
+            ToggleSitStand = PlayUiToggleSitStand,
             GoToShop = PlayUiGoToShop,
             ResetTrial = PlayUiResetTrial,
             ToggleBlendingLot = PlayUiToggleBlendingLot,
@@ -322,6 +324,9 @@ namespace Sealingwax.Prototype
             playUiSnapshot.DayIndex = WaxGameClock.DayIndex(productState);
             playUiSnapshot.FramePlaced = framePlaced;
             playUiSnapshot.CanGoToShop = gameObject.scene.name == "Atelier";
+            playUiSnapshot.IsStandingWalk = playMode.IsFreeWalkFirstPerson;
+            playUiSnapshot.CanSitOrStand = IsAtelierRealPlayUiTarget && !isBlending;
+            playUiSnapshot.WalkPromptText = playMode.IsFreeWalkFirstPerson ? ResolveWorkshopWalkPrompt() : string.Empty;
             playUiSnapshot.IsMeltingMode = meltingMode;
             playUiSnapshot.LoadedBeadCount = loadedCount;
             playUiSnapshot.MaxBeadCount = WaxBeadMelting.MaximumBeads;
@@ -814,6 +819,22 @@ namespace Sealingwax.Prototype
         {
             if (IsBlendingScreenOpen) TryExitBlendingScreen();
             else TryEnterBlendingScreen();
+        }
+
+        private void PlayUiToggleSitStand()
+        {
+            if (!IsAtelierRealPlayUiTarget) return;
+            if (playMode.IsFreeWalkFirstPerson) TrySitAtWorkshopDesk();
+            else if (playMode.IsSeatedFirstPerson) TryStandUpFromWorkshopDesk();
+        }
+
+        private string ResolveWorkshopWalkPrompt()
+        {
+            if (WaxRoomLayout.IsNearWorkshopDoor(firstPersonPosition))
+                return $"{WaxRoomLayout.WorkshopDoorLabel}　|　F：{WaxRoomLayout.SalesFloorDisplayName}へ移動";
+            if (WaxRoomLayout.IsNearWorkshopDesk(firstPersonPosition))
+                return "作業机　|　E / F：机に座って作業する";
+            return string.Empty;
         }
 
         private void PlayUiGoToShop()
