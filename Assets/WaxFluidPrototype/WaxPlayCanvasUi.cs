@@ -156,6 +156,7 @@ namespace Sealingwax.Prototype
         internal readonly string KindLabel;
         internal readonly int AvailableBeads;
         internal readonly decimal AmountGrams;
+        internal readonly string ShapeId;
 
         internal WaxPlayUiLoadLotItem(
             long lotId,
@@ -163,7 +164,8 @@ namespace Sealingwax.Prototype
             string shapeLabel,
             string kindLabel,
             int availableBeads,
-            decimal amountGrams)
+            decimal amountGrams,
+            string shapeId = WaxShopCatalog.ShapeId)
         {
             LotId = lotId;
             SwatchColor = swatchColor;
@@ -171,6 +173,7 @@ namespace Sealingwax.Prototype
             KindLabel = kindLabel ?? string.Empty;
             AvailableBeads = availableBeads;
             AmountGrams = amountGrams;
+            ShapeId = WaxShopCatalog.NormalizeShapeId(shapeId);
         }
     }
 
@@ -340,14 +343,21 @@ namespace Sealingwax.Prototype
             internal GameObject Root;
             internal Button Button;
             internal WaxUiLoadLotDragHandler DragHandler;
+            internal RawImage ModelPreviewImage;
             internal Image SwatchImage;
             internal Text RemainingText;
             internal Text DetailText;
             internal Text ActionText;
             internal long LotId;
+            internal string ShapeId;
+            internal bool UsesModelPreview;
+            internal Mesh SourceMesh;
+            internal Color AppliedLinearColor;
+            internal float AppliedSmoothness;
         }
 
         private readonly WaxPlayUiActions actions;
+        private readonly WaxBeadThumbnailRenderer beadThumbnailRenderer;
         private readonly GameObject[] stepPanels = new GameObject[WaxOperationGuide.AtelierStateCount];
         private readonly Text[] stepStatusTexts = new Text[WaxOperationGuide.AtelierStateCount];
 
@@ -521,6 +531,48 @@ namespace Sealingwax.Prototype
             return false;
         }
 
+        internal bool TryGetLoadLotCardVisual(
+            int index,
+            out long lotId,
+            out string shapeId,
+            out bool usesModelPreview,
+            out Texture2D previewTexture,
+            out Mesh sourceMesh,
+            out Color appliedLinearColor,
+            out float appliedSmoothness,
+            out bool swatchFallbackVisible,
+            out Color swatchColor)
+        {
+            if (index >= 0 && index < visibleLoadLotCardCount && index < loadLotCards.Count)
+            {
+                LoadLotCardView card = loadLotCards[index];
+                lotId = card.LotId;
+                shapeId = card.ShapeId ?? WaxShopCatalog.ShapeId;
+                usesModelPreview = card.UsesModelPreview
+                    && card.ModelPreviewImage != null
+                    && card.ModelPreviewImage.gameObject.activeSelf;
+                previewTexture = card.ModelPreviewImage != null
+                    ? card.ModelPreviewImage.texture as Texture2D
+                    : null;
+                sourceMesh = card.SourceMesh;
+                appliedLinearColor = card.AppliedLinearColor;
+                appliedSmoothness = card.AppliedSmoothness;
+                swatchFallbackVisible = card.SwatchImage != null && card.SwatchImage.gameObject.activeSelf;
+                swatchColor = card.SwatchImage != null ? card.SwatchImage.color : Color.clear;
+                return true;
+            }
+            lotId = 0;
+            shapeId = string.Empty;
+            usesModelPreview = false;
+            previewTexture = null;
+            sourceMesh = null;
+            appliedLinearColor = Color.clear;
+            appliedSmoothness = 0f;
+            swatchFallbackVisible = false;
+            swatchColor = Color.clear;
+            return false;
+        }
+
         internal bool ClickLoadLotCard(long lotId)
         {
             for (int i = 0; i < visibleLoadLotCardCount && i < loadLotCards.Count; i++)
@@ -582,9 +634,13 @@ namespace Sealingwax.Prototype
         internal static WaxAtelierGuideState ResolveActivePanelState(WaxWorkStep step, bool isBlendingActive)
             => WaxOperationGuide.ResolveAtelierState(step, isBlendingActive);
 
-        internal WaxPlayCanvasUi(Transform parent, WaxPlayUiActions actions)
+        internal WaxPlayCanvasUi(
+            Transform parent,
+            WaxPlayUiActions actions,
+            WaxBeadThumbnailRenderer beadThumbnailRenderer = null)
         {
             this.actions = actions ?? new WaxPlayUiActions();
+            this.beadThumbnailRenderer = beadThumbnailRenderer;
             ResolveUiFont();
             (activeEventSystem, ownsEventSystem) = EnsureEventSystem(parent);
 
@@ -1352,7 +1408,7 @@ namespace Sealingwax.Prototype
 
             var gridLayout = contentObj.GetComponent<GridLayoutGroup>();
             gridLayout.padding = new RectOffset(10, 10, 10, 10);
-            gridLayout.cellSize = new Vector2(212f, 108f);
+            gridLayout.cellSize = new Vector2(212f, 114f);
             gridLayout.spacing = new Vector2(10f, 10f);
             gridLayout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             gridLayout.constraintCount = 2;
@@ -1438,15 +1494,44 @@ namespace Sealingwax.Prototype
                 () => actions.CancelLoadLotDrag?.Invoke());
             card.DragHandler = dragHandler;
 
-            // 色スウォッチ（お着替え風のタイル見本）
+            // 項目388：左上のプレビュー枠に粒3Dモデルのサムネイルを表示（失敗時は従来の色スウォッチへフォールバック）。
+            var previewSlotObj = new GameObject("PreviewSlot", typeof(RectTransform), typeof(Image), typeof(Outline));
+            previewSlotObj.transform.SetParent(cardObj.transform, worldPositionStays: false);
+            var previewSlotRect = previewSlotObj.GetComponent<RectTransform>();
+            previewSlotRect.anchorMin = new Vector2(0f, 1f);
+            previewSlotRect.anchorMax = new Vector2(0f, 1f);
+            previewSlotRect.pivot = new Vector2(0f, 1f);
+            previewSlotRect.anchoredPosition = new Vector2(10f, -10f);
+            previewSlotRect.sizeDelta = new Vector2(72f, 72f);
+            var previewSlotBg = previewSlotObj.GetComponent<Image>();
+            previewSlotBg.color = new Color(0.08f, 0.09f, 0.12f, 0.72f);
+            previewSlotBg.raycastTarget = false;
+            var previewSlotOutline = previewSlotObj.GetComponent<Outline>();
+            previewSlotOutline.effectColor = new Color(1f, 1f, 1f, 0.22f);
+            previewSlotOutline.effectDistance = new Vector2(1f, -1f);
+
+            var modelPreviewObj = new GameObject("ModelPreview", typeof(RectTransform), typeof(RawImage));
+            modelPreviewObj.transform.SetParent(previewSlotObj.transform, worldPositionStays: false);
+            var modelPreviewRect = modelPreviewObj.GetComponent<RectTransform>();
+            modelPreviewRect.anchorMin = Vector2.zero;
+            modelPreviewRect.anchorMax = Vector2.one;
+            modelPreviewRect.offsetMin = new Vector2(2f, 2f);
+            modelPreviewRect.offsetMax = new Vector2(-2f, -2f);
+            var modelPreviewImage = modelPreviewObj.GetComponent<RawImage>();
+            modelPreviewImage.color = Color.white;
+            modelPreviewImage.raycastTarget = false;
+            modelPreviewObj.SetActive(false);
+            card.ModelPreviewImage = modelPreviewImage;
+
+            // フォールバック用色スウォッチ（GLB 読み込み中・失敗時・サムネイル生成器未指定時）
             var swatchObj = new GameObject("Swatch", typeof(RectTransform), typeof(Image), typeof(Outline));
-            swatchObj.transform.SetParent(cardObj.transform, worldPositionStays: false);
+            swatchObj.transform.SetParent(previewSlotObj.transform, worldPositionStays: false);
             var swatchRect = swatchObj.GetComponent<RectTransform>();
-            swatchRect.anchorMin = new Vector2(0f, 1f);
-            swatchRect.anchorMax = new Vector2(0f, 1f);
-            swatchRect.pivot = new Vector2(0f, 1f);
-            swatchRect.anchoredPosition = new Vector2(12f, -12f);
-            swatchRect.sizeDelta = new Vector2(38f, 38f);
+            swatchRect.anchorMin = new Vector2(0.5f, 0.5f);
+            swatchRect.anchorMax = new Vector2(0.5f, 0.5f);
+            swatchRect.pivot = new Vector2(0.5f, 0.5f);
+            swatchRect.anchoredPosition = Vector2.zero;
+            swatchRect.sizeDelta = new Vector2(44f, 44f);
             var swatchImage = swatchObj.GetComponent<Image>();
             swatchImage.raycastTarget = false;
             var swatchOutline = swatchObj.GetComponent<Outline>();
@@ -1459,17 +1544,17 @@ namespace Sealingwax.Prototype
             remRect.anchorMin = new Vector2(0f, 1f);
             remRect.anchorMax = new Vector2(1f, 1f);
             remRect.pivot = new Vector2(0f, 1f);
-            remRect.offsetMin = new Vector2(60f, -44f);
-            remRect.offsetMax = new Vector2(-10f, -12f);
+            remRect.offsetMin = new Vector2(90f, -38f);
+            remRect.offsetMax = new Vector2(-10f, -10f);
             remainingText.raycastTarget = false;
             card.RemainingText = remainingText;
 
-            Text detailText = CreateText(cardObj.transform, "Detail", string.Empty, 14, FontStyle.Normal, MutedTextColor, TextAnchor.UpperLeft);
+            Text detailText = CreateText(cardObj.transform, "Detail", string.Empty, 13, FontStyle.Normal, MutedTextColor, TextAnchor.UpperLeft);
             var detailRect = detailText.GetComponent<RectTransform>();
             detailRect.anchorMin = new Vector2(0f, 0f);
             detailRect.anchorMax = new Vector2(1f, 1f);
-            detailRect.offsetMin = new Vector2(12f, 30f);
-            detailRect.offsetMax = new Vector2(-10f, -54f);
+            detailRect.offsetMin = new Vector2(90f, 30f);
+            detailRect.offsetMax = new Vector2(-10f, -40f);
             detailText.raycastTarget = false;
             card.DetailText = detailText;
 
@@ -1549,6 +1634,10 @@ namespace Sealingwax.Prototype
             loadRefillRow.SetActive(snapshot.CanRefillRed || snapshot.CanRefillGold);
 
             // ロットカード一覧
+            bool allowThumbnailRender = IsVisible
+                && activePanelState == WaxAtelierGuideState.LoadBeads
+                && !snapshot.IsStandingWalk
+                && Event.current == null;
             int lotCount = snapshot.LoadableLots != null ? snapshot.LoadableLots.Count : 0;
             visibleLoadLotCardCount = lotCount;
             while (loadLotCards.Count < lotCount)
@@ -1561,10 +1650,45 @@ namespace Sealingwax.Prototype
                 {
                     WaxPlayUiLoadLotItem item = snapshot.LoadableLots[i];
                     card.LotId = item.LotId;
+                    card.ShapeId = item.ShapeId;
                     Color swatch = item.SwatchColor.gamma;
                     swatch.a = 1f;
                     if (card.SwatchImage.color != swatch)
                         card.SwatchImage.color = swatch;
+
+                    bool hasModelPreview = beadThumbnailRenderer != null
+                        && beadThumbnailRenderer.TryGetThumbnail(
+                            item.ShapeId,
+                            item.SwatchColor,
+                            out WaxBeadThumbnailRenderer.ThumbnailResult thumbnail,
+                            allowThumbnailRender);
+                    if (hasModelPreview)
+                    {
+                        if (!ReferenceEquals(card.ModelPreviewImage.texture, thumbnail.Texture))
+                            card.ModelPreviewImage.texture = thumbnail.Texture;
+                        if (!card.ModelPreviewImage.gameObject.activeSelf)
+                            card.ModelPreviewImage.gameObject.SetActive(true);
+                        if (card.SwatchImage.gameObject.activeSelf)
+                            card.SwatchImage.gameObject.SetActive(false);
+                        card.UsesModelPreview = true;
+                        card.SourceMesh = thumbnail.SourceMesh;
+                        card.AppliedLinearColor = thumbnail.AppliedLinearColor;
+                        card.AppliedSmoothness = thumbnail.AppliedSmoothness;
+                    }
+                    else
+                    {
+                        if (card.ModelPreviewImage.texture != null)
+                            card.ModelPreviewImage.texture = null;
+                        if (card.ModelPreviewImage.gameObject.activeSelf)
+                            card.ModelPreviewImage.gameObject.SetActive(false);
+                        if (!card.SwatchImage.gameObject.activeSelf)
+                            card.SwatchImage.gameObject.SetActive(true);
+                        card.UsesModelPreview = false;
+                        card.SourceMesh = null;
+                        card.AppliedLinearColor = Color.clear;
+                        card.AppliedSmoothness = 0f;
+                    }
+
                     SetTextIfChanged(card.RemainingText, $"残り {item.AvailableBeads}粒");
                     SetTextIfChanged(card.DetailText, $"{item.ShapeLabel} / {item.KindLabel}");
                     bool cardInteractable = canLoadOne && item.AvailableBeads >= 1;
@@ -1579,6 +1703,17 @@ namespace Sealingwax.Prototype
                 else
                 {
                     card.LotId = 0;
+                    card.ShapeId = null;
+                    card.UsesModelPreview = false;
+                    card.SourceMesh = null;
+                    card.AppliedLinearColor = Color.clear;
+                    card.AppliedSmoothness = 0f;
+                    if (card.ModelPreviewImage.texture != null)
+                        card.ModelPreviewImage.texture = null;
+                    if (card.ModelPreviewImage.gameObject.activeSelf)
+                        card.ModelPreviewImage.gameObject.SetActive(false);
+                    if (!card.SwatchImage.gameObject.activeSelf)
+                        card.SwatchImage.gameObject.SetActive(true);
                     if (card.Root.activeSelf)
                         card.Root.SetActive(false);
                 }

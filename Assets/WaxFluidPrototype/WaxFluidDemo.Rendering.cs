@@ -520,6 +520,8 @@ namespace Sealingwax.Prototype
             spoonLoadingOverlay = null;
             playCanvasUi?.Dispose();
             playCanvasUi = null;
+            beadThumbnailRenderer?.Dispose();
+            beadThumbnailRenderer = null;
             roomKitCts?.Cancel();
             roomKitCts?.Dispose();
             roomKitCts = null;
