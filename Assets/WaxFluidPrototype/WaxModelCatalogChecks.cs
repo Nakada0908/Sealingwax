@@ -36,7 +36,7 @@ namespace Sealingwax.Prototype
             CheckCount(WaxModelCategory.Head, 82);
             CheckCount(WaxModelCategory.Mat, 79);
             CheckCount(WaxModelCategory.Spatula, 2);
-            CheckCount(WaxModelCategory.Mould, 1);
+            CheckCount(WaxModelCategory.Mould, 2);
             CheckCount(WaxModelCategory.Other, 28);
             onJudgmentLine?.Invoke("PASS 319 全8カテゴリの件数が原簿と一致");
         }
