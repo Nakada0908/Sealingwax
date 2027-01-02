@@ -63,7 +63,7 @@ namespace Sealingwax.Prototype
         private bool HasReleasedImprint => !pressed && !releasing && HasFinishedImprint;
 
         private bool ShouldShowWorldStirrer =>
-            !IsAtelierRealPlayUiTarget || !SpoonOverFurnace || stirring || manualStirring;
+            !IsAtelierRealPlayUiTarget || (workFlow.CurrentStep != WaxWorkStep.Melt && !SpoonOverFurnace);
 
         private bool framingMould;
         private bool ShouldFrameMould => meltingMode && !closeView && !focusFinishedTray && !ShowingCutBuffers
@@ -82,7 +82,7 @@ namespace Sealingwax.Prototype
             workbenchStage?.UpdatePlayerAvatar(playerPosition);
             workbenchStage?.SetPlayerAvatarVisible(!IsFirstPersonMode && !blendingOpen);
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
-            // 実プレイの炉上では、使用中だけ攪拌道具をボウルに表示する。
+            // 実プレイの溶かす工程では、カメラの更新後にヘラの位置を合わせる。
             meltingStage.Update(meltingMode, beadMelting, dropPointXZ, selectingDropPosition, ShouldShowWorldStirrer);
             SyncSpoonLoadingOverlay();
             if (blendingOpen != cameraConfiguredForBlending)
@@ -106,6 +106,7 @@ namespace Sealingwax.Prototype
                 if (IsFirstPersonMode) UpdateFirstPersonCameraAndTarget();
                 else if ((closeView && meltingMode) || framingMould != ShouldFrameMould) PositionCamera();
             }
+            SyncMeltSpatula();
             // 密度レイマーチは平行投影・透視投影の双方に対応する。無効時のみ表面描画へフォールバックする。
             var (surfaceEnabled, densityEnabled) = ResolveSurfaceRenderers(
                 surfaceMode, useDensityRaymarch, demoCamera, isActiveAndEnabled);

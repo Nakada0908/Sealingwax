@@ -1102,7 +1102,7 @@ namespace Sealingwax.Prototype
 
         private void ToggleStirring()
         {
-            if (spoonStationMotion.IsMoving) return;
+            if (IsAtelierRealPlayUiTarget || spoonStationMotion.IsMoving) return;
             stirring = !stirring;
             ResetMeasurements();
         }
@@ -1166,6 +1166,7 @@ namespace Sealingwax.Prototype
                 new Vector3(pourOffset, 0f, spoonOffsetZ), immediate)) return;
             StopSpoonHeating();
             stirring = false;
+            if (station != WaxSpoonStation.Furnace) ResetMeltSpatula();
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
             selectingDropPosition = false;
@@ -1319,6 +1320,7 @@ namespace Sealingwax.Prototype
             }
             stirring = false;
             stirringSpeed = DefaultStirringSpeed;
+            ResetMeltSpatula();
             manualStirring = false;
             manualStirVelocity = Vector3.zero;
             selectingDropPosition = false;

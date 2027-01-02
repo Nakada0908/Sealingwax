@@ -545,7 +545,7 @@ namespace Sealingwax.Prototype
             if (meltingMode)
             {
                 UpdatePourScanInStep();
-                if (manualStirring && !spoonStationMotion.IsMoving)
+                if (manualStirring && !spatulaPress.HasValue && !spoonStationMotion.IsMoving)
                 {
                     meltingStage.StepManualStirrer(manualStirTarget, manualStirVelocity);
                 }
