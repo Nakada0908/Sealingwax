@@ -357,7 +357,7 @@ namespace Sealingwax.Prototype
             GUILayout.BeginHorizontal();
             GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
                 && spoonStationMotion.Station != WaxSpoonStation.Furnace && spoonTiltDegrees == 0f;
-            if (DrawButton("炉へ移動")) MoveSpoonTo(WaxSpoonStation.Furnace);
+            if (DrawButton(WaxOperationGuide.MoveToFurnaceButtonLabel)) MoveSpoonTo(WaxSpoonStation.Furnace);
             GUI.enabled = previousEnabled && !spoonStationMotion.IsMoving
                 && spoonStationMotion.Station != WaxSpoonStation.Mould && spoonTiltDegrees == 0f;
             if (DrawButton("型へ移動")) MoveSpoonTo(WaxSpoonStation.Mould);
@@ -421,18 +421,23 @@ namespace Sealingwax.Prototype
                 UpdateTrialPresentation();
                 ResetMeasurements();
             }
-            GUI.enabled = operationsEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
-            if (DrawButton(beadMelting.Heating ? "加熱を止める" : WaxOperationGuide.StartHeatingButtonLabel))
+            if (IsRealPlayAutoHeatingTarget)
             {
-                if (beadMelting.Heating)
-                    StopSpoonHeating();
-                else
+                DrawLabel(beadMelting.Heating
+                    ? "加熱：自動ON（溶かす工程・炉の上）"
+                    : "加熱：自動OFF（溶かす工程で炉へ移動すると自動ON）", wrappedLabelStyle);
+            }
+            else
+            {
+                GUI.enabled = operationsEnabled && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
+                if (DrawButton(beadMelting.Heating ? "加熱を止める" : WaxOperationGuide.StartHeatingButtonLabel))
                 {
-                    beadMelting.Heating = true;
-                    ClearSpoonFilm();
-                    if (!firstPourAt.HasValue) spoonHeatingStoppedAt = null;
+                    if (beadMelting.Heating)
+                        StopSpoonHeating();
+                    else
+                        StartSpoonHeating();
+                    ResetMeasurements();
                 }
-                ResetMeasurements();
             }
             GUI.enabled = operationsEnabled;
             DrawLabel("皿からは最大8粒まで追加できます。入れ直すときはリセット。");

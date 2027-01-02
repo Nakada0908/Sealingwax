@@ -25,6 +25,36 @@ namespace Sealingwax.Prototype
         internal bool IsAtelierRealPlayUiTarget =>
             WaxPlayCanvasUi.IsRealPlayUiTarget(playMode.Current, gameObject.scene.name);
 
+        // 項目371：実プレイでは加熱ボタンを廃止し、溶かす工程かつスプーンが炉の上にある間だけ自動で加熱を ON にする。
+        internal bool IsRealPlayAutoHeatingTarget => IsAtelierRealPlayUiTarget;
+
+        internal static bool ShouldAutoHeat(
+            bool isRealPlayAutoHeatingTarget,
+            bool isBlendingScreenOpen,
+            WaxWorkStep workStep,
+            bool spoonOverFurnace)
+            => isRealPlayAutoHeatingTarget
+                && !isBlendingScreenOpen
+                && workStep == WaxWorkStep.Melt
+                && spoonOverFurnace;
+
+        internal bool ShouldAutoHeatSpoon =>
+            beadMelting != null
+            && ShouldAutoHeat(
+                IsRealPlayAutoHeatingTarget,
+                IsBlendingScreenOpen,
+                workFlow.CurrentStep,
+                SpoonOverFurnace);
+
+        internal void SyncAutoHeating()
+        {
+            if (beadMelting == null || !IsRealPlayAutoHeatingTarget) return;
+            if (ShouldAutoHeatSpoon)
+                StartSpoonHeating();
+            else
+                StopSpoonHeating();
+        }
+
         internal bool ShouldDrawProductionImGui =>
             WaxPlayCanvasUi.ShouldDrawProductionImGui(
                 playMode.Current,
@@ -85,7 +115,6 @@ namespace Sealingwax.Prototype
             LoadOneBead = PlayUiLoadFirstAvailableOneBead,
             LoadOneBeadFromLot = lotId => PlayUiLoadLotOneBead(lotId),
             ProceedToMelt = () => PlayUiProceedToMelt(),
-            ToggleHeating = PlayUiToggleHeating,
             MoveSpoonToFurnace = PlayUiMoveSpoonToFurnace,
             MoveSpoonToWork = PlayUiMoveSpoonToWork,
             ToggleStirring = PlayUiToggleStirring,
@@ -126,6 +155,7 @@ namespace Sealingwax.Prototype
         internal void SyncPlayCanvasUi()
         {
             if (playCanvasUi == null || fluid == null || productState == null) return;
+            SyncAutoHeating();
 
             bool visible = ShouldShowPlayCanvas;
             playCanvasUi.SetVisible(visible);
@@ -152,8 +182,6 @@ namespace Sealingwax.Prototype
                     && (!DoublePressActive || (fluid.MountedPartCount > 0 && fluid.BackgroundCount > 0)));
             bool canRaiseHead = !meltingMode && pressed
                 && (!DoublePressActive || blockedBySolid || fullPressAt >= 0f);
-            bool canToggleHeating = meltingMode && !spoonStationMotion.IsMoving
-                && beadMelting.HasBatch && (beadMelting.Heating || SpoonOverFurnace);
             bool canTiltSpoon = meltingMode && !spoonStationMotion.IsMoving
                 && spoonStationMotion.Station != WaxSpoonStation.Furnace;
 
@@ -194,7 +222,6 @@ namespace Sealingwax.Prototype
             playUiSnapshot.LoadableLots = playUiLoadLots;
             playUiSnapshot.LoadedBeadColors = playUiLoadedBeadColors;
             playUiSnapshot.IsHeating = beadMelting.Heating;
-            playUiSnapshot.CanToggleHeating = canToggleHeating;
             playUiSnapshot.IsSpoonMoving = spoonStationMotion.IsMoving;
             playUiSnapshot.IsSpoonOverFurnace = spoonStationMotion.Station == WaxSpoonStation.Furnace;
             playUiSnapshot.IsSpoonAtWork = spoonStationMotion.Station == WaxSpoonStation.Work;
@@ -342,22 +369,6 @@ namespace Sealingwax.Prototype
             UpdateWorkFlow();
             SyncPlayCanvasUi();
             return workFlow.CurrentStep != WaxWorkStep.LoadBeads;
-        }
-
-        private void PlayUiToggleHeating()
-        {
-            if (!meltingMode || spoonStationMotion.IsMoving || !beadMelting.HasBatch) return;
-            if (!beadMelting.Heating && !SpoonOverFurnace) return;
-            if (beadMelting.Heating)
-                StopSpoonHeating();
-            else
-            {
-                beadMelting.Heating = true;
-                ClearSpoonFilm();
-                if (!firstPourAt.HasValue) spoonHeatingStoppedAt = null;
-            }
-            ResetMeasurements();
-            SyncPlayCanvasUi();
         }
 
         private void PlayUiMoveSpoonToFurnace()

@@ -98,7 +98,6 @@ namespace Sealingwax.Prototype
         internal Action LoadOneBead;
         internal Action<long> LoadOneBeadFromLot;
         internal Action ProceedToMelt;
-        internal Action ToggleHeating;
         internal Action MoveSpoonToFurnace;
         internal Action MoveSpoonToWork;
         internal Action ToggleStirring;
@@ -137,7 +136,6 @@ namespace Sealingwax.Prototype
         internal IReadOnlyList<WaxPlayUiLoadLotItem> LoadableLots;
         internal IReadOnlyList<Color> LoadedBeadColors;
         internal bool IsHeating;
-        internal bool CanToggleHeating;
         internal bool IsSpoonMoving;
         internal bool IsSpoonOverFurnace;
         internal bool IsSpoonAtWork;
@@ -275,9 +273,7 @@ namespace Sealingwax.Prototype
         private readonly Text loadProceedToMeltLabel;
         private int visibleLoadLotCardCount;
 
-        // ② 溶かす
-        private readonly Button meltHeatingButton;
-        private readonly Text meltHeatingLabel;
+        // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
         private readonly Button meltLoadOneButton;
         private readonly Button meltMoveToFurnaceButton;
         private readonly Button meltStirButton;
@@ -338,6 +334,25 @@ namespace Sealingwax.Prototype
         internal bool IsLoadLimitNoticeVisible => loadLimitNoticeObject != null && loadLimitNoticeObject.activeSelf;
         internal string CurrentLoadLimitNoticeText => loadLimitNoticeText != null ? loadLimitNoticeText.text : string.Empty;
         internal Button LoadProceedToMeltButton => loadProceedToMeltButton;
+        internal Button MeltMoveToFurnaceButton => meltMoveToFurnaceButton;
+        internal string CurrentMeltStatusText => stepStatusTexts[(int)WaxAtelierGuideState.Melt] != null ? stepStatusTexts[(int)WaxAtelierGuideState.Melt].text : string.Empty;
+
+        internal bool HasAnyHeatingButtonInPlayCanvas()
+        {
+            if (canvasRoot == null) return false;
+            Button[] buttons = canvasRoot.GetComponentsInChildren<Button>(includeInactive: true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Text[] texts = buttons[i].GetComponentsInChildren<Text>(includeInactive: true);
+                for (int t = 0; t < texts.Length; t++)
+                {
+                    string text = texts[t].text;
+                    if (text != null && (text.Contains(WaxOperationGuide.StartHeatingButtonLabel) || text.Contains("加熱を止め")))
+                        return true;
+                }
+            }
+            return false;
+        }
 
         internal bool TryGetLoadLotCard(
             int index,
@@ -468,12 +483,11 @@ namespace Sealingwax.Prototype
                 out loadProceedToMeltButton,
                 out loadProceedToMeltLabel);
 
-            // ② 溶かす
+            // ② 溶かす（項目371：実プレイでは加熱ボタンを廃止し、炉の上で自動加熱する）
             RectTransform meltBody = CreateStepPanel(WaxAtelierGuideState.Melt, out stepStatusTexts[(int)WaxAtelierGuideState.Melt]);
-            meltHeatingButton = CreateButton(meltBody, WaxOperationGuide.StartHeatingButtonLabel, true, () => this.actions.ToggleHeating?.Invoke(), out meltHeatingLabel);
-            meltLoadOneButton = CreateButton(meltBody, WaxOperationGuide.LoadSingleBeadButtonLabel, false, () => this.actions.LoadOneBead?.Invoke(), out _);
-            meltMoveToFurnaceButton = CreateButton(meltBody, "炉へ移動", false, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
+            meltMoveToFurnaceButton = CreateButton(meltBody, WaxOperationGuide.MoveToFurnaceButtonLabel, true, () => this.actions.MoveSpoonToFurnace?.Invoke(), out _);
             meltStirButton = CreateButton(meltBody, "混ぜる", false, () => this.actions.ToggleStirring?.Invoke(), out meltStirLabel);
+            meltLoadOneButton = CreateButton(meltBody, WaxOperationGuide.LoadSingleBeadButtonLabel, false, () => this.actions.LoadOneBead?.Invoke(), out _);
 
             // ③ 注ぐ
             RectTransform pourBody = CreateStepPanel(WaxAtelierGuideState.Pour, out stepStatusTexts[(int)WaxAtelierGuideState.Pour]);
@@ -609,18 +623,16 @@ namespace Sealingwax.Prototype
             bool canLoadOne = snapshot.HasLoadableTrayLot && snapshot.CanLoadMoreBeads && !snapshot.IsSpoonAtLimit;
             SyncLoadBeadsPanel(snapshot, canLoadOne);
 
-            // ② 溶かす
+            // ② 溶かす（項目371：自動加熱）
             SetTextIfChanged(
                 stepStatusTexts[(int)WaxAtelierGuideState.Melt],
                 snapshot.IsSpoonMoving
                     ? "スプーン移動中…"
                     : snapshot.IsHeating
-                        ? $"加熱中（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
+                        ? $"自動加熱中（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
                         : snapshot.IsSpoonOverFurnace
                             ? $"炉の上（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）"
-                            : "炉へ移して加熱してください。");
-            meltHeatingButton.interactable = snapshot.CanToggleHeating;
-            SetTextIfChanged(meltHeatingLabel, snapshot.IsHeating ? "加熱を止める" : WaxOperationGuide.StartHeatingButtonLabel);
+                            : $"炉へ移動すると自動で加熱が始まります（スプーン {snapshot.LoadedBeadCount}/{snapshot.MaxBeadCount}粒）");
             meltLoadOneButton.interactable = canLoadOne;
             meltMoveToFurnaceButton.interactable = snapshot.IsMeltingMode && !snapshot.IsSpoonMoving
                 && !snapshot.IsSpoonOverFurnace && snapshot.SpoonTiltDegrees <= 0f;

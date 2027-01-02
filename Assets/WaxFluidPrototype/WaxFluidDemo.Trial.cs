@@ -133,6 +133,7 @@ namespace Sealingwax.Prototype
                     BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(nextStep));
                 }
             }
+            SyncAutoHeating();
             SyncPlayCanvasUi();
         }
 
@@ -851,6 +852,7 @@ namespace Sealingwax.Prototype
                     ResetTrial(keepBaseHeat: true, preserveSpoonFilm: spoonFilm != null);
                 }
                 ApplyFirstPersonPlayEntry();
+                SyncAutoHeating();
                 SyncPlayCanvasUi();
                 return;
             }
@@ -1075,6 +1077,14 @@ namespace Sealingwax.Prototype
             ResetMeasurements();
         }
 
+        private void StartSpoonHeating()
+        {
+            if (beadMelting == null || beadMelting.Heating) return;
+            beadMelting.Heating = true;
+            ClearSpoonFilm();
+            if (!firstPourAt.HasValue) spoonHeatingStoppedAt = null;
+        }
+
         private void StopSpoonHeating()
         {
             if (!beadMelting.Heating) return;
@@ -1254,6 +1264,7 @@ namespace Sealingwax.Prototype
                     BeginSeatedStepCameraTransition(WaxStepCameras.StopForStep(workFlow.CurrentStep));
                 }
             }
+            SyncAutoHeating();
             SyncPlayCanvasUi();
             return true;
         }
