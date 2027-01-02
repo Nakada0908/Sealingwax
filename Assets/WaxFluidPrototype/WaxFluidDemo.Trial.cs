@@ -913,6 +913,7 @@ namespace Sealingwax.Prototype
 
         private void ApplyFirstPersonPlayEntry()
         {
+            meltingStage.UseBowlSeating = IsAtelierRealPlayUiTarget;
             // 起動時は炉の生成後に装備スプーンが決まるため、実プレイへの切替時に座り位置を確定する。
             if (IsAtelierRealPlayUiTarget) ApplyEquippedFurnace();
             closeView = false;
@@ -953,6 +954,7 @@ namespace Sealingwax.Prototype
             bool wasFirstPerson = IsFirstPersonMode;
             bool wantMelting = mode == WaxPlayMode.MeltingTrial;
             playMode.TryTransitionTo(mode);
+            meltingStage.UseBowlSeating = IsAtelierRealPlayUiTarget;
             workbenchStage?.SetZonesVisible(WaxEnvironmentLayout.ShouldShowZones(playMode.Current));
             if (wasFirstPerson)
             {
@@ -1158,10 +1160,10 @@ namespace Sealingwax.Prototype
 
         private bool SpoonOverFurnace => meltingMode && spoonStationMotion.CanHeat && spoonTiltDegrees == 0f;
 
-        private void MoveSpoonTo(WaxSpoonStation station)
+        private void MoveSpoonTo(WaxSpoonStation station, bool immediate = false)
         {
             if (!meltingMode || spoonTiltDegrees != 0f || !spoonStationMotion.Start(station,
-                new Vector3(pourOffset, 0f, spoonOffsetZ))) return;
+                new Vector3(pourOffset, 0f, spoonOffsetZ), immediate)) return;
             StopSpoonHeating();
             stirring = false;
             manualStirring = false;
@@ -1171,6 +1173,7 @@ namespace Sealingwax.Prototype
             pourScanElapsed = 0f;
             pourScanOffset = Vector2.zero;
             fluid.SetSpoonPose(0f, 0f, 0f, spoonStationMotion.Offset);
+            if (immediate) SyncAutoHeating();
             SyncSeatedStepCameraState();
             UpdateTrialPresentation();
             ResetMeasurements();
