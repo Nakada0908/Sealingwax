@@ -155,6 +155,8 @@ namespace Sealingwax.Prototype
                 onJudgmentLine?.Invoke("PASS 321 同日再現・5台ひな壇カテゴリ分離（型18番のみ陳列・初期所持27番除外）・スプーン横向き配置・全SKU事前生成ワックス棚（496実モデル・5メッシュ・23224三角・WaxFill色一致）・平台にワックスのみ3×2");
                 foreach (var step in CheckToolRotationAndYawOffset()) yield return step;
                 onJudgmentLine?.Invoke("PASS 321 ヘラ全件/スプーン水平寝かせバウンズ・炉ヨーオフセット反映（30°→75°）・スプーン回転独立合成");
+                foreach (var step in CheckStandCategoryPurity()) yield return step;
+                onJudgmentLine?.Invoke("PASS 321 ひな壇カテゴリ純粋性（全5台＋ワックス棚＋予備・旧混在セーブ浄化・枠超過非溢れ・不足時空枠維持・直接配置拒否）");
             }
             finally
             {
@@ -692,6 +694,211 @@ namespace Sealingwax.Prototype
             finally
             {
                 EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+
+        private static IEnumerable<object> CheckStandCategoryPurity()
+        {
+            // 1. 全 WaxModelCategory（Head・Other 含む）× 全5台＋範囲外インデックスの担当判定
+            foreach (WaxModelCategory cat in Enum.GetValues(typeof(WaxModelCategory)))
+            {
+                Require(!WaxShopController.BelongsOnShelf(-1, cat)
+                    && !WaxShopController.BelongsOnShelf(ToolShelves.Length, cat),
+                    $"321 範囲外インデックスで BelongsOnShelf({cat}) が true を返しました。");
+                for (int i = 0; i < ToolShelves.Length; i++)
+                {
+                    bool expected = i switch
+                    {
+                        0 => cat == WaxModelCategory.Furnace,
+                        1 => cat == WaxModelCategory.Spoon || cat == WaxModelCategory.Spatula,
+                        2 => cat == WaxModelCategory.Handle,
+                        3 => cat == WaxModelCategory.Mat,
+                        MouldShelfIndex => cat == WaxModelCategory.Mould,
+                        _ => false,
+                    };
+                    Require(WaxShopController.BelongsOnShelf(i, cat) == expected,
+                        $"321 BelongsOnShelf({i}, {cat}) の判定が仕様と一致しません。");
+                }
+            }
+
+            var pool = WaxModelCatalog.DisplayPool;
+            var furnaces = pool.Where(e => e.Category == WaxModelCategory.Furnace && !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)).ToList();
+            var spoons = pool.Where(e => e.Category == WaxModelCategory.Spoon && !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)).ToList();
+            var spatulas = pool.Where(e => e.Category == WaxModelCategory.Spatula && !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)).ToList();
+            var handles = pool.Where(e => e.Category == WaxModelCategory.Handle && !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)).ToList();
+            var mats = pool.Where(e => e.Category == WaxModelCategory.Mat && !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)).ToList();
+            var moulds = pool.Where(e => e.Category == WaxModelCategory.Mould).ToList();
+            Require(furnaces.Count >= 12 && spoons.Count >= 4 && spatulas.Count >= 2
+                && handles.Count >= 12 && mats.Count >= 5 && moulds.Any(e => e.Number == 18) && moulds.Any(e => e.Number == 27),
+                "321 カテゴリ純粋性検証用のカタログ件数が不足しています。");
+
+            var preview = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                Task buildTask = WaxShopSceneBuilder.BuildAsync(preview, persistAssets: false);
+                while (!buildTask.IsCompleted) yield return null;
+                buildTask.GetAwaiter().GetResult();
+                var room = preview.GetRootGameObjects().Single().transform;
+                var controller = room.GetComponent<WaxShopController>();
+                var spare = room.Find(SpareStandName);
+                var waxShelf = room.Find(WaxShelfName);
+
+                // 2. 旧セーブ由来の混在 DailyLineups 浄化と全台のカテゴリ純粋性
+                var contaminatedState = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
+                long day = WaxGameClock.DayIndex(contaminatedState);
+                contaminatedState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(0),
+                    DayIndex = day,
+                    ItemIds = furnaces.Take(5).Concat(spoons.Take(2)).Concat(mats.Take(2)).Select(e => e.Number.ToString("D3")).ToList(),
+                });
+                contaminatedState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(1),
+                    DayIndex = day,
+                    ItemIds = spoons.Take(4).Concat(spatulas.Take(2)).Concat(handles.Take(3)).Select(e => e.Number.ToString("D3")).ToList(),
+                });
+                contaminatedState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(2),
+                    DayIndex = day,
+                    ItemIds = handles.Take(5).Concat(mats.Take(4)).Select(e => e.Number.ToString("D3")).ToList(),
+                });
+                contaminatedState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(3),
+                    DayIndex = day,
+                    ItemIds = mats.Take(5).Concat(handles.Take(4)).Select(e => e.Number.ToString("D3")).ToList(),
+                });
+                contaminatedState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(MouldShelfIndex),
+                    DayIndex = day,
+                    ItemIds = new List<string> { "018", "027", handles[0].Number.ToString("D3"), mats[0].Number.ToString("D3") },
+                });
+
+                Task contaminatedTask = controller.PopulateAsync(contaminatedState);
+                while (!contaminatedTask.IsCompleted) yield return null;
+                contaminatedTask.GetAwaiter().GetResult();
+
+                AssertDisplayedShelvesPure(room, spare, waxShelf, "旧混在セーブ浄化");
+                for (int i = 0; i < ToolShelves.Length; i++)
+                {
+                    string key = WaxShopController.ShelfLineupKey(i);
+                    var record = contaminatedState.RandomShopState.DailyLineups
+                        .SingleOrDefault(r => r.DayIndex == day && r.CategoryId == key);
+                    int expectedCount = i == MouldShelfIndex ? 1 : ToolsPerShelf;
+                    Require(record != null && record.ItemIds.Count == expectedCount
+                        && record.ItemIds.Distinct(StringComparer.Ordinal).Count() == expectedCount
+                        && record.ItemIds.All(id => int.TryParse(id, out int num)
+                            && !WaxShopCatalog.IsDefaultOwnedToolNumber(num)
+                            && WaxModelCatalog.Find(num) is WaxModelEntry entry
+                            && WaxShopController.BelongsOnShelf(i, entry.Category)),
+                        $"321 旧混在セーブ浄化後の DailyLineups[{key}] が担当カテゴリのみで再保存されていません。");
+                }
+
+                // 3. 枠超過レコード（ハンドル12件）の切り詰め＆他台非溢れ・再配置クリア冪等性
+                var overflowState = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
+                overflowState.RandomShopState.DailyLineups.Add(new WaxDailyLineupRecord
+                {
+                    CategoryId = WaxShopController.ShelfLineupKey(2),
+                    DayIndex = WaxGameClock.DayIndex(overflowState),
+                    ItemIds = handles.Take(12).Select(e => e.Number.ToString("D3")).ToList(),
+                });
+
+                Task overflowTask = controller.PopulateAsync(overflowState);
+                while (!overflowTask.IsCompleted) yield return null;
+                overflowTask.GetAwaiter().GetResult();
+
+                AssertDisplayedShelvesPure(room, spare, waxShelf, "枠超過切り詰め");
+
+                // 4. 在庫不足・0件時の空枠維持＆他カテゴリ非流用（ToolsForShelf）
+                var shortPool = new List<WaxModelEntry>();
+                shortPool.AddRange(furnaces.Take(12));
+                shortPool.Add(spoons[0]);
+                shortPool.Add(spatulas[0]);
+                shortPool.AddRange(handles.Take(2));
+                shortPool.AddRange(moulds);
+                var shortState = new WaxProductState { GameTimeSeconds = WaxGameClock.SecondsPerGameDay };
+                int[] expectedShortCounts = { ToolsPerShelf, 2, 2, 0, 1 };
+                for (int i = 0; i < ToolShelves.Length; i++)
+                {
+                    var selected = WaxShopController.ToolsForShelf(shortState, i, shortPool).ToList();
+                    Require(selected.Count == expectedShortCounts[i]
+                        && selected.Select(e => e.Number).Distinct().Count() == selected.Count
+                        && selected.All(e => !WaxShopCatalog.IsDefaultOwnedToolNumber(e.Number)
+                            && WaxShopController.BelongsOnShelf(i, e.Category)),
+                        $"321 在庫不足/超過プールでの ToolsForShelf({i}) が不正です。count={selected.Count}");
+                    if (i == MouldShelfIndex)
+                        Require(selected.Count == 1 && selected[0].Number == 18,
+                            "321 型プールの検証で18番のみが返されていません。");
+                }
+
+                // 5. 直接配置 PlaceToolAsync の担当外カテゴリ・予備台拒否
+                var handleShelf = room.Find(ToolShelves[2]);
+                var matShelf = room.Find(ToolShelves[3]);
+                int handleCountBefore = handleShelf.childCount;
+                int matCountBefore = matShelf.childCount;
+                int spareCountBefore = spare.childCount;
+                var slot = ToolSlot(0);
+
+                Task<Transform> matOnHandleTask = controller.PlaceToolAsync(handleShelf, mats[0], slot);
+                while (!matOnHandleTask.IsCompleted) yield return null;
+                Require(matOnHandleTask.GetAwaiter().GetResult() == null && handleShelf.childCount == handleCountBefore,
+                    "321 ハンドル台へのマット直接配置が拒否されませんでした。");
+
+                Task<Transform> handleOnMatTask = controller.PlaceToolAsync(matShelf, handles[0], slot);
+                while (!handleOnMatTask.IsCompleted) yield return null;
+                Require(handleOnMatTask.GetAwaiter().GetResult() == null && matShelf.childCount == matCountBefore,
+                    "321 マット台へのハンドル直接配置が拒否されませんでした。");
+
+                Task<Transform> handleOnSpareTask = controller.PlaceToolAsync(spare, handles[0], slot);
+                while (!handleOnSpareTask.IsCompleted) yield return null;
+                Require(handleOnSpareTask.GetAwaiter().GetResult() == null && spare.childCount == spareCountBefore,
+                    "321 予備台への道具直接配置が拒否されませんでした。");
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+
+        private static void AssertDisplayedShelvesPure(Transform room, Transform spare, Transform waxShelf, string label)
+        {
+            for (int i = 0; i < ToolShelves.Length; i++)
+            {
+                var shelf = room.Find(ToolShelves[i]);
+                var seen = new HashSet<int>();
+                foreach (Transform child in shelf)
+                {
+                    if (IsToolTierName(child.name)) continue;
+                    Require(int.TryParse(child.name, out int number),
+                        $"321 [{label}] {shelf.name} に数値ID以外の子 {child.name} が配置されています。");
+                    var entry = WaxModelCatalog.Find(number);
+                    Require(entry != null
+                        && WaxModelCatalog.IsInDisplayPool(number)
+                        && !WaxShopCatalog.IsDefaultOwnedToolNumber(number)
+                        && WaxShopController.BelongsOnShelf(i, entry.Category)
+                        && seen.Add(number),
+                        $"321 [{label}] {shelf.name} に担当外または不正な道具 {number}（{entry?.Category}）が混入しています。");
+                }
+                int expectedCount = i == MouldShelfIndex ? 1 : ToolsPerShelf;
+                Require(seen.Count <= ToolsPerShelf && seen.Count == expectedCount
+                    && shelf.childCount == ToolTierCount + expectedCount,
+                    $"321 [{label}] {shelf.name} の配置件数が不正です: {seen.Count}");
+                if (i == MouldShelfIndex)
+                    Require(shelf.Find("018") != null && shelf.Find("027") == null,
+                        $"321 [{label}] 型台が18番のみ（27番除外）になっていません。");
+            }
+            Require(spare.childCount == ToolTierCount,
+                $"321 [{label}] 予備台に商品が溢れています。childCount={spare.childCount}");
+            Require(waxShelf.childCount == WaxTierCount + WaxShopCatalog.Colours.Count,
+                $"321 [{label}] ワックス棚の子数が不正です。childCount={waxShelf.childCount}");
+            foreach (Transform child in waxShelf)
+            {
+                if (IsWaxTierName(child.name)) continue;
+                Require(WaxShopCatalog.Find(child.name) != null,
+                    $"321 [{label}] ワックス棚にワックスSKU以外 {child.name} が混入しています。");
             }
         }
     }

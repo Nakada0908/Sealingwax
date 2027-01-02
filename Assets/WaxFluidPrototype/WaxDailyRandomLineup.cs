@@ -61,7 +61,7 @@ namespace Sealingwax.Prototype
             {
                 long day = WaxGameClock.DayIndex(state);
                 var existing = FindRecord(state.RandomShopState.DailyLineups, categoryId, day);
-                if (existing != null) return new List<string>(existing.ItemIds);
+                if (IsRecordValid(existing, candidateIds, count)) return new List<string>(existing.ItemIds);
                 return Draw(categoryId, day, candidateIds, ownedIds, count);
             }
         }
@@ -73,7 +73,7 @@ namespace Sealingwax.Prototype
             {
                 long day = WaxGameClock.DayIndex(state);
                 var existing = FindRecord(state.RandomShopState.DailyLineups, categoryId, day);
-                if (existing != null) return new List<string>(existing.ItemIds);
+                if (IsRecordValid(existing, candidateIds, count)) return new List<string>(existing.ItemIds);
 
                 var drawn = Draw(categoryId, day, candidateIds, ownedIds, count);
                 SaveRecord(state.RandomShopState.DailyLineups, categoryId, day, drawn);
@@ -91,7 +91,8 @@ namespace Sealingwax.Prototype
             lock (state)
             {
                 long day = WaxGameClock.DayIndex(state);
-                if (FindRecord(state.RandomShopState.DailyLineups, categoryId, day) != null)
+                var existing = FindRecord(state.RandomShopState.DailyLineups, categoryId, day);
+                if (IsRecordValid(existing, candidateIds, count))
                     return false;
 
                 var drawn = Draw(categoryId, day, candidateIds, ownedIds, count);
@@ -136,6 +137,32 @@ namespace Sealingwax.Prototype
                 pool[i] = chosen;
                 destination.Add(chosen);
             }
+        }
+
+        private static bool IsRecordValid(WaxDailyLineupRecord record,
+            IReadOnlyList<string> candidateIds, int count)
+        {
+            if (record == null || record.ItemIds == null) return false;
+            int maxCount = Math.Max(0, count);
+            var allowed = new HashSet<string>(StringComparer.Ordinal);
+            if (candidateIds != null)
+            {
+                for (int i = 0; i < candidateIds.Count; i++)
+                {
+                    string id = candidateIds[i];
+                    if (!string.IsNullOrEmpty(id)) allowed.Add(id);
+                }
+            }
+            if (maxCount == 0 || allowed.Count == 0) return record.ItemIds.Count == 0;
+            if (record.ItemIds.Count == 0 || record.ItemIds.Count > maxCount) return false;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < record.ItemIds.Count; i++)
+            {
+                string id = record.ItemIds[i];
+                if (string.IsNullOrEmpty(id) || !allowed.Contains(id) || !seen.Add(id)) return false;
+            }
+            return true;
         }
 
         private static WaxDailyLineupRecord FindRecord(List<WaxDailyLineupRecord> lineups,

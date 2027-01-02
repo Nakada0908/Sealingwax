@@ -198,6 +198,24 @@ namespace Sealingwax.Prototype
 
         internal static Vector3 WaxTierBoxSize(int tier) => new(WaxTierDepth, WaxTierHeight(tier), WaxShelfLength);
 
+        internal static bool IsToolTierName(string name)
+        {
+            for (int tier = 0; tier < ToolTierCount; tier++)
+            {
+                if (name == $"段{tier}") return true;
+            }
+            return false;
+        }
+
+        internal static int ShelfIndexByName(string shelfName)
+        {
+            for (int i = 0; i < ToolShelves.Length; i++)
+            {
+                if (ToolShelves[i] == shelfName) return i;
+            }
+            return -1;
+        }
+
         internal static bool IsWaxTierName(string name)
         {
             for (int tier = 0; tier < WaxTierCount; tier++)
