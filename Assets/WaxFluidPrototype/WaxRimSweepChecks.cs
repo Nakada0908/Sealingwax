@@ -570,12 +570,6 @@ namespace Sealingwax.Prototype
             double pct = (measured - reference) / reference * 100d;
             return (pct >= 0d ? "+" : "") + pct.ToString("F1", CultureInfo.InvariantCulture) + "%";
         }
-
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

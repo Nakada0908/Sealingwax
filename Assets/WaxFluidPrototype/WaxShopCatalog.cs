@@ -28,34 +28,68 @@ namespace Sealingwax.Prototype
 
         // 価格は WaxBalance（Resources.Load を伴う）から読むため、静的初期化子では構築せず初回アクセス時に遅延させる。
         private static IReadOnlyList<Sku> colours;
+        private static Dictionary<string, Sku> coloursById;
         private static IReadOnlyList<WaxMouldDefinition> allMoulds;
+        private static Dictionary<string, WaxMouldDefinition> mouldsById;
 
         // 基礎色の暫定価格（円／粒）。パレットの順に並べる。
-        internal static IReadOnlyList<Sku> Colours => colours ??= Array.AsReadOnly(new Sku[]
+        internal static IReadOnlyList<Sku> Colours
         {
-            new("red", WaxParticleColor.RedIndex, WaxBalance.Current.ColourPriceRed),
-            new("gold", WaxParticleColor.GoldIndex, WaxBalance.Current.ColourPriceGold),
-            new("white", 2, WaxBalance.Current.ColourPriceWhite),
-            new("blue", 3, WaxBalance.Current.ColourPriceBlue),
-            new("green", 4, WaxBalance.Current.ColourPriceGreen),
-            new("black", WaxParticleColor.BlackIndex, WaxBalance.Current.ColourPriceBlack),
-            new("pink", 6, WaxBalance.Current.ColourPricePink),
-            new("purple", 7, WaxBalance.Current.ColourPricePurple),
-            new("orange", 8, WaxBalance.Current.ColourPriceOrange),
-            new("brown", 9, WaxBalance.Current.ColourPriceBrown),
-        });
+            get { EnsureColoursLoaded(); return colours; }
+        }
 
         // モールドの暫定価格（円）。
-        internal static IReadOnlyList<WaxMouldDefinition> AllMoulds => allMoulds ??= Array.AsReadOnly(new WaxMouldDefinition[]
+        internal static IReadOnlyList<WaxMouldDefinition> AllMoulds
         {
-            new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
-            new() { MouldId = "heart", PriceYen = WaxBalance.Current.MouldPriceHeartYen },
-            new() { MouldId = "star", PriceYen = WaxBalance.Current.MouldPriceStarYen },
-            new() { MouldId = "sphere", PriceYen = WaxBalance.Current.MouldPriceSphereYen },
-            new() { MouldId = "sunflower", PriceYen = WaxBalance.Current.MouldPriceSunflowerYen },
-            new() { MouldId = "duck", PriceYen = WaxBalance.Current.MouldPriceDuckYen },
-            new() { MouldId = "paw", PriceYen = WaxBalance.Current.MouldPricePawYen },
-        });
+            get { EnsureMouldsLoaded(); return allMoulds; }
+        }
+
+        private static void EnsureColoursLoaded()
+        {
+            if (colours != null) return;
+            var list = Array.AsReadOnly(new Sku[]
+            {
+                new("red", WaxParticleColor.RedIndex, WaxBalance.Current.ColourPriceRed),
+                new("gold", WaxParticleColor.GoldIndex, WaxBalance.Current.ColourPriceGold),
+                new("white", 2, WaxBalance.Current.ColourPriceWhite),
+                new("blue", 3, WaxBalance.Current.ColourPriceBlue),
+                new("green", 4, WaxBalance.Current.ColourPriceGreen),
+                new("black", WaxParticleColor.BlackIndex, WaxBalance.Current.ColourPriceBlack),
+                new("pink", 6, WaxBalance.Current.ColourPricePink),
+                new("purple", 7, WaxBalance.Current.ColourPricePurple),
+                new("orange", 8, WaxBalance.Current.ColourPriceOrange),
+                new("brown", 9, WaxBalance.Current.ColourPriceBrown),
+            });
+            var index = new Dictionary<string, Sku>(list.Count, StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!index.ContainsKey(list[i].ColourId)) index.Add(list[i].ColourId, list[i]);
+            }
+            coloursById = index;
+            colours = list;
+        }
+
+        private static void EnsureMouldsLoaded()
+        {
+            if (allMoulds != null) return;
+            var list = Array.AsReadOnly(new WaxMouldDefinition[]
+            {
+                new() { MouldId = ShapeId, PriceYen = 0, IsDefaultOwned = true },
+                new() { MouldId = "heart", PriceYen = WaxBalance.Current.MouldPriceHeartYen },
+                new() { MouldId = "star", PriceYen = WaxBalance.Current.MouldPriceStarYen },
+                new() { MouldId = "sphere", PriceYen = WaxBalance.Current.MouldPriceSphereYen },
+                new() { MouldId = "sunflower", PriceYen = WaxBalance.Current.MouldPriceSunflowerYen },
+                new() { MouldId = "duck", PriceYen = WaxBalance.Current.MouldPriceDuckYen },
+                new() { MouldId = "paw", PriceYen = WaxBalance.Current.MouldPricePawYen },
+            });
+            var index = new Dictionary<string, WaxMouldDefinition>(list.Count, StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!index.ContainsKey(list[i].MouldId)) index.Add(list[i].MouldId, list[i]);
+            }
+            mouldsById = index;
+            allMoulds = list;
+        }
 
         internal const WaxKind Kind = WaxKind.Tenacious;
         internal const string ShapeId = "octagon";
@@ -66,17 +100,15 @@ namespace Sealingwax.Prototype
         internal static Sku Find(string colourId)
         {
             if (string.IsNullOrEmpty(colourId)) return null;
-            for (int i = 0; i < Colours.Count; i++)
-                if (Colours[i].ColourId == colourId) return Colours[i];
-            return null;
+            EnsureColoursLoaded();
+            return coloursById.TryGetValue(colourId, out var sku) ? sku : null;
         }
 
         internal static WaxMouldDefinition FindMould(string mouldId)
         {
             if (string.IsNullOrEmpty(mouldId)) return null;
-            for (int i = 0; i < AllMoulds.Count; i++)
-                if (AllMoulds[i].MouldId == mouldId) return AllMoulds[i];
-            return null;
+            EnsureMouldsLoaded();
+            return mouldsById.TryGetValue(mouldId, out var mould) ? mould : null;
         }
     }
 }

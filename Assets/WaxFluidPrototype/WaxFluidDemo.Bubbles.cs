@@ -5,6 +5,7 @@ namespace Sealingwax.Prototype
 {
     public sealed partial class WaxFluidDemo
     {
+        private static readonly int BubblesId = Shader.PropertyToID("_Bubbles");
         private static readonly int SelectedBubbleId = Shader.PropertyToID("_SelectedBubble");
         private static readonly int FrozenBubblesOnlyId = Shader.PropertyToID("_FrozenBubblesOnly");
         private static readonly int WaxCloseViewId = Shader.PropertyToID("_WaxCloseView");
@@ -23,7 +24,7 @@ namespace Sealingwax.Prototype
             }
             bubbleMaterial = new Material(shader) { enableInstancing = true };
             bubbleProperties = new MaterialPropertyBlock();
-            bubbleProperties.SetBuffer("_Bubbles", fluid.ReadOnlyBubbles);
+            bubbleProperties.SetBuffer(BubblesId, fluid.ReadOnlyBubbles);
         }
 
         private void ObserveEscapePit()

@@ -1,5 +1,7 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace Sealingwax.Prototype
@@ -43,6 +45,32 @@ namespace Sealingwax.Prototype
         {
             foreach (Vector3Int color in colors) Require(WaxParticleColor.IsValidUnits(color), message);
         }
+
+        internal static float PercentileSorted(List<float> sorted, float q)
+        {
+            if (sorted.Count == 0) return float.NaN;
+            if (sorted.Count == 1) return sorted[0];
+            float index = Mathf.Clamp01(q) * (sorted.Count - 1);
+            int low = Mathf.FloorToInt(index);
+            int high = Mathf.Min(sorted.Count - 1, low + 1);
+            return Mathf.Lerp(sorted[low], sorted[high], index - low);
+        }
+
+        internal static double PercentileSorted(List<double> sorted, double q)
+        {
+            if (sorted.Count == 0) return double.NaN;
+            if (sorted.Count == 1) return sorted[0];
+            double index = Math.Max(0.0, Math.Min(1.0, q)) * (sorted.Count - 1);
+            int low = (int)Math.Floor(index);
+            int high = Math.Min(sorted.Count - 1, low + 1);
+            return sorted[low] + (sorted[high] - sorted[low]) * (index - low);
+        }
+
+        internal static string F(float value, string format = "F3") =>
+            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
+
+        internal static string F(double value, string format = "F3") =>
+            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

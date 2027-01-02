@@ -1098,31 +1098,6 @@ namespace Sealingwax.Prototype
             return EditorUtility.DisplayCancelableProgressBar(ProgressTitle, info, Mathf.Clamp01(progress));
         }
 
-        private static float PercentileSorted(List<float> sorted, float q)
-        {
-            if (sorted.Count == 0) return float.NaN;
-            if (sorted.Count == 1) return sorted[0];
-            float index = Mathf.Clamp01(q) * (sorted.Count - 1);
-            int low = Mathf.FloorToInt(index);
-            int high = Mathf.Min(sorted.Count - 1, low + 1);
-            return Mathf.Lerp(sorted[low], sorted[high], index - low);
-        }
-
-        private static double PercentileSorted(List<double> sorted, double q)
-        {
-            if (sorted.Count == 0) return double.NaN;
-            if (sorted.Count == 1) return sorted[0];
-            double index = Math.Max(0.0, Math.Min(1.0, q)) * (sorted.Count - 1);
-            int low = (int)Math.Floor(index);
-            int high = Math.Min(sorted.Count - 1, low + 1);
-            return sorted[low] + (sorted[high] - sorted[low]) * (index - low);
-        }
-
-        private static string F(double value, string format)
-            => double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(float value, string format)
-            => float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
 
         private static string Pct(double fraction)
             => double.IsFinite(fraction) ? F(fraction * 100.0, "F1") + "%" : "NA";

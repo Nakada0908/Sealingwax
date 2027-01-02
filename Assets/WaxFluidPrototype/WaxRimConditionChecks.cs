@@ -1110,12 +1110,6 @@ namespace Sealingwax.Prototype
             }
             return sb.ToString();
         }
-
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
     }
 }
 #endif

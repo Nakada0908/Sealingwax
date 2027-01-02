@@ -15,6 +15,10 @@ namespace Sealingwax.Prototype
         internal const int MaxNormalStepPixels = 6;
         internal const float DefaultAnisotropyStrength = 1f;
 
+        private static readonly int WaxColorUnitInverseId = Shader.PropertyToID("_WaxColorUnitInverse");
+        private static readonly int WaxDepthDiscontinuityId = Shader.PropertyToID("_WaxDepthDiscontinuity");
+        private static readonly int WaxColorDepthSigmaId = Shader.PropertyToID("_WaxColorDepthSigma");
+
         private readonly Camera camera;
         private readonly WaxFluidSimulation fluid;
         private readonly Material material;
@@ -52,9 +56,9 @@ namespace Sealingwax.Prototype
             }
 
             material = new Material(shader) { enableInstancing = true };
-            material.SetFloat("_WaxColorUnitInverse", 1f / WaxParticleColor.Units);
-            material.SetFloat("_WaxDepthDiscontinuity", fluid.ParticleSpacing * 1.25f);
-            material.SetFloat("_WaxColorDepthSigma", fluid.ParticleSpacing * 0.5f);
+            material.SetFloat(WaxColorUnitInverseId, 1f / WaxParticleColor.Units);
+            material.SetFloat(WaxDepthDiscontinuityId, fluid.ParticleSpacing * 1.25f);
+            material.SetFloat(WaxColorDepthSigmaId, fluid.ParticleSpacing * 0.5f);
             pass = new SurfacePass(material, fluid);
             RenderPipelineManager.beginCameraRendering += BeginCamera;
         }
@@ -119,6 +123,10 @@ namespace Sealingwax.Prototype
             private static readonly int ColorBlurSigma = Shader.PropertyToID("_WaxColorBlurSigma");
             private static readonly int GlossStrength = Shader.PropertyToID("_WaxGloss");
             private static readonly int RimStrength = Shader.PropertyToID("_WaxRim");
+            private static readonly int WaxSurfaceAnisotropyId = Shader.PropertyToID("_WaxSurfaceAnisotropy");
+            private static readonly int VisualRadiusId = Shader.PropertyToID("_VisualRadius");
+            private static readonly int WaxPositionsId = Shader.PropertyToID("_WaxPositions");
+            private static readonly int WaxColorUnitsId = Shader.PropertyToID("_WaxColorUnits");
             private static readonly int ReliefStrength = Shader.PropertyToID("_WaxRelief");
             private readonly Material material;
             private readonly MaterialPropertyBlock depthProperties = new();
@@ -145,16 +153,16 @@ namespace Sealingwax.Prototype
                 // All passes share the camera's offscreen projection/UV orientation, even without post FX.
                 requiresIntermediateTexture = true;
                 SetParticleBuffers(fluid.Positions, fluid.ColorUnits);
-                depthProperties.SetBuffer("_WaxSurfaceAnisotropy", fluid.SurfaceAnisotropy);
+                depthProperties.SetBuffer(WaxSurfaceAnisotropyId, fluid.SurfaceAnisotropy);
                 particleSpacing = fluid.ParticleSpacing;
                 visualRadius = WaxFluidDemo.VisualRadius * particleSpacing / WaxFluidSimulation.Spacing;
-                depthProperties.SetFloat("_VisualRadius", visualRadius);
+                depthProperties.SetFloat(VisualRadiusId, visualRadius);
             }
 
             internal void SetParticleBuffers(ComputeBuffer positions, ComputeBuffer colorUnits)
             {
-                depthProperties.SetBuffer("_WaxPositions", positions);
-                depthProperties.SetBuffer("_WaxColorUnits", colorUnits);
+                depthProperties.SetBuffer(WaxPositionsId, positions);
+                depthProperties.SetBuffer(WaxColorUnitsId, colorUnits);
             }
 
             internal void SetDetails(WaxSurfaceDetails details) => details.ApplyTo(compositeProperties);

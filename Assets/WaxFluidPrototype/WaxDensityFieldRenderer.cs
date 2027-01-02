@@ -52,6 +52,10 @@ namespace Sealingwax.Prototype
         internal const float DefaultDebugLightAzimuthDegrees = 200.3f;
         internal const float DefaultDebugLightElevationDegrees = 26.2f;
 
+        private static readonly int WaxGlossId = Shader.PropertyToID("_WaxGloss");
+        private static readonly int WaxRimId = Shader.PropertyToID("_WaxRim");
+        private static readonly int WaxReliefId = Shader.PropertyToID("_WaxRelief");
+
         private const GraphicsFormat VolumeFormat = GraphicsFormat.R16G16B16A16_SFloat;
         private const string OutlineSmoothingStrengthKey = "WaxOutlineSmoothingStrength";
         private const string RimHeightSmoothingStrengthKey = "WaxRimHeightSmoothingStrength";
@@ -221,9 +225,9 @@ namespace Sealingwax.Prototype
         {
             if (material == null || finish == (gloss, rim, relief)) return;
             finish = (gloss, rim, relief);
-            material.SetFloat("_WaxGloss", gloss);
-            material.SetFloat("_WaxRim", rim);
-            material.SetFloat("_WaxRelief", relief);
+            material.SetFloat(WaxGlossId, gloss);
+            material.SetFloat(WaxRimId, rim);
+            material.SetFloat(WaxReliefId, relief);
         }
 
         internal void SetLevelSpoon(Vector3 floor, float strength)

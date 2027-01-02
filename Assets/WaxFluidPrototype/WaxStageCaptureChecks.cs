@@ -1180,12 +1180,6 @@ namespace Sealingwax.Prototype
             return sorted[lower] + (sorted[upper] - sorted[lower]) * (index - lower);
         }
 
-        private static string F(float value, string format = "F3") =>
-            float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
-        private static string F(double value, string format = "F3") =>
-            double.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
-
         private static string JsonNumber(double value) =>
             double.IsFinite(value) ? value.ToString("G9", CultureInfo.InvariantCulture) : "null";
 

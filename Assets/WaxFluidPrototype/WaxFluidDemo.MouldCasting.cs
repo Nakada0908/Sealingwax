@@ -214,6 +214,8 @@ namespace Sealingwax.Prototype
             }
         }
 
+        private static readonly Dictionary<string, string> MouldSelectedLabels = new();
+
         private static string MouldName(string id) => id switch
         {
             WaxShopCatalog.ShapeId => "八角形",
@@ -226,6 +228,17 @@ namespace Sealingwax.Prototype
             _ => id
         };
 
+        private static string MouldSelectedName(string id)
+        {
+            string key = id ?? "";
+            if (!MouldSelectedLabels.TryGetValue(key, out string label))
+            {
+                label = $"【{MouldName(id)}】";
+                MouldSelectedLabels.Add(key, label);
+            }
+            return label;
+        }
+
         private void DrawMouldControls()
         {
             bool enabled = GUI.enabled;
@@ -237,8 +250,10 @@ namespace Sealingwax.Prototype
                 foreach (var mould in WaxShopCatalog.AllMoulds)
                 {
                     if (!mould.IsDefaultOwned && !productState.OwnedMouldIds.Contains(mould.MouldId)) continue;
-                    string name = MouldName(mould.MouldId);
-                    if (DrawButton(selectedMouldId == mould.MouldId ? $"【{name}】" : name))
+                    string buttonLabel = selectedMouldId == mould.MouldId
+                        ? MouldSelectedName(mould.MouldId)
+                        : MouldName(mould.MouldId);
+                    if (DrawButton(buttonLabel))
                         selectedMouldId = mould.MouldId;
                 }
                 GUILayout.EndHorizontal();

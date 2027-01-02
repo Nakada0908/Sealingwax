@@ -589,15 +589,6 @@ namespace Sealingwax.Prototype
             return new ReliefMetrics(footprintCount, recessReachCount, p5, p50, p95);
         }
 
-        private static float PercentileSorted(List<float> sorted, float q)
-        {
-            if (sorted.Count == 1) return sorted[0];
-            float index = Mathf.Clamp01(q) * (sorted.Count - 1);
-            int low = Mathf.FloorToInt(index);
-            int high = Mathf.Min(sorted.Count - 1, low + 1);
-            return Mathf.Lerp(sorted[low], sorted[high], index - low);
-        }
-
         private static string F(float value, string format = "F4")
             => float.IsFinite(value) ? value.ToString(format, CultureInfo.InvariantCulture) : "NA";
 

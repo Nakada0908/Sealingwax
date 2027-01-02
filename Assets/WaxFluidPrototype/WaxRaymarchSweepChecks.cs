@@ -614,11 +614,6 @@ namespace Sealingwax.Prototype
             Debug.Log(sb.ToString());
         }
 
-        private static string F(double value, string format = "F3") =>
-            double.IsNaN(value) || double.IsInfinity(value)
-                ? "NA"
-                : value.ToString(format, CultureInfo.InvariantCulture);
-
         private static string FSigned(double value, string format = "F3") =>
             double.IsNaN(value) || double.IsInfinity(value)
                 ? "NA"

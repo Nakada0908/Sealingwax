@@ -136,6 +136,8 @@ namespace Sealingwax.Prototype
     // 項目339：ショップ検査ビューの純粋ロジック（対象解決・カート追加可否・イージング補間・カメラ算出・複製生成）。
     internal static class WaxShopInspection
     {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
         internal const float MinInspectPitchDegrees = -60f;
         internal const float MaxInspectPitchDegrees = 60f;
         internal const float DragSensitivityDegreesPerPixel = 0.35f;
@@ -171,9 +173,9 @@ namespace Sealingwax.Prototype
             return false;
         }
 
-        // chainFromHitToContainer は [hitName, ..., itemName, containerName]（shopRoot を除いた祖先列）。
-        internal static bool TryResolveNameChain(
-            IReadOnlyList<string> chainFromHitToContainer,
+        private static bool TryResolveContainerAndItem(
+            string containerName,
+            string itemName,
             int siblingIndexAtItem,
             IReadOnlyList<WaxModelEntry> displayedTools,
             IReadOnlyList<WaxShopCatalog.Sku> displayedColours,
@@ -182,10 +184,6 @@ namespace Sealingwax.Prototype
             out WaxShopInspectTarget target)
         {
             target = default;
-            if (chainFromHitToContainer == null || chainFromHitToContainer.Count < 2) return false;
-
-            string containerName = chainFromHitToContainer[chainFromHitToContainer.Count - 1];
-            string itemName = chainFromHitToContainer[chainFromHitToContainer.Count - 2];
             if (string.IsNullOrEmpty(containerName) || string.IsNullOrEmpty(itemName)) return false;
 
             if (IsToolShelfName(containerName))
@@ -254,6 +252,30 @@ namespace Sealingwax.Prototype
             return false;
         }
 
+        // chainFromHitToContainer は [hitName, ..., itemName, containerName]（shopRoot を除いた祖先列）。
+        internal static bool TryResolveNameChain(
+            IReadOnlyList<string> chainFromHitToContainer,
+            int siblingIndexAtItem,
+            IReadOnlyList<WaxModelEntry> displayedTools,
+            IReadOnlyList<WaxShopCatalog.Sku> displayedColours,
+            IReadOnlyList<WaxRandomShopOffer> displayedOffers,
+            Transform resolvedDisplayTransform,
+            out WaxShopInspectTarget target)
+        {
+            target = default;
+            if (chainFromHitToContainer == null || chainFromHitToContainer.Count < 2) return false;
+
+            return TryResolveContainerAndItem(
+                chainFromHitToContainer[chainFromHitToContainer.Count - 1],
+                chainFromHitToContainer[chainFromHitToContainer.Count - 2],
+                siblingIndexAtItem,
+                displayedTools,
+                displayedColours,
+                displayedOffers,
+                resolvedDisplayTransform,
+                out target);
+        }
+
         internal static bool TryResolveTarget(
             Transform hitTransform,
             Transform shopRoot,
@@ -265,8 +287,9 @@ namespace Sealingwax.Prototype
             target = default;
             if (hitTransform == null) return false;
 
-            var chain = new List<string>(8);
-            var transforms = new List<Transform>(8);
+            Transform top = null;
+            Transform second = null;
+            int depth = 0;
             bool reachedRoot = shopRoot == null;
             Transform current = hitTransform;
             while (current != null)
@@ -276,20 +299,21 @@ namespace Sealingwax.Prototype
                     reachedRoot = true;
                     break;
                 }
-                chain.Add(current.name);
-                transforms.Add(current);
+                second = top;
+                top = current;
+                depth++;
                 current = current.parent;
             }
 
-            if (!reachedRoot || chain.Count < 2) return false;
-            Transform itemTransform = transforms[transforms.Count - 2];
-            return TryResolveNameChain(
-                chain,
-                itemTransform.GetSiblingIndex(),
+            if (!reachedRoot || depth < 2 || top == null || second == null) return false;
+            return TryResolveContainerAndItem(
+                top.name,
+                second.name,
+                second.GetSiblingIndex(),
                 displayedTools,
                 displayedColours,
                 displayedOffers,
-                itemTransform,
+                second,
                 out target);
         }
 
@@ -462,7 +486,7 @@ namespace Sealingwax.Prototype
                         : null;
                     if (fallbackMaterial != null) renderer.sharedMaterial = fallbackMaterial;
                     var properties = new MaterialPropertyBlock();
-                    properties.SetVector("_BaseColor", WaxParticleColor.Palette[target.ColourSku.PaletteIndex].LinearRgb);
+                    properties.SetVector(BaseColorId, WaxParticleColor.Palette[target.ColourSku.PaletteIndex].LinearRgb);
                     renderer.SetPropertyBlock(properties);
                 }
             }
@@ -501,8 +525,9 @@ namespace Sealingwax.Prototype
             return null;
         }
 
-        private static void StripColliders(GameObject root)
+        internal static void StripColliders(GameObject root)
         {
+            if (root == null) return;
             var colliders = root.GetComponentsInChildren<Collider>(true);
             for (int i = 0; i < colliders.Length; i++)
                 DestroyObject(colliders[i]);

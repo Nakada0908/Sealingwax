@@ -26,6 +26,8 @@ namespace Sealingwax.Prototype
         private static readonly GUILayoutOption[] LotHexInputOptions = { GUILayout.Width(84f) };
         private static readonly GUILayoutOption[] LotSearchButtonOptions = { GUILayout.Width(64f) };
         private static readonly GUILayoutOption[] LotHuePickerButtonOptions = { GUILayout.Width(72f) };
+        private static readonly GUILayoutOption[] LotApplyPickerButtonOptions = { GUILayout.Width(104f) };
+        private static readonly GUILayoutOption[] LotCancelPickerButtonOptions = { GUILayout.Width(84f) };
         private static readonly GUILayoutOption[] LotClearButtonOptions = { GUILayout.Width(52f) };
         private static readonly GUILayoutOption[] LotSortButtonOptions = { GUILayout.Width(64f) };
         private static readonly string InventoryEmptyGuideText =
@@ -540,12 +542,12 @@ namespace Sealingwax.Prototype
                 hueRingPicker.Draw(lotSearch.PickerState, labelStyle: GUI.skin.label);
                 GUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("この色で検索", GUILayout.Width(104f)))
+                if (GUILayout.Button("この色で検索", LotApplyPickerButtonOptions))
                 {
                     lotSearch.ApplyPickerColour();
                     inventoryScroll = Vector2.zero;
                 }
-                if (GUILayout.Button("キャンセル", GUILayout.Width(84f)))
+                if (GUILayout.Button("キャンセル", LotCancelPickerButtonOptions))
                 {
                     lotSearch.CancelPicker();
                 }
