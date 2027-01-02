@@ -76,6 +76,17 @@ namespace Sealingwax.Prototype
             Field("RandomShopMinFactor", "価格係数の下限");
             Field("RandomShopMaxFactor", "価格係数の上限");
 
+            Section("粒の表示サイズ（見た目のみ・物理不変）");
+            Field("BeadVisualWidthMultiplier", "共通幅倍率（288基準 8.16mm に対する倍率）");
+            Field("BeadVisualThicknessMultiplier", "共通厚み倍率（288基準 3.20mm に対する倍率）");
+            Field("BeadShapeVisualScaleOctagon", "形別倍率：八角形");
+            Field("BeadShapeVisualScaleSphere", "形別倍率：球体");
+            Field("BeadShapeVisualScaleHeart", "形別倍率：ハート");
+            Field("BeadShapeVisualScaleStar", "形別倍率：星");
+            Field("BeadShapeVisualScaleSunflower", "形別倍率：ひまわり");
+            Field("BeadShapeVisualScaleDuck", "形別倍率：アヒル");
+            Field("BeadShapeVisualScalePaw", "形別倍率：肉球");
+
             serializedObject.ApplyModifiedProperties();
         }
 

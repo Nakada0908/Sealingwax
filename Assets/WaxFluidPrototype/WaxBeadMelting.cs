@@ -137,7 +137,7 @@ namespace Sealingwax.Prototype
             throw new ArgumentOutOfRangeException(nameof(portion));
         }
         internal int BeadPaletteIndex(int bead) => beadPaletteIndices[bead];
-        internal string ShapeIdForBead(int bead) => beadShapeIds[bead] ?? WaxShopCatalog.ShapeId;
+        internal string ShapeIdForBead(int bead) => WaxShopCatalog.NormalizeShapeId(beadShapeIds[bead]);
         internal IReadOnlyDictionary<WaxKind, decimal> KindRatiosForBead(int bead) => beadKindRatios[bead];
         internal Vector2? BeadEmissionOrigin(int bead) => beadEmissionOrigins[bead];
         internal bool TrySetBeadEmissionOrigin(int bead, Vector2 localXZ)

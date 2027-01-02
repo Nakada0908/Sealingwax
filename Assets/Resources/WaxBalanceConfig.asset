@@ -56,3 +56,12 @@ MonoBehaviour:
   RandomShopWaxSlotCount: 6
   RandomShopMinFactor: 0.8
   RandomShopMaxFactor: 1.3
+  BeadVisualWidthMultiplier: 1.25
+  BeadVisualThicknessMultiplier: 1.6
+  BeadShapeVisualScaleOctagon: 1
+  BeadShapeVisualScaleSphere: 1
+  BeadShapeVisualScaleHeart: 1
+  BeadShapeVisualScaleStar: 1
+  BeadShapeVisualScaleSunflower: 1
+  BeadShapeVisualScaleDuck: 1
+  BeadShapeVisualScalePaw: 1
