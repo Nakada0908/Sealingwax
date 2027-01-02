@@ -457,8 +457,8 @@ namespace Sealingwax.Prototype
                 && !demo.workbenchStage.ZonesVisible
                 && !demo.workbenchStage.PlayerAvatarVisible,
                 $"{label} でゾーンまたはプレイヤーアバターが非表示になっていません。");
-            Require(demo.firstPersonCursorLocked,
-                $"{label} で一人称カーソルロック初期状態が有効になっていません。");
+            Require(!demo.firstPersonCursorLocked,
+                $"{label} で一人称カーソルが常時表示・非ロックになっていません（項目376の前提）。");
 
             Vector2 expectedSpawn = WaxFirstPersonInteractions.ClampFloorPosition(WaxEnvironmentLayout.FirstPersonSpawnXZ);
             Require(Vector2.Distance(demo.firstPersonPosition, expectedSpawn) <= BootCheckTolerance,
