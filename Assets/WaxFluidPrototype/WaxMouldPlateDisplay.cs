@@ -20,12 +20,14 @@ namespace Sealingwax.Prototype
             ["paw"] = "wax_mold_paw_519.glb",
         };
 
+        internal const string DefaultShapeId = WaxShopCatalog.ShapeId;
         internal const float FrontOffsetMm = 70f;
         private readonly Transform workbench;
         private readonly Vector3 platePosition;
         private string requestedShape;
         private int revision;
         private GltfImport loadedModel;
+        internal string RequestedShapeId => requestedShape;
         internal GameObject VisiblePlate { get; private set; }
         internal Task Loading { get; private set; } = Task.CompletedTask;
 
@@ -38,10 +40,11 @@ namespace Sealingwax.Prototype
 
         internal void Select(string shapeId)
         {
-            if (requestedShape == shapeId) return;
+            string normalized = shapeId != null ? WaxShopCatalog.NormalizeShapeId(shapeId) : null;
+            if (requestedShape == normalized) return;
             Clear();
-            requestedShape = shapeId;
-            if (shapeId != null && Files.TryGetValue(shapeId, out string file))
+            requestedShape = normalized;
+            if (normalized != null && Files.TryGetValue(normalized, out string file))
                 Loading = LoadAsync(file, revision);
         }
 

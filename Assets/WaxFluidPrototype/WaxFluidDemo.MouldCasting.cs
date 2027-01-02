@@ -7,6 +7,7 @@ namespace Sealingwax.Prototype
     public sealed partial class WaxFluidDemo
     {
         private string selectedMouldId = WaxShopCatalog.ShapeId;
+        internal string SelectedMouldId => selectedMouldId;
         private readonly PanelText<(string shape, decimal grams, string status)> mouldStatusText = new();
         private (decimal grams, WaxColorTotals colours, Dictionary<WaxKind, decimal> kinds,
             WaxGlitterKind glitterKind, long glitterUnits)? loadedMouldSessionBase;
@@ -27,7 +28,7 @@ namespace Sealingwax.Prototype
 
         private void SelectMould(string shapeId)
         {
-            selectedMouldId = shapeId;
+            selectedMouldId = WaxShopCatalog.NormalizeShapeId(shapeId);
             UpdateMouldPlate();
         }
 
@@ -236,7 +237,7 @@ namespace Sealingwax.Prototype
 
         private static string MouldName(string id) => id switch
         {
-            WaxShopCatalog.ShapeId => "八角形",
+            null or "" or WaxShopCatalog.ShapeId => "八角形",
             "heart" => "ハート",
             "star" => "星",
             "sphere" => "球体",

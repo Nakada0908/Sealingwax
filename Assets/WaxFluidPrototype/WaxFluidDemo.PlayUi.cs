@@ -685,7 +685,7 @@ namespace Sealingwax.Prototype
             {
                 float smoothness;
                 Mesh mesh = meltingStage.ResolveBeadMeshForShape(lot.ShapeId, out smoothness);
-                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness);
+                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness, lot.ShapeId);
             }
             else
             {
@@ -710,8 +710,9 @@ namespace Sealingwax.Prototype
             if (validDrop)
             {
                 float smoothness;
-                Mesh mesh = meltingStage.ResolveBeadMeshForShape(beadMelting.ShapeIdForBead(beadIndex), out smoothness);
-                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness);
+                string shapeId = beadMelting.ShapeIdForBead(beadIndex);
+                Mesh mesh = meltingStage.ResolveBeadMeshForShape(shapeId, out smoothness);
+                spoonLoadingOverlay.SetDragPreview(true, hitXZ, mesh, swatch, smoothness, shapeId);
             }
             else
             {

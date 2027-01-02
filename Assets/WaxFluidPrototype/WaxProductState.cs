@@ -267,7 +267,7 @@ namespace Sealingwax.Prototype
     [JsonObject(MemberSerialization.Fields, ItemRequired = Required.Always)]
     internal sealed class WaxMouldCastSession
     {
-        internal string ShapeId;
+        internal string ShapeId = WaxShopCatalog.ShapeId;
         internal decimal AmountGrams;
         internal WaxColorTotals ColourTotals;
         internal Dictionary<WaxKind, decimal> KindRatios;

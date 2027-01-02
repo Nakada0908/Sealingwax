@@ -34,7 +34,9 @@ namespace Sealingwax.Prototype
 
         internal (Mesh Mesh, float Smoothness) Get(string shapeId)
         {
-            if (disposed || !Files.TryGetValue(shapeId, out string file)) return default;
+            if (disposed) return default;
+            shapeId = WaxShopCatalog.NormalizeShapeId(shapeId);
+            if (!Files.TryGetValue(shapeId, out string file)) return default;
             if (!loads.TryGetValue(shapeId, out var pending))
             {
                 pending = LoadAsync(shapeId, file);
